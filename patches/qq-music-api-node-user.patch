@@ -67,6 +67,335 @@ index 78525d9..09c8407 100644
 -});
 +});
 \ No newline at end of file
+diff --git a/src/services/apis/music/getMusicPlay.ts b/src/services/apis/music/getMusicPlay.ts
+index 656540a..e35ba91 100644
+--- a/src/services/apis/music/getMusicPlay.ts
++++ b/src/services/apis/music/getMusicPlay.ts
+@@ -1,8 +1,6 @@
+-import type { Method } from 'axios';
+-import UCommon from '../UCommon/UCommon';
+ import { _guid } from '../../config';
+-import { getUserUin } from '../../../config/user-info-store';
+-import { extractCookieValue, extractUinFromCookie } from '../../../util/cookieResolver';
++import { getUserInfo, getUserUin } from '../../../config/user-info-store';
++import { buildLoginSession, fetchWithTimeout, getGtk, REQUEST_TIMEOUT_MS } from '../../../util/loginUtils';
+ import type { ApiOptions, ApiResponse } from '../../../types/api';
+ 
+ type AudioQuality = 'm4a' | '128' | '320' | 'ape' | 'flac';
+@@ -21,7 +19,17 @@ interface GetMusicPlayParams {
+   quality?: string | number | string[];
+ }
+ 
++interface PlayAuth {
++  uin: string;
++  authst: string;
++  loginType: string;
++  gtk: number;
++}
++
+ const DEFAULT_QUALITY: AudioQuality = '128';
++const MUSICU_URL = 'https://u.y.qq.com/cgi-bin/musicu.fcg';
++const PLAY_UA =
++  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
+ 
+ const FILE_TYPE_MAP: Record<AudioQuality, { prefix: string; suffix: string }> = {
+   m4a: { prefix: 'C400', suffix: '.m4a' },
+@@ -79,8 +87,9 @@ const pickPlayableDomain = (sip: unknown): string => {
+   if (!Array.isArray(sip)) return '';
+   const urls = sip.filter((item): item is string => typeof item === 'string' && item.length > 0);
+   return (
+-    urls.find(url => !url.startsWith('http://ws')) ||
++    urls.find(url => url.startsWith('https://isure')) ||
+     urls.find(url => url.startsWith('https://')) ||
++    urls.find(url => !url.startsWith('http://ws')) ||
+     urls[0] ||
+     ''
+   );
+@@ -98,11 +107,6 @@ const joinUrl = (domain: string, path: string): string => {
+   return `${domain}${path}`;
+ };
+ 
+-const isUnauthenticated = (midurlinfo: MidUrlInfo[]): boolean => {
+-  if (midurlinfo.length === 0) return true;
+-  return midurlinfo.every(item => !item.purl);
+-};
+-
+ const buildPlayUrl = (domain: string, info: MidUrlInfo, guid: string): string => {
+   if (!domain) return '';
+ 
+@@ -118,8 +122,131 @@ const buildPlayUrl = (domain: string, info: MidUrlInfo, guid: string): string =>
+   return '';
+ };
+ 
+-const resolveUin = (cookie?: string): string => {
+-  return extractUinFromCookie(cookie) || getUserUin();
++const normalizeNumericUin = (raw?: string): string => {
++  const val = String(raw || '').trim();
++  if (!val) return '0';
++  if (/^o0*\d+$/i.test(val)) {
++    return val.replace(/^o0*/i, '') || '0';
++  }
++  return val;
++};
++
++const parsePlayAuth = (cookie?: string): PlayAuth => {
++  const effectiveCookie = cookie || getUserInfo().cookie || '';
++  if (!effectiveCookie) {
++    return { uin: normalizeNumericUin(getUserUin()), authst: '', loginType: '2', gtk: 5381 };
++  }
++  const { cookieObject } = buildLoginSession(effectiveCookie);
++  const rawUin = cookieObject.qqmusic_uin || cookieObject.wxuin || cookieObject.uin || getUserUin();
++  const uin = normalizeNumericUin(rawUin);
++  const authst = cookieObject.qqmusic_key || cookieObject.qm_keyst || '';
++  const loginType = cookieObject.tmeLoginType || (authst.startsWith('W_X') ? '1' : '2');
++  const skey = authst || cookieObject.p_skey || cookieObject.skey || '';
++  const gtk = skey ? getGtk(skey) : 5381;
++  return { uin, authst, loginType, gtk };
++};
++
++const buildPlayComm = (auth: PlayAuth): Record<string, unknown> => ({
++  uin: auth.uin,
++  loginUin: auth.uin,
++  format: 'json',
++  ct: 24,
++  cv: 4747474,
++  platform: 'yqq.json',
++  tmeAppID: 'qqmusic',
++  tmeLoginType: Number(auth.loginType) || 2,
++  g_tk: auth.gtk,
++  ...(auth.authst ? { authst: auth.authst } : {}),
++});
++
++const postMusicu = async (payload: Record<string, unknown>, cookie?: string): Promise<Record<string, any>> => {
++  const effectiveCookie = cookie || getUserInfo().cookie || '';
++  const resp = await fetchWithTimeout(
++    MUSICU_URL,
++    {
++      method: 'POST',
++      headers: {
++        'Content-Type': 'application/json',
++        'User-Agent': PLAY_UA,
++        Referer: 'https://y.qq.com/portal/player.html',
++        Origin: 'https://y.qq.com',
++        ...(effectiveCookie ? { Cookie: effectiveCookie } : {}),
++      },
++      body: JSON.stringify(payload),
++    },
++    REQUEST_TIMEOUT_MS,
++  );
++  if (!resp.ok) {
++    throw new Error(`musicu HTTP ${resp.status}`);
++  }
++  return (await resp.json()) as Record<string, any>;
++};
++
++const requestVkey = async ({
++  mids,
++  filenames,
++  guid,
++  auth,
++  cookie,
++}: {
++  mids: string[];
++  filenames?: string[];
++  guid: string;
++  auth: PlayAuth;
++  cookie?: string;
++}): Promise<{ raw: Record<string, any>; domain: string; infoList: MidUrlInfo[] }> => {
++  const param: Record<string, unknown> = {
++    guid,
++    songmid: mids,
++    songtype: mids.map(() => 0),
++    uin: auth.uin,
++    loginflag: 1,
++    platform: '20',
++    ...(auth.authst ? { authst: auth.authst } : {}),
++  };
++  if (filenames && filenames.length) {
++    param.filename = filenames;
++  }
++  const upstreamData = await postMusicu(
++    {
++      req_0: { module: 'vkey.GetVkeyServer', method: 'CgiGetVkey', param },
++      loginUin: auth.uin,
++      comm: buildPlayComm(auth),
++    },
++    cookie,
++  );
++  const domain = pickPlayableDomain(upstreamData?.req_0?.data?.sip);
++  const infoList = Array.isArray(upstreamData?.req_0?.data?.midurlinfo)
++    ? (upstreamData.req_0.data.midurlinfo as MidUrlInfo[])
++    : [];
++  return { raw: upstreamData, domain, infoList };
++};
++
++const resolveMediaMidMap = async (
++  mids: string[],
++  auth: PlayAuth,
++  cookie?: string,
++): Promise<Map<string, string>> => {
++  const out = new Map<string, string>();
++  if (!mids.length) return out;
++  const payload: Record<string, unknown> = { comm: buildPlayComm(auth) };
++  mids.forEach((mid, i) => {
++    payload[`song_${i}`] = {
++      module: 'music.pf_song_detail_svr',
++      method: 'get_song_detail_yqq',
++      param: { song_type: 0, song_mid: mid, song_id: '' },
++    };
++  });
++  try {
++    const data = await postMusicu(payload, cookie);
++    mids.forEach((mid, i) => {
++      const mm = String(data?.[`song_${i}`]?.data?.track_info?.file?.media_mid || '').trim();
++      if (mm) out.set(mid, mm);
++    });
++  } catch {
++    // 元数据补全失败时不阻断主流程，交由外层降级处理
++  }
++  return out;
+ };
+ 
+ const getCookieFromOptions = (option: ApiOptions['option']): string | undefined => {
+@@ -137,7 +264,6 @@ const getCookieFromOptions = (option: ApiOptions['option']): string | undefined
+ };
+ 
+ export default async ({
+-  method = 'get',
+   params = {},
+   option = {}
+ }: ApiOptions): Promise<ApiResponse> => {
+@@ -160,68 +286,77 @@ export default async ({
+   const quality = normalizeQuality(musicParams.quality);
+   const guid = String(_guid || '1429839143');
+   const cookie = getCookieFromOptions(option);
+-  const uin = resolveUin(cookie);
+-  const authst = extractCookieValue(cookie, 'qqmusic_key');
++  const auth = parsePlayAuth(cookie);
+   const fileType = FILE_TYPE_MAP[quality];
+-  const filename = songmidList.map(item => `${fileType.prefix}${item}${mediaId || item}${fileType.suffix}`);
+-
+-  const requestPayload = {
+-    req_0: {
+-      module: 'vkey.GetVkeyServer',
+-      method: 'CgiGetVkey',
+-      param: {
+-        filename,
+-        guid,
+-        songmid: songmidList,
+-        songtype: [0],
+-        uin,
+-        loginflag: 1,
+-        platform: '20',
+-        ...(authst ? { authst } : {})
+-      }
+-    },
+-    loginUin: uin,
+-    comm: {
+-      uin,
+-      format: 'json',
+-      ct: 24,
+-      cv: 0
+-    }
+-  };
+-
+-  const upstreamParams = {
+-    format: 'json',
+-    data: JSON.stringify(requestPayload)
+-  };
++  const primaryFilenames = songmidList.map(item => `${fileType.prefix}${item}${mediaId || item}${fileType.suffix}`);
+ 
+   try {
+-    const response = await UCommon({
+-      method: method as Method,
+-      params: upstreamParams,
+-      option
++    const first = await requestVkey({
++      mids: songmidList,
++      filenames: primaryFilenames,
++      guid,
++      auth,
++      cookie,
+     });
++    const upstreamData = first.raw;
++    let bestDomain = first.domain;
++
++    const urlByMid = new Map<string, string>();
++    const infoByMid = new Map<string, MidUrlInfo>();
++    const recordAttempt = (attemptDomain: string, infoList: MidUrlInfo[]) => {
++      const useDomain = attemptDomain || bestDomain;
++      if (!bestDomain && useDomain) bestDomain = useDomain;
++      infoList.forEach(item => {
++        if (!item?.songmid) return;
++        if (!infoByMid.has(item.songmid)) infoByMid.set(item.songmid, item);
++        if (urlByMid.has(item.songmid)) return;
++        const resolved = buildPlayUrl(useDomain, item, guid);
++        if (resolved) {
++          urlByMid.set(item.songmid, resolved);
++          infoByMid.set(item.songmid, item);
++        }
++      });
++    };
++    recordAttempt(first.domain, first.infoList);
++
++    let missingMids = songmidList.filter(mid => !urlByMid.has(mid));
++    if (missingMids.length > 0 && !mediaId) {
++      const mmMap = await resolveMediaMidMap(missingMids, auth, cookie);
++      const retryMids = missingMids.filter(mid => {
++        const mm = mmMap.get(mid);
++        return Boolean(mm && mm !== mid);
++      });
++      if (retryMids.length > 0) {
++        const mmFilenames = retryMids.map(mid => `${fileType.prefix}${mid}${mmMap.get(mid)}${fileType.suffix}`);
++        const second = await requestVkey({
++          mids: retryMids,
++          filenames: mmFilenames,
++          guid,
++          auth,
++          cookie,
++        });
++        recordAttempt(second.domain, second.infoList);
++      }
++      missingMids = songmidList.filter(mid => !urlByMid.has(mid));
++    }
+ 
+-    const upstreamData = response.data as Record<string, any>;
+-    const domain = pickPlayableDomain(upstreamData?.req_0?.data?.sip);
+-    const midurlinfo = Array.isArray(upstreamData?.req_0?.data?.midurlinfo)
+-      ? (upstreamData.req_0.data.midurlinfo as MidUrlInfo[])
+-      : [];
++    // 仅在 128/m4a 兜底档才放开不带 filename 的官方默认流，避免 flac/320 请求被静默降档
++    if (missingMids.length > 0 && (quality === '128' || quality === 'm4a')) {
++      const autoRes = await requestVkey({
++        mids: missingMids,
++        guid,
++        auth,
++        cookie,
++      });
++      recordAttempt(autoRes.domain, autoRes.infoList);
++    }
+ 
+     const playUrl: Record<string, { url: string; error?: string }> = {};
+-    const midInfoMap = new Map<string, MidUrlInfo>();
+-
+-    midurlinfo.forEach(item => {
+-      if (item.songmid) {
+-        midInfoMap.set(item.songmid, item);
+-      }
+-    });
+-
+-    const allUnauthenticated = isUnauthenticated(midurlinfo);
+-    const noCookieHint = !cookie;
++    const allUnauthenticated = songmidList.every(mid => !urlByMid.has(mid) && !infoByMid.get(mid)?.purl);
++    const noCookieHint = !(cookie || getUserInfo().cookie);
+ 
+     songmidList.forEach(songmid => {
+-      const item = midInfoMap.get(songmid);
+-      const url = item ? buildPlayUrl(domain, item, guid) : '';
++      const url = urlByMid.get(songmid) || '';
+       if (url) {
+         playUrl[songmid] = { url };
+       } else if (allUnauthenticated) {
 diff --git a/src/services/apis/songLists/songListDetail.ts b/src/services/apis/songLists/songListDetail.ts
 index c6070b3..b2e4cc5 100644
 --- a/src/services/apis/songLists/songListDetail.ts
@@ -708,3 +1037,55 @@ index e246c9d..f478c5b 100644
 -};
 +};
 \ No newline at end of file
+diff --git a/src/services/apis/user/userMusicu.ts b/src/services/apis/user/userMusicu.ts
+index ddeb04d..9fdde55 100644
+--- a/src/services/apis/user/userMusicu.ts
++++ b/src/services/apis/user/userMusicu.ts
+@@ -25,16 +25,35 @@ export const zzcSign = (payload: string): string => {
+ const getEffectiveCookie = (cookie?: string): string | undefined =>
+ 	cookie === undefined ? getUserInfo().cookie : cookie;
+ 
++const normalizeNumericUin = (raw?: string): string => {
++	const val = String(raw || '').trim();
++	if (!val) return '';
++	if (/^o0*\d+$/i.test(val)) {
++		return val.replace(/^o0*/i, '') || '0';
++	}
++	return val;
++};
++
+ const resolveUin = (cookie?: string): string => {
+ 	const effectiveCookie = getEffectiveCookie(cookie);
+-	return extractUinFromCookie(effectiveCookie) || (cookie === undefined ? getUserUin('') : '');
++	const raw =
++		extractCookieValue(effectiveCookie, 'qqmusic_uin') ||
++		extractCookieValue(effectiveCookie, 'wxuin') ||
++		extractUinFromCookie(effectiveCookie) ||
++		(cookie === undefined ? getUserUin('') : '');
++	return normalizeNumericUin(raw);
+ };
+ 
+ const buildComm = (cookie?: string): Record<string, unknown> => {
+ 	const effectiveCookie = getEffectiveCookie(cookie);
+ 	const uin = resolveUin(cookie);
+-	const authst = extractCookieValue(effectiveCookie, 'qqmusic_key');
+-	const pSkey = extractCookieValue(effectiveCookie, 'p_skey');
++	const authst =
++		extractCookieValue(effectiveCookie, 'qqmusic_key') ||
++		extractCookieValue(effectiveCookie, 'qm_keyst');
++	const loginType =
++		extractCookieValue(effectiveCookie, 'tmeLoginType') ||
++		(authst && authst.startsWith('W_X') ? '1' : '2');
++	const pSkey = extractCookieValue(effectiveCookie, 'p_skey') || authst;
+ 
+ 	return {
+ 		uin,
+@@ -43,6 +62,8 @@ const buildComm = (cookie?: string): Record<string, unknown> => {
+ 		ct: 24,
+ 		cv: 4747474,
+ 		platform: 'yqq.json',
++		tmeAppID: 'qqmusic',
++		tmeLoginType: Number(loginType) || 2,
+ 		...(authst ? { authst } : {}),
+ 		...(pSkey ? { g_tk: getGtk(pSkey) } : {}),
+ 	};

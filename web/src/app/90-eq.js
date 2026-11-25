@@ -132,15 +132,24 @@ async function openEqPanel() {            /* 懒初始化音频图（异步，�
             /* 渲染内容 */
             buildEqPresets();
             buildEqBands();
-            /* 居中显示 */
+            /* 居中显示（严格收拢在标题栏、左侧栏与底栏安全区内） */
             const panel = typeof document !== 'undefined' ? document.getElementById('eqPanel') : null;
+            if (!panel) return;
             panel.style.left = '0px';
             panel.style.top = '0px';
             panel.classList.add('visible');
             const w = panel.offsetWidth;
             const h = panel.offsetHeight;
-            panel.style.left = ((window.innerWidth - w) / 2) + 'px';
-            panel.style.top = ((window.innerHeight - h) / 2) + 'px';
+            const wsReady = document.body.classList.contains('aria-ws-ready');
+            const hubOpen = document.body.classList.contains('aria-hub-open');
+            const minLeft = wsReady ? ((hubOpen ? 216 : 56) + 12) : 12;
+            const minTop = (wsReady || document.body.classList.contains('aria-desktop')) ? 60 : 12;
+            const maxRight = window.innerWidth - 12;
+            const maxBottom = window.innerHeight - (hubOpen ? 88 : 12);
+            const targetLeft = minLeft + Math.max(0, (maxRight - minLeft - w) / 2);
+            const targetTop = minTop + Math.max(0, (maxBottom - minTop - h) / 2);
+            panel.style.left = Math.max(minLeft, Math.min(targetLeft, maxRight - w)) + 'px';
+            panel.style.top = Math.max(minTop, Math.min(targetTop, maxBottom - h)) + 'px';
         }
 
 function hideEqPanel() {
@@ -170,12 +179,11 @@ if (typeof document !== 'undefined') {
 if (typeof document !== "undefined") document.addEventListener('click', (e) => {
             const panel = typeof document !== 'undefined' ? document.getElementById('eqPanel') : null;
             if (!panel || !panel.classList.contains('visible')) return;
-            if (!panel.contains(e.target) && 
-                !e.target.closest('#eqPanel') && 
-                !e.target.closest('#moreBtn') && 
-                !e.target.closest('#bottomMoreBtn') && 
-                !e.target.closest('#moreSubmenu') && 
-                !e.target.closest('#moreEqItem') && 
+            if (!panel.contains(e.target) &&
+                !e.target.closest('#eqPanel') &&
+                !e.target.closest('#coverEqBtn') &&
+                !e.target.closest('#ariaStageMoreBtn') &&
+                !e.target.closest('#ariaStageMoreMenu') &&
                 !e.target.closest('#setOpenEq')) {
                 hideEqPanel();
             }
@@ -185,8 +193,18 @@ if (typeof document !== "undefined") document.addEventListener('keydown', (e) =>
             if (e.key === 'Escape') hideEqPanel();
         });
 
-/* 构建更多菜单 */
+/* 构建更多菜单（优先打开右上角舞台「⋯」面板；无面板时回退原右键菜单） */
 function openMoreMenu() {
+            const aria = (typeof window !== 'undefined' && window.Aria) || {};
+            if (typeof aria.openStageMenu === 'function') {
+                aria.openStageMenu();
+                return;
+            }
+            const stageMore = typeof document !== 'undefined' ? document.getElementById('ariaStageMoreBtn') : null;
+            if (stageMore) {
+                stageMore.click();
+                return;
+            }
             const items = [
                 {
                     key: 'speed',
@@ -207,7 +225,6 @@ function openMoreMenu() {
                一个都点不到（此前 AGENTS.md 约束 14 说「常显面只有底栏」是反的）。
                这里按句柄存在与否补进「更多」菜单：不显示比显示了点了没反应好。 */
             const extra = [];
-            const aria = (typeof window !== 'undefined' && window.Aria) || {};
             /* ★ 歌词海报（需求 2）：合成封面 + 歌名 + 当前歌词出图。
                由 304-lyric-poster.js 自注册到 Aria（本文件不 import 它，
                与下面 bilingual / abLoop / playSource / diagnostics 同一套扩展方式）。 */
@@ -228,6 +245,18 @@ function openMoreMenu() {
                         });
                     }
                 } catch (e) { logCatch('moreMenu', e); }
+            }
+            if (aria.roaming && typeof aria.roaming.openHub === 'function') {
+                extra.push({
+                    key: 'roaming-hub', label: '听歌漫游', icon: CTX_ICONS.radio, active: Boolean(aria.roaming.isActive && aria.roaming.isActive()),
+                    onClick: () => { try { aria.roaming.openHub(); } catch (e) { logCatch('moreMenu', e); } }
+                });
+                if (typeof aria.roaming.startFromCurrent === 'function' && currentSongData && (currentSongData.title || currentSongData.id)) {
+                    extra.push({
+                        key: 'roaming-seed', label: '从这首歌漫游', icon: CTX_ICONS.radio,
+                        onClick: () => { try { aria.roaming.startFromCurrent(); } catch (e) { logCatch('moreMenu', e); } }
+                    });
+                }
             }
             if (aria.__bilingualCycle && typeof aria.__bilingualCycle.cycle === 'function') {
                 extra.push({
@@ -573,7 +602,21 @@ async function downloadLyric(format, linesOverride) {
             }
         }
 
-const moreBtn = typeof document !== 'undefined' ? document.getElementById('moreBtn') : null;
+const coverEqBtn = typeof document !== 'undefined' ? document.getElementById('coverEqBtn') : null;
+const moreBtn = typeof document !== 'undefined'
+    ? (document.getElementById('moreBtn') || document.getElementById('ariaStageMoreBtn'))
+    : null;
+
+coverEqBtn?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            hideCtxMenu();
+            const panel = typeof document !== 'undefined' ? document.getElementById('eqPanel') : null;
+            if (panel && panel.classList.contains('visible')) {
+                hideEqPanel();
+            } else {
+                openEqPanel();
+            }
+        });
 
 moreBtn?.addEventListener('click', (e) => {
             e.stopPropagation();
@@ -584,6 +627,22 @@ moreBtn?.addEventListener('click', (e) => {
                 openMoreMenu();
             }
         });
+
+if (typeof window !== 'undefined' && window.Aria) {
+    window.Aria.stageTools = {
+        openEqPanel,
+        hideEqPanel,
+        openLyricDownloadModal,
+        downloadCurrentSong,
+        switchLyricSource,
+        getRateOptions: () => RATE_OPTIONS,
+        getPlaybackRate: () => (typeof currentPlaybackRate === 'number' ? currentPlaybackRate : 1),
+        applyPlaybackRate,
+        getPreservesPitch: () => Boolean(preservesPitch),
+        applyPreservesPitch,
+        getEqPreset: () => eqActivePreset || '默认',
+    };
+}
 
 /* 上一曲/下一曲 */
 prevBtn?.addEventListener('click', () => {

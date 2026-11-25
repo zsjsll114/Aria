@@ -172,5 +172,89 @@ class TestOkSentinel(unittest.TestCase):
         self.assertFalse(os.path.exists(cache_path))  # 正式文件不应提前存在
 
 
+class TestHttp11AndEtagCaching(unittest.TestCase):
+    """HTTP/1.1 长连接复用 + 静态资源 ETag/304 协商缓存 + 字体长缓存"""
+
+    def setUp(self):
+        import http.client
+        import threading
+        self._http_client = http.client
+        self._tmp = tempfile.mkdtemp(prefix='aria_http11_test_')
+        with open(os.path.join(self._tmp, 'app.js'), 'wb') as f:
+            f.write(b'console.log("ok");\n')
+        with open(os.path.join(self._tmp, 'index.html'), 'wb') as f:
+            f.write(b'<!doctype html><title>test</title>')
+        with open(os.path.join(self._tmp, 'demo.ttf'), 'wb') as f:
+            f.write(b'\x00\x01\x00\x00' * 16)
+
+        root_dir = self._tmp
+
+        class QuietHandler(server.LyricServerHandler):
+            def __init__(self, *args, **kwargs):
+                self._resp_status = 200
+                self._has_content_length = False
+                self._has_cache_control = False
+                self._has_cors = False
+                self._has_connection = False
+                super(server.LyricServerHandler, self).__init__(*args, directory=root_dir, **kwargs)
+
+            def log_message(self, format, *args):
+                pass
+
+        self._httpd = server.ReusableThreadingTCPServer(('127.0.0.1', 0), QuietHandler)
+        self._port = self._httpd.server_address[1]
+        self._thread = threading.Thread(target=self._httpd.serve_forever, daemon=True)
+        self._thread.start()
+
+    def tearDown(self):
+        self._httpd.shutdown()
+        self._httpd.server_close()
+        shutil.rmtree(self._tmp, ignore_errors=True)
+
+    def test_keepalive_etag_304_and_cache_control(self):
+        conn = self._http_client.HTTPConnection('127.0.0.1', self._port, timeout=5)
+        try:
+            # 1) JS 文件：HTTP/1.1 200 + ETag + Cache-Control: no-cache（无重复头）
+            conn.request('GET', '/app.js')
+            r1 = conn.getresponse()
+            body1 = r1.read()
+            self.assertEqual(r1.version, 11)
+            self.assertEqual(r1.status, 200)
+            self.assertEqual(body1, b'console.log("ok");\n')
+            etag = r1.getheader('ETag')
+            self.assertTrue(etag)
+            self.assertEqual(r1.headers.get_all('Cache-Control'), ['no-cache'])
+            sock_id = id(conn.sock)
+
+            # 2) 同一条 Keep-Alive 连接带 If-None-Match：返回 304 且复用同一个 socket
+            conn.request('GET', '/app.js', headers={'If-None-Match': etag})
+            r2 = conn.getresponse()
+            body2 = r2.read()
+            self.assertEqual(r2.status, 304)
+            self.assertEqual(body2, b'')
+            self.assertEqual(r2.getheader('ETag'), etag)
+            self.assertEqual(id(conn.sock), sock_id)
+
+            # 3) 字体文件：启用长缓存 + ETag，且仍复用同一条连接
+            conn.request('GET', '/demo.ttf')
+            r3 = conn.getresponse()
+            body3 = r3.read()
+            self.assertEqual(r3.status, 200)
+            self.assertEqual(len(body3), 64)
+            self.assertIn('max-age=604800', r3.getheader('Cache-Control') or '')
+            self.assertTrue(r3.getheader('ETag'))
+            self.assertEqual(id(conn.sock), sock_id)
+
+            # 4) HTML 文件：强制 no-store，不发 ETag
+            conn.request('GET', '/index.html')
+            r4 = conn.getresponse()
+            r4.read()
+            self.assertEqual(r4.status, 200)
+            self.assertIn('no-store', r4.getheader('Cache-Control') or '')
+            self.assertIsNone(r4.getheader('ETag'))
+        finally:
+            conn.close()
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

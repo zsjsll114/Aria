@@ -94,6 +94,26 @@ class TestVerifyLogin(unittest.TestCase):
             self.assertTrue(selfhost_service._verify_login('kugou'))
             self.assertEqual(fake.call_count, 2)
 
+    def test_qq_502_fallback_to_vipinfo_and_short_fail_ttl(self):
+        """c6.y.qq.com 502 时回退 getVipInfo，若仍有效不误判掉线；明确失效用短负缓存 TTL。"""
+        with patch('selfhost_service._resolve_uid', return_value='12345'):
+            with patch('selfhost_service.proxy_request', side_effect=[
+                (502, {'error': 'c6 blocked'}, b''),
+                (200, {'response': {'req_1': {'code': 0}}}, b''),
+            ]):
+                self.assertTrue(selfhost_service._verify_login('qq'))
+
+        selfhost_service._LG_CACHE.clear()
+        with patch('selfhost_service._resolve_uid', return_value='12345'), \
+             patch('selfhost_service.proxy_request', return_value=(200, {'response': {'code': 400}}, b'')) as fake:
+            self.assertFalse(selfhost_service._verify_login('qq'))
+            rec = selfhost_service._LG_CACHE.get('qq')
+            self.assertIsNotNone(rec)
+            # 超过 _LOGIN_FAIL_TTL (120s) 但远小于 1800s 时即可重验
+            rec['at'] = time.time() - (selfhost_service._LOGIN_FAIL_TTL + 5)
+            self.assertFalse(selfhost_service._verify_login('qq'))
+            self.assertEqual(fake.call_count, 2)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

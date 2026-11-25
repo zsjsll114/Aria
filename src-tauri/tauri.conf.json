@@ -11,14 +11,15 @@
     "windows": [
       {
         "title": "Aria",
-        "url": "http://localhost:8001/index.html",
+        "url": "splash.html",
         "width": 1200,
         "height": 800,
         "minWidth": 360,
         "minHeight": 600,
+        "center": true,
         "resizable": true,
         "fullscreen": false,
-        "visible": false,
+        "visible": true,
         "decorations": false,
         "transparent": true,
         "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required"
@@ -47,6 +48,12 @@
           "windows": ["main", "desktop_lyrics"],
           "permissions": [
             "core:default",
+            "core:window:allow-start-dragging",
+            "core:window:allow-minimize",
+            "core:window:allow-unminimize",
+            "core:window:allow-toggle-maximize",
+            "core:window:allow-close",
+            "core:window:allow-is-maximized",
             "allow-sidecar-status",
             "allow-sidecar-start",
             "allow-sidecar-stop",

@@ -169,6 +169,13 @@ test('长按：延迟 400ms 后按 70ms 连续步进', () => {
     }
 });
 
+test('Alt+ArrowLeft / Alt+ArrowRight 不触发上一曲/下一曲（留给工作区后退/前进）', () => {
+    const ctx = makeCtx();
+    sm.handleShortcutKeys(fakeKey('ArrowLeft', { altKey: true }), ctx);
+    sm.handleShortcutKeys(fakeKey('ArrowRight', { altKey: true }), ctx);
+    assert.deepEqual(ctx.clicked, [], 'Alt+方向键必须让位给历史前进/后退');
+});
+
 test('长按到端点自动停住（不越界）', () => {
     mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
     try {
@@ -182,4 +189,11 @@ test('长按到端点自动停住（不越界）', () => {
         mock.timers.reset();
         sm.stopVolumeHold();
     }
+});
+
+test('Alt+ArrowLeft / Alt+ArrowRight 不触发上一曲/下一曲（留给工作区后退/前进）', () => {
+    const ctx = makeCtx();
+    sm.handleShortcutKeys(fakeKey('ArrowLeft', { altKey: true }), ctx);
+    sm.handleShortcutKeys(fakeKey('ArrowRight', { altKey: true }), ctx);
+    assert.deepEqual(ctx.clicked, [], 'Alt+方向键必须让位给历史前进/后退');
 });

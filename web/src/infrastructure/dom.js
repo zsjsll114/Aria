@@ -55,7 +55,6 @@ export function initDom() {
     dom.searchOverlay = get('searchOverlay');
     dom.openSearchBtn = get('openSearchBtn');
     dom.searchCloseBtn = get('searchCloseBtn');
-    dom.searchHintEl = get('searchHint');
     dom.searchPlayAllBtn = get('searchPlayAllBtn');
 
     // 收藏

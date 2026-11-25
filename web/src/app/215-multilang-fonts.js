@@ -7,8 +7,8 @@ import { FONT_DB_NAME, FONT_STORE } from '../config/constants.js';
 import { DROPDOWN_OPTIONS, FONT_FAMILY_MAP, FONT_LOCAL_NAMES, LANG_INFO, langFamilyName } from './10-config-state.js';
 import { saveSettings } from './180-boot-config.js';
 import { setSettingValue } from './190-settings-fontsize.js';
-import { applyFontFamily, applyModeFontFamily } from './210-color-multilang.js';
-import { resolveDtkFontFamily } from './250-desktop-lyrics.js';
+import { applyFontFamily, applyModeFontFamily, writeFontFamilyStyle } from './210-color-multilang.js';
+import { resolveDtkFontFamily, syncDesktopLyricsFont } from './250-desktop-lyrics.js';
 import { showSettingsHint } from './220-shortcuts-viewmode.js';
 import { normalizeFontKey } from '../core/settingsStore.js';
 import { mountDropdown } from '../ui/settingsPrimitives.js';
@@ -44,6 +44,7 @@ function detectLineLang(text) {
         }
 
 if (typeof window !== 'undefined') Aria.__detectLineLang = detectLineLang;
+if (typeof window !== 'undefined') Aria.__ensureFontLoaded = ensureFontLoaded;
 
 /* 为已渲染的歌词行补打/清除 data-line-lang 标记（应用字体设置后刷新用） */
 function markRenderedLineLangs() {
@@ -88,58 +89,9 @@ async function applyAdvancedFonts() {
             const adv = appSettings.interface.advancedFonts;
             if (!adv || !adv.enabled) {
                 removeAdvancedFontFaces();
-                /* 恢复全局字体 */
-                let style = document.getElementById('font-family-style');
-                if (style) {
-                    style.textContent = `
-                        body, button, input, select, textarea, .song-title, .song-artist, .song-album, .playlist-name, .playlist-track-title {
-                            font-family: var(--app-font-family) !important;
-                        }
-                        .player-container,
-                        .player-container *,
-                        .lyrics-container,
-                        .lyrics-container *,
-                        .scroll-container,
-                        .scroll-container *,
-                        .line,
-                        .line *,
-                        .lrc-original,
-                        .lrc-translation,
-                        .lrc-romaji,
-                        .words-container,
-                        .words-container *,
-                        .word,
-                        .word *,
-                        .word-highlight,
-                        .pv-poster-container,
-                        .pv-poster-container *,
-                        .pv-poster-line,
-                        .pv-word-block,
-                        .pv-char,
-                        .pv-bg-text,
-                        .vis-dimension-stage,
-                        .vis-dimension-stage *,
-                        .dim-line,
-                        .dim-char,
-                        .dim-word {
-                            font-family: var(--app-font-family) !important;
-                        }
-                        .preview-player,
-                        .preview-player * {
-                            font-family: var(--preview-font-family, var(--app-font-family)) !important;
-                        }
-                        /* ★ 弹层界面跟随字体设置 */
-                        .search-overlay, .search-overlay *,
-                        .welcome-overlay, .welcome-overlay *,
-                        .view-mode-overlay, .view-mode-overlay *,
-                        .eq-panel, .eq-panel *,
-                        .ai-models-overlay, .ai-models-overlay *,
-                        .lyric-source-overlay, .lyric-source-overlay *,
-                        .color-picker-overlay, .color-picker-overlay *,
-                        .global-floating-toast, .global-floating-toast * {
-                            font-family: var(--app-font-family) !important;
-                        }
-                    `;
+                /* 恢复全局字体（统一走 210-color-multilang.js 的唯一模板） */
+                if (typeof document !== 'undefined' && document.getElementById('font-family-style')) {
+                    writeFontFamilyStyle('var(--app-font-family)');
                 }
                 return;
             }
@@ -178,8 +130,8 @@ async function applyAdvancedFonts() {
                 }
                 langToFam[langCode] = fam;
                 const cf = customFonts[fontKey] || Object.values(customFonts).find(c => c.key === fontKey || c.family === fontKey || c.label === fontKey);
-                if (cf && cf.buffer) {
-                    /* 自定义字体：收集任务，稍后通过 FontFace API 注册（独立字体族名） */
+                if (cf && (cf.url || cf.buffer || cf._fromDb)) {
+                    /* 自定义字体：收集任务，稍后通过 FontFace API 注册（独立字体族名，URL 源天然按需加载） */
                     customFontTasks.push({ langCode, fam, cf, range });
                     usedFams.push(fam);
                 } else {
@@ -224,81 +176,36 @@ async function applyAdvancedFonts() {
                     font-family: '${langToFam[lc]}', ${headFF} !important;
                 }`;
             }
-            let ffStyle = document.getElementById('font-family-style');
-            if (!ffStyle) {
-                ffStyle = document.createElement('style');
-                ffStyle.id = 'font-family-style';
-                document.head.appendChild(ffStyle);
-            }
-            ffStyle.textContent = `
-                body, button, input, select, textarea, .song-title, .song-artist, .song-album, .playlist-name, .playlist-track-title {
-                            font-family: ${headFF} !important;
-                        }
-                .player-container,
-                .player-container *,
-                .lyrics-container,
-                .lyrics-container *,
-                .scroll-container,
-                .scroll-container *,
-                .line,
-                .line *,
-                .lrc-original,
-                .lrc-translation,
-                .lrc-romaji,
-                .words-container,
-                .words-container *,
-                .word,
-                .word *,
-                .word-highlight,
-                .pv-poster-container,
-                .pv-poster-container *,
-                .pv-poster-line,
-                .pv-word-block,
-                .pv-char,
-                .pv-bg-text,
-                .vis-dimension-stage,
-                .vis-dimension-stage *,
-                .dim-line,
-                .dim-char,
-                .dim-word {
-                    font-family: ${headFF} !important;
-                }
-                .preview-player,
-                .preview-player * {
-                    font-family: var(--preview-font-family, ${headFF}) !important;
-                }
-                .settings-overlay, .settings-overlay *,
-                .settings-panel, .settings-panel *,
-                .settings-body, .settings-body *,
-                .dropdown-menu, .dropdown-menu *,
-                .context-menu, .context-menu *,
-                .modal, .modal * {
-                    font-family: ${headFF} !important;
-                }
-                /* ★ 弹层界面（搜索/听歌识曲/歌单/收藏/导入/欢迎页/视图切换/
-                 *   均衡器/AI模型/歌词源/取色器/全局提示）同样跟随字体设置 */
-                .search-overlay, .search-overlay *,
-                .welcome-overlay, .welcome-overlay *,
-                .view-mode-overlay, .view-mode-overlay *,
-                .eq-panel, .eq-panel *,
-                .ai-models-overlay, .ai-models-overlay *,
-                .lyric-source-overlay, .lyric-source-overlay *,
-                .color-picker-overlay, .color-picker-overlay *,
-                .global-floating-toast, .global-floating-toast * {
-                    font-family: ${headFF} !important;
-                }${lineLangRules}
-            `;
+            writeFontFamilyStyle(headFF, lineLangRules);
 
-            /* 异步注册自定义字体（并行，带防竞态检查） */
+            /* 异步注册自定义字体（并行，带防竞态检查；URL 源交给浏览器按 unicode-range 按需拉取） */
             if (customFontTasks.length > 0) {
                 const registerPromises = customFontTasks.map(({ langCode, fam, cf, range }) => {
                     return (async () => {
                         try {
-                            const face = new FontFace(fam, cf.buffer, { unicodeRange: range });
-                            await face.load();
-                            if (gen !== advFontsGeneration) return;
-                            document.fonts.add(face);
-                            multilangFontFaces.push(face);
+                            const descriptors = isVariableFontFace(cf.label, cf.family, cf.fileName)
+                                ? { unicodeRange: range, weight: '100 900', display: 'swap' }
+                                : { unicodeRange: range, display: 'swap' };
+                            let face = null;
+                            if (cf.url) {
+                                const safeUrl = String(cf.url).replace(/"/g, '%22');
+                                face = new FontFace(fam, `url("${safeUrl}")`, descriptors);
+                                if (gen !== advFontsGeneration) return;
+                                document.fonts.add(face);
+                                multilangFontFaces.push(face);
+                            } else {
+                                let buf = cf.buffer;
+                                if (!buf && cf._fromDb) {
+                                    const rec = await getFontFromDB(cf.key);
+                                    buf = rec && rec.buffer ? rec.buffer : null;
+                                }
+                                if (!buf || gen !== advFontsGeneration) return;
+                                face = new FontFace(fam, buf, descriptors);
+                                await face.load();
+                                if (gen !== advFontsGeneration) return;
+                                document.fonts.add(face);
+                                multilangFontFaces.push(face);
+                            }
                         } catch (e) {
                             logWarn('multilangFonts', '自定义字体注册多语言失败 (' + langCode + '):', e);
                         }
@@ -348,6 +255,7 @@ function applyAdvFontSelection(langCode, optVal) {
                 appSettings.interface.advancedFonts.fonts = {};
             }
             appSettings.interface.advancedFonts.fonts[langCode] = optVal;
+            ensureFontLoaded(optVal);
             const preview = typeof document !== 'undefined' ? document.getElementById(`advFontPreview-${langCode}`) : null;
             if (preview) preview.style.setProperty('font-family', getPreviewFontFamily(optVal), 'important');
             applyAdvancedFonts();
@@ -416,6 +324,182 @@ function getAllFontsFromDB() {
                 req.onsuccess = () => resolve(req.result || []);
                 req.onerror = () => reject(req.error);
             });
+        }
+
+function getFontFromDB(key) {
+            return new Promise((resolve, reject) => {
+                if (!fontDB) { resolve(null); return; }
+                const tx = fontDB.transaction([FONT_STORE], 'readonly');
+                const req = tx.objectStore(FONT_STORE).get(key);
+                req.onsuccess = () => resolve(req.result || null);
+                req.onerror = () => reject(req.error);
+            });
+        }
+
+function stableDiskFontKey(fileName) {
+            let h = 2166136261;
+            const s = String(fileName || '');
+            for (let i = 0; i < s.length; i++) {
+                h ^= s.charCodeAt(i);
+                h = Math.imul(h, 16777619);
+            }
+            return 'custom_disk_' + (h >>> 0).toString(36);
+        }
+
+function registerLazyUrlFontFace(family, url, label = '', fileName = '', descriptors = null) {
+            if (!descriptors) {
+                descriptors = isVariableFontFace(label, family, fileName)
+                    ? { weight: '100 900', display: 'swap' }
+                    : { display: 'swap' };
+            }
+            const safeUrl = String(url).replace(/"/g, '%22');
+            const src = `url("${safeUrl}")`;
+            try {
+                const primaryFace = new FontFace(family, src, descriptors);
+                document.fonts.add(primaryFace);
+                if (label && label !== family) {
+                    try {
+                        const aliasFace = new FontFace(label, src, descriptors);
+                        document.fonts.add(aliasFace);
+                    } catch (e) { logCatch('multilangFonts', e); }
+                }
+                return primaryFace;
+            } catch (e) {
+                logWarn('multilangFonts', '懒加载字体注册失败:', e);
+                return null;
+            }
+        }
+
+const CUSTOM_FONT_META_CACHE_KEY = 'aria_custom_fonts_meta_v1';
+
+function persistCustomFontsCache() {
+    if (typeof localStorage === 'undefined') return;
+    try {
+        const list = [];
+        for (const cf of Object.values(customFonts || {})) {
+            if (!cf || !cf.key || !cf.family || !cf.url) continue;
+            list.push({
+                key: cf.key,
+                family: cf.family,
+                label: cf.label || '',
+                fileName: cf.fileName || '',
+                size: cf.size || 0,
+                url: cf.url,
+            });
+        }
+        localStorage.setItem(CUSTOM_FONT_META_CACHE_KEY, JSON.stringify(list));
+    } catch (e) { logCatch('multilangFonts', e); }
+}
+
+/**
+ * 启动期同步水合已激活的自定义/本地字体元数据（0ms 注册懒加载 FontFace，
+ * 避免 F5 / Ctrl+F5 强刷在 4s 空闲初始化与字体下载前短暂回退默认黑体）。
+ */
+function hydrateCustomFontsFromCache() {
+    if (typeof localStorage === 'undefined' || typeof FontFace === 'undefined') return 0;
+    let list;
+    try {
+        const raw = localStorage.getItem(CUSTOM_FONT_META_CACHE_KEY);
+        if (!raw) return 0;
+        list = JSON.parse(raw);
+    } catch (e) {
+        logCatch('multilangFonts', e);
+        return 0;
+    }
+    if (!Array.isArray(list) || list.length === 0) return 0;
+    const activeKeys = collectActiveFontKeys();
+    if (activeKeys.size === 0) return 0;
+
+    let hydrated = 0;
+    for (const item of list) {
+        if (!item || !item.key || !item.family || !item.url) continue;
+        const hit = activeKeys.has(item.key)
+            || activeKeys.has(item.family)
+            || (item.label && activeKeys.has(item.label))
+            || (item.fileName && activeKeys.has(item.fileName));
+        if (!hit || customFonts[item.key]) continue;
+        const lazyFace = registerLazyUrlFontFace(item.family, item.url, item.label || '', item.fileName || '');
+        if (!lazyFace) continue;
+        customFonts[item.key] = {
+            key: item.key,
+            family: item.family,
+            label: item.label || '',
+            fileName: item.fileName || '',
+            size: item.size || 0,
+            url: item.url,
+            _lazyFace: lazyFace,
+            _loaded: false,
+            _fromDb: false,
+            buffer: null,
+        };
+        hydrated++;
+    }
+    if (hydrated > 0 && typeof window !== 'undefined') {
+        window.customFonts = customFonts;
+    }
+    return hydrated;
+}
+
+function collectActiveFontKeys() {
+            const keys = new Set();
+            const push = (v) => {
+                if (v && v !== 'default' && v !== 'inherit') keys.add(v);
+            };
+            if (typeof appSettings !== 'undefined' && appSettings) {
+                const iface = appSettings.interface;
+                if (iface) {
+                    push(iface.fontFamily);
+                    if (iface.desktopLyrics) push(iface.desktopLyrics.fontFamily);
+                    if (iface.advancedFonts && iface.advancedFonts.enabled && iface.advancedFonts.fonts) {
+                        Object.values(iface.advancedFonts.fonts).forEach(push);
+                    }
+                }
+                const curMode = (typeof previewEngineInstance !== 'undefined' && previewEngineInstance && previewEngineInstance.currentMode)
+                    || (typeof currentViewMode !== 'undefined' ? currentViewMode : null)
+                    || 'cover';
+                if (appSettings.modeSettings && appSettings.modeSettings[curMode]) {
+                    push(appSettings.modeSettings[curMode].fontFamily);
+                }
+            }
+            return keys;
+        }
+
+async function ensureFontLoaded(fontKey) {
+            if (!fontKey || fontKey === 'default' || fontKey === 'inherit') return false;
+            const cf = customFonts[fontKey] || Object.values(customFonts).find(c =>
+                c.key === fontKey || c.family === fontKey || c.label === fontKey || c.fileName === fontKey
+            );
+            if (!cf) return false;
+            if (cf._loaded) return true;
+            if (cf._loadPromise) return cf._loadPromise;
+            cf._loadPromise = (async () => {
+                try {
+                    if (cf._lazyFace) {
+                        await cf._lazyFace.load();
+                        cf._loaded = true;
+                        return true;
+                    }
+                    if (cf.buffer) {
+                        const ok = await loadFontFace(cf.key, cf.family, cf.buffer, cf.label);
+                        cf._loaded = ok;
+                        return ok;
+                    }
+                    if (cf._fromDb) {
+                        const rec = await getFontFromDB(cf.key);
+                        if (rec && rec.buffer) {
+                            const ok = await loadFontFace(cf.key, cf.family, rec.buffer, cf.label);
+                            cf._loaded = ok;
+                            return ok;
+                        }
+                    }
+                } catch (e) {
+                    logCatch('multilangFonts', e);
+                } finally {
+                    cf._loadPromise = null;
+                }
+                return false;
+            })();
+            return cf._loadPromise;
         }
 
 function deleteFontFromDB(key) {
@@ -512,7 +596,7 @@ async function loadFontFace(key, family, buffer, label = '', descriptors = null)
                 document.fonts.add(fontFace);
                 if (label && label !== family) {
                     try {
-                        const lFace = new FontFace(label, buffer);
+                        const lFace = descriptors ? new FontFace(label, buffer, descriptors) : new FontFace(label, buffer);
                         await lFace.load();
                         document.fonts.add(lFace);
                     } catch (e) { logCatch('multilangFonts', e); }
@@ -539,20 +623,28 @@ async function saveCustomFont(file) {
                     return null;
                 }
                 const b64 = bufferToBase64(buffer);
-                await saveFontToDB(fontKey, family, label, buffer, file.name, file.size);
-                await saveFontToBackend(file.name, b64);
+                const savedBackend = await saveFontToBackend(file.name, b64);
+                const diskUrl = savedBackend ? `/src/font/${encodeURIComponent(file.name)}` : null;
+                /* 后端落盘成功时 IndexedDB 只存元数据不复存二进制，避免同一大字体存两份 */
+                await saveFontToDB(fontKey, family, label, savedBackend ? null : buffer, file.name, file.size);
                 customFonts[fontKey] = {
                     key: fontKey,
                     family,
                     label,
                     fileName: file.name,
                     size: file.size,
-                    buffer
+                    url: diskUrl,
+                    _loaded: true,
+                    _fromDb: !savedBackend,
+                    buffer: savedBackend ? null : buffer
                 };
                 if (typeof window !== 'undefined') window.customFonts = customFonts;
+                persistCustomFontsCache();
 
                 refreshFontDropdown();
                 refreshAdvancedFontDropdowns();
+                const dtkSavedFont = appSettings.interface && appSettings.interface.desktopLyrics && appSettings.interface.desktopLyrics.fontFamily;
+                syncDesktopLyricsFont(dtkSavedFont || 'default', customFonts);
                 /* ★ 重放字体应用：boot 时 applyFontFamily 先于 customFonts 注册执行，
                    resolveFontFamily 匹配不到 → CSS 变量落到键名回退分支
                    （'custom_xxx', sans-serif ≠ 注册族名 CustomFont_custom_xxx）
@@ -588,6 +680,7 @@ async function deleteCustomFont(fontKey) {
                 await deleteFontFromBackend(fileName);
 
                 delete customFonts[fontKey];
+                persistCustomFontsCache();
 
                 if (appSettings.interface && appSettings.interface.fontFamily === fontKey) {
                     appSettings.interface.fontFamily = 'default';
@@ -618,6 +711,8 @@ async function deleteCustomFont(fontKey) {
 
                 refreshFontDropdown();
                 refreshAdvancedFontDropdowns();
+                const dtkSavedFont = appSettings.interface && appSettings.interface.desktopLyrics && appSettings.interface.desktopLyrics.fontFamily;
+                syncDesktopLyricsFont(dtkSavedFont || 'default', customFonts);
                 /* ★ 重放字体应用：boot 时 applyFontFamily 先于 customFonts 注册执行，
                    resolveFontFamily 匹配不到 → CSS 变量落到键名回退分支
                    （'custom_xxx', sans-serif ≠ 注册族名 CustomFont_custom_xxx）
@@ -744,6 +839,7 @@ function renderFontManagerUI() {
             listEl.querySelectorAll('.font-card').forEach(card => {
                 const fontKey = card.dataset.fontKey;
                 card.querySelector('[data-action="apply"]')?.addEventListener('click', () => {
+                    ensureFontLoaded(fontKey);
                     setSettingValue('fontFamily', fontKey);
                     renderFontManagerUI();
                     showSettingsHint(`已应用全局字体：${customFonts[fontKey]?.label}`);
@@ -855,14 +951,13 @@ function refreshFontDropdown() {
                 const advEnabled = Boolean(appSettings.interface && appSettings.interface.advancedFonts && appSettings.interface.advancedFonts.enabled);
 
                 const applySelection = (fontVal) => {
+                    ensureFontLoaded(fontVal);
                     if (isDtkDropdown) {
                         if (!appSettings.interface) appSettings.interface = {};
                         if (!appSettings.interface.desktopLyrics) appSettings.interface.desktopLyrics = {};
                         appSettings.interface.desktopLyrics.fontFamily = fontVal;
                         try {
-                            const resolved = resolveDtkFontFamily(fontVal, customFonts);
-                            if (resolved) localStorage.setItem('aria_dtk_fontfamily', resolved);
-                            else localStorage.removeItem('aria_dtk_fontfamily');
+                            syncDesktopLyricsFont(fontVal, customFonts);
                             saveSettings();
                         } catch (e) { logCatch('fonts', e); }
                     } else if (isAppearanceModeDropdown) {
@@ -899,79 +994,195 @@ function refreshFontDropdown() {
                 });
             });
         }
+if (typeof window !== 'undefined') window.__ariaRefreshFontDropdown = refreshFontDropdown;
 
-/* 初始化自定义字体：从 IndexedDB + 本地磁盘 src/font/ 加载所有字体 */
+/* 初始化自定义字体：元数据先行 + URL 懒注册，仅对当前正在使用的字体主动拉取
+   ★ 性能修复：旧实现启动时把 src/font/ 下 ~120MB 全部 fetch → ArrayBuffer → FontFace.load
+     并双份写入 IndexedDB 与 JS 堆（customFonts[k].buffer）。现在：
+     1) 本地磁盘字体用 new FontFace(family, url(...)) 注册到 document.fonts 但不主动 .load()，
+        浏览器只在字体真被渲染时按需拉取，启动期 0 字节下载、0 堆内存常驻；
+     2) 旧版写进 IndexedDB 的磁盘字体大 buffer 自动瘦身为仅存元数据，保留用户原 key/family；
+     3) 仅当前激活的全局/模式/桌面歌词/多语言字体立刻 ensureFontLoaded()。 */
 async function initCustomFonts() {
             try {
-                await openFontDB();
-                const fonts = await getAllFontsFromDB();
-                for (const f of fonts) {
-                    const ok = await loadFontFace(f.key, f.family, f.buffer, f.label);
-                    if (ok) {
+                /* 1) 并行拉取后端本地字体元数据（~1KB JSON）与打开 IndexedDB */
+                const [backendFonts] = await Promise.all([
+                    fetchBackendFonts().catch((e) => {
+                        logWarn('multilangFonts', '[Font] 同步本地字体后端失败:', e);
+                        return [];
+                    }),
+                    openFontDB(),
+                ]);
+
+                const backendByFile = new Map();
+                const backendByLabel = new Map();
+                for (const bf of backendFonts) {
+                    const fName = bf.fileName || bf.name || '';
+                    const baseName = (bf.name || fName).replace(/\.[^.]+$/, '');
+                    if (fName) backendByFile.set(fName, { bf, fName, baseName });
+                    if (baseName) backendByLabel.set(baseName, { bf, fName, baseName });
+                }
+
+                const activeKeys = collectActiveFontKeys();
+                const slimTasks = [];
+
+                /* 2) 扫描 IndexedDB：命盘字体转 URL 懒注册并瘦身；纯 IDB 字体保留按需加载 */
+                const dbFonts = await getAllFontsFromDB();
+                for (const f of dbFonts) {
+                    const fName = f.fileName || (f.label + '.ttf');
+                    const matched = backendByFile.get(fName) || backendByLabel.get(f.label);
+                    if (matched && matched.bf && matched.bf.url) {
+                        const existing = customFonts[f.key];
+                        if (!existing || existing.url !== matched.bf.url || !existing._lazyFace) {
+                            const lazyFace = registerLazyUrlFontFace(f.family, matched.bf.url, f.label, matched.fName);
+                            customFonts[f.key] = {
+                                key: f.key,
+                                family: f.family,
+                                label: f.label,
+                                fileName: matched.fName,
+                                size: matched.bf.size || f.size || 0,
+                                url: matched.bf.url,
+                                _lazyFace: lazyFace,
+                                _loaded: false,
+                                _fromDb: false,
+                                buffer: null,
+                            };
+                        }
+                        /* 历史遗留：若旧版把整份磁盘字体 buffer 写进了 IDB，后台清掉二进制，下次启动免读百兆 */
+                        if (f.buffer) {
+                            slimTasks.push(
+                                saveFontToDB(f.key, f.family, f.label, null, matched.fName, matched.bf.size || f.size || 0)
+                                    .catch((e) => logCatch('multilangFonts', e))
+                            );
+                        }
+                    } else if (f.buffer) {
+                        /* 纯 IDB 字体（如 309-jizura-fontpack 导入或无后端落盘的上传字体） */
+                        const isCanonicalFamily = typeof f.family === 'string' && !f.family.startsWith('CustomFont_');
+                        const needNow = isCanonicalFamily || activeKeys.has(f.key) || activeKeys.has(f.family) || activeKeys.has(f.label);
+                        let loaded = false;
+                        if (needNow) {
+                            loaded = await loadFontFace(f.key, f.family, f.buffer, f.label);
+                        }
                         customFonts[f.key] = {
                             key: f.key,
                             family: f.family,
                             label: f.label,
-                            fileName: f.fileName || (f.label + '.ttf'),
+                            fileName: fName,
                             size: f.size || (f.buffer ? f.buffer.byteLength : 0),
-                            buffer: f.buffer
+                            url: null,
+                            _lazyFace: null,
+                            _loaded: loaded,
+                            _fromDb: true,
+                            buffer: null,
                         };
                     }
                 }
 
-                if (typeof window !== 'undefined') window.customFonts = customFonts;
-
-                /* 同步后端本地 src/font/ 文件夹中的字体文件 */
-                try {
-                    const backendFonts = await fetchBackendFonts();
-                    for (const bf of backendFonts) {
-                        const baseName = (bf.name || bf.fileName || '').replace(/\.[^.]+$/, '');
-                        const alreadyExists = Object.values(customFonts).some(c => c.fileName === (bf.fileName || bf.name) || c.label === baseName);
-                        if (!alreadyExists && (bf.url || bf.data)) {
-                            let buffer = null;
-                            if (bf.data) {
-                                buffer = base64ToBuffer(bf.data);
-                            } else if (bf.url) {
-                                try {
-                                    const resp = await fetch(bf.url);
-                                    if (resp.ok) buffer = await resp.arrayBuffer();
-                                } catch (e) { logCatch('multilangFonts', e); }
-                            }
-                            if (buffer) {
-                                const fontKey = 'custom_' + Date.now() + '_' + Math.random().toString(36).substr(2, 4);
-                                const family = 'CustomFont_' + fontKey;
-                                /* 文件名含 VF 的可变字体：声明字重区间，各档字重取真实轴值 */
-                                const isVF = /\bVF\b|Variable/i.test(baseName) || /VF/.test(bf.fileName || '');
-                                const ok = await loadFontFace(fontKey, family, buffer, baseName, isVF ? { weight: '100 900' } : null);
-                                if (ok) {
-                                    customFonts[fontKey] = {
-                                        key: fontKey,
-                                        family,
-                                        label: baseName,
-                                        fileName: bf.fileName || bf.name,
-                                        size: bf.size || buffer.byteLength,
-                                        buffer
-                                    };
-                                    await saveFontToDB(fontKey, family, baseName, buffer, bf.fileName || bf.name, bf.size);
-                                }
-                            }
+                /* 3) 后端本地 src/font/ 新增磁盘字体：确定性 key + URL 懒注册，不复制进 IDB */
+                for (const bf of backendFonts) {
+                    const fName = bf.fileName || bf.name || '';
+                    const baseName = (bf.name || fName).replace(/\.[^.]+$/, '');
+                    const alreadyExists = Object.values(customFonts).some(c => c.fileName === fName || c.label === baseName);
+                    if (alreadyExists) continue;
+                    if (bf.url) {
+                        const fontKey = stableDiskFontKey(fName || baseName);
+                        const family = 'CustomFont_' + fontKey;
+                        const lazyFace = registerLazyUrlFontFace(family, bf.url, baseName, fName);
+                        if (lazyFace) {
+                            customFonts[fontKey] = {
+                                key: fontKey,
+                                family,
+                                label: baseName,
+                                fileName: fName,
+                                size: bf.size || 0,
+                                url: bf.url,
+                                _lazyFace: lazyFace,
+                                _loaded: false,
+                                _fromDb: false,
+                                buffer: null,
+                            };
+                        }
+                    } else if (bf.data) {
+                        const buffer = base64ToBuffer(bf.data);
+                        const fontKey = stableDiskFontKey(fName || baseName);
+                        const family = 'CustomFont_' + fontKey;
+                        const isVF = isVariableFontFace(baseName, family, fName);
+                        const ok = await loadFontFace(fontKey, family, buffer, baseName, isVF ? { weight: '100 900' } : null);
+                        if (ok) {
+                            customFonts[fontKey] = {
+                                key: fontKey,
+                                family,
+                                label: baseName,
+                                fileName: fName,
+                                size: bf.size || buffer.byteLength,
+                                url: null,
+                                _lazyFace: null,
+                                _loaded: true,
+                                _fromDb: true,
+                                buffer: null,
+                            };
+                            await saveFontToDB(fontKey, family, baseName, buffer, fName, bf.size);
                         }
                     }
-                } catch (beErr) {
-                    logWarn('multilangFonts', '[Font] 同步本地字体后端失败:', beErr);
                 }
 
                 if (typeof window !== 'undefined') window.customFonts = customFonts;
+                persistCustomFontsCache();
 
+                /* 3.5) 首次启动自动检测字体拓展包：若检测到 思源宋体-VF.ttf 且全局字体仍为默认，自动设为全局默认字体 */
+                let autoSelectedFirstLaunchFontKey = null;
+                const isFirstLaunch = typeof Aria !== 'undefined' && !!Aria.__isFirstLaunch;
+                let firstFontInitDone = false;
+                try { firstFontInitDone = Boolean(localStorage.getItem('aria_first_font_init_done')); } catch (e) { logCatch('multilangFonts', e); }
+                if (isFirstLaunch && !firstFontInitDone) {
+                    try { localStorage.setItem('aria_first_font_init_done', '1'); } catch (e) { logCatch('multilangFonts', e); }
+                    Aria.__isFirstLaunch = false;
+                    const curGlobalFont = (appSettings.interface && appSettings.interface.fontFamily) || 'default';
+                    if (curGlobalFont === 'default') {
+                        const notoSerifVf = Object.values(customFonts).find((c) => {
+                            const fn = String((c && c.fileName) || '').trim().toLowerCase();
+                            const lb = String((c && c.label) || '').trim().toLowerCase();
+                            return fn === '思源宋体-vf.ttf' || lb === '思源宋体-vf';
+                        });
+                        if (notoSerifVf) {
+                            if (!appSettings.interface) appSettings.interface = {};
+                            appSettings.interface.fontFamily = notoSerifVf.key;
+                            activeKeys.add(notoSerifVf.key);
+                            autoSelectedFirstLaunchFontKey = notoSerifVf.key;
+                            logInfo('multilangFonts', `检测到字体拓展包（${notoSerifVf.fileName || notoSerifVf.label}），首次启动自动设为默认字体`);
+                            try { saveSettings(); } catch (e) { logCatch('multilangFonts', e); }
+                        }
+                    }
+                }
+
+                /* ★ 注册完懒加载 FontFace 立刻同步写回 --app-font-family 与下拉框（display:swap），
+                   不等 25MB 字体下载完才替换兜底黑体 */
+                if (autoSelectedFirstLaunchFontKey) {
+                    applyFontFamily(autoSelectedFirstLaunchFontKey);
+                }
                 refreshFontDropdown();
                 refreshAdvancedFontDropdowns();
-                /* ★ 重放字体应用：boot 时 applyFontFamily 先于 customFonts 注册执行，
-                   resolveFontFamily 匹配不到 → CSS 变量落到键名回退分支
-                   （'custom_xxx', sans-serif ≠ 注册族名 CustomFont_custom_xxx）
-                   → 自定义字体设置重启后丢失（用户反馈）。注册完成后重放一次。 */
+                const dtkSavedFont = appSettings.interface && appSettings.interface.desktopLyrics && appSettings.interface.desktopLyrics.fontFamily;
+                syncDesktopLyricsFont(dtkSavedFont || 'default', customFonts);
                 if (typeof window !== 'undefined' && typeof window.__reapplyFontSettings === 'function') {
                     try { window.__reapplyFontSettings(); } catch (e) { logCatch('multilangFonts', e); }
                 }
+                const curModeEarly = (previewEngineInstance && previewEngineInstance.currentMode) || currentViewMode || 'cover';
+                const modeFontEarly = (appSettings.modeSettings && appSettings.modeSettings[curModeEarly] && appSettings.modeSettings[curModeEarly].fontFamily);
+                const globalFontEarly = appSettings.interface && appSettings.interface.fontFamily;
+                applyModeFontFamily(modeFontEarly);
+                if (previewEngineInstance) {
+                    previewEngineInstance.setModeVar('fontFamily', modeFontEarly || globalFontEarly || 'default');
+                }
+
+                /* 4) 仅对当前激活字体立即 .load()，其余字体留给浏览器按需拉取 */
+                if (activeKeys.size > 0) {
+                    await Promise.all(Array.from(activeKeys).map((k) => ensureFontLoaded(k)));
+                }
+                if (slimTasks.length > 0) {
+                    Promise.all(slimTasks).catch((e) => logCatch('multilangFonts', e));
+                }
+
                 /* ★ 派发确定性就绪事件：document.fonts.ready 在自定义字体开始加载
                    之前就可能已 resolve（之后的新加载不会重新触发它），依赖它做
                    「字体就绪门」的模块（如活字）会永远等不到 → 显示滞后数行。
@@ -983,10 +1194,13 @@ async function initCustomFonts() {
                 renderFontManagerUI();
                 initFontUploadBindings();
 
-                /* 重新应用当前激活的字体 */
+                /* 字体二进制加载完毕后同步视觉引擎 / 预览引擎 */
                 const curMode = (previewEngineInstance && previewEngineInstance.currentMode) || currentViewMode || 'cover';
                 const modeFont = (appSettings.modeSettings && appSettings.modeSettings[curMode] && appSettings.modeSettings[curMode].fontFamily);
                 const globalFont = appSettings.interface && appSettings.interface.fontFamily;
+                if (typeof window !== 'undefined' && typeof window.__reapplyFontSettings === 'function') {
+                    try { window.__reapplyFontSettings(); } catch (e) { logCatch('multilangFonts', e); }
+                }
                 /* ★ 重放也走作用域版本：自定义字体注册完成后要刷的是"当前模式该怎么显示"，
                    而不是去改写全局根变量（那会让设置页字体被模式字体带跑）。 */
                 applyModeFontFamily(modeFont);
@@ -998,4 +1212,4 @@ async function initCustomFonts() {
             }
         }
 
-export { applyAdvancedFonts, base64ToBuffer, bufferToBase64, buildAdvancedFontUI, deleteCustomFont, deleteFontFromBackend, deleteFontFromDB, detectLineLang, fetchBackendFonts, getAllFontOptions, getAllFontsFromDB, getFontLabel, getPreviewFontFamily, initAdvFontDropdown, initCustomFonts, initFontUploadBindings, loadFontFace, markRenderedLineLangs, openFontDB, refreshAdvancedFontDropdowns, refreshFontDropdown, removeAdvancedFontFaces, renderFontManagerUI, saveCustomFont, saveFontToBackend, saveFontToDB };
+export { applyAdvancedFonts, base64ToBuffer, bufferToBase64, buildAdvancedFontUI, deleteCustomFont, deleteFontFromBackend, deleteFontFromDB, detectLineLang, ensureFontLoaded, fetchBackendFonts, getAllFontOptions, getAllFontsFromDB, getFontFromDB, getFontLabel, getPreviewFontFamily, hydrateCustomFontsFromCache, initAdvFontDropdown, initCustomFonts, initFontUploadBindings, loadFontFace, markRenderedLineLangs, openFontDB, refreshAdvancedFontDropdowns, refreshFontDropdown, removeAdvancedFontFaces, renderFontManagerUI, saveCustomFont, saveFontToBackend, saveFontToDB, stableDiskFontKey };

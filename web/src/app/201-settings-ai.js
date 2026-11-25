@@ -57,6 +57,7 @@ globalThis.currentChorusSegments = [];
 globalThis.fullChorusSegments = [];
 globalThis.audioRhythm = null;
 window.triggerAiAnalysisIfNeeded = triggerAiAnalysisIfNeeded;
+window.applyAITheme = applyAITheme;
 window.applyEmotionWordColors = applyEmotionWordColors;
 window.detectChorus = detectChorus;
 window.renderChorusMarkers = renderChorusMarkers;
@@ -164,7 +165,7 @@ batchAnalyzePlaylist();
                 // 5. 同步更新下拉菜单组件显示
                 refreshSettingsUI();
                 if (!firstCall) {
-                    saveSettings();
+                    saveSettings({ immediate: true });
                 }
                 firstCall = false;  // 首次调用结束，后续切换 provider 时允许用输入框覆盖旧配置
             }
@@ -199,7 +200,7 @@ batchAnalyzePlaylist();
             if (aiProxyTokenInput) {
                 aiProxyTokenInput.value = (appSettings.ai && appSettings.ai.proxyToken) || '';
                 const saveProxyToken = () => {
-                    const p = currentActiveProvider || (appSettings.ai && appSettings.ai.provider) || 'gemini';
+                    const p = currentActiveProvider || (appSettings.ai && appSettings.ai.provider) || 'openai';
                     if (p !== 'gemini') return;
                     if (!appSettings.ai) appSettings.ai = {};
                     appSettings.ai.proxyToken = aiProxyTokenInput.value.trim();
@@ -207,27 +208,28 @@ batchAnalyzePlaylist();
                 };
                 aiProxyTokenInput.addEventListener('input', saveProxyToken);
                 aiProxyTokenInput.addEventListener('change', () => {
-                    const p = currentActiveProvider || (appSettings.ai && appSettings.ai.provider) || 'gemini';
+                    const p = currentActiveProvider || (appSettings.ai && appSettings.ai.provider) || 'openai';
                     if (p !== 'gemini') return;
                     saveProxyToken();
+                    saveSettings({ immediate: true });
                     showSettingsHint(appSettings.ai.proxyToken ? t('ai.proxyTokenSaved', '反代访问令牌已保存') : t('ai.proxyTokenCleared', '反代访问令牌已清除'));
                 });
             }
 
             const aiApiKeyInput = typeof document !== 'undefined' ? document.getElementById('setAiApiKey') : null;
             if (aiApiKeyInput) {
-                const saveKey = () => {
-                    const p = currentActiveProvider || appSettings.ai.provider || 'gemini';
+                const saveKey = (immediate = false) => {
+                    const p = currentActiveProvider || appSettings.ai.provider || 'openai';
                     if (!appSettings.ai.providerConfigs) appSettings.ai.providerConfigs = {};
                     if (!appSettings.ai.providerConfigs[p]) appSettings.ai.providerConfigs[p] = {};
                     
                     appSettings.ai.apiKey = aiApiKeyInput.value.trim();
                     appSettings.ai.providerConfigs[p].apiKey = appSettings.ai.apiKey;
-                    saveSettings();
+                    saveSettings(immediate ? { immediate: true } : undefined);
                 };
-                aiApiKeyInput.addEventListener('input', saveKey);
+                aiApiKeyInput.addEventListener('input', () => saveKey(false));
                 aiApiKeyInput.addEventListener('change', () => {
-                    saveKey();
+                    saveKey(true);
                     showSettingsHint(appSettings.ai.apiKey ? 'API 密钥已保存' : 'API 密钥已清除');
                 });
             }
@@ -241,13 +243,13 @@ batchAnalyzePlaylist();
             const aiUseProxyToggle = typeof document !== 'undefined' ? document.getElementById('setAiUseProxy') : null;
             if (aiUseProxyToggle) {
                 aiUseProxyToggle.addEventListener('click', () => {
-                    const p = currentActiveProvider || (appSettings.ai && appSettings.ai.provider) || 'gemini';
+                    const p = currentActiveProvider || (appSettings.ai && appSettings.ai.provider) || 'openai';
                     if (p !== 'gemini') return;
                     const isNowOn = !aiUseProxyToggle.classList.contains('on');
                     aiUseProxyToggle.classList.toggle('on', isNowOn);
                     if (!appSettings.ai) appSettings.ai = {};
                     appSettings.ai.useProxy = isNowOn;
-                    saveSettings();
+                    saveSettings({ immediate: true });
 
                     if (aiApiBaseInput) {
                         aiApiBaseInput.placeholder = isNowOn ? 'https://zsjsll-cf.de5.net' : 'https://generativelanguage.googleapis.com';
@@ -259,44 +261,44 @@ batchAnalyzePlaylist();
 
             const aiApiBaseInput = typeof document !== 'undefined' ? document.getElementById('setAiApiBase') : null;
             if (aiApiBaseInput) {
-                const saveBase = () => {
-                    const p = currentActiveProvider || appSettings.ai.provider || 'gemini';
+                const saveBase = (immediate = false) => {
+                    const p = currentActiveProvider || appSettings.ai.provider || 'openai';
                     if (!appSettings.ai.providerConfigs) appSettings.ai.providerConfigs = {};
                     if (!appSettings.ai.providerConfigs[p]) appSettings.ai.providerConfigs[p] = {};
                     
                     appSettings.ai.apiBase = aiApiBaseInput.value.trim();
                     appSettings.ai.providerConfigs[p].apiBase = appSettings.ai.apiBase;
-                    saveSettings();
+                    saveSettings(immediate ? { immediate: true } : undefined);
                 };
-                aiApiBaseInput.addEventListener('input', saveBase);
-                aiApiBaseInput.addEventListener('change', saveBase);
+                aiApiBaseInput.addEventListener('input', () => saveBase(false));
+                aiApiBaseInput.addEventListener('change', () => saveBase(true));
             }
 
             const aiModelInput = typeof document !== 'undefined' ? document.getElementById('setAiModel') : null;
             if (aiModelInput) {
-                const saveModel = () => {
-                    const p = currentActiveProvider || appSettings.ai.provider || 'gemini';
+                const saveModel = (immediate = false) => {
+                    const p = currentActiveProvider || appSettings.ai.provider || 'openai';
                     if (!appSettings.ai.providerConfigs) appSettings.ai.providerConfigs = {};
                     if (!appSettings.ai.providerConfigs[p]) appSettings.ai.providerConfigs[p] = {};
                     
                     const val = aiModelInput.value.trim();
                     appSettings.ai.model = val;
                     appSettings.ai.providerConfigs[p].model = val;
-                    saveSettings();
+                    saveSettings(immediate ? { immediate: true } : undefined);
                 };
-                aiModelInput.addEventListener('input', saveModel);
-                aiModelInput.addEventListener('change', saveModel);
+                aiModelInput.addEventListener('input', () => saveModel(false));
+                aiModelInput.addEventListener('change', () => saveModel(true));
             }
 
             /* 保存 AI 配置按钮 */
             const saveAiConfigBtn = typeof document !== 'undefined' ? document.getElementById('setAiSaveConfigBtn') : null;
             if (saveAiConfigBtn) {
                 saveAiConfigBtn.addEventListener('click', () => {
-                    const p = currentActiveProvider || appSettings.ai.provider || 'gemini';
+                    const p = currentActiveProvider || appSettings.ai.provider || 'openai';
                     if (aiApiKeyInput) appSettings.ai.apiKey = aiApiKeyInput.value.trim();
                     if (aiApiBaseInput) appSettings.ai.apiBase = aiApiBaseInput.value.trim();
                     if (aiModelInput) appSettings.ai.model = aiModelInput.value.trim();
-                    const _saveProv = currentActiveProvider || (appSettings.ai && appSettings.ai.provider) || 'gemini';
+                    const _saveProv = currentActiveProvider || (appSettings.ai && appSettings.ai.provider) || 'openai';
                     const _ptInput = typeof document !== 'undefined' ? document.getElementById('setAiProxyToken') : null;
                     if (_ptInput && _saveProv === 'gemini') appSettings.ai.proxyToken = _ptInput.value.trim();
                     if (!appSettings.ai.providerConfigs) appSettings.ai.providerConfigs = {};
@@ -304,7 +306,7 @@ batchAnalyzePlaylist();
                     appSettings.ai.providerConfigs[p].apiKey = appSettings.ai.apiKey;
                     appSettings.ai.providerConfigs[p].apiBase = appSettings.ai.apiBase;
                     appSettings.ai.providerConfigs[p].model = appSettings.ai.model;
-                    saveSettings();
+                    saveSettings({ immediate: true });
                     showSettingsHint('配置已成功保存');
                     saveAiConfigBtn.textContent = '已保存';
                     setTimeout(() => { saveAiConfigBtn.textContent = '保存配置'; }, 2000);
@@ -394,10 +396,12 @@ batchAnalyzePlaylist();
 
             if (aiFetchModelsBtn) {
                 aiFetchModelsBtn?.addEventListener('click', async () => {
-                    const provider = currentActiveProvider || appSettings.ai.provider || 'gemini';
+                    const provider = currentActiveProvider || appSettings.ai.provider || 'openai';
+                    const provCfg = AI_PROVIDERS[provider] || AI_PROVIDERS.openai;
+                    const format = provCfg.format || (provider === 'gemini' ? 'gemini' : (provider === 'anthropic' ? 'anthropic' : 'openai'));
                     const apiKey = (document.getElementById('setAiApiKey')?.value || '').trim() || appSettings.ai.apiKey;
                     let base = (document.getElementById('setAiApiBase')?.value || '').trim() || appSettings.ai.apiBase;
-                    if (!apiKey) { showSettingsHint('请先填写 API 密钥'); return; }
+                    if (!provCfg.noAuthRequired && !apiKey) { showSettingsHint('请先填写 API 密钥'); return; }
 
                     aiFetchModelsBtn.textContent = '获取中...';
                     aiFetchModelsBtn.disabled = true;
@@ -406,7 +410,7 @@ batchAnalyzePlaylist();
 
                     try {
                         let models = [];
-                        if (provider === 'gemini') {
+                        if (format === 'gemini') {
                             const useProxy = !(appSettings.ai && appSettings.ai.useProxy === false);
                             const cleanBase = cleanApiBase(base, useProxy);
                             const url = `${cleanBase}/v1beta/models`;
@@ -437,12 +441,37 @@ batchAnalyzePlaylist();
                                 if (/flash/i.test(m.id)) m.tags.push({ text: '快速', cls: 'other' });
                                 if (/pro/i.test(m.id)) m.tags.push({ text: 'Pro', cls: 'gpt' });
                             });
+                        } else if (format === 'anthropic') {
+                            const rawBase = (base || provCfg.defaultBase || 'https://api.anthropic.com/v1').replace(/\/+$/, '');
+                            const url = /\/v\d+$/.test(rawBase) ? `${rawBase}/models` : `${rawBase}/v1/models`;
+                            const resp = await fetch(url, {
+                                headers: {
+                                    'x-api-key': apiKey,
+                                    'anthropic-version': '2023-06-01',
+                                    'anthropic-dangerous-direct-browser-access': 'true'
+                                }
+                            });
+                            if (!resp.ok) throw new Error(`API 返回 ${resp.status}: ${await resp.text()}`);
+                            const data = await resp.json();
+                            models = (data.data || []).map(m => ({
+                                id: m.id,
+                                desc: m.display_name || '',
+                                tags: []
+                            }));
+                            models.forEach(m => {
+                                if (/opus|sonnet/i.test(m.id)) m.tags.push({ text: 'Pro', cls: 'gpt' });
+                                if (/haiku/i.test(m.id)) m.tags.push({ text: '轻量', cls: 'other' });
+                                if (/3-7|sonnet-4|opus-4|think/i.test(m.id)) m.tags.push({ text: '推理', cls: 'reasoning' });
+                            });
                         } else {
-                            /* OpenAI 兼容 */
-                            if (!base) base = 'https://api.openai.com/v1';
+                            /* OpenAI 兼容（按当前供应商 defaultBase，不再硬编码 OpenAI 官方） */
+                            if (!base) base = provCfg.defaultBase || 'https://api.openai.com/v1';
                             base = base.replace(/\/+$/, '');
                             const url = `${base}/models`;
-                            const resp = await fetch(url, { headers: { 'Authorization': `Bearer ${apiKey}` } });
+                            const headers = {};
+                            const authKey = apiKey || (provCfg.noAuthRequired ? provider : '');
+                            if (authKey) headers.Authorization = `Bearer ${authKey}`;
+                            const resp = await fetch(url, { headers });
                             if (!resp.ok) throw new Error(`API 返回 ${resp.status}: ${await resp.text()}`);
                             const data = await resp.json();
                             models = (data.data || []).map(m => ({
@@ -454,7 +483,7 @@ batchAnalyzePlaylist();
                             models.forEach(m => {
                                 if (/o1|o3|o4|reason|think|nemotron|deepseek-r1/i.test(m.id)) m.tags.push({ text: '推理', cls: 'reasoning' });
                                 if (/vision|image|dall-e/i.test(m.id)) m.tags.push({ text: '视觉', cls: 'vision' });
-                                if (/gpt-4|gpt-5/i.test(m.id)) m.tags.push({ text: 'GPT', cls: 'gpt' });
+                                if (/gpt-4|gpt-5|claude/i.test(m.id)) m.tags.push({ text: 'GPT', cls: 'gpt' });
                                 if (/mini|flash|nano|small|lite/i.test(m.id)) m.tags.push({ text: '轻量', cls: 'other' });
                             });
                         }
@@ -472,56 +501,46 @@ batchAnalyzePlaylist();
                                     ${tagsHtml}
                                 </div>`;
                             }).join('');
-                            /* 点击填充模型 */
-                            aiModelsList.querySelectorAll('.ai-model-item').forEach(item => {
-                                item?.addEventListener('click', () => {
-                                    const modelId = item.dataset.modelId;
-                                    const modelInputEl = document.getElementById('setAiModel');
-                                    if (modelInputEl) modelInputEl.value = modelId;
-                                    appSettings.ai.model = modelId;
-                                    const p = currentActiveProvider || appSettings.ai.provider || 'gemini';
-                                    if (!appSettings.ai.providerConfigs) appSettings.ai.providerConfigs = {};
-                                    if (!appSettings.ai.providerConfigs[p]) appSettings.ai.providerConfigs[p] = {};
-                                    appSettings.ai.providerConfigs[p].model = modelId;
-                                    saveSettings();
-                                    closeAiModelsOverlay();
-                                    showSettingsHint(`已选择模型: ${modelId}`);
-                                });
-                            });
+                            bindAiModelItems();
                         }
                     } catch (e) {
                         const provCfg = AI_PROVIDERS[provider] || AI_PROVIDERS.openai;
                         if (Array.isArray(provCfg.models) && provCfg.models.length > 0) {
                             aiModelsList.innerHTML = `<div style="font-size:12px;color:rgba(255,255,255,0.6);margin-bottom:8px;padding:0 4px;">未能从服务端动态获取（${esc(e.message)}），已显示【${esc(provCfg.name || provider)}】推荐预置模型：</div>` +
                             provCfg.models.map(m => `
+                                <div class="ai-model-item" data-model-id="${esc(m)}">
+                                    <span class="ai-model-item-name">${esc(m)}</span>
                                     <span class="ai-model-item-tag gpt">推荐</span>
                                 </div>
                             `).join('');
-                            aiModelsList.querySelectorAll('.ai-model-item').forEach(item => {
-                                item?.addEventListener('click', () => {
-                                    const modelId = item.dataset.modelId;
-                                    const modelInputEl = document.getElementById('setAiModel');
-                                    if (modelInputEl) modelInputEl.value = modelId;
-                                    appSettings.ai.model = modelId;
-                                    const p = currentActiveProvider || appSettings.ai.provider || 'gemini';
-                                    if (!appSettings.ai.providerConfigs) appSettings.ai.providerConfigs = {};
-                                    if (!appSettings.ai.providerConfigs[p]) appSettings.ai.providerConfigs[p] = {};
-                                    appSettings.ai.providerConfigs[p].model = modelId;
-                                    saveSettings();
-                                    closeAiModelsOverlay();
-                                    showSettingsHint(`已选择模型: ${modelId}`);
-                                });
-                            });
+                            bindAiModelItems();
                         } else {
                             aiModelsList.innerHTML = `<div class="ai-models-loading" style="color:#f87171;">获取失败: ${esc(e.message)}</div>`;
                         }
+                    }
+                    function bindAiModelItems() {
+                        aiModelsList.querySelectorAll('.ai-model-item').forEach(item => {
+                            item?.addEventListener('click', () => {
+                                const modelId = item.dataset.modelId;
+                                const modelInputEl = document.getElementById('setAiModel');
+                                if (modelInputEl) modelInputEl.value = modelId;
+                                appSettings.ai.model = modelId;
+                                const p = currentActiveProvider || appSettings.ai.provider || 'openai';
+                                if (!appSettings.ai.providerConfigs) appSettings.ai.providerConfigs = {};
+                                if (!appSettings.ai.providerConfigs[p]) appSettings.ai.providerConfigs[p] = {};
+                                appSettings.ai.providerConfigs[p].model = modelId;
+                                saveSettings({ immediate: true });
+                                closeAiModelsOverlay();
+                                showSettingsHint(`已选择模型: ${modelId}`);
+                            });
+                        });
                     }
                 });
             }
 
             mountToggle(document.getElementById('setAiEnabled'), appSettings.ai.enabled, (v) => {
                 appSettings.ai.enabled = v;
-                saveSettings();
+                saveSettings({ immediate: true });
                 if (!v) {
                     /* 关闭时恢复手动主题 */
                     resetAITheme();

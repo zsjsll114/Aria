@@ -8,7 +8,7 @@
  * 数据统一走服务端 /api/rank/*（超时/UA/Referer 可控，酷狗自动剥 HTML 裹 JSON）。
  * ============================================================ */
 import { API_BASE } from '../config/constants.js';
-import { escapeHtml as esc } from '../utils/formatters.js';
+import { cleanKugouSongMeta, escapeHtml as esc } from '../utils/formatters.js';
 import { audio } from './20-lyrics-render.js';
 import { loadOnlineSong, fetchPlayUrlForPreload } from './175-track-index-online.js';
 import { loadPlaylistTrack, openAddToPlaylist } from './135-crossfade.js';
@@ -22,6 +22,8 @@ import { titleOf, artistOf } from '../services/lyricIndex.js'; // title/song/nam
 import { buildCollectionQueue, enqueueTrack, insertNextAndPlay } from '../core/playlistQueue.js';
 import { applyPlayTick, createTickTracker, resetTickForTrack } from '../core/listenStatsReport.js';
 import { loadStoredStats, saveStoredStats, openListenStatsOverlay, closeListenStatsOverlay } from './256-listen-stats.js';
+import { collectCoverUrls, preloadImages, registerRoutePrewarmer } from '../services/hubPreloader.js';
+import { sourceTabInnerHtml } from '../utils/platformIcons.js';
 
 const $ = (id) => typeof document !== 'undefined' ? document.getElementById(id) : null;
 
@@ -98,13 +100,26 @@ function setRankPageTitle(text) {
     if (t && text) t.textContent = text;
 }
 
-/* 重建音源切换按钮（openRankings 与 loadRankSource 共用，避免两处顺序不一致） */
+/* 重建或就地更新音源切换按钮（复用既有按钮节点以保留胶囊滑块流畅过渡） */
 function renderRankTabs(activeSrc) {
     const rt = $('rankTabs');
     if (!rt) return;
     rt.style.display = '';
-    rt.innerHTML = orderedRankSources()
-        .map(s => `<button class="source-btn${s === activeSrc ? ' active' : ''}" data-rsrc="${s}">${RANK_SRC_LABEL[s]}</button>`)
+    const order = orderedRankSources();
+    const existing = Array.from(rt.querySelectorAll('.source-btn[data-rsrc]'));
+    const sameOrder = existing.length === order.length
+        && existing.every((b, idx) => b.dataset.rsrc === order[idx]);
+    if (sameOrder) {
+        existing.forEach((b) => {
+            b.classList.toggle('active', b.dataset.rsrc === activeSrc);
+            if (!b.querySelector('.aria-src-ico')) {
+                b.innerHTML = sourceTabInnerHtml(b.dataset.rsrc || '', RANK_SRC_LABEL[b.dataset.rsrc || ''] || '');
+            }
+        });
+        return;
+    }
+    rt.innerHTML = order
+        .map(s => `<button class="source-btn${s === activeSrc ? ' active' : ''}" data-rsrc="${esc(s)}">${sourceTabInnerHtml(s, RANK_SRC_LABEL[s])}</button>`)
         .join('');
 }
 
@@ -240,14 +255,28 @@ globalThis.Aria.__openDefaultPlaylistView = async function () {
     return false;
 };
 
+function sourceBadgeText(src) {
+    return ({ tencent: 'QQ音乐', qq: 'QQ音乐', kugou: '酷狗', netease: '网易云', kuwo: '酷我', local: '本地' })[src] || (src ? String(src) : '在线');
+}
+
+function formatTrackTimeSec(sec) {
+    const n = Number(sec);
+    if (!Number.isFinite(n) || n <= 0) return '';
+    const s = n > 1000 ? Math.round(n / 1000) : Math.round(n);
+    const mm = Math.floor(s / 60);
+    const ss = s % 60;
+    return `${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
+}
+
 /* 在歌单面板渲染日推行列表（复用排行行样式；可播放全部/单曲/收藏） */
 function renderDailyRowsInto(listEl, mineEntryHtml, songs) {
     const favs = new Set((getFavorites() || []).map(f => makeSongKey(f)));
     const playAllRow = `
         <div class="rank-list-head">
             <div class="rank-playall" id="dailyRowPlayAll">
-                <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><path d="M8 5v14l11-7z"></path></svg>播放全部（${songs.length}）
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M8 5v14l11-7z"></path></svg>播放全部
             </div>
+            <span class="rank-head-meta">${songs.length} 首今日精选</span>
         </div>`;
     let rows = '';
     songs.forEach((s, i) => {
@@ -255,9 +284,11 @@ function renderDailyRowsInto(listEl, mineEntryHtml, songs) {
            原先写死 s.song 会让整行日推渲染成空标题（看起来就是「点了没反应」的前置症状）。 */
         const name = esc(titleOf(s)), singer = esc(artistOf(s));
         const cover = s.cover || '';
+        const srcBadge = esc(sourceBadgeText(s.source));
+        const durText = esc(formatTrackTimeSec(s.interval || s.duration));
         const isFav = favs.has(makeSongKey(s));
         const coverHtml = cover
-            ? `<img class="result-cover" src="${esc(cover)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">`
+            ? `<img class="result-cover" src="${esc(cover)}" alt="" loading="eager" onerror="this.style.visibility='hidden'">`
             : `<div class="result-cover" style="display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,0.1);"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="rgba(255,255,255,0.4)" stroke-width="2"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg></div>`;
         rows += `<div class="result-item" data-i="${i}">
             ${coverHtml}
@@ -265,6 +296,7 @@ function renderDailyRowsInto(listEl, mineEntryHtml, songs) {
                 <div class="result-title">${name}</div>
                 <div class="result-artist">${singer}</div>
             </div>
+            <div class="result-meta-col"><span class="result-meta-badge">${srcBadge}</span>${durText ? `<span>${durText}</span>` : ''}</div>
             <div class="result-actions">
                 <button class="result-action-btn" data-action="playnext-daily" data-i="${i}" title="下一首播放">
                     <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4l8 5-8 5V4z"></path><line x1="15" y1="6" x2="21" y2="6"></line><line x1="15" y1="12" x2="21" y2="12"></line><line x1="5" y1="18" x2="21" y2="18"></line></svg>
@@ -279,6 +311,7 @@ function renderDailyRowsInto(listEl, mineEntryHtml, songs) {
         </div>`;
     });
     listEl.innerHTML = mineEntryHtml + playAllRow + rows;
+    preloadImages(collectCoverUrls(songs, 20), { limit: 20 });
     Aria.__mountSongView?.(listEl);
     const mineRow = listEl.querySelector('#dailyBackToMine');
     if (mineRow) mineRow.onclick = () => renderPlaylistsView();
@@ -390,16 +423,28 @@ async function openDailyRecommend(overSrc) {
     const rt = $('rankTabs');
     if (rt) {
         rt.style.display = '';
-        rt.innerHTML = dailySrcOrder.map(src => `<button class="source-btn${src === dailyState.src ? ' active' : ''}" data-daily="${esc(src)}">${DAILY_SRC_LABEL[src]}</button>`).join('');
-        rt.querySelectorAll('.source-btn').forEach(btn => {
-            btn.addEventListener('click', () => {
-                const s = btn.dataset.daily;
-                if (s === dailyState.src || dailyState.loading) return;
-                dailyState.src = s;
-                rt.querySelectorAll('.source-btn').forEach(b => b.classList.toggle('active', b.dataset.daily === s));
-                loadDailyList($('rankList'));
+        const existingDaily = Array.from(rt.querySelectorAll('.source-btn[data-daily]'));
+        const sameDaily = existingDaily.length === dailySrcOrder.length
+            && existingDaily.every((b, idx) => b.dataset.daily === dailySrcOrder[idx]);
+        if (sameDaily) {
+            existingDaily.forEach((b) => {
+                b.classList.toggle('active', b.dataset.daily === dailyState.src);
+                if (!b.querySelector('.aria-src-ico')) {
+                    b.innerHTML = sourceTabInnerHtml(b.dataset.daily || '', DAILY_SRC_LABEL[b.dataset.daily || ''] || '');
+                }
             });
-        });
+        } else {
+            rt.innerHTML = dailySrcOrder.map(s => `<button class="source-btn${s === dailyState.src ? ' active' : ''}" data-daily="${esc(s)}">${sourceTabInnerHtml(s, DAILY_SRC_LABEL[s])}</button>`).join('');
+            rt.querySelectorAll('.source-btn').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const s = btn.dataset.daily;
+                    if (s === dailyState.src || dailyState.loading) return;
+                    dailyState.src = s;
+                    rt.querySelectorAll('.source-btn').forEach(b => b.classList.toggle('active', b.dataset.daily === s));
+                    loadDailyList($('rankList'));
+                });
+            });
+        }
     }
     if ($('rankNavTitle')) $('rankNavTitle').textContent = '每日推荐';
     if ($('rankNavCount')) $('rankNavCount').textContent = '';
@@ -467,11 +512,61 @@ function resetRankScroll() {
 
 /* ★ 榜单不做持久缓存（用户反馈：命中缓存"先显示→滑一半变 skeleton→又出现"体验差）：
    每次进入统一 skeleton → 新鲜数据，不静默刷新也不复用旧列表 */
+const RANK_CACHE_TTL_MS = 180000;
 const rankBoardCache = {};
-const rankBoardCacheAt = {}; /* ★ lint/回归修复：e8ec26a 去缓存时误删声明但保留 300 行写入，每次 loadRankSource 抛 ReferenceError 被 catch 吞掉 → 榜单渲染中断 */
+const rankBoardCacheAt = {};
 let rankSeq = 0;
 
-async function loadRankSource(src, force, silent) {
+async function fetchRankBoardsForSource(src) {
+    let boards = [];
+    if (src === 'qq') {
+        const j = await fetchJson('/api/rank/qq', 35000);
+        const groups = (j && j.code === 0 && j.data && Array.isArray(j.data.group)) ? j.data.group : null;
+        if (!groups) throw new Error('QQ 榜单接口不可用');
+        groups.forEach(g => (g.toplist || []).forEach((t, ti) => {
+            boards.push({
+                key: t.topId,
+                name: t.title || `榜 ${t.topId}`,
+                cover: (t.song && t.song[0] && t.song[0].cover) || t.cover || '',
+                listen: t.listen || 0,
+                songs: t.song || [],
+                _full: false,
+                hue: (g.groupId + ti) % 10
+            });
+        }));
+        if (!boards.length) throw new Error('QQ 榜单为空');
+    } else if (src === 'kugou') {
+        const obj = await fetchJson('/api/rank/kugou', 40000);
+        const info = (obj && obj.data && Array.isArray(obj.data.info)) ? obj.data.info : [];
+        if (!info.length) throw new Error('酷狗榜单为空');
+        info.forEach((it, i) => {
+            const c = it.album_img_9 || it.banner_9 || it.img_9 || '';
+            boards.push({
+                key: it.rankid,
+                name: it.rankname || '榜单',
+                cover: c ? String(c).replace('{size}', '400') : '',
+                songs: (it.songinfo || []).map(s => normalizeRankSong(s, 'kugou')),
+                playTimes: it.play_times || 0,
+                total: 0,
+                _full: false,
+                hue: i % 10
+            });
+        });
+    } else {
+        const j = await fetchJson('/api/rank/ncm', 35000);
+        const raw = (j && j.code === 0 && Array.isArray(j.data)) ? j.data
+            : ((j && j.code === 0 && j.data && Array.isArray(j.data.data)) ? j.data.data : null);
+        const data = raw || [];
+        if (!data || !data.length) throw new Error('网易云榜单接口不可用');
+        data.forEach((it, i) => boards.push({ key: String(it.id), name: it.name || `榜 ${it.id}`, cover: it.cover || '', songs: null, _full: false, hue: i % 10, meta: it }));
+    }
+    rankBoardCache[src] = boards;
+    rankBoardCacheAt[src] = Date.now();
+    preloadImages(collectCoverUrls(boards, 24), { limit: 24 });
+    return boards;
+}
+
+async function loadRankSource(src, force) {
     /* ★ 防止 src 被污染为 undefined（如点击残留 data-daily 按钮）：非法值一律回落 qq */
     if (!['qq', 'kugou', 'netease'].includes(src)) src = 'qq';
     const my = ++rankSeq;
@@ -479,70 +574,27 @@ async function loadRankSource(src, force, silent) {
     rankState.boards = [];
     rankState.boardIdx = -1;
     rankState.view = 'boards';
-    force = false; /* ★ 去缓存：一律重新拉取 */
-    /* ★ 导航栏/视图先统一复位：无论命中与否，切源都必须回到「榜单宫格 + 无返回栏」，
-       避免从榜内直接切 tab 时残留上一来源的榜名标题栏 */
     setRankNav(false);
     $('rankChips').hidden = true;
-    /* ★ 先强制重建音源 tabs（每日推荐会把 rankTabs 改写成 data-daily 结构），
-       再按当前 src 置高亮——彻底杜绝"没有选中/多选"的错乱残留。
-       顺序与 openRankings 共用 renderRankTabs：QQ→酷狗→网易云，未启用自建的平台往后延 */
     renderRankTabs(src);
     const listEl = $('rankList');
     if (!listEl) return;
+
+    const cached = rankBoardCache[src];
+    const cachedAt = rankBoardCacheAt[src] || 0;
+    if (!force && Array.isArray(cached) && cached.length && (Date.now() - cachedAt < RANK_CACHE_TTL_MS)) {
+        rankState.boards = cached;
+        renderBoards(false);
+        return;
+    }
+
     Aria.skeleton.load(listEl, 'cards', 12);
 
     try {
-        let boards = [];
-        if (src === 'qq') {
-            const j = await fetchJson('/api/rank/qq', 35000);
-            const groups = (j && j.code === 0 && j.data && Array.isArray(j.data.group)) ? j.data.group : null;
-            if (!groups) throw new Error('QQ 榜单接口不可用');
-            groups.forEach(g => (g.toplist || []).forEach((t, ti) => {
-                boards.push({
-                    key: t.topId,
-                    name: t.title || `榜 ${t.topId}`,
-                    cover: (t.song && t.song[0] && t.song[0].cover) || t.cover || '',
-                    listen: t.listen || 0,
-                    songs: t.song || [],
-                    _full: false,   /* 需点击进入后经 /api/rank/qq?id= 拉全量 */
-                    hue: (g.groupId + ti) % 10
-                });
-            }));
-            if (!boards.length) throw new Error('QQ 榜单为空');
-        } else if (src === 'kugou') {
-            const obj = await fetchJson('/api/rank/kugou', 40000);
-            const info = (obj && obj.data && Array.isArray(obj.data.info)) ? obj.data.info : [];
-            if (!info.length) throw new Error('酷狗榜单为空');
-            info.forEach((it, i) => {
-                const c = it.album_img_9 || it.banner_9 || it.img_9 || '';
-                boards.push({
-                    key: it.rankid,
-                    name: it.rankname || '榜单',
-                    cover: c ? String(c).replace('{size}', '400') : '',
-                    songs: (it.songinfo || []).map(s => normalizeRankSong(s, 'kugou')),
-                    /* ★ 酷狗榜单列表只有 3 首预览(songinfo)，play_times 才是卡片真实人气；
-                       歌曲总数 total 在进入榜后从详情接口回填 */
-                    playTimes: it.play_times || 0,
-                    total: 0,
-                    _full: false,
-                    hue: i % 10
-                });
-            });
-        } else {
-            const j = await fetchJson('/api/rank/ncm', 35000);
-            /* 兼容两种形状：老源 60s.viki.moe 返回 data[]；net ease vendor 返回 data.data[] */
-            const raw = (j && j.code === 0 && Array.isArray(j.data)) ? j.data
-                       : ((j && j.code === 0 && j.data && Array.isArray(j.data.data)) ? j.data.data : null);
-            const data = raw || [];
-            if (!data || !data.length) throw new Error('网易云榜单接口不可用');
-            data.forEach((it, i) => boards.push({ key: String(it.id), name: it.name || `榜 ${it.id}`, cover: it.cover || '', songs: null, _full: false, hue: i % 10, meta: it }));
-        }
+        const boards = await fetchRankBoardsForSource(src);
         if (my !== rankSeq) return;
         rankState.boards = boards;
-        rankBoardCache[src] = boards;
-        rankBoardCacheAt[src] = Date.now();
-        renderBoards(!!silent);
+        renderBoards(false);
     } catch (err) {
         if (my !== rankSeq) return;
         Aria.__clearSongView?.(listEl, false);
@@ -662,8 +714,9 @@ function renderSongs(songs) {
     listEl.innerHTML = `
         <div class="rank-list-head">
             <div class="rank-playall">
-                <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><path d="M8 5v14l11-7z"></path></svg>播放全部（${songs.length}）
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M8 5v14l11-7z"></path></svg>播放全部
             </div>
+            <span class="rank-head-meta">${songs.length} 首歌曲</span>
             <button class="setting-btn icon-btn" id="rankPlayAllDl" style="width:34px;height:34px;padding:0;display:inline-flex;align-items:center;justify-content:center;" title="批量下载整单歌曲" aria-label="批量下载">
               <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
             </button>
@@ -672,10 +725,12 @@ function renderSongs(songs) {
         const name = s.song || s.name || s.title || '';
         const singer = s.singer || s.author || '';
         const cover = s.cover || '';
+        const srcBadge = esc(sourceBadgeText(s.source || rankState.src));
+        const durText = esc(formatTrackTimeSec(s.interval || s.duration));
         const np = (window.currentSongData && window.currentSongData.id === String(s.id)) ? ' now-playing-active' : '';
         const isFav = favKeys.has(makeSongKey(s));
         const coverHtml = cover
-            ? `<img class="result-cover" src="${esc(cover)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">`
+            ? `<img class="result-cover" src="${esc(cover)}" alt="" loading="eager" onerror="this.style.visibility='hidden'">`
             : `<div class="result-cover" style="display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,0.1);"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="rgba(255,255,255,0.4)" stroke-width="2"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg></div>`;
         return `<div class="result-item${np}" data-i="${i}">
             <span class="rank-sno">${i + 1}</span>
@@ -684,6 +739,7 @@ function renderSongs(songs) {
                 <div class="result-title">${esc(name)}</div>
                 <div class="result-artist">${esc(singer)}</div>
             </div>
+            <div class="result-meta-col"><span class="result-meta-badge">${srcBadge}</span>${durText ? `<span>${durText}</span>` : ''}</div>
             <div class="result-actions">
                 <button class="result-action-btn" data-action="playnext-rank" data-i="${i}" title="下一首播放">
                     <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4l8 5-8 5V4z"></path><line x1="15" y1="6" x2="21" y2="6"></line><line x1="15" y1="12" x2="21" y2="12"></line><line x1="5" y1="18" x2="21" y2="18"></line></svg>
@@ -826,16 +882,22 @@ function normalizeRankSong(s, src) {
     if (src === 'kugou') {
         out.hash = s.hash || tp.hash_multitrack || tp.ogg_320_hash || s['320hash'] || '';
         out.id = out.hash || String(s.album_audio_id || s.id || '');
-        /* 歌手兜底：酷狗榜内作者的 filename 形如「作者 - 歌名」，singername 可能为空 */
-        if (!out.singer && name) {
-            const m = String(name).match(/^(.*?)\s*-\s*(.*)$/);
-            if (m && m[2]) out.singer = m[1].trim();
-        }
+        /* 酷狗榜单/接口常给 "歌手 - 歌名" 形 filename，同步剥离前缀与补齐歌手 */
+        const cleanKg = cleanKugouSongMeta({
+            song: name,
+            oriSongName: s.ori_audio_name || s.OriSongName || '',
+            suffix: s.suffix || s.Suffix || '',
+            fileName: s.filename || s.FileName || '',
+            singer: out.singer,
+        });
+        if (cleanKg.song) out.song = cleanKg.song;
+        if (!out.singer && cleanKg.singer) out.singer = cleanKg.singer;
     }
     if (src === 'netease') out.id = String(s.id);
     if (src === 'qq') out.id = String(s.songId || s.id);
-    /* QQ 的 mid / 酷狗的 hash 必须一路带到 loadOnlineSong，否则它只能拿 id 反查元数据 */
+    /* QQ 的 mid / mediaMid / 酷狗的 hash 必须一路带到 loadOnlineSong，否则只能拿 id 反查元数据 */
     if (s.mid) out.mid = String(s.mid);
+    if (s.mediaMid || s.strMediaMid) out.mediaMid = String(s.mediaMid || s.strMediaMid);
     if (s.hash) out.hash = String(s.hash);
     if (s.interval != null) out.interval = s.interval;
     return out;
@@ -945,27 +1007,75 @@ function openRecent() {
     const listEl = $('recentList');
     if (!list.length) {
         Aria.__clearSongView?.(listEl, false);
-        listEl.innerHTML = '<div class="rank-empty">还没有播放过歌曲<br>去搜索 / 榜单 / 收藏里点一首吧</div>';
+        listEl.innerHTML = `
+            <div class="aria-empty-state">
+                <div class="aria-empty-ico"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"></circle><polyline points="12 7 12 12 15 14"></polyline></svg></div>
+                <div class="aria-empty-title">还没有播放过歌曲</div>
+                <div class="aria-empty-sub">听过的旋律会自动沉淀在这里，方便随时回味</div>
+                <div class="aria-empty-actions">
+                    <button type="button" class="aria-empty-btn" data-recent-nav="roaming">开启听歌漫游</button>
+                    <button type="button" class="aria-empty-btn is-ghost" data-recent-nav="rankings">逛逛热门榜单</button>
+                </div>
+            </div>`;
+        listEl.querySelectorAll('[data-recent-nav]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                const route = btn.getAttribute('data-recent-nav');
+                if (route && typeof globalThis.Aria?.workspaceHub?.openRoute === 'function') {
+                    globalThis.Aria.workspaceHub.openRoute(route);
+                }
+            });
+        });
         return;
     }
-    listEl.innerHTML = list.map((it, i) => `
-        <div class="result-item" data-i="${i}">
-            ${it.cover ? `<img class="result-cover" src="${esc(it.cover)}" alt="" onerror="this.style.visibility='hidden'">` : `<div class="result-cover" style="display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,0.1);"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="rgba(255,255,255,0.4)" stroke-width="2"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg></div>`}
-            <div class="result-info">
-                <div class="result-title">${esc(it.title)}</div>
-                <div class="result-artist">${esc(it.artist)}${it.source ? ' · ' + ({tencent:'QQ',kugou:'酷狗',netease:'网易',kuwo:'酷我'}[it.source] || it.source) : ''} · ${it.at ? new Date(it.at).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : ''}</div>
+    listEl.innerHTML = `
+        <div class="rank-list-head">
+            <div class="play-all-btn" id="recentPlayAllBtn">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M6 4l14 8-14 8V4z"></path></svg>
+                <span>播放全部</span>
             </div>
-            <div class="result-actions">
-                <button class="result-action-btn" data-action="playnext-recent" data-i="${i}" title="下一首播放">
-                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4l8 5-8 5V4z"></path><line x1="15" y1="6" x2="21" y2="6"></line><line x1="15" y1="12" x2="21" y2="12"></line><line x1="5" y1="18" x2="21" y2="18"></line></svg>
-                </button>
-                <button class="result-action-btn" data-action="addnow-recent" data-i="${i}" title="加入当前播放">
-                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 5v14l11-7z"></path></svg>
-                </button>
-                <button class="rank-del" data-i="${i}" title="移出">×</button>
-            </div>
-        </div>`).join('');
-    Aria.__applySongViewTo?.(listEl);
+            <span class="rank-head-meta">${list.length} 条播放记录</span>
+            <button type="button" class="setting-btn" id="recentClearBtn" style="height:32px;padding:0 12px;border-radius:999px;font-size:12px;">清空记录</button>
+        </div>
+        ${list.map((it, i) => {
+            const srcBadge = esc(sourceBadgeText(it.source));
+            const timeStr = it.at ? esc(new Date(it.at).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })) : '';
+            return `
+                <div class="result-item" data-i="${i}">
+                    ${it.cover ? `<img class="result-cover" src="${esc(it.cover)}" alt="" loading="eager" onerror="this.style.visibility='hidden'">` : `<div class="result-cover" style="display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,0.1);"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="rgba(255,255,255,0.4)" stroke-width="2"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg></div>`}
+                    <div class="result-info">
+                        <div class="result-title">${esc(it.title)}</div>
+                        <div class="result-artist">${esc(it.artist)}</div>
+                    </div>
+                    <div class="result-meta-col"><span class="result-meta-badge">${srcBadge}</span>${timeStr ? `<span>${timeStr}</span>` : ''}</div>
+                    <div class="result-actions">
+                        <button class="result-action-btn" data-action="playnext-recent" data-i="${i}" title="下一首播放">
+                            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4l8 5-8 5V4z"></path><line x1="15" y1="6" x2="21" y2="6"></line><line x1="15" y1="12" x2="21" y2="12"></line><line x1="5" y1="18" x2="21" y2="18"></line></svg>
+                        </button>
+                        <button class="result-action-btn" data-action="addnow-recent" data-i="${i}" title="加入当前播放">
+                            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 5v14l11-7z"></path></svg>
+                        </button>
+                        <button class="rank-del" data-i="${i}" title="移出" aria-label="移出"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg></button>
+                    </div>
+                </div>`;
+        }).join('')}`;
+    Aria.__mountSongView(listEl);
+    const playAllBtn = $('recentPlayAllBtn');
+    if (playAllBtn) {
+        playAllBtn.onclick = () => {
+            const playable = list
+                .map(it => toPlayItem({ source: it.source, id: it.id, mid: it.mid, hash: it.hash, song: it.title, singer: it.artist, cover: it.cover }))
+                .filter(s => s.id || s.mid || s.hash);
+            if (playable.length) playAllRankSongs(playable);
+        };
+    }
+    const clearBtn = $('recentClearBtn');
+    if (clearBtn) {
+        clearBtn.onclick = () => {
+            saveRecentHistory([]);
+            openRecent();
+            renderRecentWidget();
+        };
+    }
     listEl.querySelectorAll('.result-item').forEach(el => {
         el.onclick = (e) => {
             if (e.target.closest('.rank-del') || e.target.closest('.result-action-btn')) return;
@@ -1016,8 +1126,50 @@ function openRecent() {
             renderRecentWidget();
         };
     });
+    /* 清空历史已在工具条 #recentClearBtn 直接提供 */
 }
 function closeRecent() { $('recentOverlay')?.classList.remove('visible'); }
+
+registerRoutePrewarmer('recent', async () => {
+    await preloadImages(collectCoverUrls(getRecentHistory(), 24), { limit: 24 });
+});
+
+registerRoutePrewarmer('daily', async () => {
+    const enabledSrcs = dailySrcOrder.filter((s) => {
+        try { return !!(typeof selfhostEnabled === 'function' && selfhostEnabled(s)); } catch { return false; }
+    });
+    const srcs = enabledSrcs.length ? enabledSrcs : ['netease'];
+    const urls = [];
+    await Promise.all(srcs.map(async (src) => {
+        const cached = dailyState.cache[src];
+        if (Array.isArray(cached) && cached.length) {
+            urls.push(...collectCoverUrls(cached, 14));
+            return;
+        }
+        try {
+            const res = await dayRecommend(src);
+            if (res && res.ok && Array.isArray(res.list) && res.list.length) {
+                dailyState.cache[src] = res.list;
+                urls.push(...collectCoverUrls(res.list, 14));
+            }
+        } catch (e) { logCatch('rankings', e); }
+    }));
+    await preloadImages(urls, { limit: 24 });
+});
+
+registerRoutePrewarmer('rankings', async () => {
+    const ordered = orderedRankSources();
+    const src = ordered[0] || rankState.src || 'qq';
+    const cached = rankBoardCache[src];
+    const cachedAt = rankBoardCacheAt[src] || 0;
+    if (Array.isArray(cached) && cached.length && (Date.now() - cachedAt < RANK_CACHE_TTL_MS)) {
+        await preloadImages(collectCoverUrls(cached, 24), { limit: 24 });
+        return;
+    }
+    try {
+        await fetchRankBoardsForSource(src);
+    } catch (e) { logCatch('rankings', e); }
+});
 
 /* ============================================================
  * 四、播放统计（累计写入交由 core/listenStatsReport；弹窗呈现交由 app/256-listen-stats）
@@ -1090,7 +1242,7 @@ window.batchDownloadSongs = async function (songs, label) {
         const mid = s.mid || '';
         if (!src || !id) { fail++; continue; }
         try {
-            const url = await fetchPlayUrlForPreload(String(id), mid, src, s.title || s.song || '', s.duration || s.interval || 0, s.artist || s.singer || '');
+            const url = await fetchPlayUrlForPreload(String(id), mid, src, s.title || s.song || '', s.duration || s.interval || 0, s.artist || s.singer || '', s.mediaMid || '');
             if (!url) { fail++; continue; }
             let blob = null;
             try {

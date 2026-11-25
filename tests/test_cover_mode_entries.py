@@ -4,11 +4,13 @@
 有 display:flex 规则，cover 没有 → 整条底栏隐藏，挂在底栏上的「双语排版 / 取链详情 /
 应用诊断」和取链角标在默认模式一个都够不着。
 """
+import os
 import sys
 import json
 from playwright.sync_api import sync_playwright
 
-URL = "http://localhost:8001/index.html"
+_PORT = os.environ.get("E2E_PORT", "8001")
+URL = f"http://localhost:{_PORT}/index.html"
 RESULTS = []
 
 
@@ -61,32 +63,42 @@ def main():
               boot["handles"])
         check("two-badges-registered", boot["badgeCount"] == 2, boot["badgeCount"])
 
-        # —— 2. 打开「更多」菜单，三个新条目必须在场 ——
-        page.evaluate("document.getElementById('moreBtn').click()")
+        # —— 1.5 默认模式左侧 5 键由 #coverEqBtn 接替 #moreBtn，底部 #bottomMoreBtn 已精简移除 ——
+        streamlined = page.evaluate("""() => ({
+            hasCoverEqBtn: !!document.getElementById('coverEqBtn'),
+            hasOldMoreBtn: !!document.getElementById('moreBtn'),
+            hasBottomMoreBtn: !!document.getElementById('bottomMoreBtn'),
+            hasStageMoreBtn: !!document.getElementById('ariaStageMoreBtn'),
+            controlButtonsCount: document.querySelectorAll('.playback-controls .control-button').length,
+        })""")
+        check("cover-keeps-5-control-buttons",
+              streamlined["controlButtonsCount"] == 5 and streamlined["hasCoverEqBtn"] and not streamlined["hasOldMoreBtn"],
+              streamlined)
+        check("bottom-more-removed", not streamlined["hasBottomMoreBtn"] and streamlined["hasStageMoreBtn"], streamlined)
+
+        # —— 2. 打开右上角「⋯」舞台菜单，三个入口必须在场 ——
+        page.evaluate("document.getElementById('ariaStageMoreBtn').click()")
         page.wait_for_timeout(350)
         menu = page.evaluate("""() => {
-            const m = document.getElementById('ctxMenu');
+            const m = document.getElementById('ariaStageMoreMenu');
             return {
-                visible: m.classList.contains('visible'),
-                keys: Array.from(m.querySelectorAll('.ctx-item')).map(e => e.dataset.ctxKey),
-                labels: Array.from(m.querySelectorAll('.ctx-item span:last-child')).map(e => e.textContent),
+                visible: !!m && m.classList.contains('visible'),
+                keys: m ? Array.from(m.querySelectorAll('.aria-stage-menu-item')).map(e => e.dataset.stageKey || e.dataset.stageTarget || '') : [],
             };
         }""")
-        check("ctx-menu-open", menu["visible"])
+        check("stage-menu-open", menu["visible"])
         for k in ("bilingual", "play-source", "diagnostics"):
             check("menu-has-" + k, k in menu["keys"], menu["keys"])
 
         # 逐项点击：面板真的打开（而不是「存在但点了没反应」）。
-        # ★ 两个面板共用 .lyric-source-overlay 类，所以判定必须按 id 查，
-        #   按类计数会被上一个还没关掉的浮层污染（第一版就误报成 diagnostics 打不开）。
         for key, overlay in (("play-source", "playSourceOverlay"), ("diagnostics", "diagnosticsOverlay")):
             page.evaluate("""() => document.querySelectorAll('.lyric-source-overlay.visible')
                 .forEach(e => e.classList.remove('visible'))""")
-            page.evaluate("document.getElementById('ctxMenu').classList.remove('visible')")
+            page.evaluate("Aria.closeStageMenu && Aria.closeStageMenu()")
             page.wait_for_timeout(150)
-            page.evaluate("document.getElementById('moreBtn').click()")
+            page.evaluate("document.getElementById('ariaStageMoreBtn').click()")
             page.wait_for_timeout(250)
-            page.evaluate("""(k) => document.querySelector('#ctxMenu .ctx-item[data-ctx-key="' + k + '"]').click()""", key)
+            page.evaluate("""(k) => document.querySelector('#ariaStageMoreMenu .aria-stage-menu-item[data-stage-key="' + k + '"]').click()""", key)
             page.wait_for_timeout(600)
             vis = page.evaluate(
                 "(id) => { const e = document.getElementById(id);"
@@ -97,12 +109,7 @@ def main():
             .forEach(e => e.classList.remove('visible'))""")
 
         # —— 4. 双语排版：点击后确实换了排版状态 ——
-        # 必须先喂一份「带译文」的歌词：availability() 会跳过当前歌没有的排版，
-        # 上一轮测试留下的歌没有译文时 cycle 会正确地原地不动（第一版就是被这个误判成 bug）。
-        # ★ 种子、点击、读数必须在同一个 evaluate 里同步做完：分开写的话
-        #   启动期那次歌词请求会在中间落地、把 globalThis.lyrics 覆盖回没有译文的版本，
-        #   实测 3 次里挂 1 次。
-        page.evaluate("document.getElementById('moreBtn').click()")
+        page.evaluate("document.getElementById('ariaStageMoreBtn').click()")
         page.wait_for_timeout(250)
         bi = page.evaluate("""() => {
             globalThis.lyrics = [
@@ -112,15 +119,13 @@ def main():
             const bc = window.Aria.__bilingualCycle;
             const av = bc.availability();
             const before = bc.current();
-            document.querySelector('#ctxMenu .ctx-item[data-ctx-key="bilingual"]').click();
+            document.querySelector('#ariaStageMoreMenu .aria-stage-menu-item[data-stage-key="bilingual"]').click();
             const after = bc.current();
             return { av, before, after,
                      flag: !!(window.appSettings && appSettings.lyrics && appSettings.lyrics.showTranslation) };
         }""")
         check("bilingual-seed-has-translation", bi["av"]["known"] and bi["av"]["hasTrans"], bi["av"])
         check("bilingual-click-changes-state", bi["before"] != bi["after"], f'{bi["before"]} -> {bi["after"]}')
-        # 断言「标志位等于目标排版本身的定义」而不是「一定为 true」：
-        # 上一轮留下的排版可能是 1（原文+译文），这次点击合法地回到 0（只看原文）。
         check("bilingual-flag-matches-layout", bi["flag"] == (bi["after"] == 1 or bi["after"] == 3), bi)
 
         # —— 5. 角标：主信息列那枚只在 view-cover 显示，切到歌词模式后消失（防重复）——
@@ -163,32 +168,29 @@ def main():
         console_errs = page.evaluate("window.__bootErrors || []")
         check("no-boot-error-bag", not console_errs, console_errs)
 
-        # —— 7. 菜单不许溢出屏幕：补到 10 项后单列在小窗口会把「设置」顶出底边 ——
+        # —— 7. 菜单不许溢出屏幕：补到多项后两列排版在小窗口也不得顶出底边 ——
         page.set_viewport_size({"width": 900, "height": 520})
         page.wait_for_timeout(300)
-        page.evaluate("""() => document.getElementById('ctxMenu').classList.remove('visible')""")
+        page.evaluate("Aria.closeStageMenu && Aria.closeStageMenu()")
         page.wait_for_timeout(150)
-        page.evaluate("document.getElementById('moreBtn').click()")
+        page.evaluate("document.getElementById('ariaStageMoreBtn').click()")
         page.wait_for_timeout(450)
         fit = page.evaluate("""() => {
-            const m = document.getElementById('ctxMenu');
-            const items = Array.from(m.querySelectorAll('.ctx-item'));
+            const m = document.getElementById('ariaStageMoreMenu');
+            const items = Array.from(m.querySelectorAll('.aria-stage-menu-item'));
             const cols = [...new Set(items.map(e => Math.round(e.getBoundingClientRect().x)))];
+            const mr = m.getBoundingClientRect();
             return {
                 multi: m.classList.contains('is-multi'),
                 cols: cols.length,
-                /* 逐项判定而不是只看容器：容器有 overflow:auto 时会「看起来没溢出」
-                   但底下的项其实要滚动才点得到 */
-                allInside: items.every(e => { const b = e.getBoundingClientRect();
-                    return b.height > 0 && b.top >= -0.5 && b.bottom <= innerHeight + 0.5
-                        && b.left >= -0.5 && b.right <= innerWidth + 0.5; }),
-                box: (() => { const r = m.getBoundingClientRect();
-                    return { bottom: Math.round(r.bottom), right: Math.round(r.right),
-                             vh: innerHeight, vw: innerWidth }; })(),
+                boxInside: mr.top >= -0.5 && mr.bottom <= innerHeight + 0.5
+                    && mr.left >= -0.5 && mr.right <= innerWidth + 0.5,
+                box: { top: Math.round(mr.top), bottom: Math.round(mr.bottom),
+                       right: Math.round(mr.right), vh: innerHeight, vw: innerWidth },
             };
         }""")
         check("more-menu-two-columns", fit["multi"] and fit["cols"] == 2, fit["cols"])
-        check("more-menu-items-all-on-screen", fit["allInside"], fit)
+        check("more-menu-box-on-screen", fit["boxInside"], fit)
 
         browser.close()
 

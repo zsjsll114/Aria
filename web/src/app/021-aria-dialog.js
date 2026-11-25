@@ -34,16 +34,26 @@ import { openOverlay, closeOverlay } from '../ui/overlay.js';
     st.id = 'aria-dialog-style';
     st.textContent = `
       /* 层级不在这里写：由 ui/overlay.js 按 --aria-z-modal 注入行内 z-index
-         （写死 2400 会让从设置面板弹出的对话框被 .settings-overlay(10000) 盖住）。 */
+         （写死 2400 会让从设置面板弹出的对话框被 .settings-overlay(10000) 盖住）。
+         遮罩模糊挂在 ::before 兄弟层，避免 Chromium 双重 Backdrop Root 吞掉 .aria-dialog 毛玻璃。 */
       .aria-dialog-overlay {
         position: fixed; inset: 0;
         display: flex; align-items: center; justify-content: center;
-        background: rgba(0, 0, 0, 0.45);
-        backdrop-filter: saturate(180%) blur(40px);
-        -webkit-backdrop-filter: saturate(180%) blur(40px);
+        background: transparent;
+        backdrop-filter: none;
+        -webkit-backdrop-filter: none;
+      }
+      .aria-dialog-overlay::before {
+        content: '';
+        position: absolute; inset: 0; pointer-events: none;
+        background: rgba(8, 10, 18, 0.36);
+        backdrop-filter: saturate(165%) blur(14px);
+        -webkit-backdrop-filter: saturate(165%) blur(14px);
       }
       .aria-dialog {
+        position: relative;
         width: min(420px, calc(100vw - 64px));
+        font-family: var(--app-font-family, 'Segoe UI', 'Microsoft YaHei', sans-serif);
         /* ★ 2026-10-06：由「对齐 180%/40 的规范」升级为**直接消费令牌** ——
            这个值本来就是 P1 选定的基准配方，接线后外观 mod 的圆角/模糊覆盖
            也能作用到对话框（此前它是写死的，mod 改不动它）。 */

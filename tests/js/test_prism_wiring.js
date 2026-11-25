@@ -53,3 +53,10 @@ test('W5 切镜性能决策接进引擎（预热降阈 + 旧镜底板冻结复�
     assert.ok(JS.includes('canReuseFrozenPlate'), '转场没接冻结复用决策');
     assert.ok(JS.includes('frozen-reuse'), '旧镜后续帧仍在重栅格化（卡顿未修）');
 });
+
+test('W6 卡顿优化：支持性能配置档、裁剪脏区光栅化、底板签名缓存与语义情绪键', () => {
+    assert.ok(JS.includes('setPerfConfig('), '缺 setPerfConfig 实现');
+    assert.ok(JS.includes('_computePlateSig(') && JS.includes('_rasterizeDirtyPlate('), '缺底板签名缓存与 dirtyRect 局部清理');
+    assert.ok(JS.includes('_emotionKey'), '缺语义级情绪词对比');
+    assert.ok(CSS.includes('html#ariaRoot.is-software-renderer .player-container.view-prism .bottom-control-bar'), 'prism.css 缺 #ariaRoot 锚定降级规则');
+});

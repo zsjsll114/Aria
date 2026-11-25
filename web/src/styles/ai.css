@@ -173,10 +173,10 @@
         .ai-status-panel {
             position: fixed;
             /* ★ 让出标题栏与右上角操作按钮行（含 hover 放大/安全距离），避免重叠 */
-            top: calc(var(--titlebar-top-offset, 0px) + clamp(84px, calc(5vh + 72px), 104px));
+            top: calc(var(--titlebar-top-offset, 0px) + clamp(84px, calc(2.4vh + 68px), 102px));
             right: clamp(10px, 2vw, 30px);
             width: 320px;
-            max-height: 200px;
+            max-height: min(220px, calc(100vh - var(--titlebar-top-offset, 0px) - 124px));
             background: rgba(255, 255, 255, 0.08);
             backdrop-filter: saturate(180%) blur(30px);
             -webkit-backdrop-filter: saturate(180%) blur(30px);
@@ -390,6 +390,10 @@
 
         .source-btn {
             flex: 1;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
             padding: 7px 12px;
             background: transparent;
             border: none;
@@ -401,6 +405,26 @@
             /* 唯一需要成套属性之外的一项：.active 才出现 blur(20px)，不加进来会硬闪。
                不把 backdrop-filter 收进 --t-* 令牌：那会让 50 处控件都去过渡模糊，低配机吃不消。 */
             transition: var(--t-slow), backdrop-filter var(--d-slow) var(--e-enter-soft);
+        }
+
+        .source-btn .aria-src-ico {
+            width: 15px;
+            height: 15px;
+            flex: 0 0 15px;
+            border-radius: 3px;
+            opacity: 0.78;
+            filter: saturate(0.86);
+            transition: opacity var(--d-fast) var(--e-enter-soft), filter var(--d-fast) var(--e-enter-soft), transform var(--d-fast) var(--e-enter-soft);
+        }
+
+        .source-btn:hover .aria-src-ico,
+        .source-btn.active .aria-src-ico {
+            opacity: 1;
+            filter: saturate(1.06);
+        }
+
+        .source-btn .aria-src-lbl {
+            line-height: 1.2;
         }
 
         .source-btn.active {
@@ -858,14 +882,21 @@
         /* ========== AI 模型列表弹窗 ========== */
         .ai-models-overlay {
             position: fixed; top: 0; left: 0; width: 100%; height: 100%;
-            background: rgba(0,0,0,0.45); backdrop-filter: saturate(180%) blur(40px); -webkit-backdrop-filter: saturate(180%) blur(40px);
+            box-sizing: border-box;
+            background: transparent; backdrop-filter: none; -webkit-backdrop-filter: none;
             align-items: center; justify-content: center; z-index: 10001; padding: 20px;
         }
+        .ai-models-overlay::before {
+            content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+            background: rgba(8, 10, 18, 0.36);
+            backdrop-filter: saturate(165%) blur(14px);
+            -webkit-backdrop-filter: saturate(165%) blur(14px);
+        }
         .ai-models-modal {
-            width: min(520px, 100%); max-height: 70vh; display: flex; flex-direction: column;
-            background: rgba(255,255,255,0.12); backdrop-filter: saturate(200%) blur(60px); -webkit-backdrop-filter: saturate(200%) blur(60px);
-            border: 1px solid rgba(255,255,255,0.18); border-radius: 24px; overflow: hidden;
-            box-shadow: 0 8px 32px rgba(0,0,0,0.35), inset 0 1px 0 rgba(255,255,255,0.15);
+            width: min(520px, 100%); max-width: 100%; max-height: min(680px, 100%); display: flex; flex-direction: column;
+            background: rgba(255, 255, 255, 0.13); backdrop-filter: saturate(200%) blur(56px); -webkit-backdrop-filter: saturate(200%) blur(56px);
+            border: 1px solid rgba(255, 255, 255, 0.22); border-radius: 24px; overflow: hidden;
+            box-shadow: 0 20px 56px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.22);
         }
         .ai-models-header {
             display: flex; align-items: center; justify-content: space-between;

@@ -144,6 +144,9 @@ function initSettingsPanel() {
                 /* 关闭时暂停预览引擎（全部退出路径统一收口，见 pausePreview） */
                 pausePreview();
             });
+            if (typeof window !== 'undefined') {
+                window.addEventListener('aria:settings-close', pausePreview);
+            }
 
             /* ★ 重新打开新手引导向导 (OOBE) 事件绑定 */
             const triggerOobe = () => {
@@ -329,6 +332,9 @@ function initSettingsPanel() {
                         try { renderFontManagerUI(); } catch (e) { logCatch('settingsPanel', e); }
                         try { buildAdvancedFontUI(); } catch (e) { logCatch('settingsPanel', e); }
                         try { initFontUploadBindings(); } catch (e) { logCatch('settingsPanel', e); }
+                        try { refreshFontDropdown(); } catch (e) { logCatch('settingsPanel', e); }
+                    }
+                    if (tabName === 'lyrics') {
                         try { refreshFontDropdown(); } catch (e) { logCatch('settingsPanel', e); }
                     }
                     if (tabName === 'ai') {
@@ -591,11 +597,36 @@ function initSettingsPanel() {
                 appSettings.playback.startFade = v;
                 saveSettings();
             });
-            bindToggle('setAutomix', !!(appSettings.playback.automix && appSettings.playback.automix.enabled), (v) => {
+            const automixModeRow = typeof document !== 'undefined' ? document.getElementById('automixModeRow') : null;
+            const automixSkipAlbumRow = typeof document !== 'undefined' ? document.getElementById('automixSkipAlbumRow') : null;
+            const showAutomixRows = (on) => {
+                if (automixModeRow) automixModeRow.style.display = on ? '' : 'none';
+                if (automixSkipAlbumRow) automixSkipAlbumRow.style.display = on ? '' : 'none';
+            };
+            const automixCfg = appSettings.playback.automix || {};
+            showAutomixRows(!!automixCfg.enabled);
+            bindToggle('setAutomix', !!automixCfg.enabled, (v) => {
                 appSettings.playback.automix = appSettings.playback.automix || {};
                 appSettings.playback.automix.enabled = v;
+                showAutomixRows(v);
                 saveSettings();
-                /* 开启瞬间无需重启：scheduler 每次 timeupdate 都会重读 isEnabled() */
+                /* 开启且正播放同源/本地音频时轻触建图，让 DJ 低音接力与滤波立即就位 */
+                if (v && audio && audio.src) {
+                    const src = audio.src;
+                    if (src.startsWith('blob:') || src.startsWith('/') || src.includes('localhost:8001') || src.includes('127.0.0.1:8001')) {
+                        ensureAudioGraph('automix-toggle').catch((e) => logCatch('settings', e));
+                    }
+                }
+            });
+            bindBtnGroup('setAutomixMode', automixCfg.mode || 'smart', (val) => {
+                appSettings.playback.automix = appSettings.playback.automix || {};
+                appSettings.playback.automix.mode = val;
+                saveSettings();
+            });
+            bindToggle('setAutomixSkipAlbum', automixCfg.skipSameAlbum !== false, (v) => {
+                appSettings.playback.automix = appSettings.playback.automix || {};
+                appSettings.playback.automix.skipSameAlbum = v;
+                saveSettings();
             });
 
             const sfd = typeof document !== 'undefined' ? document.getElementById('setFadeDuration') : null;

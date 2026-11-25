@@ -44,7 +44,8 @@ import {
     describeDecision,
 } from '../core/nextUp.js';
 import { registerAudioListener } from '../core/dualDeck.js';
-import { crossfadeProgress, CROSSFADE_SWAP_AT } from '../core/automix/crossfader.js';
+import { crossfadeProgress, crossfadeStyle, CROSSFADE_SWAP_AT } from '../core/automix/crossfader.js';
+import { AUTOMIX_STYLE_TAG } from '../core/automix/decision.js';
 
 const TAG = 'nextUp';
 const SETTING_KEY = 'nextUp';
@@ -442,8 +443,10 @@ function applyCrossingUi(p, prefs) {
         const decision = evaluateNextUp(takeSnapshot(prefs)).decision;
         if (decision && decision.namesSong) renderBar(decision);
     } catch (e) { logCatch(TAG, e); }
+    const styleKey = crossfadeStyle();
+    const noteText = tx((styleKey && AUTOMIX_STYLE_TAG[styleKey]) || '正在交叉混音');
     setText(refs.tag, tx('过渡中'));
-    setText(refs.note, tx('正在交叉混音'));
+    setText(refs.note, noteText);
     toggleClass(refs.note, 'nu-empty', false);
     setText(refs.count, '');
     setText(refs.countUnit, '');
@@ -452,7 +455,7 @@ function applyCrossingUi(p, prefs) {
     if (refs.cta) refs.cta.disabled = true;
     refs.bar.removeAttribute('data-nu-clickable');
     refs.bar.style.setProperty('--nu-progress', Math.max(0, Math.min(1, p)).toFixed(4));
-    refs.bar.setAttribute('aria-label', tx('正在交叉混音'));
+    refs.bar.setAttribute('aria-label', noteText);
     refs.layer.classList.add('nu-on');
     refs.layer.setAttribute('aria-hidden', 'false');
     _revealed = { key: 'automix-crossing', signature: 'automix-crossing', summary: '过渡中' };
@@ -660,7 +663,7 @@ export function mountNextUpSettingsUI(targetHost) {
                 '<button type="button" class="setting-toggle" id="nuEnabledToggle"></button>')}
             ${rowHTML('提前浮出', '切歌前多少秒浮出提示条（3~15 秒）',
                 `<input type="range" class="setting-slider" id="nuLeadSlider" min="${LEAD_MIN_SECONDS}" max="${LEAD_MAX_SECONDS}" step="1">
-                 <span class="setting-value"><span id="nuLeadVal">5</span> ${esc(tx('秒'))}</span>`)}`;
+                 <span class="setting-value"><span id="nuLeadVal">5</span> <span class="setting-value">${esc(tx('秒'))}</span></span>`)}`;
         host.appendChild(group);
 
         group.querySelector('#nuEnabledToggle')?.addEventListener('click', () => {

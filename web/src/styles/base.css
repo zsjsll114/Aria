@@ -1,15 +1,16 @@
-        * {
-            margin: 0;
-            padding: 0;
-            box-sizing: border-box;
-            font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif;
-            font-weight: 800;
-        }
-
         html, body {
             width: 100%;
             height: 100%;
             overflow: hidden;
+            font-family: var(--app-font-family, 'Segoe UI', 'Microsoft YaHei', sans-serif);
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            font-family: inherit;
+            font-weight: 800;
         }
 
         body {
@@ -1207,7 +1208,7 @@
         .lrc-original {
             --font-size: clamp(18px, 2.4vw, 28px);
             font-size: var(--font-size);
-            font-weight: 600;
+            font-weight: 800;
             margin-top: 5px;
             margin-bottom: 2px;
             line-height: 1.4;
@@ -1252,10 +1253,17 @@
         .words-container {
             display: block;
             font-family: inherit;
+            font-weight: inherit;
             word-wrap: break-word;
             white-space: normal;
             max-width: 100%;
             overflow: visible;
+        }
+
+        /* 继承 .lrc-original 的字重，防止全局 * { font-weight: 800 } 覆盖逐字容器与情感词 */
+        .words-container *,
+        .lrc-original .lrc-emotion-word {
+            font-weight: inherit;
         }
 
         .word {
@@ -1377,16 +1385,20 @@
         }
 
         /* 在线搜索区域 */
-        /* 搜索弹窗页面 - iOS 18 毛玻璃风格 */
+        /* 搜索弹窗页面 - iOS 18 毛玻璃风格
+           ★ 2026-11-21：遮罩与轻量背景虚化收敛至 ::before 兄弟伪元素，
+           绝不在 .search-overlay 本体挂 backdrop-filter，彻底消除 Chromium/WebView2
+           双重 Backdrop Root 嵌套导致子 .search-modal / .sleep-timer-panel 毛玻璃失效的问题。 */
         .search-overlay {
             position: fixed;
             top: 0;
             left: 0;
             width: 100%;
             height: 100%;
-            background: rgba(0, 0, 0, 0.45);
-            backdrop-filter: saturate(180%) blur(40px);
-            -webkit-backdrop-filter: saturate(180%) blur(40px);
+            box-sizing: border-box;
+            background: transparent;
+            backdrop-filter: none;
+            -webkit-backdrop-filter: none;
             /* display 由 motion.css 的浮层机制接管（常驻 flex + opacity/visibility），
                原先这里是 display:none ↔ flex，导致只有入场、没有退场 */
             align-items: center;
@@ -1395,17 +1407,30 @@
             padding: 20px;
         }
 
+        .search-overlay::before {
+            content: '';
+            position: absolute;
+            inset: 0;
+            z-index: -1;
+            pointer-events: none;
+            background: rgba(8, 10, 18, 0.36);
+            backdrop-filter: saturate(165%) blur(14px);
+            -webkit-backdrop-filter: saturate(165%) blur(14px);
+        }
+
         .search-modal {
             width: min(640px, 100%);
+            max-width: 100%;
             height: min(80vh, 700px);
-            background: rgba(255, 255, 255, 0.12);
-            backdrop-filter: saturate(200%) blur(60px);
-            -webkit-backdrop-filter: saturate(200%) blur(60px);
-            border: 1px solid rgba(255, 255, 255, 0.18);
+            max-height: 100%;
+            background: rgba(255, 255, 255, 0.13);
+            backdrop-filter: saturate(200%) blur(56px);
+            -webkit-backdrop-filter: saturate(200%) blur(56px);
+            border: 1px solid rgba(255, 255, 255, 0.22);
             border-radius: 24px;
             box-shadow:
-                0 8px 32px rgba(0, 0, 0, 0.35),
-                inset 0 1px 0 rgba(255, 255, 255, 0.15);
+                0 20px 56px rgba(0, 0, 0, 0.4),
+                inset 0 1px 0 rgba(255, 255, 255, 0.22);
             display: flex;
             flex-direction: column;
             overflow: hidden;
@@ -1540,6 +1565,9 @@
         }
 
         /* ★ Tauri 桌面端安全区：主内容与全屏浮层让出标题栏高度，避免与标题栏/右上角按钮重叠 */
+        body.aria-desktop {
+            --titlebar-top-offset: var(--titlebar-height);
+        }
         body.aria-desktop .player-container {
             padding-top: calc(clamp(10px, 2vh, 30px) + var(--titlebar-height));
         }
@@ -1731,124 +1759,6 @@
     margin-bottom: 0;
     gap: 10px;
 }
-
-.lyrics-empty-state[hidden],
-.les-btn[hidden] {
-    display: none !important;
-}
-
-.player-container:not(.view-cover):not(.view-lyrics) .lyrics-empty-state {
-    display: none !important;
-}
-
-.lyrics-empty-state {
-    position: absolute;
-    inset: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 24px 36px;
-    z-index: 2;
-    pointer-events: auto;
-}
-
-.les-card {
-    width: min(440px, 100%);
-    padding: 30px 28px 26px;
-    border-radius: 24px;
-    background: rgba(14, 16, 22, 0.44);
-    border: 1px solid rgba(255, 255, 255, 0.09);
-    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.07);
-    backdrop-filter: blur(20px) saturate(145%);
-    -webkit-backdrop-filter: blur(20px) saturate(145%);
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    text-align: center;
-    gap: 10px;
-}
-
-.les-emblem {
-    width: 64px;
-    height: 64px;
-    margin-bottom: 4px;
-    border-radius: 18px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: rgba(var(--aria-accent-rgb, 140, 170, 255), 0.14);
-    border: 1px solid rgba(var(--aria-accent-rgb, 140, 170, 255), 0.24);
-    color: rgba(255, 255, 255, 0.88);
-}
-
-.les-title {
-    font-size: 18px;
-    font-weight: 700;
-    color: #fff;
-    letter-spacing: -0.01em;
-    line-height: 1.3;
-}
-
-.les-desc {
-    font-size: 13px;
-    color: rgba(255, 255, 255, 0.62);
-    line-height: 1.55;
-    max-width: 340px;
-    margin-bottom: 6px;
-}
-
-.les-actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: center;
-    gap: 10px;
-    width: 100%;
-}
-
-.les-btn {
-    height: 36px;
-    padding: 0 16px;
-    border-radius: 999px;
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    background: rgba(255, 255, 255, 0.08);
-    color: rgba(255, 255, 255, 0.90);
-    font-family: inherit;
-    font-size: 13px;
-    font-weight: 600;
-    cursor: pointer;
-    transition: background var(--d-fast) var(--e-enter-soft),
-                border-color var(--d-fast) var(--e-enter-soft),
-                transform var(--d-fast) var(--e-enter-soft),
-                box-shadow var(--d-fast) var(--e-enter-soft);
-}
-
-.les-btn:hover {
-    background: rgba(255, 255, 255, 0.16);
-    border-color: rgba(255, 255, 255, 0.24);
-    color: #fff;
-    transform: translateY(-1px);
-}
-
-.les-btn:active {
-    transform: scale(0.96);
-}
-
-.les-btn-primary {
-    background: var(--aria-accent);
-    border-color: transparent;
-    color: #101218;
-    box-shadow: 0 4px 16px rgba(var(--aria-accent-rgb, 255, 255, 255), 0.28);
-}
-
-.les-btn-primary:hover {
-    background: var(--aria-accent);
-    filter: brightness(1.06);
-    color: #101218;
-    border-color: transparent;
-}
-
-
 
 /* ★★ 性能低/极低档：全局削减文字辉光（逐字 text-shadow / drop-shadow 是
    光栅化成本大头，叠加可变字体插值时尤甚——用户实测 1% low 掉到 3~5 帧）。

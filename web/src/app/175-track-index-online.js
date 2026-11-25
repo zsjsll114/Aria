@@ -7,7 +7,7 @@ import { API_BASE } from '../config/constants.js';
 import { playerConfig } from '../config/defaults.js';
 import { getCoverLayers } from '../infrastructure/dom.js';
 import { detectAndParseLyrics, mergeLyrics } from '../parsers/lyricMerger.js';
-import { checkAudioUrlPlayable, fetchAggSameSongUrl, fetchKugouLyric, fetchKuwoPic, fetchKuwoSearch, fetchKuwoUrl, fetchLyricWithFallback, fetchQQSongMid, fetchSameSongUrlFrom, getKugouPlayInfo, getKuwoPlayInfo, intervalToSec, qqResolveInfo, qqResolveUrl } from '../services/musicApi.js';
+import { checkAudioUrlPlayable, fetchAggSameSongUrl, fetchKugouLyric, fetchKuwoPic, fetchKuwoSearch, fetchKuwoUrl, fetchLyricWithFallback, fetchQQSongMid, fetchSameSongUrlFrom, getKugouPlayInfo, getKuwoPlayInfo, intervalToSec, qqResolveInfo, qqResolveUrl, rankCrossSourceCandidates } from '../services/musicApi.js';
 import { getCachedResolvedPlay, invalidateResolvedPlayByTrack, isProviderInCooldown, makeResolveCacheKey, recordProviderFailure, recordProviderSuccess, setCachedResolvedPlay } from '../core/resolveCache.js';
 import { selfhostQQPlayUrl, selfhostNeteasePlayUrl } from './selfhost-runtime.js';
 import { volumePercentToGain } from '../utils/volumeCurve.js';
@@ -37,6 +37,9 @@ globalThis.preloadAbortFlag = { aborted: false };
 /* 计算下一首播放索引（不实际切歌） */
 function getNextTrackIndex() {
             if (playlist.length === 0) return -1;
+            if (typeof Aria !== 'undefined' && Aria.roaming && typeof Aria.roaming.isActive === 'function' && Aria.roaming.isActive()) {
+                return currentTrackIndex < playlist.length - 1 ? currentTrackIndex + 1 : -1;
+            }
             if (playMode === 'loop') return currentTrackIndex;
             if (playlist.length === 1) return -1;
             if (playMode === 'random') {
@@ -166,6 +169,18 @@ const KUWO_FALLBACK_CHANNELS = {
 function _crossNeteaseChannelOf(hit) {
     return (hit && hit.provider === 'selfhostNetease') ? 'selfhostNetease' : 'crossNetease';
 }
+function _crossQQChannelOf(hit) {
+    const p = hit && hit.provider;
+    if (p === 'selfhostQQ' || p === 'qqResolve' || p === 'vkeysPrefetch') return p;
+    return 'qqResolve';
+}
+function _expectedDurationSec(songInfo) {
+    const fromInterval = intervalToSec(songInfo && songInfo.interval);
+    if (fromInterval > 0) return fromInterval;
+    const dur = Number(songInfo && songInfo.duration) || 0;
+    if (dur <= 0) return 0;
+    return dur > 10000 ? Math.round(dur / 1000) : dur;
+}
 function _crossKuwoChannelOf(hit, direct = false) {
     const p = (hit && hit.provider) || 'kuwo';
     const tbl = direct ? KUWO_DIRECT_CHANNELS : KUWO_FALLBACK_CHANNELS;
@@ -175,7 +190,7 @@ function _crossKuwoChannelOf(hit, direct = false) {
 /* 跨源同名歌：酷狗 / 网易云 → 返回 {url, cover, provider} 或 null */
 async function _resolveSameSong(platform, songName, singer, { songId, expSec = 0, verbose = false } = {}) {
     try {
-        const same = await fetchSameSongUrlFrom(platform, songName, singer || '');
+        const same = await fetchSameSongUrlFrom(platform, songName, singer || '', { expSec });
         if (same && same.url) {
             if (await checkAudioUrlPlayable(same.url, songId, '', expSec)) {
                 return { url: same.url, cover: same.cover || '', provider: same.provider || '' };
@@ -186,19 +201,19 @@ async function _resolveSameSong(platform, songName, singer, { songId, expSec = 0
     return null;
 }
 
-/* 兜底尾部：酷我同名歌（搜索 → 官方取链，带探测）→ 返回 {url, cover, provider} 或 null */
+/* 兜底尾部：酷我同名歌（严格歌名+歌手+时长过滤，依次尝试前2个可信候选）→ 返回 {url, cover, provider} 或 null */
 async function _resolveKuwoByName(songName, singer, { songId, expSec = 0, verbose = false } = {}) {
     try {
         const query = [songName, singer].filter(Boolean).join(' ').trim();
-        const kwList = await fetchKuwoSearch(query, 5, 1);
-        const kwBest = (Array.isArray(kwList) && kwList.length > 0)
-            ? (kwList.find(it => (it.song || '').toLowerCase() === String(songName || '').toLowerCase()) || kwList[0])
-            : null;
-        if (kwBest && kwBest.id) {
+        const kwList = await fetchKuwoSearch(query, 8, 1);
+        const matched = rankCrossSourceCandidates(kwList, songName, singer || '', { expSec });
+        for (const kwBest of matched.slice(0, 2)) {
+            if (!kwBest || !kwBest.id) continue;
             const kwInfo = await getKuwoPlayInfo(String(kwBest.id), songName, singer || '');
             if (kwInfo && kwInfo.url && await checkAudioUrlPlayable(kwInfo.url, songId, '', expSec)) {
                 return { url: kwInfo.url, cover: kwInfo.cover || '', provider: kwInfo.provider || 'kuwo' };
             }
+            if (verbose) logWarn('trackIndexOnline', `[跨源] 酷我候选 ${kwBest.song} - ${kwBest.singer} 不可播，尝试下一匹配`);
         }
     } catch (e) { /* 酷我兜底失败，放弃 */ }
     return null;
@@ -328,7 +343,7 @@ async function _applySongLyricsAsync({ songInfo, effSource, lyricPromise, gen, i
     }
 }
 
-async function fetchPlayUrlForPreload(songId, songMid, source, songName, durSec, singer = '') {
+async function fetchPlayUrlForPreload(songId, songMid, source, songName, durSec, singer = '', mediaMid = '') {
             let playUrl = null;
             let resolvedChannel = '';
             const normSrc = platformKeyOf(source) || source;
@@ -379,7 +394,7 @@ async function fetchPlayUrlForPreload(songId, songMid, source, songName, durSec,
                 const expSec = durSec || 0;
                 if (effectiveMid && !playUrl) {
                     try {
-                        const shUrl = await selfhostQQPlayUrl(effectiveMid, userQuality);
+                        const shUrl = await selfhostQQPlayUrl(effectiveMid, userQuality, mediaMid || '');
                         if (shUrl && await checkAudioUrlPlayable(shUrl, songId, 'https://y.qq.com/', expSec)) {
                             playUrl = shUrl;
                             resolvedChannel = 'selfhostQQ';
@@ -447,6 +462,10 @@ async function fetchPlayUrlForPreload(songId, songMid, source, songName, durSec,
                         playUrl = outerUrl;
                         resolvedChannel = 'neteaseOuter';
                     }
+                }
+                if (!playUrl && songName) {
+                    const hit = await _resolveSameSong('tencent', songName, singer, { songId, expSec });
+                    if (hit) { playUrl = hit.url; resolvedChannel = _crossQQChannelOf(hit); }
                 }
                 if (!playUrl && songName) {
                     const hit = await _resolveSameSong('kugou', songName, singer, { songId, expSec });
@@ -585,7 +604,7 @@ async function preloadNextSong() {
 
                 /* 并行获取 URL 和歌词（使用 oiapi.net 备用） */
                 const urlPromise = fetchPlayUrlForPreload(String(track.id), track.mid || '', effectiveSource, preloadTitle,
-                    intervalToSec(track.interval) || track.duration || 0, preloadSinger);
+                    _expectedDurationSec(track), preloadSinger, track.mediaMid || '');
                 /* ★ 歌词必须传**对象**：fetchLyricWithFallback(songInfo, source) 只在 songInfo 是对象时
                    才读 songName，旧写法传 String(track.id) 会让 songName 恒为空 → 酷狗/网易的
                    「同名歌兜底」整条失效（真机日志 '搜索无同名结果，放弃酷狗取词' 就是这个）。
@@ -638,8 +657,9 @@ async function preloadNextSong() {
                             t.mid || '',
                             src,
                             titleOf(t),
-                            intervalToSec(t.interval) || t.duration || 0,
-                            artistOf(t)
+                            _expectedDurationSec(t),
+                            artistOf(t),
+                            t.mediaMid || ''
                         ).catch(e => logCatch('trackIndexOnline', e));
                     }
                 }
@@ -886,7 +906,7 @@ document.querySelectorAll('.chorus-marker').forEach(el => {
                 } else if (effSource === 'kugou') {
                     /* 酷狗音乐：通过 hash 获取播放直链（含多源回退与用户音质参数） */
                     const hash = songInfo.hash || songMid || songId;
-                    const expSec = intervalToSec(songInfo.interval) || songInfo.duration || 0;
+                    const expSec = _expectedDurationSec(songInfo);
                     const userQuality = (appSettings.quality && appSettings.quality.kugouPlayback) || '320';
                     const kgInfo = await getKugouPlayInfo(hash, songInfo.song || songInfo.title || songInfo.name, songInfo.singer || songInfo.artist, userQuality);
                     if (kgInfo && kgInfo.url) {
@@ -929,19 +949,11 @@ document.querySelectorAll('.chorus-marker').forEach(el => {
                         }
                     }
                     if (!playUrl && songInfo.song) {
-                        try {
-                            const kwList = await fetchKuwoSearch(`${songInfo.song} ${songInfo.singer || ''}`.trim(), 5, 1);
-                            const kwBest = (Array.isArray(kwList) && kwList.length > 0)
-                                ? (kwList.find(it => (it.song || '').toLowerCase() === (songInfo.song || '').toLowerCase()) || kwList[0])
-                                : null;
-                            if (kwBest && kwBest.id) {
-                                const kwInfo = await getKuwoPlayInfo(String(kwBest.id), songInfo.song, songInfo.singer || '');
-                                if (kwInfo && kwInfo.url && await checkAudioUrlPlayable(kwInfo.url, songId, '', expSec)) {
-                                    playUrl = kwInfo.url;
-                                    recordResolveHit(_crossKuwoChannelOf(kwInfo, false), playUrl);
-                                }
-                            }
-                        } catch (e) { /* 酷我兜底失败，放弃 */ }
+                        const kwHit = await _resolveKuwoByName(songInfo.song, songInfo.singer || '', { songId, expSec, verbose: true });
+                        if (kwHit) {
+                            playUrl = kwHit.url;
+                            recordResolveHit(_crossKuwoChannelOf(kwHit, false), playUrl);
+                        }
                     }
                 } else if (effSource === 'kuwo') {
                     /* 酷我音乐：一站式获取官方直链、500x500高清封面与原版LRC歌词 */
@@ -998,9 +1010,9 @@ document.querySelectorAll('.chorus-marker').forEach(el => {
                     /* 步骤0: 自建QQ服务（设置已启用 + 已扫码登录）优先取高音质；
                        任何失败/未启用/未登录返回 null，安全落回下方原链
                        ★ 传期望整曲时长，无 VIP 账号拿到的 30s 试听链会被判不可播并回退 */
-                    const shDurSec = intervalToSec(songInfo.interval) || songInfo.duration || 0;
+                    const shDurSec = _expectedDurationSec(songInfo);
                     if (effectiveMid && !playUrl) {
-                        const shUrl = await selfhostQQPlayUrl(effectiveMid, userQuality);
+                        const shUrl = await selfhostQQPlayUrl(effectiveMid, userQuality, songInfo.mediaMid || '');
                         if (shUrl && await checkAudioUrlPlayable(shUrl, songId, 'https://y.qq.com/', shDurSec)) {
                             playUrl = shUrl;
                             recordResolveHit('selfhostQQ', playUrl, userQuality);
@@ -1012,7 +1024,7 @@ document.querySelectorAll('.chorus-marker').forEach(el => {
                         logWarn('trackIndexOnline', `[SelfHost] 缺 QQ mid，自建取链被跳过（也未能从 /api/qq/mid 或 /tencent?id= 补齐）: ${songInfo.song} / ${songInfo.singer || ''}`);
                     }
                     if (effectiveMid && !playUrl) {
-                        const durSec = intervalToSec(songInfo.interval) || songInfo.duration || 0;
+                        const durSec = _expectedDurationSec(songInfo);
                         const info = await qqResolveInfo(effectiveMid, durSec, userQuality);
                         if (info) {
                             playUrl = info.url;
@@ -1058,17 +1070,17 @@ document.querySelectorAll('.chorus-marker').forEach(el => {
                     /* 步骤3-5: QQ/vkeys 均取不到或不可播，走退回链：酷狗 → 网易云 → 酷我 */
                     if (!playUrl) {
                         logWarn('trackIndexOnline', 'QQ源全部失败，尝试酷狗同名歌...');
-                        const kgHit = await _resolveSameSong('kugou', songInfo.song, songInfo.singer, { songId, verbose: true });
+                        const kgHit = await _resolveSameSong('kugou', songInfo.song, songInfo.singer, { songId, expSec: shDurSec, verbose: true });
                         if (kgHit) { playUrl = kgHit.url; recordResolveHit('crossKugou', playUrl); if (kgHit.cover && !songInfo.cover) songInfo.cover = kgHit.cover; }
                     }
                     if (!playUrl) {
                         logWarn('trackIndexOnline', '酷狗也未命中，尝试网易云同名歌...');
-                        const ncmHit = await _resolveSameSong('netease', songInfo.song, songInfo.singer, { songId, verbose: true });
+                        const ncmHit = await _resolveSameSong('netease', songInfo.song, songInfo.singer, { songId, expSec: shDurSec, verbose: true });
                         if (ncmHit) { playUrl = ncmHit.url; recordResolveHit(_crossNeteaseChannelOf(ncmHit), playUrl); if (ncmHit.cover && !songInfo.cover) songInfo.cover = ncmHit.cover; }
                     }
                     if (!playUrl) {
                         logWarn('trackIndexOnline', '网易云也未命中，最后尝试酷我同名歌...');
-                        const kwHit = await _resolveKuwoByName(songInfo.song, songInfo.singer, { songId, verbose: true });
+                        const kwHit = await _resolveKuwoByName(songInfo.song, songInfo.singer, { songId, expSec: shDurSec, verbose: true });
                         if (kwHit) { playUrl = kwHit.url; recordResolveHit(_crossKuwoChannelOf(kwHit, false), playUrl); if (kwHit.cover && !songInfo.cover) songInfo.cover = kwHit.cover; }
                     }
                 } else if (effSource === 'netease') {
@@ -1076,7 +1088,7 @@ document.querySelectorAll('.chorus-marker').forEach(el => {
                     const userLevel = (appSettings.quality && appSettings.quality.neteasePlayback) || 'exhigh';
                     const QUALITY_LEVELS = ['hires', 'lossless', 'exhigh', 'higher', 'standard'];
                     const orderedLevels = [userLevel, ...QUALITY_LEVELS.filter(q => q !== userLevel)];
-                    const nmExpSec = intervalToSec(songInfo.interval) || songInfo.duration || 0;
+                    const nmExpSec = _expectedDurationSec(songInfo);
                     if (!playUrl) {
                         playUrl = await _tryNeteaseSelfhost(songId, userLevel, { songName: songInfo.song, songId, expSec: nmExpSec, verifyWithProbe: !!_isRetry });
                         if (playUrl) recordResolveHit('selfhostNetease', playUrl, userLevel);
@@ -1102,7 +1114,11 @@ document.querySelectorAll('.chorus-marker').forEach(el => {
                             logWarn('trackIndexOnline', 'byfuns API 全部音质失败且网易云外链不可播/试听，尝试跨源兜底');
                         }
                     }
-                    /* VIP 试听/外链不可播时跨源兜底：酷狗 → 酷我 */
+                    /* VIP 试听/外链不可播时跨源兜底：QQ(自建优先) → 酷狗 → 酷我 */
+                    if (!playUrl && songInfo.song) {
+                        const qqHit = await _resolveSameSong('tencent', songInfo.song, songInfo.singer, { songId, expSec: nmExpSec });
+                        if (qqHit) { playUrl = qqHit.url; recordResolveHit(_crossQQChannelOf(qqHit), playUrl); }
+                    }
                     if (!playUrl && songInfo.song) {
                         const kgHit = await _resolveSameSong('kugou', songInfo.song, songInfo.singer, { songId, expSec: nmExpSec });
                         if (kgHit) { playUrl = kgHit.url; recordResolveHit('crossKugou', playUrl); }
@@ -1134,6 +1150,7 @@ document.querySelectorAll('.chorus-marker').forEach(el => {
                         const statusEl = selectedEl.querySelector('.result-status');
                         if (statusEl) statusEl.textContent = '获取失败';
                     }
+                    songInfo._noPlayUrl = true;
                     /* 获取播放链接失败也尝试重试（failGen=gen：失败时已是旧代际则不再重试） */
                     if (handlePlayFailure(songInfo, skipPlaylistUpdate, gen)) return;
                     syncSongLoadingState(false);
@@ -1160,8 +1177,9 @@ document.querySelectorAll('.chorus-marker').forEach(el => {
                     playlist = resolvedTrack ? [resolvedTrack] : [];
                     currentTrackIndex = 0;
                 } else if (songInfo.mid && Array.isArray(playlist) && playlist[currentTrackIndex]
-                    && String(playlist[currentTrackIndex].id) === String(songId) && !playlist[currentTrackIndex].mid) {
-                    playlist[currentTrackIndex].mid = songInfo.mid;
+                    && String(playlist[currentTrackIndex].id) === String(songId)) {
+                    if (!playlist[currentTrackIndex].mid) playlist[currentTrackIndex].mid = songInfo.mid;
+                    if (songInfo.mediaMid && !playlist[currentTrackIndex].mediaMid) playlist[currentTrackIndex].mediaMid = songInfo.mediaMid;
                 }
 
                 /* ★ 预载二次守卫：入口守卫（函数开头）在 await 取链之前，取链耗时

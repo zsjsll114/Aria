@@ -18,14 +18,14 @@
 /** 面板玻璃底色，对比度按它算（modals.css 的 .ctx-menu / 设置面板都是这个深底） */
 export const PANEL_BG = [32, 34, 46];
 
-/** 强调色预设：key 用于持久化与 i18n，zh/en 是显示名 */
+/** 强调色预设：key 用于持久化与 i18n，zh/en 是显示名（首项即默认主题色：松雨） */
 export const ACCENT_PRESETS = [
-    { key: 'gold',   zh: '曜金', en: 'Obsidian Gold', hex: '#E8BE6A' },
-    { key: 'coral',  zh: '丹霞', en: 'Terracotta',    hex: '#E08576' },
-    { key: 'sage',   zh: '松雨', en: 'Sage Green',    hex: '#6FC2A0' },
-    { key: 'teal',   zh: '石青', en: 'Stone Teal',    hex: '#5FB8C9' },
-    { key: 'indigo', zh: '远黛', en: 'Dusty Indigo',  hex: '#7D9BD8' },
-    { key: 'violet', zh: '暮紫', en: 'Muted Violet',  hex: '#AE90C8' },
+    { key: 'sage',   zh: '松雨', en: 'Pine Rain',     hex: '#68C79F' },
+    { key: 'teal',   zh: '苍澜', en: 'Glacier Teal',  hex: '#5CC2D6' },
+    { key: 'indigo', zh: '晴岚', en: 'Sky Indigo',    hex: '#7FA6EA' },
+    { key: 'violet', zh: '紫藤', en: 'Wisteria',      hex: '#BA95E2' },
+    { key: 'rose',   zh: '绯霞', en: 'Camellia Rose', hex: '#E68B96' },
+    { key: 'amber',  zh: '琥珀', en: 'Warm Amber',    hex: '#E6BF72' },
 ];
 
 /** 默认强调色：defaults.js 与 styles/tokens.css 的 --aria-accent 都指向这里，

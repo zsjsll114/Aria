@@ -14,9 +14,9 @@ import { applyVolumeOnSongChange, loadPlaylistTrack } from './135-crossfade.js';
 import { lyricSourceProbeCache } from './170-lyric-sources.js';
 import { initPlayer, loadOnlineSong, pickInitialTrackSelection } from './175-track-index-online.js';
 import { autoKugouCheckinOnce, dayRecommend, selfhostEnabled, updateSelfHostBadge } from './selfhost-runtime.js';
-import { applyAllSettings } from './190-settings-fontsize.js';
+import { applyAllSettings, applyInterfaceSettings } from './190-settings-fontsize.js';
 import { initSettingsPanel, initAboutLinks } from './200-settings-panel.js';
-import { initCustomFonts } from './215-multilang-fonts.js';
+import { hydrateCustomFontsFromCache, initCustomFonts } from './215-multilang-fonts.js';
 import { wordcloudApplyPerf } from './57-wordcloud-camera.js';
 import { setLanguage } from '../core/i18n.js';
 import { vfxFromIntensity } from '../core/vfxIntensity.js';
@@ -132,6 +132,19 @@ globalThis.previewEngineInstance = null;
 
 /* 提前声明，避免 initSettingsPanel 内部访问时触发 TDZ */
 async function bootApp() {
+            let hadLocalSettings = false;
+            let hadFirstFontInit = false;
+            try {
+                hadLocalSettings = Boolean(localStorage.getItem(SETTINGS_STORAGE_KEY));
+                hadFirstFontInit = Boolean(localStorage.getItem('aria_first_font_init_done'));
+            } catch (e) { logCatch('bootConfig', e); }
+            if (hadLocalSettings) {
+                try {
+                    loadSettings();
+                    hydrateCustomFontsFromCache();
+                    applyInterfaceSettings();
+                } catch (e) { logCatch('bootConfig', e); }
+            }
             try {
                 const loaded = await loadConfigFromBackend();
                 if (loaded) {
@@ -140,7 +153,18 @@ async function bootApp() {
             } catch(e) {
                 logWarn('bootConfig', 'Backend config load fallback:', e);
             }
+            /* ★ 首次启动识别：本地与后端均无已落盘设置且尚未做过首启字体探测时打标，
+               供 215-multilang-fonts 在检测到字体拓展包（思源宋体-VF.ttf）时自动设为默认字体 */
+            let hasPersistedSettings = hadLocalSettings;
+            if (!hasPersistedSettings) {
+                try { hasPersistedSettings = Boolean(localStorage.getItem(SETTINGS_STORAGE_KEY)); } catch (e) { logCatch('bootConfig', e); }
+            }
+            if (!hasPersistedSettings && !hadFirstFontInit && typeof Aria !== 'undefined') {
+                Aria.__isFirstLaunch = true;
+            }
             try { loadSettings(); } catch(e) { logError('bootConfig', 'loadSettings error:', e); }
+            /* ★ 强刷即时水合已激活自定义字体，避免等空闲初始化前先以默认黑体闪现 */
+            try { hydrateCustomFontsFromCache(); } catch (e) { logCatch('bootConfig', e); }
             /* ★ 音量跟随上次关闭时的状态：仅在启动尚未被用户改动时同步一次，
                绝不放进 applyAllSettings()（后者 2.5s 后会因字体注册重跑）。 */
             if (!globalThis.__ariaVolumeTouched) {
@@ -157,6 +181,10 @@ async function bootApp() {
             }).catch(e => logWarn('bootConfig', '自动性能检测跳过:', e));
             try { applyAllSettings(); } catch(e) { logError('bootConfig', 'applyAllSettings error:', e); }
             try { initPlayer(); } catch(e) { logError('bootConfig', 'initPlayer error:', e); }
+            /* ★ 通知启动信标：核心配置与播放器布局已落地，桌面启动屏可以无缝切入主窗口 */
+            if (typeof window !== 'undefined' && typeof window.__notifyAriaBootReady === 'function') {
+                try { window.__notifyAriaBootReady(); } catch(e) { logCatch('bootConfig', e); }
+            }
             try { initSettingsPanel(); } catch(e) { logError('bootConfig', 'initSettingsPanel error:', e); }
             /* 设置 → 关于：作者链接呼出系统浏览器（Tauri opener / 网页回退） */
             try { initAboutLinks(); } catch(e) { logWarn('bootConfig', 'initAboutLinks 跳过:', e); }
@@ -164,9 +192,25 @@ async function bootApp() {
                fetch+FontFace 解析，仓库内置字体约 100MB）挪出启动关键路径——低端机冷启动
                少几十次大 buffer 解析卡顿；延迟到浏览器空闲时执行，字体下拉打开前必然就绪
                （下拉展示本就晚于设置面板首次交互，且 family 缺失时 CSS 回退链无缝兜底） */
-            const scheduleFontInit = (fn) => (typeof requestIdleCallback === 'function')
-                ? requestIdleCallback(fn, { timeout: 4000 })
-                : setTimeout(fn, 1500);
+            const isFirstBootFontCheck = typeof Aria !== 'undefined' && !!Aria.__isFirstLaunch;
+            const hasActiveCustomFont = (() => {
+                try {
+                    const intf = typeof appSettings !== 'undefined' && appSettings && appSettings.interface;
+                    if (intf && (/^custom/i.test(intf.fontFamily || '') || (intf.advancedFonts && intf.advancedFonts.enabled) || (intf.desktopLyrics && /^custom/i.test(intf.desktopLyrics.fontFamily || '')))) {
+                        return true;
+                    }
+                    const ms = typeof appSettings !== 'undefined' && appSettings && appSettings.modeSettings;
+                    if (ms && Object.values(ms).some(m => m && /^custom/i.test(m.fontFamily || ''))) {
+                        return true;
+                    }
+                } catch (e) { logCatch('bootConfig', e); }
+                return false;
+            })();
+            const scheduleFontInit = (fn) => (isFirstBootFontCheck || hasActiveCustomFont)
+                ? setTimeout(fn, 0)
+                : ((typeof requestIdleCallback === 'function')
+                    ? requestIdleCallback(fn, { timeout: 4000 })
+                    : setTimeout(fn, 1500));
             try { scheduleFontInit(() => { try { initCustomFonts(); } catch(e) { logError('bootConfig', 'initCustomFonts error:', e); } }); } catch(e) { logError('bootConfig', 'initCustomFonts schedule error:', e); }
             /* 打开应用即自动签到酷狗 VIP（静默；启用+已登录+今日未签才触发） */
             try { autoKugouCheckinOnce(); } catch(e) { logWarn('bootConfig', '启动签到跳过:', e); }
@@ -725,6 +769,9 @@ function showPerformanceDialog(detectResult) {
                 </div>
             `;
             document.body.appendChild(dialog);
+            if (typeof globalThis.AriaI18n?.applyLanguageToUiRoots === 'function') {
+                try { globalThis.AriaI18n.applyLanguageToUiRoots('.welcome-overlay'); } catch (e) { logCatch('bootConfig', e); }
+            }
 
             /* 绑定按钮事件 */
 document.getElementById('perfAcceptBtn')?.addEventListener('click', () => {
@@ -880,20 +927,24 @@ function loadSettings() {
                     };
                 }
 
-                /* 读取/兼容独立 ai_api_base, ai_api_key, ai_model 配置 */
+                /* 读取/兼容独立 ai_api_base, ai_api_key, ai_model 配置（严格绑定到 ai_api_provider，不再串台污染 openai） */
                 if (typeof localStorage !== 'undefined' && appSettings && appSettings.ai) {
+                    const rawProv = localStorage.getItem('ai_api_provider');
                     const rawBase = localStorage.getItem('ai_api_base');
                     const rawKey = localStorage.getItem('ai_api_key');
                     const rawModel = localStorage.getItem('ai_model');
                     const curP = appSettings.ai.provider || 'openai';
-                    if (rawBase && appSettings.ai.providerConfigs && appSettings.ai.providerConfigs[curP] && !appSettings.ai.providerConfigs[curP].apiBase) {
-                        appSettings.ai.providerConfigs[curP].apiBase = rawBase;
-                    }
-                    if (rawKey && appSettings.ai.providerConfigs && appSettings.ai.providerConfigs[curP] && !appSettings.ai.providerConfigs[curP].apiKey) {
-                        appSettings.ai.providerConfigs[curP].apiKey = rawKey;
-                    }
-                    if (rawModel && appSettings.ai.providerConfigs && appSettings.ai.providerConfigs[curP] && !appSettings.ai.providerConfigs[curP].model) {
-                        appSettings.ai.providerConfigs[curP].model = rawModel;
+                    const isLikelyGemini = Boolean(
+                        (rawKey && (rawKey.startsWith('AIza') || rawKey.startsWith('AQ.'))) ||
+                        (rawBase && (rawBase.includes('generativelanguage') || rawBase.includes('zsjsll-cf')))
+                    );
+                    const targetP = (rawProv && AI_PROVIDERS[rawProv]) ? rawProv : (isLikelyGemini ? 'gemini' : curP);
+                    if (targetP === curP && appSettings.ai.providerConfigs) {
+                        if (!appSettings.ai.providerConfigs[curP]) appSettings.ai.providerConfigs[curP] = {};
+                        const pc = appSettings.ai.providerConfigs[curP];
+                        if (rawBase && !pc.apiBase) { pc.apiBase = rawBase; if (!appSettings.ai.apiBase) appSettings.ai.apiBase = rawBase; }
+                        if (rawKey && !pc.apiKey) { pc.apiKey = rawKey; if (!appSettings.ai.apiKey) appSettings.ai.apiKey = rawKey; }
+                        if (rawModel && !pc.model) { pc.model = rawModel; if (!appSettings.ai.model) appSettings.ai.model = rawModel; }
                     }
                 }
             } catch (e) { logError('bootConfig', '加载设置失败:', e); }
@@ -906,12 +957,13 @@ function loadSettings() {
         }
 
 /* ★ 后端本地全量配置文件 (user_config.json) 双向持久化与同步 */
+const SETTINGS_TS_STORAGE_KEY = 'lyrics_player_settings_ts';
+
 globalThis._isLocalBackendAvailable = null;
 
 globalThis._configSaveDebounceTimer = null;
 
-async function syncConfigToBackend() {
-            try {
+function buildFullConfigBundle(now = Date.now()) {
                 const savedRaw = localStorage.getItem(SETTINGS_STORAGE_KEY);
                 let currentSettings = (appSettings && Object.keys(appSettings).length > 0) ? appSettings : null;
                 if (!currentSettings && savedRaw) {
@@ -947,27 +999,43 @@ async function syncConfigToBackend() {
                     delete currentSettings.playback.initialVolume;
                 }
 
-                const fullBundle = {
+                return {
                     settings: currentSettings,
                     volume: rawVol,
                     playlists: pls,
                     favorites: favs,
                     eq: eqData,
                     performance: perfData,
-                    lastUpdated: Date.now()
+                    lastUpdated: now
                 };
+}
+
+let _syncInFlight = false;
+
+async function syncConfigToBackend() {
+            try {
+                const syncTs = Date.now();
+                const fullBundle = buildFullConfigBundle(syncTs);
+                const body = JSON.stringify(fullBundle);
+                _syncInFlight = true;
+                /* ★ Chromium 对 keepalive / sendBeacon 严格限制 ≤64KB；超过 60KB 时全量保存
+                   不能传 keepalive:true（否则整个请求会被浏览器静默拒发），同时在失败或页面卸载时
+                   用 settingsOnlyPatch + sendBeacon 兜底保住 settings.ai 等关键设置。 */
+                const useKeepalive = body.length <= 60000;
                 const res = await fetch('/api/config/save', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(fullBundle),
-                    keepalive: true
+                    body,
+                    ...(useKeepalive ? { keepalive: true } : {})
                 });
                 if (res.ok) {
                     _isLocalBackendAvailable = true;
                     logInfo('bootConfig', '[Config] 成功同步全量配置（含收藏、歌单、设置）到本地 user_config.json');
                 }
             } catch (e) {
-                // 本地服务未运行
+                logCatch('bootConfig', e);
+            } finally {
+                _syncInFlight = false;
             }
         }
 
@@ -981,13 +1049,111 @@ function debouncedSaveConfigToBackend() {
             }, 400);
         }
 
-/* 退出前（<400ms 防抖窗口内关闭窗口/刷新）立即 flush 待同步配置（含最新音量），避免丢失 */
+/* ★ AI 跨端/重刷无损合并：保留双端所有供应商凭据并集，活跃供应商/启用状态以较新一侧为准，永不拿旧 openai 回滚 */
+function hasAnyAiKey(ai) {
+            if (!ai || typeof ai !== 'object') return false;
+            if (typeof ai.apiKey === 'string' && ai.apiKey.trim().length > 4) return true;
+            const pc = ai.providerConfigs;
+            if (pc && typeof pc === 'object') {
+                return Object.values(pc).some(c => c && typeof c.apiKey === 'string' && c.apiKey.trim().length > 4);
+            }
+            return false;
+        }
+
+function mergeAiSettings(localAi, serverAi, localNewer) {
+            const defAi = DEFAULT_SETTINGS.ai || {};
+            const l = (localAi && typeof localAi === 'object') ? localAi : null;
+            const s = (serverAi && typeof serverAi === 'object') ? serverAi : null;
+            if (!l && !s) return undefined;
+            if (!l) return s;
+            if (!s) return l;
+
+            // 若本地有真实密钥而服务端一无所有（例如测试/异常重置清空了后端），优先以本地为主
+            const localHasKey = hasAnyAiKey(l);
+            const serverHasKey = hasAnyAiKey(s);
+            const preferLocal = Boolean(localNewer || (localHasKey && !serverHasKey));
+            const primary = preferLocal ? l : s;
+            const secondary = preferLocal ? s : l;
+
+            const mergedConfigs = {};
+            const sources = [defAi.providerConfigs, secondary.providerConfigs, primary.providerConfigs];
+            sources.forEach((src) => {
+                if (!src || typeof src !== 'object') return;
+                Object.keys(src).forEach((prov) => {
+                    const conf = src[prov];
+                    if (!conf || typeof conf !== 'object') return;
+                    const prev = mergedConfigs[prov] || {};
+                    const next = { ...prev };
+                    if (conf.apiKey !== undefined && (conf.apiKey !== '' || !prev.apiKey)) next.apiKey = conf.apiKey;
+                    if (conf.apiBase !== undefined && (conf.apiBase !== '' || !prev.apiBase)) next.apiBase = conf.apiBase;
+                    if (conf.model !== undefined && (conf.model !== '' || !prev.model)) next.model = conf.model;
+                    mergedConfigs[prov] = next;
+                });
+            });
+
+            // 同时把双端顶层字段并入对应供应商槽位，确保不丢历史密钥
+            [secondary, primary].forEach((side) => {
+                const p = side.provider;
+                if (!p) return;
+                const prev = mergedConfigs[p] || {};
+                const next = { ...prev };
+                if (typeof side.apiKey === 'string' && side.apiKey.trim()) next.apiKey = side.apiKey.trim();
+                if (typeof side.apiBase === 'string' && side.apiBase.trim()) next.apiBase = side.apiBase.trim();
+                if (typeof side.model === 'string' && side.model.trim()) next.model = side.model.trim();
+                mergedConfigs[p] = next;
+            });
+
+            const activeProv = primary.provider || secondary.provider || defAi.provider || 'openai';
+            const activeConf = mergedConfigs[activeProv] || {};
+            const resolvedEnabled = (primary.enabled !== undefined) ? primary.enabled
+                : ((secondary.enabled !== undefined) ? secondary.enabled : Boolean(defAi.enabled));
+
+            return {
+                ...defAi,
+                ...secondary,
+                ...primary,
+                provider: activeProv,
+                enabled: Boolean(resolvedEnabled),
+                useProxy: (primary.useProxy !== undefined) ? primary.useProxy
+                    : ((secondary.useProxy !== undefined) ? secondary.useProxy : defAi.useProxy),
+                proxyToken: (typeof primary.proxyToken === 'string' && primary.proxyToken !== '')
+                    ? primary.proxyToken
+                    : (secondary.proxyToken || ''),
+                apiKey: (primary.apiKey !== undefined && primary.apiKey !== '') ? primary.apiKey : (activeConf.apiKey || ''),
+                apiBase: (primary.apiBase !== undefined && primary.apiBase !== '') ? primary.apiBase : (activeConf.apiBase || ''),
+                model: (primary.model !== undefined && primary.model !== '') ? primary.model : (activeConf.model || AI_PROVIDERS[activeProv]?.defaultModel || ''),
+                providerConfigs: mergedConfigs
+            };
+        }
+
+/* 退出前（<400ms 防抖窗口内关闭窗口/刷新，或大库同步尚未完成时）立即 flush 待同步配置 */
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
     window.addEventListener('pagehide', () => {
+        const hadPending = Boolean(_configSaveDebounceTimer || _syncInFlight);
         if (_configSaveDebounceTimer) {
             clearTimeout(_configSaveDebounceTimer);
             _configSaveDebounceTimer = null;
-            if (_isLocalBackendAvailable) syncConfigToBackend();
+        }
+        if (hadPending && _isLocalBackendAvailable) {
+            try {
+                const bundle = buildFullConfigBundle(Date.now());
+                const body = JSON.stringify(bundle);
+                if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+                    if (body.length <= 60000) {
+                        if (navigator.sendBeacon('/api/config/save', new Blob([body], { type: 'application/json' }))) return;
+                    } else {
+                        // 歌单/收藏超过 60KB 时改发轻量设置补丁，保证 settings.ai 切换与开关 100% 落盘
+                        const patch = JSON.stringify({
+                            settingsOnlyPatch: true,
+                            settings: bundle.settings,
+                            volume: bundle.volume,
+                            lastUpdated: bundle.lastUpdated
+                        });
+                        if (patch.length <= 60000 && navigator.sendBeacon('/api/config/save', new Blob([patch], { type: 'application/json' }))) return;
+                    }
+                }
+            } catch (e) { logCatch('bootConfig', e); }
+            syncConfigToBackend();
         }
     });
 }
@@ -1000,24 +1166,39 @@ async function loadConfigFromBackend() {
                     const data = await res.json();
                     let hasValidData = false;
                     if (data && data.settings && typeof data.settings === 'object' && Object.keys(data.settings).length > 0) {
-                        /* ★ AI 令牌跨端保护（2026-09-30 根因修复）：ai 存在 settings.ai，
-                           但 server 端 save 可能来自令牌缺失的端 → 覆盖前必须保留两端
-                           中「有令牌的那一份」，否则每次同步都可能把令牌冲掉（实测两次）。 */
+                        const localRaw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+                        const localSettingsTs = Number(localStorage.getItem(SETTINGS_TS_STORAGE_KEY) || 0);
+                        const serverUpdated = Number(data.lastUpdated || 0);
+                        const localNewer = Boolean(localRaw && localSettingsTs && (!serverUpdated || localSettingsTs > serverUpdated));
+                        /* ★ 强刷本地修改优先保护：若本地改动晚于服务端时间戳（例如 <400ms 内强刷未及落盘），
+                           保留本地更新的配置并回推服务端，不拿旧 user_config.json 回滚用户字体、AI 供应商与开关 */
                         let mergedSettings = data.settings;
-                        try {
-                            const localAi = JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) || '{}').ai;
-                            const serverAi = data.settings.ai || data.ai || null;
-                            const keyOf = (a) => (a && ((a.apiKey && a.apiKey.length > 8 && a.apiKey)
-                                || (a.providerConfigs && a.providerConfigs[a.provider || 'openai']?.apiKey))) || '';
-                            const localKey = keyOf(localAi);
-                            const serverKey = keyOf(serverAi);
-                            if (serverAi && localKey && !serverKey) {
-                                mergedSettings = { ...data.settings, ai: localAi };  // 本地有令牌 → 不被覆盖
-                            } else if (serverKey && (!localKey || localKey !== serverKey)) {
-                                mergedSettings = { ...data.settings, ai: serverAi }; // server 有令牌 → 回灌本地
+                        let shouldResyncServer = false;
+                        if (localNewer) {
+                            try {
+                                mergedSettings = JSON.parse(localRaw);
+                                shouldResyncServer = true;
+                            } catch (e) {
+                                logCatch('bootConfig', e);
+                                mergedSettings = data.settings;
                             }
-                        } catch (_mergeErr) { /* 合并失败按原样覆盖 */ }
+                        }
+                        try {
+                            const localParsed = localRaw ? JSON.parse(localRaw) : {};
+                            const localAi = localParsed && localParsed.ai ? localParsed.ai : null;
+                            const serverAi = data.settings.ai || data.ai || null;
+                            const mergedAi = mergeAiSettings(localAi, serverAi, localNewer);
+                            if (mergedAi) {
+                                mergedSettings = { ...mergedSettings, ai: mergedAi };
+                                if (JSON.stringify(mergedAi) !== JSON.stringify(serverAi)) {
+                                    shouldResyncServer = true;
+                                }
+                            }
+                        } catch (_mergeErr) { logCatch('bootConfig', _mergeErr); }
                         localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(mergedSettings));
+                        if (shouldResyncServer) {
+                            setTimeout(syncConfigToBackend, 80);
+                        }
                         /* 同步恢复上次关闭音量：仅当本端 localStorage 没有更新时间戳更晚的本地改动时采用后端音量 */
                         try {
                             const localVolTs = Number(localStorage.getItem(VOLUME_TS_STORAGE_KEY) || 0);
@@ -1087,15 +1268,25 @@ function getStreamCachedAudioUrl(rawUrl, songId) {
             return rawUrl;
         }
 
-function saveSettings() {
+function saveSettings(opts) {
             try {
                 localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(appSettings));
+                localStorage.setItem(SETTINGS_TS_STORAGE_KEY, String(Date.now()));
                 if (appSettings.ai) {
+                    if (appSettings.ai.provider) localStorage.setItem('ai_api_provider', appSettings.ai.provider);
                     if (appSettings.ai.apiBase !== undefined) localStorage.setItem('ai_api_base', appSettings.ai.apiBase);
                     if (appSettings.ai.apiKey !== undefined) localStorage.setItem('ai_api_key', appSettings.ai.apiKey);
                     if (appSettings.ai.model !== undefined) localStorage.setItem('ai_model', appSettings.ai.model);
                 }
-                debouncedSaveConfigToBackend();
+                if (opts && opts.immediate) {
+                    if (_configSaveDebounceTimer) {
+                        clearTimeout(_configSaveDebounceTimer);
+                        _configSaveDebounceTimer = null;
+                    }
+                    syncConfigToBackend();
+                } else {
+                    debouncedSaveConfigToBackend();
+                }
             } catch (e) { logError('bootConfig', '保存设置失败:', e); }
         }
 

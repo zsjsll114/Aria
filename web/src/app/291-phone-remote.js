@@ -235,6 +235,21 @@ function execCmd(c) {
         case 'toggle': togglePlayPause(); break;
         case 'next': nextTrack(); break;
         case 'prev': prevTrack(); break;
+        case 'roam_dislike':
+            if (window.Aria && window.Aria.roaming && typeof window.Aria.roaming.dislikeCurrent === 'function') {
+                window.Aria.roaming.dislikeCurrent();
+            }
+            break;
+        case 'roam_start':
+            if (window.Aria && window.Aria.roaming && typeof window.Aria.roaming.start === 'function') {
+                window.Aria.roaming.start(typeof c.channel === 'string' ? c.channel : undefined);
+            }
+            break;
+        case 'roam_stop':
+            if (window.Aria && window.Aria.roaming && typeof window.Aria.roaming.stop === 'function') {
+                window.Aria.roaming.stop();
+            }
+            break;
         case 'vol':
             if (isFinite(arg)) updateVolume(arg);
             break;

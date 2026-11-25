@@ -12,9 +12,9 @@ import { state } from '../infrastructure/state.js';
 import { formatTime, esc } from '../utils/formatters.js';
 import { normalizeEmotionColor } from '../utils/colorUtils.js';
 import ChorusDetector from '../core/chorusDetector.js';
-import { GEMINI_DEFAULT_MODEL, cleanApiBase, extractGeminiText, formatGeminiError, testGeminiConnection as testGeminiClient } from './aiClient.js';
+import { GEMINI_DEFAULT_MODEL, cleanApiBase, formatGeminiError, testGeminiConnection as testGeminiClient } from './aiClient.js';
 import { aiCacheCount, aiCacheGet, aiCacheSet, chorusCacheGet, chorusCacheSet } from './aiCache.js';
-import { buildEmotionSystemPrompt, buildAIRequest } from '../core/aiAnalyzer.js';
+import { buildEmotionSystemPrompt, buildAIRequest, extractAIStreamChunk, extractAIResponseText, computeEmotionWordQuota, enforceEmotionWordQuota } from '../core/aiAnalyzer.js';
 import { generateLineAnalyses } from '../core/proceduralLayout.js';
 import { registerAudioListener } from '../core/dualDeck.js';
 import { t } from '../core/i18n.js';
@@ -156,53 +156,9 @@ function _setPlaylistsHint(text) {
                 }
             }
 
-            /* buildAIRequest 已上移到 ../core/aiAnalyzer.js 唯一实现（含 modelMaxOutput 与 useProxy 处理）；
-               本文件所有调用点直接复用该导出，避免两份「URL/headers/body 构造」分叉走样（清单 32 去重）。 */
-
-            /* 从 SSE 流式 chunk 中提取文本内容，返回 { text, finishReason } */
-            function extractAIStreamChunk(provider, chunk) {
-                if (provider === 'gemini') {
-                    const candidate = chunk.candidates && chunk.candidates[0];
-                    if (candidate) {
-                        let text = '';
-                        if (candidate.content && candidate.content.parts) {
-                            for (const part of candidate.content.parts) {
-                                if (part.text) text += part.text;
-                            }
-                        }
-                        const finishReason = candidate.finishReason || null;
-                        return { text, finishReason };
-                    }
-                    return { text: '', finishReason: null };
-                } else {
-                    /* OpenAI 兼容格式 */
-                    const choice = chunk.choices && chunk.choices[0];
-                    if (choice) {
-                        const delta = choice.delta || {};
-                        let text = '';
-                        if (delta.content) text += delta.content;
-                        if (delta.reasoning_content) text += delta.reasoning_content;
-                        if (delta.text) text += delta.text;
-                        return { text, finishReason: choice.finish_reason || null };
-                    }
-                    return { text: '', finishReason: null };
-                }
-            }
-
-            /* 从非流式响应中提取文本内容 */
-            function extractAIResponseText(provider, data) {
-                if (provider === 'gemini') {
-                    return extractGeminiText(data);
-                } else {
-                    /* OpenAI 兼容格式 */
-                    if (data.choices && data.choices[0]) {
-                        const c = data.choices[0];
-                        return (c.message && c.message.content) || c.text ||
-                               (c.message && c.message.reasoning_content) || '';
-                    }
-                    return data.content || data.output || data.result || '';
-                }
-            }
+            /* buildAIRequest / extractAIStreamChunk / extractAIResponseText 已统一收口到
+               ../core/aiAnalyzer.js（支持 OpenAI 兼容 / Google Gemini / Anthropic 原生协议），
+               本文件直接复用该导出，避免三份供应商解析器分叉。 */
 
             /* ★ 流式读取一轮响应的全部文本。
                返回 { content, streamError }，streamError='length' 表示因输出长度限制被截断。
@@ -337,10 +293,11 @@ function _setPlaylistsHint(text) {
             /* 测试 AI 连通性：发送一条简短消息，返回 { ok, message } */
             async function testAIConnection() {
                 const ai = appSettings.ai;
-                if (!ai.apiKey || ai.apiKey.trim().length < 5) {
+                const provider = ai.provider || 'openai';
+                const providerCfg = AI_PROVIDERS[provider] || AI_PROVIDERS.openai;
+                if (!providerCfg.noAuthRequired && (!ai.apiKey || ai.apiKey.trim().length < 5)) {
                     return { ok: false, message: '请先输入有效的 API 密钥' };
                 }
-                const provider = ai.provider || 'gemini';
                 if (provider === 'gemini') {
                     const useProxy = (ai.useProxy !== false);
                     return await testGeminiClient({
@@ -351,9 +308,6 @@ function _setPlaylistsHint(text) {
                         useProxy
                     });
                 }
-                const providerCfg = AI_PROVIDERS[provider] || AI_PROVIDERS.openai;
-                const apiBase = (ai.apiBase || providerCfg.defaultBase).replace(/\/+$/, '');
-                const model = ai.model || providerCfg.defaultModel;
                 const controller = new AbortController();
                 const timeoutId = setTimeout(() => controller.abort(), 30000); /* 30s 超时 */
                 try {
@@ -395,12 +349,18 @@ function _setPlaylistsHint(text) {
                 if (!songTitle) return null;
 
                 const cacheKey = `${songTitle} - ${artist}`;
+                const lyricSnippet = lyricsText || '(无歌词)';
+                const applyQuota = (obj) => {
+                    if (!obj || typeof obj !== 'object') return obj;
+                    if (!Array.isArray(obj.emotion_words)) return obj;
+                    return { ...obj, emotion_words: enforceEmotionWordQuota(obj.emotion_words, lyricsText || '') };
+                };
                 /* 检查内存缓存（手动触发时跳过缓存） */
                 if (!forceRefresh && state.aiThemeCache[cacheKey]) {
                     const cached = state.aiThemeCache[cacheKey];
                     if (cached && (cached.mood || cached.animation_style || cached.primary_color || Array.isArray(cached.emotion_words))) {
                         logInfo('settingsPanel', 'AI 分析命中内存缓存:', cacheKey);
-                        return cached;
+                        return applyQuota(cached);
                     }
                 }
                 /* 检查 IndexedDB 持久化缓存 */
@@ -409,12 +369,14 @@ function _setPlaylistsHint(text) {
                     if (dbCached && (dbCached.mood || dbCached.animation_style || dbCached.primary_color || Array.isArray(dbCached.emotion_words))) {
                         state.aiThemeCache[cacheKey] = dbCached;
                         logInfo('settingsPanel', 'AI 分析命中 IndexedDB 缓存:', cacheKey);
-                        return dbCached;
+                        return applyQuota(dbCached);
                     }
                 }
 
-                /* 缓存未命中，需要真正调用 AI：此时才检查前置条件 Key 是否存在 */
-                if (!ai.apiKey || ai.apiKey.trim().length < 5) {
+                /* 缓存未命中，需要真正调用 AI：此时才检查前置条件 Key 是否存在（本地模型如 Ollama 免鉴权） */
+                const _curProv = ai.provider || 'openai';
+                const _provCfg = AI_PROVIDERS[_curProv] || AI_PROVIDERS.openai;
+                if (!_provCfg.noAuthRequired && (!ai.apiKey || ai.apiKey.trim().length < 5)) {
                     _hooks.showSettingsHint('请先在设置中输入有效的 API 密钥');
                     return null;
                 }
@@ -450,8 +412,8 @@ function _setPlaylistsHint(text) {
                     : ((_getCurrentChorus().length > 0)
                         ? `\n\n【高潮时间轴】检测到以下高潮段落：${_getCurrentChorus().map(s => `${formatTime(s.start * 1000)}-${formatTime(s.end * 1000)}`).join(', ')}。请优先在这些时间范围内的歌词行选取情感词。`
                         : '');
-                const systemPrompt = buildEmotionSystemPrompt({ chorusInfo }); // ★ 第一路：仅情绪分析（排版分页已改程序化本地生成 proceduralLayout）
-                const lyricSnippet = lyricsText || '(无歌词)';
+                const systemPrompt = buildEmotionSystemPrompt({ chorusInfo, lyricsText: lyricSnippet }); // ★ 第一路：仅情绪分析（排版分页已改程序化本地生成 proceduralLayout）
+                _emotionStreamLyrics = lyricSnippet;
                 const userPrompt = `请分析这首歌：《${songTitle}》- ${artist}。歌词片段：\n${lyricSnippet}`;
 
                 const provider = ai.provider || 'openai';
@@ -819,6 +781,7 @@ function _setPlaylistsHint(text) {
                        即使 prompt 要求了严格规则，AI 仍可能返回带空格/标点的脏数据
                        在这里做最终保障：去标点、去空格、过滤无效条目 */
                     if (Array.isArray(themeObj.emotion_words)) {
+                        const rawCount = themeObj.emotion_words.length;
                         const cleanedWords = [];
                         const seenWords = new Set(); /* 去重 */
                         for (const ew of themeObj.emotion_words) {
@@ -839,8 +802,8 @@ function _setPlaylistsHint(text) {
                                 line: typeof ew.line === 'number' ? ew.line : null
                             });
                         }
-                        themeObj.emotion_words = cleanedWords;
-                        logInfo('settingsPanel', '[AI清洗] emotion_words 清洗后:', cleanedWords.length, '条（原' + (themeObj.emotion_words?.length || 0) + '条）');
+                        themeObj.emotion_words = enforceEmotionWordQuota(cleanedWords, lyricsText || '');
+                        logInfo('settingsPanel', '[AI清洗] emotion_words 清洗+配额后:', themeObj.emotion_words.length, '条（原' + rawCount + '条）');
                     }
 
 /* ★ 情感词「流式提前上色」：第一路请求还在流式传输时，用「补全 JSON 括号」的容错解析
@@ -853,6 +816,7 @@ function _setPlaylistsHint(text) {
 var _emotionStreamGate = false;
 var _emotionStreamTimer = null;
 var _emotionStreamSig = '';
+var _emotionStreamLyrics = '';
 function _tryParseStreamEmotionWords(raw) {
     if (!raw || typeof raw !== 'string' || !raw.trim()) return null;
     /* 逐级补全括号：JSON 被截断在任意位置时，依次闭合 }/]/引号直到可解析 */
@@ -871,15 +835,17 @@ function _tryParseStreamEmotionWords(raw) {
 }
 function _scheduleStreamEmotion(content) {
     if (!_emotionStreamGate || _emotionStreamTimer || !content || !content.trim()) return;
+    if (computeEmotionWordQuota(_emotionStreamLyrics).max === 0) return;
     _emotionStreamTimer = setTimeout(() => {
         _emotionStreamTimer = null;
         if (!_emotionStreamGate) return;
         try {
             const words = _tryParseStreamEmotionWords(content.trim());
             if (!words || !words.length) return;
-            const norm = words
+            const normRaw = words
                 .map(w => (typeof w === 'string' ? { word: w, color: normalizeEmotionColor('#ff2a6d') } : { word: w && w.word, color: normalizeEmotionColor((w && w.color) || '#ff2a6d') }))
                 .filter(w => w.word && String(w.word).trim());
+            const norm = enforceEmotionWordQuota(normRaw, _emotionStreamLyrics);
             if (!norm.length) return;
             const sig = `${norm.length}:${norm[0].word}`;
             if (sig === _emotionStreamSig) return;
@@ -895,7 +861,7 @@ function _scheduleStreamEmotion(content) {
 
 /* ★ 情感词即时显示：第一路情绪结果已就绪，立即把情感词着色渲染到歌词，
    不等第二路「蒙德里安排版」生成完（避免观众等待期间界面无任何响应） */
-if (themeObj && Array.isArray(themeObj.emotion_words) && themeObj.emotion_words.length > 0) {
+if (themeObj && Array.isArray(themeObj.emotion_words)) {
     try {
         state.aiEmotionWords = themeObj.emotion_words;
         state.currentAiTheme = { ...(state.currentAiTheme || {}), ...themeObj };
@@ -1300,9 +1266,18 @@ function ensureEmotionWordStyle() {
                 }
                 if (typeof state.tunnelEngineInstance !== 'undefined' && state.tunnelEngineInstance) {
                     tunnelEngineInstance.setLyrics(state.lyrics, themeObj);
+                    if (state.appSettings?.modeSettings?.tunnel) {
+                        tunnelEngineInstance.applySettings(state.appSettings.modeSettings.tunnel);
+                    }
+                    const aEl = _hooks.getAudio ? _hooks.getAudio() : null;
+                    const sec = ((aEl && typeof aEl.currentTime === 'number') ? aEl.currentTime : 0) + ((Number(state.lyricOffset) || 0) / 1000);
+                    if (typeof tunnelEngineInstance.update === 'function') tunnelEngineInstance.update(Math.max(0, sec));
                 }
                 if (state.mainVisManager) {
                     mainVisManager.setLyrics(state.lyrics, themeObj);
+                    const aEl = _hooks.getAudio ? _hooks.getAudio() : null;
+                    const sec = ((aEl && typeof aEl.currentTime === 'number') ? aEl.currentTime : 0) + ((Number(state.lyricOffset) || 0) / 1000);
+                    if (typeof mainVisManager.update === 'function') mainVisManager.update(Math.max(0, sec));
                 }
                 let emotionStyle = ensureEmotionWordStyle();
                 applyEmotionWordColors();
@@ -1401,7 +1376,18 @@ function ensureEmotionWordStyle() {
                 const emotionStyleEl = typeof document !== 'undefined' ? document.getElementById('ai-emotion-word-style') : null;
                 if (emotionStyleEl) emotionStyleEl.remove();
                 applyEmotionWordColors(); /* 清除已应用的情感词标记 */
-                if (typeof state.mainVisManager !== 'undefined' && state.mainVisManager) mainVisManager.setLyrics(state.lyrics, {});
+                if (typeof state.tunnelEngineInstance !== 'undefined' && state.tunnelEngineInstance) {
+                    tunnelEngineInstance.setLyrics(state.lyrics, {});
+                    const aEl = _hooks.getAudio ? _hooks.getAudio() : null;
+                    const sec = ((aEl && typeof aEl.currentTime === 'number') ? aEl.currentTime : 0) + ((Number(state.lyricOffset) || 0) / 1000);
+                    if (typeof tunnelEngineInstance.update === 'function') tunnelEngineInstance.update(Math.max(0, sec));
+                }
+                if (typeof state.mainVisManager !== 'undefined' && state.mainVisManager) {
+                    mainVisManager.setLyrics(state.lyrics, {});
+                    const aEl = _hooks.getAudio ? _hooks.getAudio() : null;
+                    const sec = ((aEl && typeof aEl.currentTime === 'number') ? aEl.currentTime : 0) + ((Number(state.lyricOffset) || 0) / 1000);
+                    if (typeof mainVisManager.update === 'function') mainVisManager.update(Math.max(0, sec));
+                }
 
                 /* 恢复手动设置的主题色 */
                 _hooks.applyThemeColor(appSettings.interface.themeColor);
@@ -1481,9 +1467,15 @@ async function triggerAiAnalysisIfNeeded(opts) {
     const artist = currentSongData.artist || currentSongData.singer || '未知歌手';
     const cacheKey = `${title} - ${artist}`;
 
+    const curLyricsText = getLyricsTextForAI();
+    const withQuota = (raw) => {
+        if (!raw || typeof raw !== 'object' || !Array.isArray(raw.emotion_words)) return raw;
+        return { ...raw, emotion_words: enforceEmotionWordQuota(raw.emotion_words, curLyricsText) };
+    };
+
     /* 1. 优先校验内存缓存 */
     if (state.aiThemeCache[cacheKey]) {
-        const cached = state.aiThemeCache[cacheKey];
+        const cached = withQuota(state.aiThemeCache[cacheKey]);
         if (cached && (cached.mood || cached.animation_style || cached.primary_color || Array.isArray(cached.emotion_words))) {
             logInfo('settingsPanel', '[Auto AI Check] 命中内存缓存:', cacheKey);
             state.currentAiTheme = cached;
@@ -1498,7 +1490,8 @@ async function triggerAiAnalysisIfNeeded(opts) {
     }
 
     /* 2. 检查 IndexedDB 缓存 */
-    const dbCached = await aiCacheGet(cacheKey);
+    const dbCachedRaw = await aiCacheGet(cacheKey);
+    const dbCached = withQuota(dbCachedRaw);
     if (dbCached && (dbCached.mood || dbCached.animation_style || dbCached.primary_color || Array.isArray(dbCached.emotion_words))) {
         logInfo('settingsPanel', '[Auto AI Check] 命中 IndexedDB 缓存:', cacheKey);
         state.aiThemeCache[cacheKey] = dbCached;
@@ -1513,7 +1506,9 @@ async function triggerAiAnalysisIfNeeded(opts) {
     }
 
     /* 3. 未命中缓存，需要调用 AI：此时才校验 API Key 是否存在 */
-    if (!ai.apiKey || ai.apiKey.trim().length < 5) {
+    const _autoProv = ai.provider || 'openai';
+    const _autoProvCfg = AI_PROVIDERS[_autoProv] || AI_PROVIDERS.openai;
+    if (!_autoProvCfg.noAuthRequired && (!ai.apiKey || ai.apiKey.trim().length < 5)) {
         logInfo('settingsPanel', '[Auto AI Check] 无缓存且无 API 密钥，跳过 AI 分析');
         const statusText = typeof document !== 'undefined' ? document.getElementById('aiStatusText') : null;
         const statusDetail = typeof document !== 'undefined' ? document.getElementById('aiStatusDetail') : null;
@@ -1721,7 +1716,8 @@ let isAnalyzingPlaylist = false;
 async function batchAnalyzePlaylist() {
 if (isAnalyzingPlaylist) return;
 const ai = appSettings.ai;
-if (!ai.apiKey || ai.apiKey.trim().length < 5) {
+const _batchCfg = AI_PROVIDERS[ai.provider || 'openai'] || AI_PROVIDERS.openai;
+if (!_batchCfg.noAuthRequired && (!ai.apiKey || ai.apiKey.trim().length < 5)) {
 _setPlaylistsHint( '请先在设置中配置 API 密钥');
 return;
 }

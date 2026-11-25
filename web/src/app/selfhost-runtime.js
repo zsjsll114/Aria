@@ -8,6 +8,7 @@
 import { API_BASE } from '../config/constants.js';
 import { logCatch, logInfo, logWarn, logError } from '../services/log.js';
 import { registerSelfhostPlayHooks } from '../services/selfhostPlayHooks.js';
+import { cleanKugouSongMeta } from '../utils/formatters.js';
 
 const SH_KEY = 'selfhost_prefs';
 let _statusCache = null;
@@ -377,17 +378,17 @@ function maybeNeteaseUrl(j) {
    路径失效，被迫落到更慢也更脆的公网兜底。
    自建能给到的最高音质总比公网兜底强，所以在自建内部先把阶梯走完，再决定交棒。 */
 const QQ_QUALITY_LADDER = {
-  master: ['flac', '320', '128'],
-  atmos: ['flac', '320', '128'],
-  hires: ['flac', '320', '128'],
-  flac: ['flac', '320', '128'],
-  ape: ['ape', '320', '128'],
-  '320': ['320', '128'],
-  '128': ['128'],
+  master: ['flac', '320', '128', 'm4a'],
+  atmos: ['flac', '320', '128', 'm4a'],
+  hires: ['flac', '320', '128', 'm4a'],
+  flac: ['flac', '320', '128', 'm4a'],
+  ape: ['ape', '320', '128', 'm4a'],
+  '320': ['320', '128', 'm4a'],
+  '128': ['128', 'm4a'],
   m4a: ['m4a', '128'],
 };
 
-export async function selfhostQQPlayUrl(songmid, quality = '320') {
+export async function selfhostQQPlayUrl(songmid, quality = '320', mediaId = '') {
   /* ★ 显式关闭（prefs.enabled.qq === false）一律跳过；若本地 prefs 尚未初始化（raw 为空），
      服务端已登录（cache/selfhost_login.json）时也允许放行，避免「换端口/清缓存后已登录却被开关挡住」。 */
   if (!songmid) return null;
@@ -418,15 +419,17 @@ export async function selfhostQQPlayUrl(songmid, quality = '320') {
       return null;
     }
     const mid = encodeURIComponent(songmid);
+    const cleanMediaId = String(mediaId || '').trim();
+    const mediaParam = cleanMediaId ? `&mediaId=${encodeURIComponent(cleanMediaId)}` : '';
     const qqOpts = getSelfhostOptions('qq');
     const want = String((qqOpts.playQuality && qqOpts.playQuality !== 'auto') ? qqOpts.playQuality : (quality || '320')).toLowerCase();
-    const fullLadder = QQ_QUALITY_LADDER[want] || [want, '320', '128'];
+    const fullLadder = QQ_QUALITY_LADDER[want] || [want, '320', '128', 'm4a'];
     const ladder = qqOpts.qualityFallback === false ? [want] : fullLadder;
     let lastErr = '';
     for (const q of ladder) {
       let res;
       try {
-        res = await _fetchSelfhostWithTimeout(`/api/selfhost/qq/proxy?path=${encodeURIComponent(`/getMusicPlay?songmid=${mid}&quality=${encodeURIComponent(q)}`)}`, null, 6500);
+        res = await _fetchSelfhostWithTimeout(`/api/selfhost/qq/proxy?path=${encodeURIComponent(`/getMusicPlay?songmid=${mid}&quality=${encodeURIComponent(q)}${mediaParam}`)}`, null, 6500);
       } catch (fetchErr) {
         lastErr = (fetchErr && fetchErr.name === 'AbortError')
           ? '请求超时'
@@ -627,8 +630,15 @@ function normKugou(d) {
       : (Array.isArray(it.author) ? it.author : null);
     if (Array.isArray(si)) singer = si.map(a => (typeof a === 'string' ? a : (a.name || a.author_name || ''))).filter(Boolean).join(' / ');
     if (!singer) singer = (it.singername || it.author_name || it.author || '').replace(/<[^>]+>/g, '');
+    const cleanedKg = cleanKugouSongMeta({
+      song: it.songname || '',
+      oriSongName: it.ori_audio_name || it.OriSongName || '',
+      suffix: it.suffix_audio_name || it.Suffix || '',
+      fileName: it.filename || it.FileName || it.name || '',
+      singer,
+    });
     list.push({
-      id: it.hash, hash: it.hash, name: it.songname || it.filename || it.name, singer,
+      id: it.hash, hash: it.hash, name: cleanedKg.song || '未知歌曲', singer: cleanedKg.singer || singer,
       album: it.album_name || it.albumname, source: 'kugou',
       cover: _cov(it.sizable_cover) || _cov(it.img) || _cov(it.cover),
     });
@@ -658,10 +668,11 @@ function normQQ(d) {
     const sg = song.singer || song.singers || (Array.isArray(song.singerName) ? song.singerName : null);
     if (Array.isArray(sg)) singer = sg.map(x => (typeof x === 'string' ? x : (x.name || x.title || ''))).filter(Boolean).join(' / ');
     else singer = song.singerName || song.singername || '';
+    const mediaMid = String(song.strMediaMid || (song.file && song.file.media_mid) || song.mediaMid || '');
     list.push({
       /* ★ mid 必须单独给：QQ 取链的原生主键是 mid，只塞进 id 会让下游
          （258 日推 → loadOnlineSong）拿 mid 当数字 id 去反查元数据，多一次网络往返。 */
-      id: mid, mid, name: song.title || song.name || song.songname,
+      id: mid, mid, mediaMid, name: song.title || song.name || song.songname,
       singer, album: song.album && (song.album.name || song.album.mid || ''), source: 'qq',
       cover: (song.album && (song.album.pmid || song.album.mid)) ? `https://y.gtimg.cn/music/photo_new/T002R300x300M000${song.album.pmid || song.album.mid}.jpg` : (song.cover || null),
     });
@@ -723,8 +734,9 @@ export function normQQTracks(d) {
     const cover = albumMid
       ? `https://y.gtimg.cn/music/photo_new/T002R300x300M000${albumMid}.jpg`
       : null;
+    const mediaMid = String(song.strMediaMid || (song.file && song.file.media_mid) || song.mediaMid || '');
     return {
-      id: mid, mid, name: song.title || song.name || song.songname || it.songname || '', singer,
+      id: mid, mid, mediaMid, name: song.title || song.name || song.songname || it.songname || '', singer,
       album: (album && album.name) || song.albumname || '', cover, source: 'qq',
     };
   }).filter(Boolean);
@@ -1047,20 +1059,20 @@ async function kugouSongs(item, title) {
   const info = (Array.isArray(d0) ? d0 : (d0.songs || d0.info)) || [];
   const list = (Array.isArray(info) ? info : []).map(it => {
     /* ★ 歌名/作者：酷狗列表项常见形态 singerinfo=[{name}] + name="作者 - 歌名"
-       （songname/singername 多为空），需要从 singerinfo 取作者、从 name 拆出纯歌名 */
-    let name = it.songname || it.songName || it.name || '';
-    let singer = it.singername || it.singer_name || it.author || '';
+       （songname/singername 多为空），使用 cleanKugouSongMeta 统一拆出纯歌名 */
+    let singer = it.singername || it.singer_name || it.author || it.author_name || '';
     if (!singer && Array.isArray(it.singerinfo)) {
       singer = it.singerinfo.map(a => (a && (a.name || a.author_name))).filter(Boolean).join(' / ');
     }
-    if (singer && name) {
-      const m = String(name).match(/^(.*?)\s*-\s*(.+)$/);
-      if (m) name = m[2].trim();
-    } else if (!singer && !name && it.filename) {
-      const m = String(it.filename).match(/^(.*?)\s*-\s*(.+)$/);
-      if (m) { singer = m[1].trim(); name = m[2].trim(); }
-      else name = String(it.filename).trim();
-    }
+    const cleanKg = cleanKugouSongMeta({
+      song: it.songname || it.songName || '',
+      oriSongName: it.ori_audio_name || it.OriSongName || '',
+      suffix: it.suffix_audio_name || it.Suffix || '',
+      fileName: it.filename || it.FileName || it.name || '',
+      singer,
+    });
+    const name = cleanKg.song || '未知歌曲';
+    singer = cleanKg.singer || singer;
     const _cov = (u) => (u ? String(u).replace('{size}', '300') : '');
     return {
       id: it.hash, hash: it.hash,

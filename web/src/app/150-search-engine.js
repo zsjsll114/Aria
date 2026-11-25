@@ -134,14 +134,11 @@ function refreshSearchSourceView() {
         searchResultsCache = loaded;
         hideSearchHistory();
         renderSearchResults(loaded);
-        /* 数量标签由 renderSearchResults 画进列表头部（见那里的说明），这里只清顶部瞬时提示 */
-        setHint('');
         /* 切回一个「歌曲有缓存但卡片还没拉过」的源时补拉（缓存命中不经过 goToSearchPage） */
         ensureSearchExtras(searchSource, c.keyword, loaded);
     } else {
         searchResultsCache = [];
         hideResults();
-        setHint('');
         updateSearchView();
     }
 }
@@ -167,7 +164,6 @@ function restoreCachedSearchResults() {
     searchResultsCache = loaded;
     globalThis.searchPage = cache.curPage || 1;
     renderSearchResults(loaded);
-    setHint('');
 }
 globalThis.__restoreCachedSearchResults = restoreCachedSearchResults;
 
@@ -275,6 +271,11 @@ async function fetchVkeysSearchPage(source, word, page) {
            ★ 单独一轮循环：上面补 artists 的那个循环遇到「已有 artists」会 continue，
              塞进去会被跳过。 */
         adoptVkeysMvFields(okList);
+        for (const it of okList) {
+            if (it && !it.mediaMid && (it.strMediaMid || (it.file && it.file.media_mid))) {
+                it.mediaMid = String(it.strMediaMid || (it.file && it.file.media_mid));
+            }
+        }
         return okList;
     }
     const srcName = source === 'tencent' ? 'QQ音乐' : '网易云音乐';
@@ -338,6 +339,7 @@ async function fetchVendorSearchPage(source, word, page, want) {
                    实测同一首歌：vkeys?id=108879872 → 200；?id=000SMH6F05TVNQ → 500。 */
                 id: String(it.songid || it.songmid),
                 mid: it.songmid,
+                mediaMid: String(it.strMediaMid || (it.file && it.file.media_mid) || ''),
                 song: it.songname || '',
                 singer: Array.isArray(it.singer) ? it.singer.map(s => s.name).join('/') : (it.singer || ''),
                 /* ★ 另存歌手对象（singer 字符串保持原样 → 现有渲染点零改动）：
@@ -404,11 +406,9 @@ async function goToSearchPage(p) {
         searchResultsCache = getAllLoaded(cache);
         globalThis.searchPage = p;
         renderSearchResults(searchResultsCache);
-        setHint('');
         return;
     }
     cache.busy = true;
-    setHint(`第 ${p} 页搜索中...`);
     /* ★ 竞态守卫快照：await 期间用户可能切音源/改关键词——旧响应不得渲染进新视图
        （结果仍写入原 cache.pages，切回时缓存命中照常显示，只是不渲染） */
     const reqSource = searchSource;
@@ -445,12 +445,10 @@ async function goToSearchPage(p) {
                 searchResultsCache = getAllLoaded(live);
                 globalThis.searchPage = live.curPage || 1;
                 renderSearchResults(searchResultsCache);
-                setHint('');
             } else {
                 if (searchResultsEl && searchResultsEl.querySelector('.sk-list, .sk-row, .sk-grid')) {
                     hideResults();
                 }
-                setHint('');
             }
             return;   /* cache.busy 由下方 finally 复位 */
         }
@@ -471,7 +469,9 @@ async function goToSearchPage(p) {
                 + `</div>`
             );
         }
-        setHint((list && list.length) ? '' : (p === 1 ? '无搜索结果' : '没有更多结果了'));
+        if ((!list || !list.length) && p > 1) {
+            setHint('没有更多结果了');
+        }
     } catch (err) {
         logError('searchEngine', '搜索出错:', err);
         cache.curPage = prevPage;
@@ -490,8 +490,9 @@ async function goToSearchPage(p) {
                     + `<button type="button" class="search-retry-btn" id="searchRetryBtn">重新搜索</button>`
                     + `</div>`
                 );
+            } else {
+                setHint(errMsg);
             }
-            setHint(errMsg);
         }
     } finally {
         cache.busy = false;
@@ -526,7 +527,6 @@ async function searchSongs() {
             addSearchHistory(searchSource, word);
             hideSearchHistory();
             searchBtn.disabled = true;
-            setHint('搜索中...');
             /* ★ 原为 hideResults()（清空 = 1~3 秒纯空白）。改为列表骨架，
                并走 005-skeleton 的时序规范：本机/缓存快响应不会闪骨架。
                ★ 2026-10-04：连带把「歌手 / MV」两排的骨架一起铺上（prefix）——
@@ -585,7 +585,8 @@ function toggleSearchResultFav(idx) {
                     cover: item.cover || '',
                     source: src,
                     id: item.id,
-                    mid: item.mid || item.hash || ''
+                    mid: item.mid || item.hash || '',
+                    ...(item.mediaMid ? { mediaMid: item.mediaMid } : {}),
                 });
             }
             saveFavorites(favs);
@@ -612,7 +613,8 @@ function addSearchResultToPlaylist(idx) {
                 cover: item.cover || '',
                 source: src,
                 id: item.id,
-                mid: item.mid || item.hash || ''
+                mid: item.mid || item.hash || '',
+                ...(item.mediaMid ? { mediaMid: item.mediaMid } : {}),
             };
             currentSongKey = songKey;
             openAddToPlaylist();
@@ -938,7 +940,6 @@ async function onMvCardClick(idx) {
     const mv = ex && ex.mvs && ex.mvs[idx];
     if (!mv) return;
     if (typeof Aria === 'undefined' || typeof Aria.setMvBackground !== 'function') return;
-    setHint('MV 取址中...');
     /* force：用户手动点卡片 = 明确要看，绕过「刚失败过的 MV 冷却 30s」的自动跟随保护
        waitReady：等真拿到视频元数据再回话。"地址取到了但视频播不出来"（源站限制 /
        协议不通）以前会被报成成功，用户那边却只看到一张封面（2026-10-04 报障）。 */
@@ -985,7 +986,7 @@ function renderSearchResults(list) {
             /* 播放全部 */
             html += `
                 <div class="play-all-btn" id="searchPlayAllBtn">
-                    <svg viewBox="0 0 24 24" width="14" height="14" fill="#fff"><path d="M6 4l14 8-14 8V4z" stroke="#fff" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"></path></svg>
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M6 4l14 8-14 8V4z"></path></svg>
                     <span>播放全部（${total}）</span>
                 </div>`;
             pageList.forEach((item, i) => {
@@ -1144,7 +1145,7 @@ function addSearchResultToNowPlaying(idx) {
 /* 播放搜索结果的"播放全部" */
 async function playEntireSearchResults() {
             if (!searchResultsCache || searchResultsCache.length === 0) return;
-            closeSearch();
+            if (!document.body.classList.contains('aria-hub-open')) closeSearch();
             /* 构建播放队列 */
             const q = buildCollectionQueue(searchResultsCache, 0, searchSource);
             if (!q.playlist.length) return;

@@ -7,11 +7,13 @@ audio.currentTime 真的被改、timeupdate 真的回头、手动拖出区间真
 """
 import base64
 import io
+import os
 import sys
 import wave
 from playwright.sync_api import sync_playwright
 
-URL = "http://localhost:8001/index.html"
+_PORT = os.environ.get("E2E_PORT", "8001")
+URL = f"http://localhost:{_PORT}/index.html"
 RESULTS = []
 
 
@@ -92,11 +94,11 @@ def main():
             api: Aria.abLoop ? Object.keys(Aria.abLoop) : [],
         })""")
         check("abloop-handle-exposed", entry["handle"], entry)
-        page.evaluate("document.getElementById('moreBtn').click()")
+        page.evaluate("document.getElementById('ariaStageMoreBtn').click()")
         page.wait_for_timeout(350)
-        keys = page.evaluate("""() => Array.from(document.querySelectorAll('#ctxMenu .ctx-item')).map(e=>e.dataset.ctxKey)""")
+        keys = page.evaluate("""() => Array.from(document.querySelectorAll('#ariaStageMoreMenu .aria-stage-menu-item')).map(e => e.dataset.stageKey || '')""")
         check("menu-has-loop-items", "ab-line" in keys and "ab-mark" in keys, keys)
-        page.evaluate("document.getElementById('ctxMenu').classList.remove('visible')")
+        page.evaluate("Aria.closeStageMenu && Aria.closeStageMenu()")
 
         # —— 2. 单句循环：状态 + 真的 seek 到行首 ——
         # ★ toggle 前把播放位置落在第二行内：主循环每帧按 currentTime 刷

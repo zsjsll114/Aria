@@ -22,7 +22,8 @@
  *   判定用 dualDeck 的活跃/影子元素，而不是"猜哪个元素在响"。
  * ============================================================ */
 import { fadeInOnStart, isStartFadeOn } from '../core/fadeController.js';
-import { getActiveAudio, getShadowAudio } from '../core/dualDeck.js';
+import { getActiveAudio } from '../core/dualDeck.js';
+import { crossfaderPhase, CROSSFADER_IDLE } from '../core/automix/crossfader.js';
 import { volumePercentToGain } from '../utils/volumeCurve.js';
 import { logCatch } from '../services/log.js';
 
@@ -43,14 +44,16 @@ function targetVolume() {
 function isOwnDeck(el) {
     try {
         if (!el) return false;
-        if (el === getActiveAudio() || el === getShadowAudio()) return true;
-        /* dualDeck 尚未初始化时（启动极早期）退化判定：主音频元素带 src 且在页内 */
-        return false;
+        /* ★ 仅响应当前活跃 deck：影子 deck B 在 Automix 预唤醒/切入起播时
+           绝不允许触发 fadeInOnStart——后者写的是活跃 deck A 的音量，
+           会瞬间把正在播放的 A 劈成 0 静音 200ms 造成剧烈卡顿！ */
+        return el === getActiveAudio();
     } catch { return false; }
 }
 
 function isAutomixCrossing() {
     try {
+        if (crossfaderPhase() !== CROSSFADER_IDLE) return true;
         return !!(typeof document !== 'undefined' && document.body
             && document.body.classList.contains('automix-crossing'));
     } catch { return false; }

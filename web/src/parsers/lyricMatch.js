@@ -10,17 +10,20 @@
  *   这里只要一个有界的编辑距离，够短文本用。
  * ============================================================ */
 
-/** 归一化一行：去掉装饰符/空白/标点、全角转半角、拉丁转小写。
+import { toSimplified } from '../services/vendor/han-convert/index.mjs';
+
+/** 归一化一行：繁→简、去掉装饰符/说话人前缀/空白/标点、全角转半角、拉丁转小写。
  *  各平台对同一句的写法差异基本都在这些上（酷狗 KRC 带 ^ $ \ 装饰、
- *  网易译名有空格差异），不归一直接比会把同句判成不同句。 */
+ *  网易云常见繁简差异与空格差异），不归一直接比会把同句判成不同句。 */
 /** @param {any} text @returns {string} */
 export function normalizeLyricLine(text) {
     if (typeof text !== 'string') return '';
-    return text
+    return toSimplified(text)
         .replace(/[０-９Ａ-Ｚａ-ｚ]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
         .toLowerCase()
-        /* KRC 的装饰字符（^ 起音标记、$ 行内分隔、\ 断句）与常见标点空白一律不算字 */
-        .replace(/[\s\^$\\,，。.!！?？、·—\-_~:：;;"'“”‘’()（）\[\]【】<>《》/|*+#&@%+=]/g, '')
+        .replace(/^(?:男|女|合|合唱|独唱)\s*[:：]\s*/u, '')
+        /* KRC 的装饰字符（^ 起音标记、$ 行内分隔、\ 断句）与常见标点空白/音符一律不算字 */
+        .replace(/[\s\^$\\,，。.!！?？、·・‧･—\-_~:：;;"'“”‘’()（）\[\]【】<>《》/|*+#&@%+=〜～…♪♫★☆°]/gu, '')
         .trim();
 }
 
@@ -86,11 +89,11 @@ export function hasRealWordTiming(lines) {
 /** 制作信息 / 元数据行。各平台连「有几条、什么顺序、怎么写」都不一样
  *  （实测同一首《晴天》：网易 8 条制作信息、酷狗 10 条且顺序不同），
  *  它们既不该拉低匹配率，也不该算进分母。 */
-const CREDIT_RE = /(作词|作曲|编曲|制作人|出品人|出品|发行|版权|录音|混音|母带|和声|吉他|贝斯|钢琴|弦乐|弦编|缩混|助理|监制|经纪|唱片|工作室|厂牌|OP|SP|Lyricist|Composer|Arrang|Producer|Program|Mixing|Mixed|Recording|Master|Engineer|Studio|Bass|Guitar|Piano|Strings|Violin|Cello|Choir|©|℗)/i;
+const CREDIT_RE = /(作词|作曲|编曲|词曲|填词|谱曲|制作人|出品人|出品|发行|版权|录音|混音|母带|和声|吉他|贝斯|钢琴|弦乐|弦编|缩混|助理|监制|经纪|唱片|工作室|厂牌|企划|策划|统筹|文案|后期|封面|鸣谢|未经[^。]{0,12}授权|OP|SP|Lyricist|Composer|Arrang|Producer|Program|Mixing|Mixed|Recording|Master|Engineer|Studio|Bass|Guitar|Piano|Strings|Violin|Cello|Choir|©|℗)|^(?:词|曲|编|唱|原唱|翻唱|歌手|演唱|统筹|企划|制作|监制|混音)\s*[:：]/i;
 
 /** @param {string} text @returns {boolean} */
 function isCreditLine(text) {
-    return CREDIT_RE.test(text);
+    return CREDIT_RE.test(toSimplified(text));
 }
 
 /**
@@ -162,7 +165,7 @@ function charLcsLength(a, b) {
  * @param {Array<Object>} current  当前在用的（行级）歌词
  * @param {Array<Object>} candidate 候选（逐字）歌词
  * @param {{perLineThreshold?:number}} [opts]
- * @returns {{rate:number, coverage:number, matched:number, total:number, perLine:number}}
+ * @returns {{rate:number, coverage:number, revCoverage:number, matched:number, total:number, perLine:number}}
  *          perLine 是**按位置**比的均值，只作诊断/测试用，判定一律用 rate
  */
 export function lyricMatchRate(current, candidate, opts = {}) {
@@ -170,7 +173,7 @@ export function lyricMatchRate(current, candidate, opts = {}) {
     const rawA = (Array.isArray(current) ? current : []).map(lineText).filter(t => normalizeLyricLine(t));
     const rawB = (Array.isArray(candidate) ? candidate : []).map(lineText).filter(t => normalizeLyricLine(t));
     const total = Math.max(rawA.length, rawB.length);
-    if (!total) return { rate: 0, coverage: 0, matched: 0, total: 0, perLine: 0 };
+    if (!total) return { rate: 0, coverage: 0, revCoverage: 0, matched: 0, total: 0, perLine: 0 };
 
     const a = rawA.filter(t => !isCreditLine(t));
     const b = rawB.filter(t => !isCreditLine(t));
@@ -184,22 +187,13 @@ export function lyricMatchRate(current, candidate, opts = {}) {
     for (let i = 0; i < shared; i++) sum += lineSimilarity(/** @type {string} */ (rawA[i]), /** @type {string} */ (rawB[i]));
 
     const matched = lcsMatched(useA, useB, perLineThreshold);
-    /* ★ 真正的判据在字流上，不在「行」上：各平台分行习惯天生不同
-       （酷狗 KRC 把一句唱词拆成两行、网易一行），按行比会把同一首歌算成 67%。
-       这里把两份词各自摊成一条归一化字符流，做顺序 LCS，
-       问的是「我现在这份词的字数，有多少能按顺序在候选里找到」。 */
     const streamA = useA.map(t => normalizeLyricLine(t)).join('');
     const streamB = useB.map(t => normalizeLyricLine(t)).join('');
     const charMatched = charLcsLength(streamA, streamB);
-    /* ★ 两个口径都要，但**判定用 coverage**：
-       coverage = 当前这份词有多少行在候选里找得到对应 —— 这才是「能不能把候选的节拍贴上来」
-       真正要问的问题。rate（matched / 两份较大行数）惩罚的是「两份行数不一样多」，
-       而各平台分行习惯本来就不同（同一句酷狗拆两行、网易一行），实测一首歌
-       kugou 67% / tencent 86% 都被 rate 挡掉，可它对当前歌词的覆盖率其实是够的。
-       保留 rate 作诊断口径，别再拿它当唯一判据。 */
     return {
         rate: denom ? matched / denom : 0,
         coverage: streamA.length ? Math.min(1, charMatched / streamA.length) : 0,
+        revCoverage: streamB.length ? Math.min(1, charMatched / streamB.length) : 0,
         matched, total: denom,
         perLine: shared ? sum / shared : 0,
     };

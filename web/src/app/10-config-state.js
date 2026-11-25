@@ -4,6 +4,7 @@
  * 参照源 web/src/app.js 已删除（拆分完成，勿按旧行号定位）；仅改分片
  * ============================================================ */
 import { VisualizerManager } from '../core/visualizers/VisualizerManager.js';
+import { AI_PROVIDERS } from '../config/constants.js';
 import { DEFAULT_SETTINGS } from '../config/defaults.js';
 import { initDom } from '../infrastructure/dom.js';
 import ChorusDetector from '../core/chorusDetector.js';
@@ -308,18 +309,10 @@ const DROPDOWN_OPTIONS = {
         { value: 'fangsong', label: '仿宋' },
         { value: 'mono', label: '等宽字体' }
     ],
-    aiProvider: [
-        { value: 'openai', label: 'OpenAI 官方/兼容' },
-        { value: 'deepseek', label: 'DeepSeek (深度求索)' },
-        { value: 'gemini', label: 'Google Gemini' },
-        { value: 'openrouter', label: 'OpenRouter 聚合网关' },
-        { value: 'z-ai', label: '智谱 AI (GLM / Z-AI)' },
-        { value: 'aliyun', label: '阿里云百炼 (通义千问)' },
-        { value: 'minimax', label: 'MiniMax / 海螺' },
-        { value: 'hunyuan', label: '腾讯混元 (Hunyuan)' },
-        { value: 'nvidia', label: 'NVIDIA NIM' },
-        { value: 'custom', label: '自定义 (OpenAI 兼容)' }
-    ],
+    aiProvider: Object.entries(AI_PROVIDERS).map(([value, cfg]) => ({
+        value,
+        label: cfg.label || cfg.name || value
+    })),
     /* MV 画质增强的 Anime4K 强度档（2026-10-04 用户需求：自行选择 S/M/L）。
        三档是同一套架构、不同卷积核尺寸，pass 数 9 / 17 / 19 —— 越重细节越强，
        也越吃显卡（103 有单帧耗时降级闸，顶不住会自动关掉并恢复原画）。 */

@@ -862,9 +862,33 @@ const STATIC_PHRASE_MAP = {
     'Automix is unavailable under native exclusive output and has been suspended',
   '原生独占模式暂不支持变速，已按原速播放':
     'Native exclusive output does not support speed changes; playing at 1x',
-  /* Automix 过渡态（app/289-next-up.js 的交叉期预告条） */
+  /* Automix 过渡态与智能混音设置（app/289-next-up.js、settingsSchema.js、decision.js） */
   '过渡中': 'Mixing',
   '正在交叉混音': 'Crossfading into the next track',
+  '根据节拍、调性与人声边界无缝对拍、滤波接力与响度平滑混音':
+    'Beat-matched crossfade with harmonic awareness, bass swap, and loudness balance',
+  '混音模式': 'Mix Mode',
+  '自适应对拍、滤波扫频与低音接力策略': 'Adaptive beatmatch, filter sweep, and bass swap strategy',
+  '智能': 'Smart',
+  '对拍': 'Beatmatch',
+  '柔顺': 'Smooth',
+  '紧凑': 'Tight',
+  '同专辑连播豁免': 'Skip Same Album',
+  '顺序播放同一张专辑时保留原生曲间连贯':
+    'Preserve gapless album flow when playing tracks from the same album in order',
+  '节拍混音': 'Beatmatch Mix',
+  '滤波扫频': 'Filter Sweep',
+  '循环延展': 'Loop Extend',
+  '呼吸交叉': 'Breath Fade',
+  '紧凑切入': 'Tight Cut',
+  '无缝连播': 'Gapless',
+  '同调': 'Same Key',
+  '近调': 'Harmonic Adjacent',
+  '升能': 'Energy Boost',
+  '调性碰撞': 'Key Clash',
+  '关系调': 'Relative Key',
+  '转调': 'Key Shift',
+  '中性': 'Neutral',
   '当前环境不支持选择输出设备': 'Selecting an output device is not supported here',
   '更多': 'More',
   '更多菜单': 'More Menu',
@@ -1734,7 +1758,11 @@ const STATIC_PHRASE_MAP = {
      首跑向导把这 6 个名字画成色块，所以必须在这里有英文对照。 */
   '曜金': 'Obsidian Gold',
   '丹霞': 'Terracotta',
-  '松雨': 'Sage Green',
+  '松雨': 'Pine Rain',
+  '苍澜': 'Glacier Teal',
+  '晴岚': 'Sky Indigo',
+  '紫藤': 'Wisteria',
+  '绯霞': 'Camellia Rose',
   '石青': 'Stone Teal',
   '远黛': 'Dusty Indigo',
   '暮紫': 'Muted Violet',
@@ -2067,15 +2095,34 @@ const STATIC_PHRASE_MAP = {
   'OpenAI 官方/兼容': 'OpenAI Official/Compatible',
   'DeepSeek (深度求索)': 'DeepSeek',
   'OpenRouter 聚合网关': 'OpenRouter Gateway',
-  '智谱 AI (GLM / Z-AI)': 'Zhipu AI (GLM)',
+  '硅基流动 (SiliconFlow)': 'SiliconFlow (CN)',
+  'SiliconFlow (国际版)': 'SiliconFlow (Global)',
+  'Moonshot AI (Kimi)': 'Moonshot AI (Kimi)',
+  '火山方舟 (豆包 Ark)': 'Volcengine Ark (Doubao)',
+  '智谱 AI (GLM / Z-AI)': 'Zhipu AI (GLM / Z-AI)',
   '阿里云百炼 (通义千问)': 'Alibaba Bailian (Qwen)',
   '阿里云百炼 (通义千问 / Qwen)': 'Alibaba Bailian (Qwen)',
   'MiniMax / 海螺': 'MiniMax',
   '腾讯混元 (Hunyuan)': 'Tencent Hunyuan',
+  '百度千帆 (Qianfan)': 'Baidu Qianfan',
+  '阶跃星辰 (StepFun)': 'StepFun',
+  'Groq 极速推理': 'Groq Fast Inference',
+  'Cerebras 极速': 'Cerebras Fast Inference',
+  'Hugging Face 网关': 'Hugging Face Router',
+  'Vercel AI 网关': 'Vercel AI Gateway',
+  'Cloudflare AI 网关': 'Cloudflare AI Gateway',
+  'AiHubMix 聚合网关': 'AiHubMix Gateway',
+  '302.AI 聚合网关': '302.AI Gateway',
+  'Ollama (本地运行)': 'Ollama (Local)',
+  'Ollama (本地模型)': 'Ollama (Local Models)',
+  'LM Studio (本地运行)': 'LM Studio (Local)',
+  'LM Studio (本地模型)': 'LM Studio (Local Models)',
   '自定义 (OpenAI 兼容)': 'Custom (OpenAI-compatible)',
   '简体中文': 'Simplified Chinese',
   'OpenAI API 地址': 'OpenAI API URL',
   '推荐 gpt-4o-mini，极速、准确且性价比极高': 'gpt-4o-mini recommended (fast, accurate, great value)',
+  'Anthropic Messages API 地址（原生协议 /v1/messages）': 'Anthropic Messages API URL (native /v1/messages)',
+  '推荐 claude-sonnet-4-20250514 / claude-3-5-haiku-latest': 'claude-sonnet-4-20250514 or claude-3-5-haiku-latest recommended',
   'DeepSeek 官方 API 地址（留空默认官方）': 'DeepSeek API URL (empty = official)',
   '推荐 deepseek-chat (V3)，中文歌词理解极强': 'deepseek-chat (V3) recommended (excellent Chinese)',
   'Gemini API 代理或官方接口（默认反代: https://zsjsll-cf.de5.net）': 'Gemini API proxy or official endpoint (default proxy: https://zsjsll-cf.de5.net)',
@@ -2084,6 +2131,15 @@ const STATIC_PHRASE_MAP = {
   'OpenRouter (聚合网关)': 'OpenRouter (Gateway)',
   'OpenRouter 全球模型聚合网关': 'OpenRouter global model gateway',
   '支持多种免费与付费前沿模型免魔法调用': 'Access many free & paid frontier models without a proxy',
+  '支持多种免费与付费前沿模型统一调用': 'Unified gateway for free & paid frontier models',
+  '硅基流动国内 API 网关（api.siliconflow.cn/v1）': 'SiliconFlow CN endpoint (api.siliconflow.cn/v1)',
+  '支持 Qwen / DeepSeek 等开源模型国内直连': 'Direct CN access to Qwen / DeepSeek open models',
+  'SiliconFlow 国际节点（api.siliconflow.com/v1）': 'SiliconFlow global endpoint (api.siliconflow.com/v1)',
+  '推荐 Qwen2.5-72B-Instruct / DeepSeek-V3': 'Qwen2.5-72B-Instruct / DeepSeek-V3 recommended',
+  '月之暗面 Kimi 开放平台接口（api.moonshot.cn/v1）': 'Moonshot Kimi open platform (api.moonshot.cn/v1)',
+  '推荐 moonshot-v1-8k 或 kimi-latest，长上下文稳健': 'moonshot-v1-8k or kimi-latest recommended',
+  '字节跳动火山方舟 Ark 兼容地址（/api/v3）': 'ByteDance Volcengine Ark endpoint (/api/v3)',
+  '填写模型 ID 或接入点 ep-...，国内高速推理': 'Enter model ID or endpoint ep-... for fast CN inference',
   '智谱开放平台 API 地址': 'Zhipu Open Platform API URL',
   '推荐 glm-4-flash，免费调用且速度极快': 'glm-4-flash recommended (free & very fast)',
   '阿里云百炼 DashScope 兼容接口地址': 'Alibaba DashScope-compatible URL',
@@ -2092,8 +2148,42 @@ const STATIC_PHRASE_MAP = {
   '推荐 MiniMax-Text-01，大语言模型理解力强': 'MiniMax-Text-01 recommended (strong LLM understanding)',
   '腾讯混元大模型兼容接口地址': 'Tencent Hunyuan-compatible URL',
   '推荐 hunyuan-standard，响应稳定速度快': 'hunyuan-standard recommended (stable & fast)',
+  '百度智能云千帆 V2 接口（qianfan.baidubce.com/v2）': 'Baidu Qianfan V2 API (qianfan.baidubce.com/v2)',
+  '支持文心 ERNIE 与千帆托管开源模型': 'Supports ERNIE and Qianfan-hosted open models',
+  '阶跃星辰开放平台 API 地址': 'StepFun Open Platform API URL',
+  '推荐 step-2-mini，中文文艺与结构化输出稳定': 'step-2-mini recommended (steady Chinese & JSON)',
+  'xAI 官方兼容接口（api.x.ai/v1）': 'xAI official compatible API (api.x.ai/v1)',
+  '推荐 grok-3-mini，速度快且遵循 JSON 格式稳': 'grok-3-mini recommended (fast & strict JSON)',
+  'Groq LPU 极速推理 API 地址': 'Groq LPU high-speed inference API URL',
+  '推荐 llama-3.3-70b-versatile，百 token/s 级响应': 'llama-3.3-70b-versatile recommended (ultra-fast)',
+  'Mistral AI 官方平台接口（api.mistral.ai/v1）': 'Mistral AI official API (api.mistral.ai/v1)',
+  'Together AI 开源模型云网关': 'Together AI open-model cloud gateway',
+  'Fireworks AI 推理 API 地址': 'Fireworks AI inference API URL',
+  '高吞吐低延迟开源大模型推理平台': 'High-throughput low-latency open-model inference',
+  'Cerebras Cloud API 地址': 'Cerebras Cloud API URL',
+  '推荐 llama-3.3-70b，超高吐字速度': 'llama-3.3-70b recommended (ultra-high throughput)',
+  'Cohere OpenAI 兼容网关（compatibility/v1）': 'Cohere OpenAI-compatible API (compatibility/v1)',
+  '推荐 command-a-03-2025，多语言语义优秀': 'command-a-03-2025 recommended (strong multilingual)',
+  'Perplexity 官方 Sonar 接口': 'Perplexity official Sonar API',
+  '支持在线检索与歌词背景理解': 'Supports online search & lyric context understanding',
   'NVIDIA NIM 大模型托管接口': 'NVIDIA NIM hosted API',
   'NVIDIA 官方开源模型推理加速': 'NVIDIA official open-model acceleration',
+  'Hugging Face Inference Providers 统一网关': 'Hugging Face Inference Providers unified gateway',
+  'Vercel AI Gateway 统一多模型路由': 'Vercel AI Gateway unified multi-model router',
+  '按 provider/model 格式路由多厂商模型': 'Route multi-vendor models using provider/model',
+  '请将 {account_id}/{gateway_id} 替换为你的 Cloudflare 网关路径': 'Replace {account_id}/{gateway_id} with your Cloudflare gateway path',
+  '通过 Unified Compat Endpoint 统一路由上游模型': 'Unified Compat Endpoint routing to upstream providers',
+  'AiHubMix 多模型一站式聚合网关（aihubmix.com/v1）': 'AiHubMix all-in-one model gateway (aihubmix.com/v1)',
+  '国内可直连调用 OpenAI / Claude / Gemini / DeepSeek': 'Direct CN access to OpenAI / Claude / Gemini / DeepSeek',
+  '302.AI 企业级按需聚合网关（api.302.ai/v1）': '302.AI pay-as-you-go gateway (api.302.ai/v1)',
+  '支持全球主流商业与开源大模型按量计费': 'Supports mainstream commercial & open models on-demand',
+  'ollama (本地运行通常留空或填 ollama)': 'ollama (optional locally)',
+  '本地 Ollama 服务（默认 http://localhost:11434/v1）': 'Local Ollama server (default http://localhost:11434/v1)',
+  '填写本地已 pull 的模型名（无需联网与密钥）': 'Enter locally pulled model name (offline & no key needed)',
+  'lm-studio (本地运行通常留空或任意填)': 'lm-studio (optional locally)',
+  '本地 LM Studio Local Server（默认 1234 端口）': 'Local LM Studio server (default port 1234)',
+  '与 LM Studio 已加载模型标识保持一致': 'Match the loaded model identifier in LM Studio',
+  '任何支持 /v1/chat/completions 的自定义/自建网关（OneAPI/NewAPI 等）': 'Any custom /v1/chat/completions gateway (OneAPI/NewAPI, etc.)',
   '任何支持 /v1/chat/completions 的自定义 API 地址': 'Any custom API supporting /v1/chat/completions',
   '可手动输入任何兼容的模型名称': 'Type any compatible model name',
 
@@ -2579,6 +2669,314 @@ const STATIC_PHRASE_MAP = {
   '切换视觉模式': 'Switch Visual Mode',
   '诗境': 'Sonnet',
   '字缀': 'Jizura',
+
+  /* —— 补全全站未登记中文 UI 文本（设置 / 工坊 / 歌词源 / 队列 / 歌单 / 榜单 / 识曲 / 预告 / 配方 / 诊断） —— */
+  '步骤 1 / 4': 'Step 1 / 4',
+  '阿拉伯文': 'Arabic',
+  '俄文': 'Russian',
+  '俄语': 'Russian',
+  '泰文': 'Thai',
+  '希腊文': 'Greek',
+  '印地文': 'Hindi',
+  '越南文': 'Vietnamese',
+  '葡萄牙语': 'Portuguese',
+  '+ 上传本地歌曲 (自动识曲 & 增强型歌词匹配)': '+ Upload Local Songs (Auto-Identify & Enhanced Lyrics)',
+  '保存失败，请重试': 'Save failed, please try again',
+  '播放队列为空': 'Playback queue is empty',
+  '清空记录': 'Clear History',
+  '请到「设置 → 自建服务」登录对应平台': 'Sign in to the platform in "Settings → Self-Hosted"',
+  '未检索到可用歌词，可尝试上传本地 LRC 文件。': 'No lyrics found. Try uploading a local LRC file.',
+  '支持拖拽 MP3 / FLAC / M4A / WAV / OGG 到此区域，自动生成独立文件夹并转换 E-LRC 逐字歌词': 'Drop MP3 / FLAC / M4A / WAV / OGG files here to auto-organize & convert E-LRC word-by-word lyrics',
+  '准备就绪': 'Ready',
+  '浏览器不支持或未开启麦克风权限': 'Microphone not supported or permission denied',
+  '曲库比对失败:': 'Track matching failed:',
+  '权限被拒绝': 'Permission denied',
+  '识曲失败:': 'Recognition failed:',
+  '网络或服务端异常': 'Network or server error',
+  '网络异常': 'Network error',
+  '无法访问麦克风:': 'Cannot access microphone:',
+  '+ 上传本地 LRC 歌词文件': '+ Upload Local LRC File',
+  '从酷狗音乐获取高精度逐字歌词': 'Fetch high-precision word-by-word lyrics from KuGou',
+  '从酷我音乐获取官方高匹配度歌词': 'Fetch official high-match lyrics from Kuwo',
+  '从网易云音乐获取官方歌词与翻译': 'Fetch official lyrics & translations from NetEase',
+  '从QQ音乐获取官方歌词与翻译': 'Fetch official lyrics & translations from QQ Music',
+  '当前播放:': 'Now Playing:',
+  '当前生效': 'Active',
+  '当前已在使用该歌词来源': 'Already using this lyric source',
+  '该来源暂未找到此歌曲的可用歌词': 'No lyrics found from this source for this track',
+  '开源社区贡献的高质量逐字歌词': 'High-quality community word-by-word lyrics',
+  '酷狗音乐 (KRC)': 'KuGou Music (KRC)',
+  '切换歌词失败，已保留原歌词': 'Failed to switch lyrics; kept current lyrics',
+  '全球开源开放歌词数据库': 'Open-source global lyrics database',
+  '网络超时': 'Network timeout',
+  '未收录此歌曲': 'Track not found',
+  '已成功应用自定义本地歌词': 'Custom local lyrics applied',
+  '已加载': 'Loaded',
+  'AMLL 歌词库 (TTML)': 'AMLL Lyrics (TTML)',
+  'LRCLIB (开放词库)': 'LRCLIB (Open Database)',
+  '加载失败': 'Failed to load',
+  '无法获取歌曲ID': 'Could not retrieve track ID',
+  '手动调整': 'Adjust Manually',
+  '推荐配置': 'Recommended Profile',
+  '性能优化配置': 'Performance Optimization',
+  '已根据您的电脑配置自动优化设置：': 'Settings auto-tuned for your hardware:',
+  '应用推荐': 'Apply Recommended',
+  'JSON 格式错误': 'Invalid JSON format',
+  '| 目标模型:': '| Target Model:',
+  '服务商:': 'Provider:',
+  '接口基础地址': 'API Base URL',
+  '清空高潮检测缓存': 'Clear Chorus Cache',
+  '请求地址:': 'Request URL:',
+  '推荐模型': 'Recommended Models',
+  '暂无已安装的自定义字体，请在下方拖拽或点击上传字体文件 (.ttf / .otf / .woff / .woff2)': 'No custom fonts installed. Drop or click below to upload (.ttf / .otf / .woff / .woff2)',
+  '「格律 · Mondrian」需要 AI 分析歌词以生成最佳视觉效果': '"Mondrian" uses AI lyric analysis for optimal visuals',
+  '播放歌曲后自动分析': 'Auto-analyze when playing',
+  '纯预设（无分析，最简单）': 'Preset Only (No Analysis)',
+  '分析内容包括：每句歌词的语义情感标签、歌曲段落结构（主歌/副歌/桥段）、逐词权重与强调标记、装饰组合与运镜编排。': 'Includes per-line emotion tags, song sections (verse/chorus/bridge), word emphasis weights, decorations & camera choreography.',
+  '开始生成': 'Start Generating',
+  '轻量分析（无 AI，不耗 Token）': 'Lightweight Analysis (No AI / 0 Tokens)',
+  '用情感词典 + 节奏密度推断，效果略简化': 'Uses lexicon + rhythm heuristics with simplified visuals',
+  '预计耗时': 'Est. Time',
+  '预计消耗 Token': 'Est. Tokens',
+  '只用预设风格卡 + 逐字时间戳': 'Preset style card + word timestamps only',
+  'AI 联网完整分析（效果最佳）': 'Full Online AI Analysis (Best Quality)',
+  '当前歌单': 'Current Playlist',
+  '该榜歌曲暂不可用': 'Chart tracks temporarily unavailable',
+  '可切换其它榜单，或用搜索播放同名歌曲': 'Try another chart or search for the song directly',
+  '重试': 'Retry',
+  '查看我的歌单': 'View My Playlists',
+  '可切换到「我的歌单」查看收藏的歌单': 'Switch to "My Playlists" to view saved playlists',
+  '请到「设置 → 自建服务」启用并扫码登录': 'Enable and scan QR to sign in under "Settings → Self-Hosted"',
+  '请先到「设置 → 自建服务」扫码登录对应平台': 'Scan QR to sign in under "Settings → Self-Hosted" first',
+  '歌词内搜索': 'Search in Lyrics',
+  '输入一句歌词，查找是哪首歌的哪一句': 'Type a lyric line to find matching tracks & lines',
+  '不指定具体歌曲': 'Any track',
+  '点击换一首': 'Click to swap',
+  '队列末尾，回到第一首': 'End of queue — looping to first track',
+  '关闭提示': 'Dismiss',
+  '换成下面这首': 'Switch to next track',
+  '启用下一首预告': 'Enable Up-Next Preview',
+  '切歌前几秒浮出「下一首」提示条，点击可换一首，不点自动消失': 'Show an "Up Next" toast seconds before a track ends; click to swap or let it fade',
+  '随机播放中，下一首不固定': 'Shuffle on — next track is random',
+  '提前浮出': 'Lead Time',
+  '下一首': 'Up Next',
+  '下一首预告': 'Up-Next Preview',
+  '重复播放当前歌曲': 'Repeating current track',
+  '选择下载歌词的来源（当前歌曲:': 'Choose lyric source to download (Current:',
+  '刷新二维码': 'Refresh QR Code',
+  '正在获取二维码…': 'Fetching QR code…',
+  '回退-峰值': 'Fallback · Peak',
+  '回退-高能量': 'Fallback · High Energy',
+  '不允许出现（见「配方不含哪些设置」）': 'Not allowed (see "Excluded Settings")',
+  '当前处于哪一个歌词视图（封面 / 歌词 / 飞入 / 词云 / PV / 隧道 / 浮空 / 活字 / 霓虹）': 'Active lyric view mode (Cover / Lyrics / Fly-in / WordCloud / PV / Tunnel / Dimension / Letterpress / Neon)',
+  '动态背景开关、模糊半径、亮度、呼吸摇摆的开关/幅度/周期': 'Dynamic background toggle, blur radius, brightness, sway toggle / amplitude / period',
+  '歌词排版': 'Lyric Typography',
+  '各模式版式偏好': 'Per-Mode Layout Presets',
+  '界面观感': 'Interface Look',
+  '每个视觉模式独立记住的那套参数（镜头、阻尼、行距、词云字号区间、发光强度…）': 'Parameters stored per visual mode (camera, damping, line spacing, cloud font range, glow…)',
+  '主题色、毛玻璃强度、紧凑模式、界面字体（只这几个，语言与本机字体库不含）': 'Accent color, glass blur, compact mode & UI font (language and local font files excluded)',
+  '字号、行模糊、高亮色与三种文字颜色、对齐、翻译/罗马音、自动滚动': 'Font size, line blur, highlight & text colors, alignment, translation/romaji & auto-scroll',
+  '未知原因': 'Unknown error',
+  'IndexedDB 被旧连接阻塞': 'IndexedDB blocked by an older connection',
+  'IndexedDB 不可用': 'IndexedDB unavailable',
+  '搜索失败': 'Search failed',
+  '练习模式变速': 'Practice Tempo Control',
+  '练习速度': 'Practice Speed',
+  '退出练习模式会恢复 1.00×': 'Resets to 1.00× when exiting practice mode',
+  '0.1~30 秒（WebSocket 在线时仅作兜底）': '0.1–30s (fallback only when WebSocket is connected)',
+  '全局字体与自定义字体': 'Global & Custom Fonts',
+  '前往「字体管理」配置默认字体、多语言字体匹配或导入本地字体': 'Go to "Fonts" to set default font, multi-language matching, or import local fonts',
+  '前往设置': 'Open Settings',
+  '显示音译/罗马音': 'Show Romaji / Transliteration',
+  '多镜头歌词影像：巨字特写 / 杂志排版 / 碎片拼贴，逐字色散与运镜跟随，纯时间轴驱动': 'Multi-shot lyric video: macro typography / editorial layout / collage with per-word dispersion & camera choreography',
+  '网点印刷风歌词 PV：色块构图挖窗 + 歌词动态反色 + 121 种镜头变体，与诗镜独立': 'Halftone print lyric PV: color-block cutouts + dynamic text inversion + 121 shot variants',
+  '播放进度': 'Playback Progress',
+  '更多选项': 'More Options',
+  '播放页': 'Now Playing',
+  '歌词页': 'Lyrics View',
+  '播放速度': 'Playback Speed',
+  '搜索歌曲或歌手': 'Search songs or artists',
+  '听歌识曲': 'Identify Song',
+  '设置分区': 'Settings Sections',
+  '点击展开/收起': 'Click to expand / collapse',
+  '刷新云端数据': 'Refresh Cloud Data',
+  'AI 情绪分析结果 · 高价值': 'AI Emotion Analysis · High Value',
+  '逐字对齐数据 · 高价值': 'Word-by-Word Alignment · High Value',
+  '高潮检测缓存 · 高价值': 'Chorus Detection Cache · High Value',
+  '浏览器禁用了本地存储，歌词索引不可用': 'Local storage disabled — lyric index unavailable',
+  '范围': 'Scope',
+  '当前': 'Current',
+  '重新索引': 'Re-index',
+  '输入歌词': 'Enter lyrics',
+  '清空并重建歌词索引（会重新向音源取词）': 'Clear and rebuild lyric index (re-fetches lyrics from sources)',
+  '渲染测试': 'Render Benchmark',
+  '0（已缓存）': '0 (Cached)',
+  '按键已被「': 'Key already bound to "',
+  '」占用': '"',
+  '已分析': 'Analyzed',
+  '紧凑模式': 'Compact Mode',
+  '工作区切换': 'Workspace Switcher',
+  '发现': 'Discover',
+  '曲库': 'Library',
+  '快捷搜歌、以词寻歌、识曲与切换模式': 'Quick search songs, lyrics, recognition & visual modes',
+  '搜歌 / 歌词 / 识曲': 'Search / Lyrics / ID',
+  '后台视觉已休眠': 'Background visuals paused',
+  '回到沉浸歌词舞台': 'Return to Lyrics Stage',
+  '回到舞台': 'Back to Stage',
+  '快捷搜寻': 'Quick Search',
+  '输入歌名、歌手、一句歌词，或 / 切换视觉模式…': 'Search songs, artists, lyrics, or / for visual modes…',
+  '搜歌 / 歌手': 'Songs & Artists',
+  '以词寻歌': 'Search by Lyric',
+  '视觉模式与工具': 'Visual Modes & Tools',
+  '回车执行 · ↑↓ 选择 · 单击直达': 'Enter to run · ↑↓ Navigate · Click to jump',
+  '搜索音乐': 'Search Music',
+  '歌手主页': 'Artist Page',
+  '听歌统计': 'Listening Stats',
+  '切换模式': 'Switch Mode',
+  '开关独立悬浮桌面歌词窗口': 'Toggle standalone desktop lyrics window',
+  '10 段频段调节与预设分享': '10-band EQ & preset sharing',
+  '生成高清金句歌词海报': 'Generate HD lyric quote posters',
+  '定时渐弱暂停播放': 'Fade out and pause on timer',
+  '打开系统设置与视觉工坊': 'Open settings & Visual Workshop',
+  '打开歌词内搜索面板': 'Open in-lyrics search',
+  '回车查找': 'Enter to search',
+  '全网搜索': 'Search All Sources',
+  'QQ 音乐 / 网易云 / 酷狗 / 本地聚合搜索': 'Aggregate search across QQ, NetEase, KuGou & Local',
+  '回车搜索': 'Enter to search',
+  '从歌词库反查包含该句的歌曲': 'Find songs containing this lyric line',
+  '搜歌词': 'Lyrics',
+  '三平台聚合每日个性推荐': 'Daily picks across all 3 platforms',
+  'QQ / 酷狗 / 网易云实时榜单': 'Live charts from QQ, KuGou & NetEase',
+  '本地歌单、云端歌单与本地无损曲库': 'Local playlists, cloud playlists & local lossless library',
+  '查看本地与三平台自建红心收藏': 'View local & self-hosted cloud favorites',
+  '麦克风听声辨曲或音频文件识别': 'Identify via microphone or audio file',
+  '立即播放': 'Play Now',
+  '打开': 'Open',
+  '后退': 'Back',
+  '前进': 'Forward',
+  '搜索歌曲、歌手…': 'Search songs, artists…',
+  '输入关键词回车搜索': 'Type a keyword and press Enter to search',
+  '热门搜索': 'Trending',
+  '联想词': 'Suggestions',
+  '更多舞台控制': 'More stage controls',
+  '护眼高可读': 'High Readability',
+  '听歌漫游': 'Roaming Radio',
+  '一键漫游': 'Quick Roam',
+  '从当前歌漫游': 'Roam from Current Song',
+  '从这首歌漫游': 'Roam from This Song',
+  '开启随心漫游': 'Start Free Roam',
+  '不知道听什么时点一下就好': 'One tap when you are unsure what to play',
+  '选一个氛围频道，顺着你的听歌口味无限续播': 'Pick a vibe channel and stream endlessly along your taste',
+  '漫游进行中': 'Roaming Active',
+  '漫游频道': 'Roaming Channels',
+  '漫游中': 'On Air',
+  '点击频道卡片立刻开播，自动避开近期重复与不喜欢': 'Tap any channel to play immediately with auto deduplication',
+  '随心漫游': 'Free Roam',
+  '随心': 'Free',
+  '贴近日常口味与适度新鲜探索混排': 'Blends familiar favorites with fresh discoveries',
+  '懂我红心': 'Familiar Picks',
+  '红心': 'Familiar',
+  '优先熟悉艺人、高好感曲风与相似私藏': 'Prioritizes loved artists and familiar favorites',
+  '小众探索': 'Indie Explore',
+  '探索': 'Explore',
+  '少推大众热单，优先新锐、宝藏与冷门曲风': 'Skips overplayed hits for hidden gems and fresh voices',
+  '深夜情绪': 'Late Night',
+  '温柔抒情、夜间独处与走心氛围流': 'Soft, moody, late-night comfort tracks',
+  '专注学习': 'Deep Focus',
+  '专注': 'Focus',
+  '稳态节拍、低干扰纯音与氛围音乐': 'Steady beats, low-distraction instrumentals and ambient flow',
+  '运动燃曲': 'Workout Boost',
+  '燃曲': 'Workout',
+  '高节拍、强鼓点与高能量动能旋律': 'Upbeat, high-tempo, energetic tracks',
+  'AI DJ 策展': 'AI DJ Radio',
+  '由 AI 按你的听歌脉络和当下心情编排电台': 'Curated by AI from your recent listening taste and mood',
+  '同频漫游': 'Song Radio',
+  '同频': 'Seed',
+  '以一首歌为原点，顺着相似气质一路延伸': 'Branch endlessly from one seed track',
+  '围绕这首歌延伸': 'Branch out from this track',
+  '推荐引擎通道': 'Recommendation Sources',
+  '网易云电台': 'NetEase FM',
+  '酷狗漫游': 'KuGou Radio',
+  'QQ 乐库': 'QQ Music Pool',
+  '本地曲库与榜单兜底': 'Local Library & Charts Fallback',
+  'AI 智能选曲': 'AI Curation',
+  '完整收听': 'Completed',
+  '漫游红心': 'Liked',
+  '已避开': 'Skipped',
+  '口味记忆': 'Taste Memory',
+  '清空记忆': 'Clear Memory',
+  '多听几首或点红心，我会逐渐记住你偏爱的歌手': 'Listen through or like tracks to build your artist profile',
+  '漫游控制': 'Roaming Controls',
+  '不喜欢': 'Dislike',
+  '不喜欢这首': 'Dislike Track',
+  '不喜欢这首并切换下一首': 'Dislike and skip to next',
+  '喜欢': 'Like',
+  '收藏并加权同类风格': 'Like and boost similar tracks',
+  '退出漫游': 'Exit Roaming',
+  '正在挑下一批好歌…': 'Picking your next tracks…',
+  '正在准备': 'Preparing',
+  '开始漫游': 'Starting Roam',
+  '已开启同频漫游': 'Song Radio started',
+  '已切换到': 'Switched to',
+  '已退出听歌漫游': 'Exited Roaming Radio',
+  '已清空漫游口味记忆': 'Roaming taste memory cleared',
+  '已加入收藏，漫游将多推类似风格': 'Favorited — more similar tracks coming',
+  '已屏蔽该歌曲，并减少该歌手推荐': 'Blocked song and muted artist recommendations',
+  '已跳过并减少此类推荐': 'Skipped — fewer similar picks',
+  '已为你调整漫游口味': 'Adjusted roaming taste based on your skips',
+  '暂时没有更多相似推荐，稍后自动补充': 'No more similar tracks right now; will refill soon',
+  '暂时没有可播推荐，请检查网络或配置自建服务': 'No playable tracks found; check network or self-host setup',
+  '暂无更多新推荐，稍后可切换频道': 'No new tracks right now; try switching channels',
+  '当前歌曲暂不可播，已自动切换下一首': 'Track unavailable — skipped to next',
+  '连续多首歌曲加载失败，请检查网络或切换频道': 'Multiple tracks failed to load; check network or switch channel',
+  '请先播放一首歌再围绕它漫游': 'Play a track first to start song radio',
+  '默认漫游频道': 'Default Roaming Channel',
+  '点击一键漫游或无队列自动开启时使用的频道': 'Channel used for Quick Roam and empty-queue auto-start',
+  '探索度偏好': 'Discovery Balance',
+  '控制推荐流里熟人歌手与陌生新歌的比例': 'Balance between familiar artists and new discoveries',
+  '偏熟悉': 'Familiar',
+  '均衡推荐': 'Balanced',
+  '重探索': 'Adventurous',
+  '同步红心与不喜欢到自建平台': 'Sync Likes & Dislikes to Self-Host Platforms',
+  '开启后漫游里的红心和不喜欢会同步给已登录的平台账号': 'Send likes and dislikes back to logged-in platform accounts',
+  '空队列启动时自动漫游': 'Auto-Start Roam When Queue Is Empty',
+  '打开软件且当前没有待播歌曲时自动续播推荐流': 'Start roaming automatically on empty launch',
+  '打开漫游工作台': 'Open Roaming Hub',
+  '选择漫游频道或查看口味记录': 'Choose a channel or manage taste memory',
+  'AI 电台使用代理转发': 'AI Radio Uses Proxy',
+  '当前使用默认代理中转，仅发送歌手与曲风偏好用于选曲，不上传账号信息。是否继续启用 AI DJ？': 'Uses the default proxy relay with artist and mood hints only (no account credentials). Continue using AI DJ?',
+  '跑步': 'Running',
+  '开启听歌漫游': 'Start Roaming Radio',
+  '浏览热门榜单': 'Browse Top Charts',
+  '逛逛热门榜单': 'Explore Top Charts',
+  '听歌时点亮红心，或去漫游电台和榜单发现合拍的好歌': 'Tap heart while listening, or explore Roaming Radio and charts to build your collection',
+  '听过的旋律会自动沉淀在这里，方便随时回味': 'Tracks you listen to will gather here for quick replay anytime',
+  '点击上传本地音频': 'Click to upload local audio',
+  '随心电台': 'Roaming Radio',
+  '无限续播': 'Endless Stream',
+  '随心电台 · 无限续播': 'Roaming Radio · Endless Stream',
+  '即将漫游': 'Up Next in Roaming',
+  '频道精选预览': 'Channel Picks Preview',
+  '点击任意曲目可立即切听': 'Click any track to play immediately',
+  '点选曲目开启同频或切入电台': 'Click a track to launch song radio or queue',
+  '平台在线': 'sources online',
+  '快捷入口': 'Quick Access',
+  '队列、近期常听与本地结构化音乐': 'Queue, recent history & structured local tracks',
+  '云端平台歌单': 'Cloud Platform Playlists',
+  '直连个人云端收藏与自建服务账号': 'Sync playlists from connected self-host accounts',
+  '已同步云端歌单': 'Synced Cloud Playlists',
+  '点击查看平台歌单': 'Click to view platform playlists',
+  '点击查看我的歌单': 'Click to view my playlists',
+  '未登录 · 点击前往绑定': 'Not signed in · Click to connect',
+  '未登录，点击前往绑定': 'Not signed in, click to connect',
+  '支持拖拽排序、链接导入与歌单合并': 'Supports drag-to-reorder, link import & playlist merge',
+  '从链接导入': 'Import from Link',
+  '+ 新建歌单': '+ New Playlist',
+  '创建个人精选合集': 'Create a custom collection',
+  '粘贴外站歌单链接': 'Paste an external playlist link',
+  '暂无自建歌单，可通过上方「新建歌单」或「从链接导入」创建合集': 'No custom playlists yet — create or import above',
+  '播放倍速': 'Playback Speed',
+  '不变调': 'Preserve Pitch',
 };
 
 /* ===== i18n key 词条（JS 源码 t('key') 直调用，双语对象形态） ===== */
@@ -2639,7 +3037,7 @@ const STATIC_PHRASE_PREFIX = [
 let currentLang = 'zh-CN';
 
 try {
-  const saved = localStorage.getItem(STORAGE_KEY);
+  const saved = typeof localStorage !== 'undefined' ? localStorage.getItem(STORAGE_KEY) : null;
   if (saved && /** @type {Record<string, any>} */ (DICTIONARY)[saved]) {
     currentLang = saved;
   }
@@ -2687,7 +3085,7 @@ export function setLanguage(lang) {
   if (!/** @type {Record<string, any>} */ (DICTIONARY)[lang]) return;
   currentLang = lang;
   try {
-    localStorage.setItem(STORAGE_KEY, lang);
+    if (typeof localStorage !== 'undefined') localStorage.setItem(STORAGE_KEY, lang);
     if (globalThis.appSettings && globalThis.appSettings.interface) {
       globalThis.appSettings.interface.language = lang;
     }
@@ -2784,6 +3182,101 @@ function translateTextNode(text) {
   if (m) return `Imported & applied, saved as recipe "${m[1]}"`;
   m = /^粘贴以\s*(.+?)\s*开头的分享码$/.exec(t0);
   if (m) return `Paste a share code starting with ${m[1]}`;
+  /* 视觉工坊 / 歌单 / 导入 / 识曲 / 队列 / 定时器 高频动态句式 */
+  m = /^(\d+)\s*项$/.exec(t0);
+  if (m) return `${m[1]} items`;
+  m = /^全部\s*(\d+)\s*种模式\s*▾?$/.exec(t0);
+  if (m) return `All ${m[1]} Modes ▾`;
+  m = /^共\s*(\d+)\s*首歌曲$/.exec(t0);
+  if (m) return `${m[1]} songs`;
+  m = /^共\s*(\d+)\s*个歌单\s*·\s*(\d+)\s*首本地音乐$/.exec(t0);
+  if (m) return `${m[1]} playlists · ${m[2]} local tracks`;
+  m = /^共\s*(\d+)\s*首本地歌曲\s*\(保存在 local_music\/\)$/.exec(t0);
+  if (m) return `${m[1]} local tracks (saved in local_music/)`;
+  m = /^(\d+)\s*首结构化单曲$/.exec(t0);
+  if (m) return `${m[1]} structured tracks`;
+  m = /^(\d+)%\s*契合$/.exec(t0);
+  if (m) return `${m[1]}% match`;
+  m = /^导入歌单[（(](\d+)首[）)]$/.exec(t0);
+  if (m) return `Import Playlist (${m[1]} tracks)`;
+  m = /^导入完成[：:]\s*成功\s*(\d+)\s*\/\s*(\d+)\s*首(.*)$/.exec(t0);
+  if (m) return `Import complete: ${m[1]}/${m[2]} matched`;
+  m = /^导入失败[：:]\s*(\d+)\s*首歌曲均未匹配到$/.exec(t0);
+  if (m) return `Import failed: 0 of ${m[1]} tracks matched`;
+  m = /^有\s*(\d+)\s*首未匹配到可用音源$/.exec(t0);
+  if (m) return `${m[1]} tracks had no playable source`;
+  m = /^以下\s*(\d+)\s*首没有在任何音源里找到可用版本[：:]?$/.exec(t0);
+  if (m) return `The following ${m[1]} tracks could not be matched on any source:`;
+  m = /^已自动续推\s*(\d+)\s*首[（(]每日推荐[）)]$/.exec(t0);
+  if (m) return `Auto-queued ${m[1]} tracks (Daily Mix)`;
+  m = /^全部\s*(\d+)\s*首歌曲已完成处理[！!]?$/.exec(t0);
+  if (m) return `All ${m[1]} tracks processed!`;
+  m = /^已保存\s*(\d+)\s*首歌曲到「(.+)」$/.exec(t0);
+  if (m) return `Saved ${m[1]} tracks to "${m[2]}"`;
+  m = /^已添加到「(.+)」$/.exec(t0);
+  if (m) return `Added to "${m[1]}"`;
+  m = /^已创建云端歌单「(.+)」$/.exec(t0);
+  if (m) return `Created cloud playlist "${m[1]}"`;
+  m = /^已删除云端歌单「(.+)」$/.exec(t0);
+  if (m) return `Deleted cloud playlist "${m[1]}"`;
+  m = /^已从云端歌单移除「(.+)」$/.exec(t0);
+  if (m) return `Removed "${m[1]}" from cloud playlist`;
+  m = /^确定要删除云端歌单「(.+)」吗？此操作将同步删除账号内歌单且无法撤销。$/.exec(t0);
+  if (m) return `Delete cloud playlist "${m[1]}"? This removes it from your account and cannot be undone.`;
+  m = /^将「(.+)」从云端歌单「(.+)」中移除？$/.exec(t0);
+  if (m) return `Remove "${m[1]}" from cloud playlist "${m[2]}"?`;
+  m = /^正在为「(.+)」在线检索歌词[…\.]+$/.exec(t0);
+  if (m) return `Searching online lyrics for "${m[1]}"…`;
+  m = /^✅\s*已采用「(.+)」逐字歌词$/.exec(t0);
+  if (m) return `Applied word-by-word lyrics from "${m[1]}"`;
+  m = /^已采用「(.+)」歌词，保存中[…\.]+$/.exec(t0);
+  if (m) return `Applied "${m[1]}" lyrics, saving…`;
+  m = /^加载中[：:]\s*(.+)$/.exec(t0);
+  if (m) return `Loading: ${m[1]}`;
+  m = /^正在加载本地音乐[：:]\s*(.+)$/.exec(t0);
+  if (m) return `Loading local music: ${m[1]}`;
+  m = /^正在加载歌单[：:]\s*(.+)$/.exec(t0);
+  if (m) return `Loading playlist: ${m[1]}`;
+  m = /^当前歌曲[：:]\s*(.+)$/.exec(t0);
+  if (m) return `Current track: ${m[1]}`;
+  m = /^当前播放[：:]\s*(.+)$/.exec(t0);
+  if (m) return `Now playing: ${m[1]}`;
+  m = /^歌词匹配\s*·\s*(.+)$/.exec(t0);
+  if (m) return `Lyric Match · ${m[1]}`;
+  m = /^候选预览[：:]\s*(.+)$/.exec(t0);
+  if (m) return `Candidate preview: ${m[1]}`;
+  m = /^预计剩余\s*(.+)$/.exec(t0);
+  if (m) return `Est. remaining ${m[1]}`;
+  m = /^(\d+)\s*分\s*(\d+)\s*秒$/.exec(t0);
+  if (m) return `${m[1]}m ${m[2]}s`;
+  m = /^(\d+)\s*分钟$/.exec(t0);
+  if (m) return `${m[1]} min`;
+  m = /^(\d+)\s*秒$/.exec(t0);
+  if (m) return `${m[1]}s`;
+  m = /^剩余\s*(\d+)\s*分钟$/.exec(t0);
+  if (m) return `${m[1]} min left`;
+  m = /^新建(.+?)云端歌单$/.exec(t0);
+  if (m) {
+    const rawSrc = m[1] || '';
+    const srcEn = /** @type {Record<string, string>} */ (STATIC_PHRASE_MAP)[rawSrc] || rawSrc;
+    return `New ${srcEn} Cloud Playlist`;
+  }
+  m = /^已导入并保存字体[：:]\s*(.+)$/.exec(t0);
+  if (m) return `Imported & saved font: ${m[1]}`;
+  m = /^已删除字体[：:]\s*(.+)$/.exec(t0);
+  if (m) return `Deleted font: ${m[1]}`;
+  m = /^当前服务商[：:]\s*(.+?)\s*专属[秘密]钥$/.exec(t0);
+  if (m) return `Current provider: ${m[1]} dedicated key`;
+  m = /^Current provider:\s*(.+?)\s*专属[秘密]钥$/.exec(t0);
+  if (m) return `Current provider: ${m[1]} dedicated key`;
+  m = /^已缓存\s*(\d+)\s*首歌曲的高潮数据$/.exec(t0);
+  if (m) return `Cached chorus data for ${m[1]} songs`;
+  m = /^(.+?)\s*已用\s*·\s*高价值缓存\s*(\d+)\s*条$/.exec(t0);
+  if (m) return `${m[1]} used · ${m[2]} high-value cached`;
+  m = /^(\d+)\s*项\s*·\s*(.+)$/.exec(t0);
+  if (m) return `${m[1]} items · ${m[2]}`;
+  m = /^(\d+)\s*条$/.exec(t0);
+  if (m) return `${m[1]} items`;
   for (const [zh, en] of STATIC_PHRASE_PREFIX) {
     if (!zh) continue;
     if (t0.startsWith(zh)) {
@@ -2821,12 +3314,13 @@ function _scanI18n(root, _deadline) {
   });
 
   // 2. 输入类 placeholder
-  /** @type {any[]} */ (root.querySelectorAll?.('input[placeholder]') || []).forEach(el => {
+  /** @type {any[]} */ (root.querySelectorAll?.('input[placeholder], textarea[placeholder]') || []).forEach(el => {
     const ph = (el.placeholder || '').trim();
     if (isEn) {
-      if (/** @type {Record<string, string>} */ (STATIC_PHRASE_MAP)[ph]) {
+      const hit = /** @type {Record<string, string>} */ (STATIC_PHRASE_MAP)[ph] || translateTextNode(ph);
+      if (hit && hit !== ph) {
         if (!el.dataset.i18nOriginPh) el.dataset.i18nOriginPh = ph;
-        el.placeholder = /** @type {Record<string, string>} */ (STATIC_PHRASE_MAP)[ph];
+        el.placeholder = hit;
       }
     } else if (el.dataset.i18nOriginPh) {
       el.placeholder = el.dataset.i18nOriginPh;
@@ -2835,25 +3329,41 @@ function _scanI18n(root, _deadline) {
 
   // 3. 静态文本节点全量映射
   const textSel = '.setting-label, .setting-desc, .settings-group-title, .settings-tab span, ' +
-    '.settings-nav-group-title, .setting-btn, .favorites-title, .play-all-btn span, ' +
-    '.rank-playall, .page-btn, .page-info, .view-mode-name, .status-hint, ' +
-    '.search-history-label, .aria-oobe-title, .aria-oobe-desc, .aria-oobe-sub, ' +
+    '.settings-nav-group-title, .settings-nav-anchor, .setting-btn, .setting-value, #profileEffectItems, ' +
+    '.favorites-title, .play-all-btn span, .rank-playall, .rank-chip, .rank-tab, .page-btn, .page-info, ' +
+    '.view-mode-name, .status-hint, .search-history-label, .aria-oobe-title, .aria-oobe-desc, .aria-oobe-sub, ' +
     '.setting-dropdown-item, .setting-dropdown-trigger, .search-btn, .search-btn span, ' +
-    '.playlist-name, .playlist-meta, .view-mode-title, .view-mode-desc, .lyric-badge, .playlist-tag, ' +
+    '.playlist-name, .playlist-meta, .playlist-create-btn, .import-progress-text, ' +
+    '.view-mode-title, .view-mode-desc, .lyric-badge, .playlist-tag, ' +
     '.about-feature b, .about-feature span, .about-tagline, .about-version, .settings-header span, ' +
-    '.source-btn, #favoritesHint, .plm-btn, .plm-count, .rank-empty, .empty-hint, .favorites-title, ' +
+    '.source-btn, #favoritesHint, .plm-btn, .plm-count, .plm-title, .plm-clear, ' +
+    '.rank-empty, .empty-hint, .stats-title, .stats-tab, .stats-card-label, .stats-section-title, ' +
     '.tunnel-ai-confirm-title, .tunnel-ai-confirm-desc, .tunnel-ai-cost-label, .tunnel-ai-cost-value, ' +
     '.tunnel-ai-mode-name, .tunnel-ai-mode-sub, .plm-empty, .stats-empty, .rec-sources-header, ' +
     '.about-fine, .settings-nav-search, #aiStatusText, #aiStatusDetail, .ai-proxy-warn, ' +
-    '.view-mode-name, .font-cat-tag, .font-cat-count, .font-upload-text, .font-upload-hint, ' +
-    /* ★ OOBE 重构后新类名 + 确认弹窗 + 关于页项目卡（2026-09-25 用户反馈：英文模式
-       OOBE/取消确定/关于页 folia 卡全部不翻译——字符串早在词表里，但这些元素的
-       类名不在本名单，_scanI18n 永远扫不到。.aria-oobe-sub 是旧版残留死选择器 */
+    '.font-cat-tag, .font-cat-count, .font-upload-text, .font-upload-hint, ' +
     '.aria-oobe-hero-title, .aria-oobe-hero-sub, .aria-oobe-step-tag, .aria-oobe-btn, ' +
     '.aria-oobe-label, .aria-oobe-scan-btn, .aria-oobe-colorchip span, ' +
     '.aria-dialog-title, .aria-dialog-desc, .aria-dialog-btn, .apc-text small, ' +
-    /* 外观设置：分区标题「视图模式」+ 模式分段按钮（词条早就在表里，类名一直不在名单） */
-    '.appearance-section-title, .appearance-mode-btn, .lyric-source-title, .selfhost-api-details summary > span, .selfhost-api-details option';
+    '.appearance-section-title, .appearance-mode-btn, .lyric-source-title, .lyric-source-subtitle, ' +
+    '.lyric-source-name, .lyric-source-desc, .lyric-source-status, .lyric-source-upload-btn, ' +
+    '.selfhost-api-details summary > span, .selfhost-api-details option, ' +
+    /* ★ 2026-11-21 补全此前漏扫的界面控件与弹层元素（主界面/欢迎页/空态/底栏/EQ/定时器/识曲/歌手页/工坊/诊断/菜单） */
+    '.welcome-desc, .welcome-btn, ' +
+    '.bottom-mode-text, .speed-option, .more-menu-item, .more-menu-item span, .eq-status, ' +
+    '.ctx-item, .ctx-menu span, .eq-header-btn, .eq-title, .eq-preset-btn, ' +
+    '.rec-instruction-text, .rec-status-msg, .rec-hero-title, .rec-hero-artist, .rec-hero-badge, ' +
+    '.ai-status-title, .ai-models-title, #diagRefreshLabel, #diagCopyLabel, #moreDiagnosticsLabel, ' +
+    '.st-title, #sleepTimerStatus, .st-btn, .st-fade-note, .st-preset, .st-label, #colorPickerTitleText, ' +
+    '.artist-tab, .artist-section-title, .artist-empty, ' +
+    '.ws-tier-summary > span, .ws-tier-count, .ws-override-badge, .ws-override-note, ' +
+    '.ws-mode-family-tag, .ws-mode-name, .ws-mode-count, .ws-family-header, .ws-card-title, .ws-card-desc, ' +
+    '.vfx-recipe-title, .vfx-recipe-desc, .vfx-recipe-btn, .vfx-recipe-empty, .vfx-recipe-tab, ' +
+    '.ls-title, .ls-empty, .ls-hint, .ls-btn, .ls-state, .ls-i18n, .ls-chip, .ls-reindex, ' +
+    '.more-item span, .adv-font-lang, .source-status-empty, .mlp-original, ' +
+    '.storage-sub, .storage-row-label, .storage-row-value, .st-preset-unit, ' +
+    '.welcome-title, .welcome-desc p, .welcome-desc span, .selfhost-card div, ' +
+    '.nextup-kicker, .nextup-swap, .nextup-close, .global-floating-toast, .toast-msg';
   /** @type {any[]} */ (root.querySelectorAll?.(textSel) || []).forEach(el => {
     /* ★ svg 图标按钮（<svg>…文本）保护：此类节点 children>0，但直接文本子节点
        可安全翻译（如 rank-playall「播放全部（N）」——此前被整节点跳过永不翻译） */
@@ -2889,20 +3399,33 @@ function _scanI18n(root, _deadline) {
     }
   });
 
-  // 4. title/data-tooltip 属性翻译
-  /** @type {any[]} */ (root.querySelectorAll?.('[data-tooltip],[title]') || []).forEach(el => {
+  // 4. title / data-tooltip / aria-label 属性翻译
+  /** @type {any[]} */ (root.querySelectorAll?.('[data-tooltip],[title],[aria-label]') || []).forEach(el => {
     const val = (el.getAttribute('data-tooltip') || el.getAttribute('title') || '').trim();
-    if (!val || el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') return;
-    if (isEn) {
-      const en = /** @type {Record<string, string>} */ (STATIC_PHRASE_MAP)[val];
-      if (en && en !== val) {
-        if (!el.dataset.i18nOriginTip) el.dataset.i18nOriginTip = val;
-        if (el.hasAttribute('data-tooltip')) el.setAttribute('data-tooltip', en);
-        else el.setAttribute('title', en);
+    if (val) {
+      if (isEn) {
+        const en = /** @type {Record<string, string>} */ (STATIC_PHRASE_MAP)[val] || translateTextNode(val);
+        if (en && en !== val) {
+          if (!el.dataset.i18nOriginTip) el.dataset.i18nOriginTip = val;
+          if (el.hasAttribute('data-tooltip')) el.setAttribute('data-tooltip', en);
+          if (el.hasAttribute('title')) el.setAttribute('title', en);
+        }
+      } else if (el.dataset.i18nOriginTip) {
+        if (el.hasAttribute('data-tooltip')) el.setAttribute('data-tooltip', el.dataset.i18nOriginTip);
+        if (el.hasAttribute('title')) el.setAttribute('title', el.dataset.i18nOriginTip);
       }
-    } else if (el.dataset.i18nOriginTip) {
-      if (el.hasAttribute('data-tooltip')) el.setAttribute('data-tooltip', el.dataset.i18nOriginTip);
-      else el.setAttribute('title', el.dataset.i18nOriginTip);
+    }
+    const ariaVal = (el.getAttribute('aria-label') || '').trim();
+    if (ariaVal) {
+      if (isEn) {
+        const ariaEn = /** @type {Record<string, string>} */ (STATIC_PHRASE_MAP)[ariaVal] || translateTextNode(ariaVal);
+        if (ariaEn && ariaEn !== ariaVal) {
+          if (!el.dataset.i18nOriginAria) el.dataset.i18nOriginAria = ariaVal;
+          el.setAttribute('aria-label', ariaEn);
+        }
+      } else if (el.dataset.i18nOriginAria) {
+        el.setAttribute('aria-label', el.dataset.i18nOriginAria);
+      }
     }
   });
 }
@@ -2913,9 +3436,12 @@ function _scanI18n(root, _deadline) {
       类根（index.html 里 5 个元素，#selfhostQrOverlay 本来就单列过），此前不在名单上 →
       这四种面板在英文模式下**完全没人翻译**，只能靠分片自己逐条查词表。补进来之后
       JS 自译（284）与 observer 兜底（275/170）叠加是幂等的：翻成英文的文本不再命中词表。 */
-const UI_ROOT_SELECTOR = '.search-overlay, .settings-overlay, .ctx-menu, ' +
-  '.ai-status-panel, .aria-dialog-overlay, #ariaOobeOverlay, #welcomeOverlay, #selfhostQrOverlay, #plmPanel, #favoritesOverlay, #rankTabs, ' +
-  '.lyric-source-overlay';
+const UI_ROOT_SELECTOR = '.search-overlay, .settings-overlay, .view-mode-overlay, .eq-panel, ' +
+  '.color-picker-overlay, .ai-models-overlay, .ctx-menu, .more-menu, .speed-menu, ' +
+  '.ai-status-panel, .aria-dialog-overlay, #ariaOobeOverlay, #welcomeOverlay, #selfhostQrOverlay, ' +
+  '#plmPanel, #favoritesOverlay, #rankTabs, .lyric-source-overlay, #sleepTimerOverlay, ' +
+  '.artist-overlay, .vfx-recipe-overlay, .lyric-search-overlay, .global-floating-toast, ' +
+  '.lyric-empty-state, #ariaNextUp, .more-submenu, .welcome-overlay, #ariaWsTopNav, #ariaWsSubbar, #ariaWsBottomBar, #ariaCmdPalette';
 
 /* ★ 轮转游标（2026-09-26 修「英文模式下 OOBE 永远是中文」）：预算原本是**一整轮共享**
    的 6ms，而 .settings-overlay 一个容器就能把它吃光（实测单轮 15ms）。原先每轮都从
@@ -3009,6 +3535,7 @@ if (typeof window !== 'undefined') {
     getLanguage,
     setLanguage,
     t,
+    translatePhrase,
     applyLanguageToDocument,
     applyLanguageToUiRoots   /* OOBE 切步等动态渲染后同步触发弹层翻译，免 50ms 防抖闪中文 */
   };

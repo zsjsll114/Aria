@@ -10,7 +10,7 @@
  * ============================================================ */
 import { saveSettings } from './180-boot-config.js';
 import { logCatch } from '../services/log.js';
-import { ACCENT_PRESETS } from '../config/themePalette.js';
+import { ACCENT_PRESETS, DEFAULT_ACCENT } from '../config/themePalette.js';
 (function () {
   if (document.getElementById('aria-tip')) return;
 
@@ -174,7 +174,8 @@ import { ACCENT_PRESETS } from '../config/themePalette.js';
     if (document.getElementById('ariaOobeOverlay')) return;
     var style = document.createElement('style');
     style.textContent = `
-      #ariaOobeOverlay{position:fixed;inset:0;z-index:2147483000;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.62);backdrop-filter:blur(36px) saturate(180%);-webkit-backdrop-filter:blur(36px) saturate(180%);animation:ariaOobeFade .35s cubic-bezier(0.1,0.9,0.2,1)}
+      #ariaOobeOverlay{position:fixed;inset:0;z-index:2147483000;display:flex;align-items:center;justify-content:center;background:transparent;backdrop-filter:none;-webkit-backdrop-filter:none}
+      #ariaOobeOverlay::before{content:'';position:absolute;inset:0;z-index:-1;pointer-events:none;background:rgba(8,10,18,.44);backdrop-filter:blur(16px) saturate(165%);-webkit-backdrop-filter:blur(16px) saturate(165%);animation:ariaOobeFade .35s cubic-bezier(0.1,0.9,0.2,1)}
       @keyframes ariaOobeFade{from{opacity:0}to{opacity:1}}
       @keyframes ariaOobePop{from{opacity:0;transform:scale(0.96) translateY(16px)}to{opacity:1;transform:scale(1) translateY(0)}}
       @keyframes ariaOobeSlideRight{from{opacity:0;transform:translateX(24px)}to{opacity:1;transform:translateX(0)}}
@@ -210,7 +211,9 @@ import { ACCENT_PRESETS } from '../config/themePalette.js';
         -webkit-backdrop-filter:none;
       }
       html#ariaRoot.is-software-renderer #ariaOobeOverlay,
-      html#ariaRoot body.perf-low #ariaOobeOverlay{
+      html#ariaRoot body.perf-low #ariaOobeOverlay,
+      html#ariaRoot.is-software-renderer #ariaOobeOverlay::before,
+      html#ariaRoot body.perf-low #ariaOobeOverlay::before{
         backdrop-filter:none;
         -webkit-backdrop-filter:none;
       }
@@ -231,7 +234,7 @@ import { ACCENT_PRESETS } from '../config/themePalette.js';
       }
       .aria-oobe-app-name{font-size:16px;font-weight:800;color:#fff;letter-spacing:.4px}
       .aria-oobe-step-tag{
-        font-size:12px;font-weight:600;color:var(--theme-color,#E8BE6A);
+        font-size:12px;font-weight:600;color:var(--theme-color,#68C79F);
         margin-bottom:8px;letter-spacing:.3px;
       }
       .aria-oobe-hero-title{font-size:22px;font-weight:700;line-height:1.3;margin:0 0 12px;color:#fff;letter-spacing:-.2px}
@@ -239,7 +242,7 @@ import { ACCENT_PRESETS } from '../config/themePalette.js';
       
       /* Win11 胶囊式平滑进度槽 */
       .aria-oobe-progress-track{width:100%;height:4px;background:rgba(255,255,255,.12);border-radius:2px;overflow:hidden;margin-top:auto}
-      .aria-oobe-progress-fill{height:100%;background:var(--theme-color,#E8BE6A);border-radius:2px;transition:width .35s cubic-bezier(0.1,0.9,0.2,1)}
+      .aria-oobe-progress-fill{height:100%;background:var(--theme-color,#68C79F);border-radius:2px;transition:width .35s cubic-bezier(0.1,0.9,0.2,1)}
       
       /* 右侧内容区 (Fluent 选项卡与平滑横向转场) */
       .aria-oobe-content{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center}
@@ -260,17 +263,17 @@ import { ACCENT_PRESETS } from '../config/themePalette.js';
         transform:translateY(-2px);
       }
       .aria-oobe-card-item.sel{
-        border-color:var(--theme-color,#E8BE6A);
-        background:color-mix(in srgb,var(--theme-color,#E8BE6A) 14%,rgba(255,255,255,.04));
-        box-shadow:0 4px 16px color-mix(in srgb,var(--theme-color,#E8BE6A) 12%,transparent);
+        border-color:var(--theme-color,#68C79F);
+        background:color-mix(in srgb,var(--theme-color,#68C79F) 14%,rgba(255,255,255,.04));
+        box-shadow:0 4px 16px color-mix(in srgb,var(--theme-color,#68C79F) 12%,transparent);
       }
       .aria-oobe-radio{
         width:18px;height:18px;flex:0 0 18px;border-radius:50%;
         border:2px solid rgba(255,255,255,.35);box-sizing:border-box;transition:all .2s cubic-bezier(0.1,0.9,0.2,1);
       }
       .aria-oobe-card-item.sel .aria-oobe-radio{
-        border-color:var(--theme-color,#E8BE6A);
-        background:radial-gradient(circle,var(--theme-color,#E8BE6A) 0 45%,transparent 50%);
+        border-color:var(--theme-color,#68C79F);
+        background:radial-gradient(circle,var(--theme-color,#68C79F) 0 45%,transparent 50%);
         transform:scale(1.05);
       }
       .aria-oobe-title{font-size:14px;font-weight:600;margin-bottom:3px;color:#fff}
@@ -282,7 +285,7 @@ import { ACCENT_PRESETS } from '../config/themePalette.js';
         background:rgba(255,255,255,.04);cursor:pointer;font-size:13px;transition:all .2s;
       }
       .aria-oobe-toggle:hover{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.24);transform:translateY(-1px)}
-      .aria-oobe-toggle.on{border-color:var(--theme-color,#E8BE6A);background:color-mix(in srgb,var(--theme-color,#E8BE6A) 14%,transparent);box-shadow:0 4px 14px color-mix(in srgb,var(--theme-color,#E8BE6A) 15%,transparent)}
+      .aria-oobe-toggle.on{border-color:var(--theme-color,#68C79F);background:color-mix(in srgb,var(--theme-color,#68C79F) 14%,transparent);box-shadow:0 4px 14px color-mix(in srgb,var(--theme-color,#68C79F) 15%,transparent)}
       /* 主题色色板：选中态用主题色底 + 主题色描边（和 .aria-oobe-toggle.on 同一套算法），
          以前是内联的中性白底，选了颜色背景不跟着变 */
       .aria-oobe-swatches{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
@@ -293,8 +296,8 @@ import { ACCENT_PRESETS } from '../config/themePalette.js';
       }
       .aria-oobe-colorchip:hover{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.24)}
       .aria-oobe-colorchip.sel{
-        border-color:var(--theme-color,#E8BE6A);
-        background:color-mix(in srgb,var(--theme-color,#E8BE6A) 14%,transparent);
+        border-color:var(--theme-color,#68C79F);
+        background:color-mix(in srgb,var(--theme-color,#68C79F) 14%,transparent);
       }
       .aria-oobe-swatch{width:20px;height:20px;border-radius:50%;flex:0 0 auto}
       .aria-oobe-swatch-name{font-size:12.5px;font-weight:600;color:#fff}
@@ -306,8 +309,8 @@ import { ACCENT_PRESETS } from '../config/themePalette.js';
         cursor:pointer;transition:all .2s cubic-bezier(0.1,0.9,0.2,1);
       }
       .aria-oobe-scan-btn:hover{
-        border-color:var(--theme-color,#E8BE6A);
-        background:color-mix(in srgb,var(--theme-color,#E8BE6A) 16%,transparent);
+        border-color:var(--theme-color,#68C79F);
+        background:color-mix(in srgb,var(--theme-color,#68C79F) 16%,transparent);
         transform:translateY(-1px);
       }
       
@@ -318,14 +321,14 @@ import { ACCENT_PRESETS } from '../config/themePalette.js';
       
       .aria-oobe-dots{display:flex;align-items:center;gap:6px}
       .aria-oobe-dot{width:6px;height:6px;border-radius:3px;background:rgba(255,255,255,.22);transition:all .3s cubic-bezier(0.1,0.9,0.2,1)}
-      .aria-oobe-dot.on{width:20px;background:var(--theme-color,#E8BE6A);box-shadow:0 0 8px color-mix(in srgb,var(--theme-color,#E8BE6A) 40%,transparent)}
+      .aria-oobe-dot.on{width:20px;background:var(--theme-color,#68C79F);box-shadow:0 0 8px color-mix(in srgb,var(--theme-color,#68C79F) 40%,transparent)}
       
       .aria-oobe-btn{border:0;border-radius:8px;padding:9px 24px;font-size:13.5px;cursor:pointer;font-weight:600;transition:all .2s cubic-bezier(0.1,0.9,0.2,1)}
       .aria-oobe-btn.ghost{background:transparent;color:rgba(255,255,255,.65)}
       .aria-oobe-btn.ghost:hover{color:#fff;background:rgba(255,255,255,.08)}
       .aria-oobe-btn.primary{
-        background:var(--theme-color,#E8BE6A);color:#150f04;
-        box-shadow:0 4px 14px color-mix(in srgb,var(--theme-color,#E8BE6A) 35%,transparent);
+        background:var(--theme-color,#68C79F);color:#150f04;
+        box-shadow:0 4px 14px color-mix(in srgb,var(--theme-color,#68C79F) 35%,transparent);
       }
       .aria-oobe-btn.primary:hover{filter:brightness(1.1);transform:scale(1.02)}
       .aria-oobe-btn.primary:active{transform:scale(0.98)}
@@ -379,7 +382,7 @@ import { ACCENT_PRESETS } from '../config/themePalette.js';
     var qualityPref = 'lossless';                                /* lossless|exhigh|standard */
     var emotionGlowPref = true;                                  /* AI 情感词高亮与微光 */
     var shEnabled = jsonGet('selfhost_prefs', null) || { enabled: { kugou: false, qq: false, netease: false }, dailySource: 'netease' };
-    var themeColor = '#E8BE6A';                                  /* 初始主题色 */
+    var themeColor = DEFAULT_ACCENT;                             /* 初始主题色（松雨） */
 
     var T = {
       0: {
@@ -437,8 +440,8 @@ import { ACCENT_PRESETS } from '../config/themePalette.js';
           var emRadio = el.querySelector('#ariaOobeEmRadio');
           var updateEm = function () {
             if (emotionGlowPref) {
-              emRadio.style.borderColor = 'var(--theme-color,#E8BE6A)';
-              emRadio.style.background = 'radial-gradient(circle,var(--theme-color,#E8BE6A) 0 45%,transparent 50%)';
+              emRadio.style.borderColor = 'var(--theme-color,#68C79F)';
+              emRadio.style.background = 'radial-gradient(circle,var(--theme-color,#68C79F) 0 45%,transparent 50%)';
             } else {
               emRadio.style.borderColor = 'rgba(255,255,255,.35)';
               emRadio.style.background = 'transparent';

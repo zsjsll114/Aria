@@ -508,10 +508,11 @@ document.querySelector('.lyrics-container')?.classList.remove('user-scrolling');
             /* 滚轮手动浏览歌词（只绑定一次） */
             const lyricsContainer = typeof document !== 'undefined' ? document.querySelector('.lyrics-container') : null;
             const scrollTimeoutDelay = 3500;
+            let wcZoomTarget = null;
             lyricsContainer?.addEventListener('wheel', (e) => {
                 e.preventDefault();
 
-                /* ★ 词云模式：滚轮缩放词云（以鼠标位置为中心） */
+                /* ★ 词云模式：滚轮平滑变焦（以鼠标位置为中心，经临界阻尼弹簧丝滑过渡） */
                 if (playerContainer.classList.contains('view-wordcloud')) {
                     const scrollEl = typeof document !== 'undefined' ? document.getElementById('lyricsScroll') : null;
                     if (!scrollEl || !wordcloudLayoutDone) return;
@@ -519,27 +520,36 @@ document.querySelector('.lyrics-container')?.classList.remove('user-scrolling');
                     const mouseX = e.clientX - rect.left;
                     const mouseY = e.clientY - rect.top;
 
-                    /* 缩放前鼠标指向的画布坐标 */
-                    const canvasXBefore = (mouseX - wordcloudCurrentX) / wordcloudCurrentScale;
-                    const canvasYBefore = (mouseY - wordcloudCurrentY) / wordcloudCurrentScale;
+                    /* 连滚累加到目标态（避免快速滚轮被当前插值位置吞掉步长） */
+                    const baseX = (wcZoomTarget && wcZoomTimer) ? wcZoomTarget.x : wordcloudCurrentX;
+                    const baseY = (wcZoomTarget && wcZoomTimer) ? wcZoomTarget.y : wordcloudCurrentY;
+                    const baseS = (wcZoomTarget && wcZoomTimer) ? wcZoomTarget.s : wordcloudCurrentScale;
 
-                    /* 缩放 */
-                    const zoomFactor = e.deltaY > 0 ? 0.92 : 1.08;
-                    wordcloudCurrentScale = Math.max(0.2, Math.min(5, wordcloudCurrentScale * zoomFactor));
+                    const canvasXBefore = (mouseX - baseX) / baseS;
+                    const canvasYBefore = (mouseY - baseY) / baseS;
 
-                    /* 缩放后调整平移，使鼠标位置不变 */
-                    wordcloudCurrentX = mouseX - canvasXBefore * wordcloudCurrentScale;
-                    wordcloudCurrentY = mouseY - canvasYBefore * wordcloudCurrentScale;
+                    const zoomFactor = e.deltaY > 0 ? 0.90 : 1.11;
+                    const nextS = Math.max(0.2, Math.min(5, baseS * zoomFactor));
+                    const nextX = mouseX - canvasXBefore * nextS;
+                    const nextY = mouseY - canvasYBefore * nextS;
+                    wcZoomTarget = { x: nextX, y: nextY, s: nextS };
 
-                    __wcSetCam(wordcloudCurrentX, wordcloudCurrentY, wordcloudCurrentScale, false);
+                    if (typeof Aria !== 'undefined' && typeof Aria.__wcSetManualTarget === 'function') {
+                        Aria.__wcSetManualTarget(nextX, nextY, nextS, 16);
+                    } else {
+                        wordcloudCurrentScale = nextS;
+                        wordcloudCurrentX = nextX;
+                        wordcloudCurrentY = nextY;
+                        __wcSetCam(wordcloudCurrentX, wordcloudCurrentY, wordcloudCurrentScale, false);
+                    }
 
-                    /* ★ 3s 超时后：吸附为 CSS zoom（高清渲染）并恢复自动跟焦 */
+                    /* ★ 3s 无操作后恢复自动跟焦 */
                     if (wcZoomTimer) clearTimeout(wcZoomTimer);
                     wcZoomTimer = setTimeout(() => {
                         wcZoomTimer = null;
-                        __wcSetCam(wordcloudCurrentX, wordcloudCurrentY, wordcloudCurrentScale, true);
+                        wcZoomTarget = null;
                     }, 3000);
-                    wcTween = null;   /* 手动缩放 → 取消进行中的补间 */
+                    wcTween = null;
 
                     return;  /* 词云模式下不走普通滚动逻辑 */
                 }
@@ -574,17 +584,24 @@ document.querySelector('.lyrics-container')?.classList.remove('user-scrolling');
                 }, scrollTimeoutDelay);
             });
 
-            /* ★ 词云模式：长按拖动移动词云，短点击切行 */
+            /* ★ 词云模式：长按拖动移动词云（按 rAF 合批防高回报率鼠标刷屏 + 松手轻惯性滑行），短点击切行 */
             const WC_DRAG_THRESHOLD = 6;  /* 超过此像素视为拖动 */
 
             const wcPointerDown = (clientX, clientY) => {
                 if (!playerContainer.classList.contains('view-wordcloud') || !wordcloudLayoutDone) return;
-                wcTween = null;   /* 开始拖动 → 取消进行中的补间 */
+                wcTween = null;
+                wcZoomTarget = null;
+                const now = performance.now();
                 wcDragState = {
                     startX: clientX,
                     startY: clientY,
                     startXform: wordcloudCurrentX,
                     startYform: wordcloudCurrentY,
+                    lastX: clientX,
+                    lastY: clientY,
+                    lastTs: now,
+                    vx: 0,
+                    vy: 0,
                     startTime: Date.now(),
                     moved: false
                 };
@@ -598,18 +615,43 @@ document.querySelector('.lyrics-container')?.classList.remove('user-scrolling');
                     lyricsContainer.style.cursor = 'grabbing';
                 }
                 if (wcDragState.moved) {
-                    wordcloudCurrentX = wcDragState.startXform + dx;
-                    wordcloudCurrentY = wcDragState.startYform + dy;
-                    __wcSetCam(wordcloudCurrentX, wordcloudCurrentY, wordcloudCurrentScale);
+                    const now = performance.now();
+                    const dt = Math.max(4, now - wcDragState.lastTs) / 1000;
+                    const instVx = (clientX - wcDragState.lastX) / dt;
+                    const instVy = (clientY - wcDragState.lastY) / dt;
+                    wcDragState.vx = wcDragState.vx * 0.55 + instVx * 0.45;
+                    wcDragState.vy = wcDragState.vy * 0.55 + instVy * 0.45;
+                    wcDragState.lastX = clientX;
+                    wcDragState.lastY = clientY;
+                    wcDragState.lastTs = now;
+
+                    const nextX = wcDragState.startXform + dx;
+                    const nextY = wcDragState.startYform + dy;
+                    if (typeof Aria !== 'undefined' && typeof Aria.__wcDragTo === 'function') {
+                        Aria.__wcDragTo(nextX, nextY, wcDragState.vx, wcDragState.vy);
+                    } else {
+                        wordcloudCurrentX = nextX;
+                        wordcloudCurrentY = nextY;
+                        __wcSetCam(wordcloudCurrentX, wordcloudCurrentY, wordcloudCurrentScale);
+                    }
                 }
             };
             const wcPointerUp = () => {
                 if (!wcDragState) return;
                 if (wcDragState.moved) {
-                    /* 拖动结束，抑制后续点击事件（防止误切行） */
+                    /* 拖动结束，抑制后续点击事件（防止误切行）并按松手速度做一段柔和惯性滑行 */
                     lyricsContainer.style.cursor = '';
                     wcSuppressClick = true;
                     setTimeout(() => { wcSuppressClick = false; }, 100);
+                    const fresh = (performance.now() - wcDragState.lastTs) < 90;
+                    const speed = Math.hypot(wcDragState.vx, wcDragState.vy);
+                    if (fresh && speed > 45 && typeof Aria !== 'undefined' && typeof Aria.__wcSetManualTarget === 'function') {
+                        const coastX = wordcloudCurrentX + Math.max(-420, Math.min(420, wcDragState.vx * 0.14));
+                        const coastY = wordcloudCurrentY + Math.max(-420, Math.min(420, wcDragState.vy * 0.14));
+                        if (wcZoomTimer) clearTimeout(wcZoomTimer);
+                        wcZoomTimer = setTimeout(() => { wcZoomTimer = null; wcZoomTarget = null; }, 1600);
+                        Aria.__wcSetManualTarget(coastX, coastY, wordcloudCurrentScale, 8.5);
+                    }
                 }
                 wcDragState = null;
             };

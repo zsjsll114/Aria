@@ -173,55 +173,76 @@
 .rank-list-head {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 10px;
+    padding: 0 2px 12px;
     margin-bottom: 10px !important;
     width: 100%;
-    min-height: 38px;
+    min-height: 36px;
     flex-shrink: 0;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
 .rank-list-head > .play-all-btn,
 .rank-list-head > .rank-playall {
-    flex: 1;
-    min-width: 0;
+    flex: 0 0 auto;
     margin-bottom: 0 !important;
+}
+.rank-list-head > .rank-head-spacer,
+.rank-head-meta {
+    margin-right: auto;
+    font-size: 12px;
+    color: rgba(255, 255, 255, 0.5);
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 .play-all-btn,
 .rank-playall {
-    display: flex !important;
+    display: inline-flex !important;
     align-items: center !important;
-    gap: 8px !important;
-    min-height: 38px;
-    height: auto !important;
-    padding: 8px 14px !important;
+    justify-content: center;
+    gap: 7px !important;
+    width: fit-content;
+    min-height: 32px;
+    height: 32px !important;
+    padding: 0 15px !important;
     margin-bottom: 10px;
-    background: rgba(255, 255, 255, 0.07) !important;
-    border: 1px solid rgba(255, 255, 255, 0.09) !important;
-    border-radius: 10px !important;
-    color: rgba(255, 255, 255, 0.92);
-    font-size: 13px !important;
+    background: rgba(244, 246, 250, 0.94) !important;
+    border: none !important;
+    border-radius: var(--aria-radius-full) !important;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+    color: #121620;
+    font-size: 12.5px !important;
     font-weight: 600 !important;
-    line-height: 1.3;
+    line-height: 1;
     cursor: pointer;
     box-sizing: border-box;
     transition: background var(--d-fast) var(--e-enter-soft),
-                border-color var(--d-fast) var(--e-enter-soft),
-                color var(--d-fast) var(--e-enter-soft);
+                color var(--d-fast) var(--e-enter-soft),
+                transform var(--d-instant) var(--e-enter-soft);
+}
+.play-all-btn svg,
+.play-all-btn svg path,
+.rank-playall svg,
+.rank-playall svg path {
+    color: #121620;
+    fill: currentColor;
+    flex: none;
 }
 .play-all-btn:hover,
 .rank-playall:hover {
-    background: rgba(255, 255, 255, 0.13) !important;
-    border-color: rgba(255, 255, 255, 0.18) !important;
-    color: #fff;
+    background: #ffffff !important;
+    color: #0d1018;
 }
 .play-all-btn:empty,
-.play-all-btn:not(:has(> svg))::before,
-.rank-playall:not(:has(> svg))::before {
+.play-all-btn:not(:has(svg))::before,
+.rank-playall:not(:has(svg))::before {
     content: '';
     display: inline-block;
-    width: 14px;
-    height: 14px;
+    width: 13px;
+    height: 13px;
     flex: 0 0 auto;
-    background-color: currentColor;
+    background-color: #121620;
     -webkit-mask: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M6 4l14 8-14 8V4z"/></svg>') center / contain no-repeat;
     mask: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M6 4l14 8-14 8V4z"/></svg>') center / contain no-repeat;
 }
@@ -243,6 +264,7 @@
 #playlistsList.song-grid-view,
 #favoritesList.song-grid-view,
 #rankList.song-grid-view,
+#recentList.song-grid-view,
 #selfFavList.song-grid-view,
 #searchResults.song-grid-view {
     display: grid !important;
@@ -251,17 +273,21 @@
     align-content: start !important;
     align-items: start !important;
 }
-/* 宫格模式下：除歌曲卡(.result-item)和骨架网格(.sk-grid)外，所有头栏/按钮/提示/空态/子网格必须占满整行且不拉伸高度 */
-.song-grid-view > :not(.result-item):not(.sk-grid),
+/* 宫格模式下：除歌曲卡(.result-item)和骨架网格(.sk-grid)外，所有头栏/提示/空态/子网格必须占满整行；standalone play-all 保持贴合内容宽度 */
+.song-grid-view > :not(.result-item):not(.sk-grid):not(.play-all-btn):not(.rank-playall),
 .song-grid-view > .rank-list-head,
-.song-grid-view > .rank-playall,
-.song-grid-view > .local-music-upload-banner,
-.song-grid-view > .play-all-btn {
+.song-grid-view > .local-music-upload-banner {
     grid-column: 1 / -1 !important;
     align-self: start !important;
     width: 100%;
     min-width: 0;
     height: auto;
+}
+.song-grid-view > .rank-playall,
+.song-grid-view > .play-all-btn {
+    grid-column: 1 / -1 !important;
+    justify-self: start;
+    align-self: start !important;
 }
 .playlist-item {
     border-radius: 12px;

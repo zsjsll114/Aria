@@ -574,9 +574,21 @@ def load_user_config():
     return init_data
 
 def save_user_config(config_dict):
-    """原子保存配置到本地 user_config.json 文件"""
+    """原子保存配置到本地 user_config.json 文件（支持 settingsOnlyPatch 轻量增量提交，防止 >64KB pagehide 丢设置）"""
     if not isinstance(config_dict, dict):
         raise ValueError("Config data must be a JSON object")
+
+    if config_dict.get('settingsOnlyPatch') is True:
+        base_config = load_user_config()
+        if not isinstance(base_config, dict):
+            base_config = {}
+        patch_settings = config_dict.get('settings')
+        if isinstance(patch_settings, dict):
+            base_config['settings'] = patch_settings
+        if 'volume' in config_dict and config_dict['volume'] is not None:
+            base_config['volume'] = config_dict['volume']
+        base_config['lastUpdated'] = config_dict.get('lastUpdated') or int(time.time() * 1000)
+        config_dict = base_config
 
     # ★ AI 凭据保险（2026-09-29 用户确立：令牌放独立文件，恢复默认/覆写永不删）。
     #   user_config.json 可能被「恢复出厂」或配置合并 bug 清掉 ai 段，独立文件只合并
@@ -661,12 +673,22 @@ def _restore_ai_credentials(config):
         s_ai = {}
         settings['ai'] = s_ai
     targets.append(s_ai)
+    stored_configs = stored.get('providerConfigs') if isinstance(stored.get('providerConfigs'), dict) else {}
     for ai in targets:
-        for key in ('provider', 'apiKey', 'apiBase', 'model', 'proxyToken'):
-            if not (isinstance(ai.get(key), str) and ai.get(key).strip()) and stored.get(key):
-                ai[key] = stored[key]
-        stored_configs = stored.get('providerConfigs')
-        if isinstance(stored_configs, dict):
+        cur_prov = ai.get('provider')
+        if not (isinstance(cur_prov, str) and cur_prov.strip()):
+            if isinstance(stored.get('provider'), str) and stored['provider'].strip():
+                ai['provider'] = stored['provider'].strip()
+                cur_prov = ai['provider']
+        # 仅当 provider 与备份一致时，才用顶层 stored 字段回填顶层（避免把 A 供应商的 key 错填到 B 供应商）
+        same_prov = bool(cur_prov and stored.get('provider') == cur_prov)
+        if same_prov:
+            for key in ('apiKey', 'apiBase', 'model'):
+                if not (isinstance(ai.get(key), str) and ai.get(key).strip()) and stored.get(key):
+                    ai[key] = stored[key]
+        if cur_prov == 'gemini' and not (isinstance(ai.get('proxyToken'), str) and ai.get('proxyToken').strip()) and stored.get('proxyToken'):
+            ai['proxyToken'] = stored['proxyToken']
+        if stored_configs:
             configs = ai.get('providerConfigs')
             if not isinstance(configs, dict):
                 configs = {}
@@ -681,6 +703,12 @@ def _restore_ai_credentials(config):
                 for key in ('apiKey', 'apiBase', 'model'):
                     if not (isinstance(target.get(key), str) and target.get(key).strip()) and conf.get(key):
                         target[key] = conf[key]
+            # 确保当前供应商的顶层字段与 providerConfigs[cur_prov] 保持一致
+            if cur_prov and isinstance(configs.get(cur_prov), dict):
+                cur_conf = configs[cur_prov]
+                for key in ('apiKey', 'apiBase', 'model'):
+                    if not (isinstance(ai.get(key), str) and ai.get(key).strip()) and isinstance(cur_conf.get(key), str) and cur_conf.get(key).strip():
+                        ai[key] = cur_conf[key].strip()
 
 # ==================== 听歌识曲本地化缓存 (isrc -> 本地化歌名, 持久化到 recognize_cache.json) ====================
 RECOGNIZE_CACHE_FILE = _resolve_user_file('ARIA_RECOGNIZE_CACHE_FILE', 'recognize_cache.json', ('recognize_cache.json',))

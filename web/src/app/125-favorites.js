@@ -4,6 +4,7 @@
  * 参照源 web/src/app.js 已删除（拆分完成，勿按旧行号定位）；仅改分片
  * ============================================================ */
 import { escapeHtml } from '../utils/formatters.js';
+import { songSourceIconHtml } from '../utils/platformIcons.js';
 import { audio } from './20-lyrics-render.js';
 import { favoriteBtn, favoritesCloseBtn, favoritesHintEl, favoritesListEl, favoritesOverlay, openFavoritesBtn, songArtistEl, songTitleEl } from './30-dom-refs.js';
 import { setBlurBackground, setCoverImage } from './100-cover-background.js';
@@ -12,43 +13,67 @@ import { applyVolumeOnSongChange, loadPlaylistTrack, openAddToPlaylist } from '.
 import { loadOnlineSong } from './175-track-index-online.js';
 import { getStreamCachedAudioUrl } from './180-boot-config.js';
 import { buildCollectionQueue, enqueueTrack } from '../core/playlistQueue.js';
+import { collectCoverUrls, preloadImages, registerRoutePrewarmer } from '../services/hubPreloader.js';
 
 favoriteBtn?.addEventListener('click', toggleFavorite);
 
 if (typeof document !== 'undefined') {
             document.getElementById('addToPlaylistBtn')?.addEventListener('click', openAddToPlaylist);
+            document.getElementById('bottomFavoriteBtn')?.addEventListener('click', toggleFavorite);
         }
+
+if (typeof globalThis !== 'undefined' && globalThis.Aria) {
+            globalThis.Aria.toggleFavorite = toggleFavorite;
+            globalThis.Aria.updateFavoriteBtn = updateFavoriteBtn;
+        }
+
+const FAV_EMPTY_HEART_SVG = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>';
 
 /* 渲染收藏列表 */
 function renderFavoritesList() {
             const favs = getFavorites();
             if (favs.length === 0) {
                 Aria.__clearSongView(favoritesListEl);
-                favoritesListEl.innerHTML = '<div class="empty-hint">还没有收藏的歌曲</div>';
+                favoritesListEl.innerHTML = `
+                    <div class="aria-empty-state">
+                        <div class="aria-empty-ico">${FAV_EMPTY_HEART_SVG}</div>
+                        <div class="aria-empty-title">还没有收藏的歌曲</div>
+                        <div class="aria-empty-sub">听歌时点亮红心，或去漫游电台和榜单发现合拍的好歌</div>
+                        <div class="aria-empty-actions">
+                            <button type="button" class="aria-empty-btn" data-fav-nav="roaming">开启听歌漫游</button>
+                            <button type="button" class="aria-empty-btn is-ghost" data-fav-nav="rankings">浏览热门榜单</button>
+                        </div>
+                    </div>`;
                 favoritesHintEl.textContent = '';
                 return;
             }
-            favoritesHintEl.textContent = `共 ${favs.length} 首收藏`;
+            favoritesHintEl.textContent = '';
             let html = '';
-            /* 播放全部 + 视图切换 */
+            /* 播放全部 + 曲目计次 + 视图切换 */
             html += `
                 <div class="rank-list-head">
                     <div class="play-all-btn" id="favPlayAllBtn">
-                        <svg viewBox="0 0 24 24" width="14" height="14" fill="#fff"><path d="M6 4l14 8-14 8V4z" stroke="#fff" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"></path></svg>
-                        <span>播放全部（${favs.length}）</span>
+                        <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M6 4l14 8-14 8V4z"></path></svg>
+                        <span>播放全部</span>
                     </div>
+                    <span class="rank-head-meta">${favs.length} 首收藏歌曲</span>
                 </div>`;
             favs.forEach((f, idx) => {
                 const title = escapeHtml(f.title || '未知歌曲');
                 const artist = escapeHtml(f.artist || '未知歌手');
                 const cover = f.cover || '';
-                const sourceLabel = f.source === 'tencent' ? 'QQ' : (f.source === 'netease' ? '网易云音乐' : (f.source === 'kugou' ? '酷狗' : (f.source ? escapeHtml(f.source) : '本地')));
+                const sourceLabel = f.source === 'tencent' ? 'QQ音乐' : (f.source === 'netease' ? '网易云' : (f.source === 'kugou' ? '酷狗' : (f.source ? escapeHtml(f.source) : '本地')));
+                const srcIconHtml = songSourceIconHtml(f, 13);
+                const coverHtml = cover
+                    ? `<img class="result-cover" src="${escapeHtml(cover)}" alt="" loading="eager" onerror="this.style.visibility='hidden'">`
+                    : `<div class="result-cover" style="display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,0.08);"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="rgba(255,255,255,0.42)" stroke-width="1.8"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg></div>`;
                 html += `<div class="result-item" data-idx="${idx}">
-                    <img class="result-cover" src="${escapeHtml(cover)}" alt="" onerror="this.style.visibility='hidden'">
+                    ${coverHtml}
                     <div class="result-info">
                         <div class="result-title">${title}</div>
-                        <div class="result-artist">${artist} · ${sourceLabel}</div>
+                        <div class="result-artist result-artist-with-src">${srcIconHtml}<span class="result-artist-txt">${artist}</span></div>
                     </div>
+                    <div class="result-meta-col"><span class="result-meta-badge">${sourceLabel}</span></div>
                     <div class="result-actions">
                         <button class="result-action-btn" data-action="playnext" data-idx="${idx}" title="下一首播放">
                             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4l8 5-8 5V4z"></path><line x1="15" y1="6" x2="21" y2="6"></line><line x1="15" y1="12" x2="21" y2="12"></line><line x1="5" y1="18" x2="21" y2="18"></line></svg>
@@ -71,6 +96,11 @@ function renderFavoritesList() {
             favoritesListEl.innerHTML = html;
             Aria.__mountSongView(favoritesListEl);
         }
+
+registerRoutePrewarmer('favorites', async () => {
+    const urls = collectCoverUrls(getFavorites(), 24);
+    await preloadImages(urls, { limit: 24 });
+});
 
 /* 打开/关闭收藏列表（与搜索弹窗一致的弹出动画） */
 function openFavorites() {
@@ -142,7 +172,7 @@ function addFavToNowPlaying(idx) {
 async function playEntireFavorites() {
             const favs = getFavorites();
             if (favs.length === 0) return;
-            closeFavorites();
+            if (!document.body.classList.contains('aria-hub-open')) closeFavorites();
             const q = buildCollectionQueue(favs, 0);
             if (!q.playlist.length) return;
             playlist = q.playlist;
@@ -152,6 +182,15 @@ async function playEntireFavorites() {
 
 /* 收藏列表点击：播放、删除或加入歌单 */
 favoritesListEl?.addEventListener('click', (e) => {
+            /* 空状态快捷入口 */
+            const emptyNav = e.target.closest('[data-fav-nav]');
+            if (emptyNav) {
+                const route = emptyNav.getAttribute('data-fav-nav');
+                if (route && typeof globalThis.Aria?.workspaceHub?.openRoute === 'function') {
+                    globalThis.Aria.workspaceHub.openRoute(route);
+                }
+                return;
+            }
             /* 播放全部 */
             const playAll = e.target.closest('#favPlayAllBtn');
             if (playAll) {
@@ -203,7 +242,7 @@ favoritesListEl?.addEventListener('click', (e) => {
 
 /* 从收藏播放：在线歌曲重新请求接口，本地歌曲直接用记录的url */
 async function playFromFavorite(fav, opts) {
-            closeFavorites();
+            if (!document.body.classList.contains('aria-hub-open')) closeFavorites();
             favoritesHintEl.textContent = `加载中: ${fav.title}`;
             /* ★ 推断有效音源：老收藏/跨源播放可能没记录 source，缺省按 mid 推断，
                （有 mid=QQ，否则网易云）。effSource 同时写进 songInfo.source，

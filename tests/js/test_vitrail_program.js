@@ -399,3 +399,55 @@ test('VP6 跨分句/间歇停顿/多行切块与场景溶解窗口具备全局 C
     const postFade = resolveVitrailSceneAtTime(prog, scBound + 2.5, profile, { crossfadeSec: 3.2 });
     assert.ok(preFade.sceneMix <= midFade.sceneMix && midFade.sceneMix <= postFade.sceneMix, 'sceneMix 必须单调递增');
 });
+
+test('VP7 整曲毫秒时间戳不误判 <1000ms 首句与 <600ms 首字，且长前奏与 4.5~4.8s 间隙零盲区', () => {
+    // 1. 真实毫秒歌含 200ms 首句及 200~500ms 逐字：不得把 200ms 放大成 200s 锁死全曲
+    const msProg = compileVitrailProgram({
+        lines: [
+            {
+                start: 200,
+                end: 3500,
+                original: '开场第一句立刻出现',
+                words: [
+                    { text: '开', start: 200, end: 500 },
+                    { text: '场', start: 500, end: 900 },
+                    { text: '第', start: 900, end: 1300 },
+                    { text: '一', start: 1300, end: 1800 },
+                    { text: '句', start: 1800, end: 2500 },
+                ],
+            },
+            { start: 4000, end: 8000, original: '第二句在四秒处开始' },
+        ],
+        songProfile: resolveVitrailSongProfile({ presetOverride: 'amber' }),
+        songData: { title: 'Early MS', artist: 'Aria' },
+    });
+    assert.ok(msProg.shots[0].startSec < 1, `200ms 首句应为 0.2s，实际 ${msProg.shots[0].startSec}`);
+    const hit5 = findActiveVitrailShot(msProg, 5.0);
+    assert.equal(hit5.isPreIntro, false);
+    assert.equal(hit5.shot.text, '第二句在四秒处开始');
+    // 末行显式 end=8000ms 应被尊重（> 4.0 + 3.6 = 7.6s）
+    assert.ok(hit5.shot.endSec >= 8.0, `末行应保留显式 end>=8.0s，实际 ${hit5.shot.endSec}`);
+
+    // 2. 4.6s 间隙（原 4500~4800ms 盲区）：必须无缝衔接间奏镜而非留黑洞
+    const gapProg = compileVitrailProgram({
+        lines: [
+            { start: 1000, end: 5000, original: '第一句结束于五秒' },
+            { start: 9600, end: 14000, original: '下一句九点六秒开始' },
+        ],
+        songProfile: resolveVitrailSongProfile({ presetOverride: 'amber' }),
+        songData: { title: 'Gap Song', artist: 'Aria' },
+    });
+    const at7 = findActiveVitrailShot(gapProg, 7.2);
+    assert.equal(at7.shot.kind, 'interlude', '4.6s 间隙必须触发间奏镜而不是留空白盲区');
+
+    // 3. 长前奏 (>4.5s) 必须生成开场前奏镜，避免前奏期间只有孤立底栏译文而无 3D 主标题
+    const introProg = compileVitrailProgram({
+        lines: [{ start: 18500, end: 24000, original: '十八秒前奏之后的主歌' }],
+        songProfile: resolveVitrailSongProfile({ presetOverride: 'amber' }),
+        songData: { title: 'Long Intro Title', artist: 'Aria' },
+    });
+    assert.equal(introProg.shots[0].kind, 'interlude');
+    assert.equal(introProg.shots[0].startSec, 0);
+    assert.equal(introProg.shots[0].endSec, 18.5);
+    assert.equal(introProg.shots[0].text, 'Long Intro Title');
+});

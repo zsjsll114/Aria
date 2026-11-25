@@ -23,12 +23,73 @@ import { fetchPlayUrlForPreload, getPreloadedOnlineUrl, loadLyricsAfterAutomixSw
 import { platformKeyOf } from '../services/playSource.js';
 import { intervalToSec } from '../services/musicApi.js';
 import { registerAudioListener, getActiveAudio } from '../core/dualDeck.js';
+import { ensureAudioGraph, getEqAudioContext } from '../core/equalizer.js';
 import { initScheduler, notifyTrackStarted, onTimeUpdate as automixOnTimeUpdate } from '../core/automix/scheduler.js';
 import { logInfo, logCatch } from '../services/log.js';
 
-/* ★ 诊断锚点：确认前端确实加载了 automix 分片（此前"改了没效果"实为
-   旧前端未重载）。控制台看到这行 = 新代码已生效。稳定后可移除。 */
-logInfo('automix', '分片已加载（v3：起播预分析下一曲 + 60s 分析超时）');
+const AUTOMIX_CREDIT_RE = /(作词|作曲|词曲|编曲|填词|谱曲|制作|监制|统筹|出品|发行|版权|录音|混音|母带|和声|配唱|纯音乐|Lyricist|Composer|Arrang|Producer|Mixing|Mastering|Recording|Engineer)/i;
+const _loopBufCache = new Map();
+
+function _extractTrackVocals(track) {
+    try {
+        if (!track || typeof globalThis === 'undefined' || !Array.isArray(globalThis.lyrics) || !globalThis.lyrics.length) return null;
+        const cur = (typeof playlist !== 'undefined' && Array.isArray(playlist)) ? playlist[currentTrackIndex] : null;
+        if (!cur) return null;
+        const same = (cur === track)
+            || (cur.id != null && track.id != null && String(cur.id) === String(track.id))
+            || (cur.url && track.url && cur.url === track.url);
+        if (!same) return null;
+
+        const lines = globalThis.lyrics;
+        let startMs = null;
+        let endMs = null;
+        for (let i = 0; i < lines.length; i++) {
+            const line = lines[i];
+            if (!line || !Number.isFinite(line.start)) continue;
+            const txt = String(line.original ?? line.text ?? '').trim();
+            if (!txt || (line.start <= 45000 && /^[^:：]{1,24}[:：]/.test(txt) && AUTOMIX_CREDIT_RE.test(txt))) continue;
+            if (txt.length <= 2 && /^[-~.*·\s]+$/.test(txt)) continue;
+            if (startMs === null) startMs = Math.max(0, line.start);
+            const wordEnd = Array.isArray(line.words) && line.words.length ? Number(line.words[line.words.length - 1].end) : NaN;
+            const lineEnd = Number.isFinite(line.end) && line.end > line.start
+                ? line.end
+                : (Number.isFinite(wordEnd) && wordEnd > line.start ? wordEnd : line.start + 3500);
+            if (endMs === null || lineEnd > endMs) endMs = lineEnd;
+        }
+        return (startMs !== null && endMs !== null) ? { startMs, endMs } : null;
+    } catch (e) {
+        logCatch('automix', e);
+        return null;
+    }
+}
+
+async function _decodeLoopBuffer(url) {
+    if (!url || typeof fetch !== 'function') return null;
+    if (!(url.startsWith('blob:') || url.startsWith('/') || url.includes('localhost:8001') || url.includes('127.0.0.1:8001'))) return null;
+    if (_loopBufCache.has(url)) return _loopBufCache.get(url);
+    const ctx = getEqAudioContext();
+    if (!ctx || typeof ctx.decodeAudioData !== 'function') return null;
+    try {
+        const signal = (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function')
+            ? AbortSignal.timeout(12000) : undefined;
+        const resp = await fetch(url, { signal });
+        if (!resp || !resp.ok) return null;
+        const ab = await resp.arrayBuffer();
+        const buf = await ctx.decodeAudioData(ab);
+        if (_loopBufCache.size >= 2) {
+            const firstKey = _loopBufCache.keys().next().value;
+            _loopBufCache.delete(firstKey);
+        }
+        _loopBufCache.set(url, buf);
+        return buf;
+    } catch (e) {
+        logCatch('automix', e);
+        return null;
+    }
+}
+
+/* ★ 诊断锚点：确认前端确实加载了 automix 分片 */
+logInfo('automix', '分片已加载（v4：节拍电网+Camelot调性+低音接力+人声避让+专辑豁免）');
 
 function automixEnabled() {
     try {
@@ -113,7 +174,7 @@ initScheduler({
             if (!raw) {
                 raw = await fetchPlayUrlForPreload(String(track.id), track.mid || '',
                     platformKeyOf(track.source) || (track.mid ? 'tencent' : 'netease'),
-                    track.title, intervalToSec(track.interval) || track.duration || 0, track.artist || '');
+                    track.title, intervalToSec(track.interval) || track.duration || 0, track.artist || '', track.mediaMid || '');
             }
             if (!raw) return '';
             return getStreamCachedAudioUrl(raw, track.id || track.title) || '';
@@ -127,11 +188,27 @@ initScheduler({
             return !!(L && typeof L.state === 'function' && L.state().mode !== 'off');
         } catch { return false; }
     },
+    isShuffleMode: () => {
+        try { return typeof playMode !== 'undefined' && playMode === 'random'; }
+        catch { return false; }
+    },
+    getAutomixOptions: () => {
+        try {
+            const cfg = appSettings && appSettings.playback && appSettings.playback.automix;
+            return {
+                mode: (cfg && cfg.mode) || 'smart',
+                skipSameAlbum: !(cfg && cfg.skipSameAlbum === false),
+            };
+        } catch { return { mode: 'smart', skipSameAlbum: true }; }
+    },
+    getTrackVocals: (track) => _extractTrackVocals(track),
+    getAudioBufferForUrl: (url) => _decodeLoopBuffer(url),
+    ensureAudioGraph: (reason) => ensureAudioGraph(reason),
     onSwappedMeta: ({ plan, next }) => {
         if (!next) return;
         applyTrackMetadataAfterSwap(next.track, next.index);
         if (next.track.source || next.track.id) loadLyricsAfterAutomixSwap(next.track);
-        logInfo('automix', `已交接：${next.track.title || next.index}（重叠 ${Math.round((plan && plan.overlapMs || 0) / 1000)}s）`);
+        logInfo('automix', `已交接：${next.track.title || next.index}（${(plan && plan.style) || 'mix'}，重叠 ${Math.round((plan && plan.overlapMs || 0) / 1000)}s）`);
     },
     /* 交叉进度 → 封面/背景的过渡动画（见 applyCrossfadeVisual） */
     onCrossfadeProgress: (p) => applyCrossfadeVisual(p),

@@ -113,6 +113,7 @@ function applyLyricSetting(name, value) {
                         if (fontKey) {
                             appSettings.interface.fontFamily = fontKey;
                             applyFontFamily(fontKey);
+                            saveSettings();
                         }
                         break;
                     }

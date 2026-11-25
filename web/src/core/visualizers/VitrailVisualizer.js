@@ -133,6 +133,7 @@ export class VitrailVisualizer extends VisualizerBase {
         this._ptrY = 0;
         this._onPointerMove = null;
         this._onPointerLeave = null;
+        this._onFontsDone = null;
 
         this._freqBuf = new Uint8Array(64);
         this._audio = { bass: 0, mid: 0, treble: 0, energy: 0 };
@@ -266,6 +267,17 @@ export class VitrailVisualizer extends VisualizerBase {
             this.container.addEventListener('pointerleave', this._onPointerLeave, { passive: true });
         }
 
+        if (typeof document !== 'undefined' && document.fonts && typeof document.fonts.addEventListener === 'function') {
+            this._onFontsDone = () => {
+                if (this._destroyed || !this._atlas) return;
+                this._atlas.reset();
+                if (this._canvas) {
+                    this._renderCurrentFrame();
+                }
+            };
+            document.fonts.addEventListener('loadingdone', this._onFontsDone);
+        }
+
         this.handleResize();
     }
 
@@ -384,7 +396,11 @@ export class VitrailVisualizer extends VisualizerBase {
         const prevHold = this._posterHoldSec;
         const prevSnap = this._cameraSnapPending;
         const lines = Array.isArray(this.lines) ? this.lines : [];
-        const isMs = lines.some((l) => l && typeof l.start === 'number' && l.start >= 1000);
+        const isMs = lines.some((l) => l && (
+            (typeof l.start === 'number' && l.start >= 1000)
+            || (typeof l.time === 'number' && l.time >= 1000)
+            || (typeof l.end === 'number' && l.end >= 1000)
+        ));
         const div = isMs ? 1000 : 1;
         const curSec = this._extrapolatedTimeSec();
         let holdSec = curSec;
@@ -450,15 +466,21 @@ export class VitrailVisualizer extends VisualizerBase {
         if (typeof globalThis !== 'undefined' && globalThis.audio) {
             const audioEl = globalThis.audio;
             const offsetMs = Number(globalThis.lyricOffset) || 0;
-            const elMs = Math.max(0, (Number(audioEl.currentTime) || 0) * 1000 + offsetMs);
-            const rawMs = (audioEl.readyState === 0 && audioEl.paused && this._lastSyncTimeMs > 0)
-                ? this._lastSyncTimeMs
+            const mediaSec = Number(audioEl.currentTime) || 0;
+            const elMs = Math.max(0, mediaSec * 1000 + offsetMs);
+            const gCurMs = Math.max(0, (Number(globalThis.currentTime) || 0) + offsetMs);
+            const isNpClock = Boolean(globalThis.Aria?.__npActive?.());
+            const rawMs = (
+                isNpClock
+                || (audioEl.paused && mediaSec === 0 && (this._lastSyncTimeMs > 0 || (audioEl.readyState === 0 && gCurMs > 0)))
+            )
+                ? (this._lastSyncTimeMs > 0 ? this._lastSyncTimeMs : gCurMs)
                 : elMs;
             if (Math.abs(rawMs - this._lastRawMediaMs) > 0.5) {
                 this._lastRawMediaMs = rawMs;
                 this._lastRawPerf = now;
             }
-            if (!audioEl.paused) {
+            if (!audioEl.paused && !isNpClock) {
                 const rate = Number(audioEl.playbackRate) || 1;
                 const sinceTick = Math.min(340, Math.max(0, now - this._lastRawPerf));
                 const targetMs = rawMs + sinceTick * rate;
@@ -878,8 +900,10 @@ export class VitrailVisualizer extends VisualizerBase {
         const tailFade = anim?.tailFade ?? 1.0;
         const preRoll = Math.max(0, anim?.preRoll || 0);
         const yDropSpan = Math.max(0.24, Number(anim?.yDropSpan ?? 0.36));
-        const inLeadStart = (shot.index === 0 ? Math.max(0, shot.startSec - 0.12) : shot.startSec) + (anim?.enterDelay || 0) - preRoll;
         const inDur = Math.max(0.18, (anim?.inDur || 0.34) + preRoll);
+        const isFirstOpeningShot = shot.index === 0;
+        const inLeadStart = (isFirstOpeningShot ? (shot.startSec - inDur) : shot.startSec) + (anim?.enterDelay || 0) - preRoll;
+        const isWaitingOpeningShot = isFirstOpeningShot && timeSec < shot.startSec;
         const staggerSpan = Math.min(0.055, totalVisibleChars * 0.0045);
         let visibleIdx = 0;
 
@@ -907,11 +931,16 @@ export class VitrailVisualizer extends VisualizerBase {
                         ? (visibleIdx / (totalVisibleChars - 1)) * staggerSpan
                         : 0;
                     visibleIdx++;
-                    const rawIn = (timeSec - inLeadStart - delay) / inDur;
-                    const charEase = smootherstep01(clamp(rawIn, 0, 1));
-                    charEnter = charEase * tailFade;
-                    charZDrift = -(1 - charEase) * 0.12;
-                    charYDrift = -(1 - charEase) * yDropSpan;
+                    if (isWaitingOpeningShot) {
+                        const waitT = clamp(0.92 + 0.08 * clamp((timeSec - (shot.startSec - inDur)) / inDur, 0, 1), 0.92, 1);
+                        charEnter = waitT * tailFade;
+                    } else {
+                        const rawIn = (timeSec - inLeadStart - delay) / inDur;
+                        const charEase = smootherstep01(clamp(rawIn, 0, 1));
+                        charEnter = charEase * tailFade;
+                        charZDrift = -(1 - charEase) * 0.12;
+                        charYDrift = -(1 - charEase) * yDropSpan;
+                    }
                 }
 
                 const quadS = ent.scaleRatio * emWorld;
@@ -1140,6 +1169,9 @@ export class VitrailVisualizer extends VisualizerBase {
 
         if (this._useFallback2d || !this._renderer || !this._renderer.ready) {
             this._renderFallback2d(renderW, renderH, timeSec, shot, prevShot, sceneState, audio);
+            if (this._canvas && !this._canvas.classList.contains('is-ready')) {
+                this._canvas.classList.add('is-ready');
+            }
             this._cameraSnapPending = false;
             return;
         }
@@ -1183,6 +1215,9 @@ export class VitrailVisualizer extends VisualizerBase {
         }
         const cam = this._camSmooth;
 
+        if (this._atlas && this._renderer.gl) {
+            this._atlas.ensureContext(this._renderer.gl);
+        }
         const { quads, scrim, lights } = this._build3dTypography(shot, prevShot, nextShot, timeSec, pal, aspect, dtFrame);
         this._cameraSnapPending = false;
         this._atlas.syncToGpu(this._renderer.gl);
@@ -1234,6 +1269,8 @@ export class VitrailVisualizer extends VisualizerBase {
         if (!ok && !this._renderer.contextLost) {
             this._useFallback2d = true;
             this._fallbackCtx = this._canvas.getContext('2d');
+        } else if (ok && this._canvas && !this._canvas.classList.contains('is-ready')) {
+            this._canvas.classList.add('is-ready');
         }
 
         // 自适应分辨率看门狗（保障旧设备无掉帧拖影）
@@ -1342,6 +1379,10 @@ export class VitrailVisualizer extends VisualizerBase {
         if (this._ro) {
             this._ro.disconnect();
             this._ro = null;
+        }
+        if (this._onFontsDone && typeof document !== 'undefined' && document.fonts && typeof document.fonts.removeEventListener === 'function') {
+            document.fonts.removeEventListener('loadingdone', this._onFontsDone);
+            this._onFontsDone = null;
         }
         if (this.container) {
             if (this._onPointerMove) this.container.removeEventListener('pointermove', this._onPointerMove);

@@ -163,7 +163,8 @@ let uploadResult = null;
         /** @type {any[]} */
         const candidates = candidateLyrics;
         candidates.sort((a, b) => b.score - a.score);
-        const bestAllowed = candidates.find(c => !c.artist || artistSim(c.artist, meta.artist));
+        const bestAllowed = candidates.find(c => c.artist && artistSim(c.artist, meta.artist))
+            || candidates.find(c => !c.artist);
         const bestCandidate = bestAllowed || candidates[0] || null;
 
         // 4. 将逐字歌词转换为增强型 LRC (Enhanced LRC)
@@ -401,8 +402,10 @@ let uploadResult = null;
                     results.push({
                         sourceName: '酷狗音乐',
                         sourceKey: 'kugou',
-                        title: res.title || title,
-                        artist: res.artist || artist,
+                        title: res.title || '',
+                        artist: res.artist || '',
+                        album: res.album || '',
+                        duration: Number(res.duration) || 0,
                         isWordLevel: Boolean(res.isWordLevel),
                         hasTranslation: Boolean(res.hasTranslation),
                         parsedLines: res.lines
@@ -417,8 +420,10 @@ let uploadResult = null;
                     results.push({
                         sourceName: '网易云音乐',
                         sourceKey: 'netease',
-                        title: res.title || title,
-                        artist: res.artist || artist,
+                        title: res.title || '',
+                        artist: res.artist || '',
+                        album: res.album || '',
+                        duration: Number(res.duration) || 0,
                         isWordLevel: Boolean(res.isWordLevel),
                         hasTranslation: Boolean(res.hasTranslation),
                         parsedLines: res.lines
@@ -433,8 +438,10 @@ let uploadResult = null;
                     results.push({
                         sourceName: 'QQ音乐',
                         sourceKey: 'tencent',
-                        title: res.title || title,
-                        artist: res.artist || artist,
+                        title: res.title || '',
+                        artist: res.artist || '',
+                        album: res.album || '',
+                        duration: Number(res.duration) || 0,
                         isWordLevel: Boolean(res.isWordLevel),
                         hasTranslation: Boolean(res.hasTranslation),
                         parsedLines: res.lines
@@ -449,8 +456,10 @@ let uploadResult = null;
                     results.push({
                         sourceName: 'LRCLIB (开放词库)',
                         sourceKey: 'lrclib',
-                        title: res.title || title,
-                        artist: res.artist || artist,
+                        title: res.title || '',
+                        artist: res.artist || '',
+                        album: res.album || '',
+                        duration: Number(res.duration) || 0,
                         isWordLevel: false,
                         hasTranslation: false,
                         parsedLines: res.lines

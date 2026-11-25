@@ -8,6 +8,7 @@ import { audio } from './20-lyrics-render.js';
 import { getFavorites, makeSongKey, toggleFavCore } from './120-search-results.js';
 import { setPlayMode } from './75-play-mode.js';
 import { esc } from '../utils/formatters.js';
+import { songSourceIconHtml } from '../utils/platformIcons.js';
 import { registerAudioListener } from '../core/dualDeck.js';
 import { enqueuePlayNext, formatQueueTrackDuration } from '../core/playlistQueue.js';
 import { logCatch } from '../services/log.js';
@@ -85,6 +86,7 @@ import { logCatch } from '../services/log.js';
       const artist = esc((t && (t.artist || t.singer)) || '未知歌手');
       const durLabel = formatQueueTrackDuration(t);
       const cover = esc((t && t.cover) || '');
+      const srcIconHtml = songSourceIconHtml(t, 13);
       const fav = isFav(t);
       const n = String(i + 1).padStart(2, '0');
       html += `<div class="result-item plm-item${active ? ' now-playing-active' : ''}${drag && drag.srcIdx === i ? ' plm-source' : ''}" data-idx="${i}" data-play="${i}" title="${active ? '正在播放，拖拽可排序' : '点击播放，拖拽可排序'}">
@@ -92,7 +94,7 @@ import { logCatch } from '../services/log.js';
         <img class="result-cover" src="${cover}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">
         <div class="result-info">
           <div class="result-title">${title}</div>
-          <div class="result-artist">${artist}${durLabel ? ` <span class="plm-dur">· ${esc(durLabel)}</span>` : ''}</div>
+          <div class="result-artist result-artist-with-src">${srcIconHtml}<span class="result-artist-txt">${artist}${durLabel ? ` <span class="plm-dur">· ${esc(durLabel)}</span>` : ''}</span></div>
         </div>
         <span class="result-status">${active ? '正在播放' : ''}</span>
         <div class="result-actions">
@@ -423,4 +425,7 @@ import { logCatch } from '../services/log.js';
   });
 
   if (audio) registerAudioListener('play', () => { if (isOpen()) render(); });
+  if (typeof window !== 'undefined') {
+    window.addEventListener('aria:roaming-updated', () => { if (isOpen()) render(); });
+  }
 })();

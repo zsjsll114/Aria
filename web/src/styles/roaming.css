@@ -1,0 +1,799 @@
+/* ============================================================
+ * styles/roaming.css — 听歌漫游模式（发现页频道工作台 + 舞台悬浮漫游胶囊）
+ *
+ * 合规约束：
+ *  · 显隐采用 opacity + visibility 延迟（AGENTS 约束 15）
+ *  · 仅使用 motion.css 令牌（--e-enter/--e-enter-soft/--e-exit/--d-*），禁止回弹与全属性过渡
+ *  · 毛玻璃与搜索页配方统一（AGENTS 约束 16），含 #ariaRoot 软件渲染/低配实色降级（AGENTS 约束 12）
+ *  · 主题色统一使用 var(--aria-accent) / var(--aria-accent-rgb)，不引用旧别名 --theme-color
+ * ============================================================ */
+
+/* ==================== 1. 舞台漫游悬浮胶囊 ==================== */
+/* 容器本体恒定 opacity: 1，避免 Chromium 在显隐过渡期建 Backdrop Root 吞掉 .roam-stage-pill / .roam-channel-popover 毛玻璃 */
+.roam-hud-layer {
+    position: fixed;
+    left: 50%;
+    top: calc(var(--titlebar-height, 48px) + 12px);
+    transform: translateX(-50%);
+    z-index: 910;
+    max-width: min(760px, calc(100vw - 148px));
+    pointer-events: none;
+    opacity: 1;
+    visibility: hidden;
+    transition: visibility 0s linear var(--d-fast);
+}
+
+html#ariaRoot .roam-hud-layer.is-active {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transition: visibility 0s linear 0s;
+}
+
+/* 打开工作区浏览层、专注禅定模式、任意阻塞弹窗时自动轻隐以免喧宾夺主 */
+html#ariaRoot body.aria-hub-open .roam-hud-layer.is-active,
+html#ariaRoot.is-zen .roam-hud-layer.is-active,
+html#ariaRoot body.aria-ws-nav-suppressed .roam-hud-layer.is-active {
+    visibility: hidden;
+    pointer-events: none;
+    transition: visibility 0s linear var(--d-fast);
+}
+
+html#ariaRoot body.aria-hub-open .roam-hud-layer.is-active .roam-stage-pill,
+html#ariaRoot.is-zen .roam-hud-layer.is-active .roam-stage-pill,
+html#ariaRoot body.aria-ws-nav-suppressed .roam-hud-layer.is-active .roam-stage-pill {
+    opacity: 0;
+}
+
+.roam-stage-pill {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 100%;
+    padding: 4px;
+    border-radius: var(--aria-radius-full);
+    background: rgba(15, 19, 28, 0.68);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    backdrop-filter: saturate(185%) blur(28px);
+    -webkit-backdrop-filter: saturate(185%) blur(28px);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.34);
+    color: var(--aria-text-1);
+    font-size: 12.5px;
+    line-height: 1.3;
+    opacity: 0;
+    transform: translateY(calc(-1 * var(--dy-out-sm)));
+    transition: opacity var(--d-fast) var(--e-exit), transform var(--d-fast) var(--e-exit);
+}
+
+html#ariaRoot .roam-hud-layer.is-active .roam-stage-pill {
+    opacity: 1;
+    transform: none;
+    transition: opacity var(--d-base) var(--e-enter), transform var(--d-layer) var(--e-enter);
+    animation: ariaLayerIn var(--d-layer) var(--e-enter);
+}
+
+.roam-hud-channel-btn {
+    appearance: none;
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 28px;
+    padding: 0 11px 0 9px;
+    border-radius: var(--aria-radius-full);
+    border: none;
+    background: rgba(var(--aria-accent-rgb), 0.18);
+    box-shadow: inset 0 0 0 1px rgba(var(--aria-accent-rgb), 0.28);
+    color: var(--aria-accent);
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background var(--d-instant) var(--e-enter-soft),
+                box-shadow var(--d-instant) var(--e-enter-soft),
+                transform var(--d-fast) var(--e-enter-soft);
+}
+
+.roam-hud-channel-btn:hover {
+    background: rgba(var(--aria-accent-rgb), 0.28);
+    box-shadow: inset 0 0 0 1px rgba(var(--aria-accent-rgb), 0.48);
+}
+
+.roam-hud-channel-btn:focus-visible {
+    outline: var(--aria-focus-ring);
+    outline-offset: var(--aria-focus-offset);
+}
+
+.roam-hud-pulse {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--aria-accent);
+    box-shadow: 0 0 8px rgba(var(--aria-accent-rgb), 0.75);
+}
+
+.roam-hud-reason {
+    min-width: 0;
+    flex: 1 1 auto;
+    max-width: 280px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--aria-text-2);
+    font-size: 12px;
+    padding: 0 4px;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
+}
+
+.roam-hud-sep {
+    flex: none;
+    width: 1px;
+    height: 14px;
+    background: rgba(255, 255, 255, 0.14);
+}
+
+.roam-hud-act {
+    appearance: none;
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    height: 28px;
+    padding: 0 10px;
+    border-radius: var(--aria-radius-full);
+    border: none;
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--aria-text-1);
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background var(--d-instant) var(--e-enter-soft),
+                color var(--d-instant) var(--e-enter-soft);
+}
+
+.roam-hud-act:hover {
+    background: rgba(255, 255, 255, 0.18);
+    border-color: rgba(255, 255, 255, 0.28);
+}
+
+.roam-hud-act:focus-visible {
+    outline: var(--aria-focus-ring);
+    outline-offset: var(--aria-focus-offset);
+}
+
+.roam-hud-act.is-dislike:hover {
+    background: rgba(var(--aria-danger-rgb), 0.22);
+    color: #ffd5d5;
+}
+
+.roam-hud-act.is-liked {
+    background: rgba(var(--aria-danger-rgb), 0.22);
+    color: #ff7e88;
+}
+
+.roam-hud-act.is-icon {
+    width: 28px;
+    padding: 0;
+}
+
+.roam-hud-act.is-exit {
+    background: transparent;
+    color: var(--aria-text-2);
+}
+
+.roam-hud-act.is-exit:hover {
+    background: rgba(255, 255, 255, 0.14);
+    color: var(--aria-text-1);
+}
+
+/* 舞台胶囊上的快速切换频道弹窗（同心外框 16px / padding 6px → 内项 10px 圆角） */
+.roam-channel-popover {
+    position: absolute;
+    left: 0;
+    top: calc(100% + 8px);
+    width: min(360px, calc(100vw - 32px));
+    padding: 6px;
+    border-radius: 16px;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.15) 0%, rgba(20, 24, 38, 0.48) 100%);
+    backdrop-filter: saturate(205%) blur(44px);
+    -webkit-backdrop-filter: saturate(205%) blur(44px);
+    box-shadow: 0 22px 54px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transform: translateY(calc(-1 * var(--dy-out-sm)));
+    transition: opacity var(--d-fast) var(--e-exit),
+                transform var(--d-fast) var(--e-exit),
+                visibility 0s linear var(--d-fast);
+}
+
+html#ariaRoot .roam-hud-layer.is-menu-open .roam-channel-popover {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transform: none;
+    transition: opacity var(--d-base) var(--e-enter-soft),
+                transform var(--d-base) var(--e-enter-soft),
+                visibility 0s linear 0s;
+}
+
+.roam-pop-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+}
+
+.roam-pop-item {
+    appearance: none;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    padding: 8px 10px;
+    border-radius: 10px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.08);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
+    color: var(--aria-text-1);
+    text-align: left;
+    font-family: inherit;
+    cursor: pointer;
+    transition: background var(--d-instant) var(--e-enter-soft),
+                border-color var(--d-instant) var(--e-enter-soft);
+}
+
+.roam-pop-item:hover {
+    background: rgba(255, 255, 255, 0.12);
+    border-color: rgba(255, 255, 255, 0.22);
+}
+
+.roam-pop-item.active {
+    background: rgba(var(--aria-accent-rgb), 0.18);
+    border-color: rgba(var(--aria-accent-rgb), 0.56);
+}
+
+.roam-pop-title {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--aria-text-1);
+}
+
+.roam-pop-item.active .roam-pop-title {
+    color: var(--aria-accent);
+}
+
+.roam-pop-desc {
+    font-size: 11px;
+    color: var(--aria-text-2);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 100%;
+}
+
+/* ==================== 2. 发现区 · 听歌漫游工作台（#roamingOverlay） ==================== */
+#roamingOverlay > .search-modal {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+.roam-head-actions {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.roam-head-btn {
+    appearance: none;
+    height: 32px;
+    padding: 0 14px;
+    border-radius: var(--aria-radius-full);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: rgba(255, 255, 255, 0.07);
+    color: var(--aria-text-1);
+    font-family: inherit;
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    transition: background var(--d-instant) var(--e-enter-soft),
+                border-color var(--d-instant) var(--e-enter-soft),
+                color var(--d-instant) var(--e-enter-soft);
+}
+
+.roam-head-btn:hover {
+    background: rgba(255, 255, 255, 0.14);
+    border-color: rgba(255, 255, 255, 0.14);
+}
+
+.roam-head-btn.is-primary {
+    border-color: transparent;
+    background: rgba(244, 246, 250, 0.94);
+    box-shadow: none;
+    color: #121620;
+    font-weight: 600;
+}
+
+.roam-head-btn.is-primary:hover {
+    background: #ffffff;
+    opacity: 1;
+}
+
+.roam-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 20px 28px 30px;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+}
+
+.roam-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 18px;
+    padding: 15px 18px;
+    border-radius: 16px;
+    border: 1px solid rgba(255, 255, 255, 0.065);
+    background: rgba(255, 255, 255, 0.045);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+    cursor: default;
+}
+
+.roam-banner.is-playing {
+    background: rgba(255, 255, 255, 0.055);
+    border-color: rgba(255, 255, 255, 0.08);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.2);
+}
+
+.roam-hero-left {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    min-width: 0;
+    flex: 1;
+}
+
+.roam-hero-art {
+    position: relative;
+    width: 62px;
+    height: 62px;
+    flex: none;
+    border-radius: 10px;
+}
+
+.roam-hero-art-back {
+    position: absolute;
+    inset: 4px;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.06);
+    border: none;
+    transform: translate(5px, -3px) rotate(4deg);
+    opacity: 0.6;
+}
+
+.roam-hero-art-back img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    border-radius: 7px;
+    display: block;
+}
+
+.roam-hero-art-front {
+    position: relative;
+    z-index: 1;
+    width: 62px;
+    height: 62px;
+    border-radius: 10px;
+    overflow: hidden;
+    background: rgba(255, 255, 255, 0.07);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: rgba(255, 255, 255, 0.72);
+}
+
+.roam-hero-art-front img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.roam-banner-main {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.roam-banner-kicker {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11.5px;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    color: rgba(255, 255, 255, 0.56);
+}
+
+.roam-banner.is-playing .roam-banner-kicker {
+    color: var(--aria-accent);
+}
+
+.roam-banner-title {
+    font-size: 17px;
+    font-weight: 700;
+    color: var(--aria-text-1);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.roam-banner-sub {
+    font-size: 12.5px;
+    color: rgba(255, 255, 255, 0.56);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+}
+
+.roam-banner-actions {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.roam-section-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 12px;
+}
+
+.roam-section-title {
+    font-size: 14.5px;
+    font-weight: 700;
+    color: rgba(255, 255, 255, 0.94);
+}
+
+.roam-section-sub {
+    font-size: 12px;
+    color: rgba(255, 255, 255, 0.46);
+}
+
+.roam-channel-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(248px, 1fr));
+    gap: 10px;
+}
+
+.roam-channel-card {
+    appearance: none;
+    position: relative;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 13px;
+    padding: 11px 14px;
+    border-radius: 14px;
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    background: rgba(255, 255, 255, 0.042);
+    box-shadow: none;
+    color: var(--aria-text-1);
+    text-align: left;
+    font-family: inherit;
+    cursor: pointer;
+    transition: background var(--d-fast) var(--e-enter-soft),
+                border-color var(--d-fast) var(--e-enter-soft);
+}
+
+.roam-channel-card:hover {
+    background: rgba(255, 255, 255, 0.085);
+    border-color: rgba(255, 255, 255, 0.11);
+}
+
+.roam-channel-card.is-active {
+    background: rgba(255, 255, 255, 0.095);
+    border-color: rgba(var(--aria-accent-rgb), 0.42);
+    box-shadow: none;
+}
+
+.roam-card-art {
+    position: relative;
+    width: 48px;
+    height: 48px;
+    border-radius: 9px;
+    overflow: hidden;
+    flex: none;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: rgba(255, 255, 255, 0.72);
+}
+
+.roam-card-art img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.roam-card-playhint {
+    position: absolute;
+    inset: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(12, 15, 22, 0.48);
+    color: #fff;
+    opacity: 0;
+    transition: opacity var(--d-fast) var(--e-enter-soft);
+}
+
+.roam-channel-card:hover .roam-card-playhint {
+    opacity: 1;
+}
+
+.roam-card-body {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.roam-card-headrow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+}
+
+.roam-card-badge {
+    flex: none;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--aria-accent);
+}
+
+.roam-card-name {
+    font-size: 14px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.94);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.roam-card-desc {
+    font-size: 12px;
+    line-height: 1.4;
+    color: rgba(255, 255, 255, 0.5);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
+.roam-queue-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.roam-queue-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 10px;
+    border-radius: 10px;
+    background: transparent;
+    border: none;
+    cursor: pointer;
+    transition: background var(--d-fast) var(--e-enter-soft);
+}
+
+.roam-queue-row:hover {
+    background: rgba(255, 255, 255, 0.065);
+}
+
+.roam-queue-row.is-current {
+    background: rgba(255, 255, 255, 0.08);
+}
+
+.roam-queue-row.is-current .roam-queue-title {
+    color: var(--aria-accent);
+}
+
+.roam-queue-art {
+    width: 40px;
+    height: 40px;
+    border-radius: 7px;
+    object-fit: cover;
+    background: rgba(255, 255, 255, 0.07);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: rgba(255, 255, 255, 0.45);
+}
+
+.roam-queue-info {
+    flex: 1;
+    min-width: 0;
+}
+
+.roam-queue-title {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.94);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.roam-queue-sub {
+    font-size: 12px;
+    color: rgba(255, 255, 255, 0.52);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.roam-queue-tag {
+    font-size: 12px;
+    color: rgba(255, 255, 255, 0.42);
+    white-space: nowrap;
+    padding-left: 8px;
+}
+
+.roam-taste-strip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px 18px;
+    padding: 12px 16px;
+    border-radius: 14px;
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    background: rgba(255, 255, 255, 0.03);
+}
+
+.roam-taste-left {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    min-width: 0;
+    flex: 1;
+}
+
+.roam-taste-lbl {
+    font-size: 12px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.68);
+    margin-right: 4px;
+}
+
+.roam-taste-right {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    flex: none;
+}
+
+.roam-chip-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.roam-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 10px;
+    border-radius: var(--aria-radius-full);
+    border: none;
+    background: rgba(255, 255, 255, 0.07);
+    font-size: 11.5px;
+    color: var(--aria-text-2);
+}
+
+.roam-chip.is-on {
+    background: rgba(255, 255, 255, 0.09);
+    color: rgba(255, 255, 255, 0.88);
+}
+
+.roam-stat-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    font-size: 12px;
+    color: rgba(255, 255, 255, 0.5);
+}
+
+.roam-stat-item b {
+    color: rgba(255, 255, 255, 0.9);
+    font-weight: 600;
+    margin-right: 3px;
+}
+
+.roam-dot-sep {
+    display: inline-block;
+    width: 3px;
+    height: 3px;
+    border-radius: 50%;
+    background: currentColor;
+    opacity: 0.45;
+    vertical-align: middle;
+}
+
+@media (max-width: 720px) {
+    .roam-hud-layer {
+        max-width: calc(100vw - 24px);
+    }
+    .roam-hud-reason,
+    .roam-hud-sep {
+        display: none;
+    }
+    .roam-body {
+        padding: 16px 16px 28px;
+    }
+    .roam-banner {
+        flex-direction: column;
+        align-items: flex-start;
+    }
+}
+
+/* ==================== 3. 低配 / 软件渲染降级（严格锚定 #ariaRoot） ==================== */
+html#ariaRoot.is-software-renderer .roam-stage-pill,
+html#ariaRoot.is-software-renderer .roam-channel-popover,
+html#ariaRoot.is-software-renderer .roam-banner,
+html#ariaRoot.is-software-renderer .roam-channel-card,
+html#ariaRoot.is-software-renderer .roam-taste-strip,
+html#ariaRoot body.perf-low .roam-stage-pill,
+html#ariaRoot body.perf-low .roam-channel-popover,
+html#ariaRoot body.perf-low .roam-banner,
+html#ariaRoot body.perf-low .roam-channel-card,
+html#ariaRoot body.perf-low .roam-taste-strip,
+html#ariaRoot body.perf-minimal .roam-stage-pill,
+html#ariaRoot body.perf-minimal .roam-channel-popover,
+html#ariaRoot body.perf-minimal .roam-banner,
+html#ariaRoot body.perf-minimal .roam-channel-card,
+html#ariaRoot body.perf-minimal .roam-taste-strip {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    background: rgba(22, 26, 36, 0.96);
+}
+
+html#ariaRoot.is-software-renderer .roam-hud-reason,
+html#ariaRoot body.perf-low .roam-hud-reason,
+html#ariaRoot body.perf-minimal .roam-hud-reason {
+    text-shadow: none;
+}

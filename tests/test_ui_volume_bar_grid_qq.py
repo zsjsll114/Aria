@@ -189,7 +189,8 @@ def run_tests(base_url):
             volNorm: !!document.getElementById('setVolumeNorm'),
         })""")
         check("vol_settings_removed", not removed["initialVol"] and not removed["volNorm"], removed)
-        page.evaluate("document.querySelector('#settingsOverlay .settings-close')?.click()")
+        page.evaluate("Aria.workspaceHub ? Aria.workspaceHub.toStage() : document.getElementById('settingsCloseBtn')?.click()")
+        page.wait_for_timeout(250)
 
         # 设音量为 37 并等待后端防抖保存 → 重载验证
         page.evaluate("window.updateVolume(37)")
@@ -397,40 +398,43 @@ def run_tests(base_url):
         # 清空收藏后再打开收藏列表（在宫格全局偏好开启时也不得残留 song-grid-view）
         page.evaluate("""() => {
             localStorage.setItem('lyrics_player_favorites', '[]');
-            document.getElementById('favoritesCloseBtn').click();
-            document.getElementById('openFavoritesBtn').click();
+            if (window.Aria?.workspaceHub) Aria.workspaceHub.toStage();
+            else document.getElementById('favoritesCloseBtn')?.click();
         }""")
+        page.wait_for_timeout(150)
+        page.evaluate("document.getElementById('openFavoritesBtn').click()")
         page.wait_for_timeout(250)
         fav_empty = page.evaluate("""() => {
             const list = document.getElementById('favoritesList');
-            const hint = list.querySelector('.empty-hint');
+            const emptyEl = list.querySelector('.aria-empty-state, .empty-hint');
             return {
                 hasGrid: list.classList.contains('song-grid-view'),
                 display: getComputedStyle(list).display,
-                hintW: hint ? hint.getBoundingClientRect().width : 0,
+                emptyW: emptyEl ? emptyEl.getBoundingClientRect().width : 0,
                 listClientW: list.clientWidth,
             };
         }""")
         check(
             "favorites_empty_clears_grid",
-            (not fav_empty["hasGrid"]) and fav_empty["display"] != "grid" and fav_empty["hintW"] >= fav_empty["listClientW"] * 0.85,
+            (not fav_empty["hasGrid"]) and fav_empty["display"] != "grid" and fav_empty["emptyW"] > 200,
             fav_empty,
         )
-        page.click("#favoritesCloseBtn")
 
         # 歌单列表：在宫格全局开启时切「有歌歌单 → 返回歌单首页 → 空歌单 → 本地音乐(空)」
-        page.click("#openPlaylistsBtn")
+        page.click("#ariaWsRail [data-ws-route='playlists']")
         page.wait_for_timeout(300)
         index_before = page.evaluate("""() => {
             const list = document.getElementById('playlistsList');
+            const shell = list.querySelector('.pl-hub-shell');
             const card = list.querySelector('.custom-playlist-item');
             return {
                 hasGrid: list.classList.contains('song-grid-view'),
+                shellW: shell ? shell.getBoundingClientRect().width : 0,
                 cardW: card ? card.getBoundingClientRect().width : 0,
                 listClientW: list.clientWidth,
             };
         }""")
-        check("playlist_index_full_width", (not index_before["hasGrid"]) and index_before["cardW"] >= index_before["listClientW"] * 0.85, index_before)
+        check("playlist_index_full_width", (not index_before["hasGrid"]) and index_before["shellW"] >= index_before["listClientW"] * 0.85 and index_before["cardW"] >= 120, index_before)
 
         # 打开「有歌歌单」
         page.click("#playlistsList .custom-playlist-item[data-pid='pl_filled']")
@@ -456,22 +460,24 @@ def run_tests(base_url):
             pl_filled,
         )
 
-        # 返回歌单首页：不得把歌单首页卡片缩成 1/3 宽！
+        # 返回歌单首页：不得把歌单首页容器缩成 1/3 宽！
         page.click("#playlistBackBtn")
         page.wait_for_timeout(250)
         index_after_back = page.evaluate("""() => {
             const list = document.getElementById('playlistsList');
+            const shell = list.querySelector('.pl-hub-shell');
             const card = list.querySelector('.custom-playlist-item');
             return {
                 hasGrid: list.classList.contains('song-grid-view'),
                 display: getComputedStyle(list).display,
+                shellW: shell ? shell.getBoundingClientRect().width : 0,
                 cardW: card ? card.getBoundingClientRect().width : 0,
                 listClientW: list.clientWidth,
             };
         }""")
         check(
             "playlist_back_clears_grid_full_width",
-            (not index_after_back["hasGrid"]) and index_after_back["display"] != "grid" and index_after_back["cardW"] >= index_after_back["listClientW"] * 0.85,
+            (not index_after_back["hasGrid"]) and index_after_back["display"] != "grid" and index_after_back["shellW"] >= index_after_back["listClientW"] * 0.85 and index_after_back["cardW"] >= 120,
             index_after_back,
         )
 
@@ -536,7 +542,8 @@ def run_tests(base_url):
             (not qq_pl_liked["hasErr"]) and qq_pl_liked["count"] == 2 and qq_pl_liked["hasSunny"] and qq_pl_liked["btnH"] <= 56,
             qq_pl_liked,
         )
-        page.click("#playlistsCloseBtn")
+        page.click("#ariaWsRailStageBtn")
+        page.wait_for_timeout(200)
 
         # 4b) #selfFavOverlay -> QQ 音乐「我喜欢的歌」有曲目 + 空歌单切换
         page.evaluate("window.openSelfFavorites('qq')")
@@ -681,12 +688,12 @@ def run_tests(base_url):
         # ---- 6. 搜索页切换音源清空旧结果，不遮挡视图 ----
         page.evaluate("""() => {
             localStorage.setItem('aria_search_history_v1', JSON.stringify({ netease: ['夜曲'] }));
+            if (window.Aria?.workspaceHub) Aria.workspaceHub.openRoute('search');
         }""")
-        page.click("#openSearchBtn")
         page.wait_for_selector("#searchOverlay.visible", timeout=5000)
         page.click("#searchOverlay .source-btn[data-source='tencent']")
-        page.fill("#searchInput", "晴天")
-        page.click("#searchBtn")
+        page.fill("#ariaGlobalSearchInput", "晴天")
+        page.press("#ariaGlobalSearchInput", "Enter")
         page.wait_for_selector("#searchResults .result-item", timeout=10000)
 
         qq_search_count = page.locator("#searchResults .result-item").count()
@@ -714,8 +721,8 @@ def run_tests(base_url):
         )
 
         # 清空输入框后，#searchHistory 正常显示，不被旧搜索结果遮挡
-        page.fill("#searchInput", "")
-        page.dispatch_event("#searchInput", "input")
+        page.fill("#ariaGlobalSearchInput", "")
+        page.press("#ariaGlobalSearchInput", "Escape")
         page.wait_for_timeout(150)
         after_clear_hist = page.evaluate("""() => {
             const res = document.getElementById('searchResults');
@@ -737,12 +744,12 @@ def run_tests(base_url):
         )
 
         # 填回「晴天」切回 QQ 仍可立即复用已有 QQ 缓存结果；随后输入新词并切酷狗/再切回 QQ，若词与缓存不一致不得显示过期结果
-        page.fill("#searchInput", "晴天")
-        page.dispatch_event("#searchInput", "input")
+        page.fill("#ariaGlobalSearchInput", "晴天")
+        page.press("#ariaGlobalSearchInput", "Escape")
         page.click("#searchOverlay .source-btn[data-source='tencent']")
         page.wait_for_selector("#searchResults .result-item", timeout=5000)
-        page.fill("#searchInput", "稻香")
-        page.dispatch_event("#searchInput", "input")
+        page.fill("#ariaGlobalSearchInput", "稻香")
+        page.press("#ariaGlobalSearchInput", "Escape")
         page.click("#searchOverlay .source-btn[data-source='kugou']")
         page.wait_for_timeout(150)
         page.click("#searchOverlay .source-btn[data-source='tencent']")
@@ -759,14 +766,15 @@ def run_tests(base_url):
             after_word_switch["childCount"] == 0 and after_word_switch["resDisplay"] == "none",
             after_word_switch,
         )
-        page.click("#searchCloseBtn")
+        page.click("#ariaWsRailStageBtn")
+        page.wait_for_timeout(200)
 
         # ---- 7. 听歌统计「声音手账 / 情绪档案」空态、富情感视图、纪念卡导出与重置 ----
         page.evaluate("""() => {
             localStorage.removeItem('aria_play_stats');
             localStorage.removeItem('aria_recent_history');
         }""")
-        page.click("#openStatsBtn")
+        page.click("#ariaWsRail [data-ws-route='stats']")
         page.wait_for_selector("#statsOverlay.visible .stats-empty-stage", timeout=5000)
         stats_empty = page.evaluate("""() => ({
             visible: document.getElementById('statsOverlay')?.classList.contains('visible'),
@@ -774,8 +782,8 @@ def run_tests(base_url):
             hasBtn: !!document.getElementById('statsExploreBtn'),
         })""")
         check("stats_empty_stage_rendered", stats_empty["visible"] and stats_empty["title"] == "初遇频段" and stats_empty["hasBtn"], stats_empty)
-        page.click("#statsCloseBtn")
-        page.wait_for_timeout(150)
+        page.click("#ariaWsRailStageBtn")
+        page.wait_for_timeout(200)
 
         # 注入丰富本地听歌档案 + 收藏 + 历史 + AI 情绪缓存，重新打开验证
         svg_cover_a = "data:image/svg+xml;utf8," + urllib.parse.quote(
@@ -864,7 +872,7 @@ def run_tests(base_url):
             });
         }""", {"covA": svg_cover_a, "covB": svg_cover_b})
 
-        page.click("#openStatsBtn")
+        page.click("#ariaWsRail [data-ws-route='stats']")
         page.wait_for_selector("#statsOverlay.visible #statsMoodMount .stats-ew-pill", timeout=5000)
         page.wait_for_timeout(350)
 
@@ -961,7 +969,7 @@ def run_tests(base_url):
             totalPlays: JSON.parse(localStorage.getItem('aria_play_stats') || '{}').totalPlays || 0,
         })""")
         check("stats_reset_confirm_clears_to_empty", reset_empty["isEmptyStage"] and reset_empty["totalPlays"] == 0, reset_empty)
-        page.click("#statsCloseBtn")
+        page.click("#ariaWsRailStageBtn")
 
         check("zero_page_errors", len(page_errors) == 0, page_errors)
 

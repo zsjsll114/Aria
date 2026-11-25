@@ -16,7 +16,7 @@
  * 缓存属主：store 由 services/aiCache.js 幂等建库（★ 勿在本模块另开
  * indexedDB.open，历史上双 getAiDb 竞争漏建 store 即由此而来）。
  * ============================================================ */
-import { analyzeEnvelope, AUTOMIX_ANALYSIS_RATE } from './envelope.js';
+import { analyzeEnvelope, AUTOMIX_ANALYSIS_RATE, AUTOMIX_FEATURE_VERSION } from './envelope.js';
 import { automixCacheGet, automixCacheSet } from '../../services/aiCache.js';
 import { logInfo, logCatch } from '../../services/log.js';
 
@@ -84,7 +84,7 @@ export async function analyzeTrack(track, deps = {}) {
     const key = automixCacheKey(track);
     try {
         const cached = await automixCacheGet(key);
-        if (cached) {
+        if (cached && Number(cached.featureVersion) >= AUTOMIX_FEATURE_VERSION) {
             logInfo('automix.analyzer', `命中分析缓存: ${track.title || key}`);
             return { ...cached, fromCache: true };
         }

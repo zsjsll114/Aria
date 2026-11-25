@@ -46,11 +46,13 @@
 /* 行样式 — 模糊级别由 JS 动态生成 .preview-blur-style 覆盖 */
 .preview-line { padding: 10px 15px; opacity: 0.35; filter: blur(5px); width: 100%; box-sizing: border-box; text-align: var(--preview-align, left); border-radius: 12px; position: relative; transition: opacity 0.35s ease, filter 0.35s ease; }
 
-.preview-lrc-original { font-size: var(--preview-font-size,clamp(18px,2.4vw,28px)); font-weight: 600; margin-top: 5px; margin-bottom: 2px; line-height: 1.4; color: var(--preview-inactive-color, rgba(255,255,255,0.6)); text-align: var(--preview-align, left); white-space: pre-wrap; word-break: keep-all; overflow-wrap: break-word; box-sizing: border-box; }
+.preview-lrc-original { font-size: var(--preview-font-size,clamp(18px,2.4vw,28px)); font-weight: 800; margin-top: 5px; margin-bottom: 2px; line-height: 1.4; color: var(--preview-inactive-color, rgba(255,255,255,0.6)); text-align: var(--preview-align, left); white-space: pre-wrap; word-break: keep-all; overflow-wrap: break-word; box-sizing: border-box; }
 .preview-lrc-romaji { font-size: calc(var(--preview-font-size,24px)*0.6); font-weight: bold; color: rgba(255,255,255,0.7); margin-top: 2px; margin-bottom: 5px; line-height: 1.3; text-align: var(--preview-align, left); box-sizing: border-box; }
 .preview-lrc-translation { font-size: calc(var(--preview-font-size,24px)*0.6); font-weight: bold; color: rgba(255,255,255,0.6); padding-top: 3px; margin-bottom: 10px; text-align: var(--preview-align, left); box-sizing: border-box; }
 
-.preview-words-container { display: block; word-wrap: break-word; white-space: normal; max-width: 100%; }
+.preview-words-container { display: block; font-weight: inherit; word-wrap: break-word; white-space: normal; max-width: 100%; }
+.preview-words-container * { font-weight: inherit; }
+.preview-word.word-latin, .preview-word-latin { font-weight: 800; }
 .preview-word { display: inline-block; color: var(--preview-inactive-color, rgba(255,255,255,0.6)); position: relative; line-height: 1.4; vertical-align: top; transition: transform 0.3s ease-out; }
 .preview-line.active .preview-word { color: var(--preview-highlight-inactive-color, rgba(255,255,255,0.6)); }
 .preview-word.active { transform: translateY(-2px); }
@@ -91,7 +93,7 @@
 .preview-player.view-flyin .preview-line.active { opacity: 1 !important; visibility: visible; transition: opacity 0.5s ease, visibility 0s !important; }
 .preview-player.view-flyin .preview-lrc-translation,
 .preview-player.view-flyin .preview-lrc-romaji { display: none !important; }
-.preview-player.view-flyin .preview-line .preview-lrc-original { font-weight: 700 !important; line-height: 1.25 !important; margin: 0 auto !important; padding: 12px 18px !important; word-break: keep-all !important; overflow-wrap: break-word !important; white-space: normal !important; overflow: visible !important; }
+.preview-player.view-flyin .preview-line .preview-lrc-original { font-weight: 800 !important; line-height: 1.25 !important; margin: 0 auto !important; padding: 12px 18px !important; word-break: keep-all !important; overflow-wrap: break-word !important; white-space: normal !important; overflow: visible !important; }
 .preview-player.view-flyin .preview-line .preview-words-container { display: flex !important; flex-wrap: wrap !important; justify-content: center !important; align-items: center !important; gap: 0 !important; }
 .preview-player.view-flyin .preview-line:not(.active) .preview-word { opacity: 0 !important; transition: none !important; }
 .preview-player.view-flyin .preview-line.active .preview-word { opacity: 0; transform: translateY(var(--preview-flyin-translateY,14px)) translateX(6px) scale(var(--preview-flyin-scale,0.8)) rotate(-3deg); transition: opacity 0.45s cubic-bezier(0.25,0.46,0.45,0.94), transform 0.45s cubic-bezier(0.25,0.46,0.45,0.94), filter 0.4s ease; }
@@ -112,7 +114,7 @@
 .preview-player.view-wordcloud .preview-line.active { opacity: 1 !important; filter: none !important; z-index: 2 !important; }
 .preview-player.view-wordcloud .preview-line .preview-lrc-translation,
 .preview-player.view-wordcloud .preview-line .preview-lrc-romaji { display: none !important; }
-.preview-player.view-wordcloud .preview-line .preview-lrc-original { display: inline-block !important; white-space: nowrap !important; width: auto !important; max-width: none !important; overflow: visible !important; font-weight: 700 !important; font-size: inherit !important; line-height: 1.3 !important; margin: 0 !important; }
+.preview-player.view-wordcloud .preview-line .preview-lrc-original { display: inline-block !important; white-space: nowrap !important; width: auto !important; max-width: none !important; overflow: visible !important; font-weight: 800 !important; font-size: inherit !important; line-height: 1.3 !important; margin: 0 !important; }
 .preview-player.view-wordcloud .preview-line .preview-words-container { display: inline !important; flex-wrap: nowrap !important; }
 .preview-player.view-wordcloud .preview-line .preview-word { display: inline-block !important; white-space: nowrap !important; }
 

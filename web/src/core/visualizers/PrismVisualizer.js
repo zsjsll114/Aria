@@ -190,7 +190,15 @@ export class PrismVisualizer extends VisualizerBase {
         /** @type {CanvasRenderingContext2D|null} */
         this._curPlateDarkCtx = null;
         this._frozenForShotIndex = -1;
+        this._plateSigLight = '';
+        this._plateSigDark = '';
+        this._frozenPlateSigLight = '';
+        this._frozenPlateSigDark = '';
         this._emotionRef = null;
+        this._emotionKey = '';
+        this._perfTier = 'high';
+        this._adaptiveScale = 1.0;
+        this._slowFrameStreak = 0;
         this._coverUrl = '';
         this._coverCheckAt = 0;
         /** @type {HTMLCanvasElement|null} */
@@ -283,7 +291,8 @@ export class PrismVisualizer extends VisualizerBase {
         const h = Math.max(1, Math.round(height || 600));
         const lowPerf = this._isLowPerf();
         const rawDpr = typeof window !== 'undefined' ? (window.devicePixelRatio || 1) : 1;
-        this._dpr = lowPerf ? 1 : Math.min(1.5, rawDpr);
+        const capDpr = lowPerf ? 1 : Math.min(1.25, rawDpr);
+        this._dpr = Math.max(0.75, +(capDpr * (lowPerf ? 1 : this._adaptiveScale)).toFixed(2));
         const cw = Math.round(w * this._dpr);
         const ch = Math.round(h * this._dpr);
         this._canvas.width = cw;
@@ -305,6 +314,10 @@ export class PrismVisualizer extends VisualizerBase {
             this._plateFrozenDark.height = ch;
         }
         this._frozenForShotIndex = -1;
+        this._plateSigLight = '';
+        this._plateSigDark = '';
+        this._frozenPlateSigLight = '';
+        this._frozenPlateSigDark = '';
         this._geoCache.clear();
         this._facetGradCache.clear();
         this._layoutCache.clear();
@@ -319,6 +332,10 @@ export class PrismVisualizer extends VisualizerBase {
         this._facetGradCache.clear();
         this._layoutCache.clear();
         this._backdropCache.clear();
+        this._plateSigLight = '';
+        this._plateSigDark = '';
+        this._frozenPlateSigLight = '';
+        this._frozenPlateSigDark = '';
         this._lastDomSubKey = '';
         this._causticShotIdx = -1;
         this._causticAlpha = 0;
@@ -395,8 +412,30 @@ export class PrismVisualizer extends VisualizerBase {
             if (!this._isPreviewStage()) {
                 this._refreshCover(false);
                 this._syncEmotion();
-                const tMs = this._extrapolatedTimeMs();
-                this._renderFrame(tMs, now);
+                const isPlaying = this._resolveIsPlaying();
+                if (isPlaying || this._dirty) {
+                    const tStart = typeof performance !== 'undefined' ? performance.now() : now;
+                    const tMs = this._extrapolatedTimeMs();
+                    this._renderFrame(tMs, now);
+                    if (isPlaying && !this._isLowPerf() && typeof performance !== 'undefined') {
+                        const elapsed = performance.now() - tStart;
+                        if (elapsed > 22) {
+                            this._slowFrameStreak++;
+                            if (this._slowFrameStreak >= 12) {
+                                this._slowFrameStreak = 0;
+                                if (this._adaptiveScale > 0.78) {
+                                    this._adaptiveScale = Math.max(0.75, +(this._adaptiveScale - 0.14).toFixed(2));
+                                    this.handleResize();
+                                } else {
+                                    this._perfTier = 'low';
+                                    this.handleResize();
+                                }
+                            }
+                        } else {
+                            this._slowFrameStreak = Math.max(0, this._slowFrameStreak - 1);
+                        }
+                    }
+                }
             }
             this._raf = requestAnimationFrame(loop);
         };
@@ -568,7 +607,29 @@ export class PrismVisualizer extends VisualizerBase {
         this._renderFrame(this._extrapolatedTimeMs());
     }
 
+    setPerfConfig(cfg = {}) {
+        const prevLow = this._isLowPerf();
+        const vfx = (cfg && cfg.vfx) || {};
+        if (typeof document !== 'undefined') {
+            const root = document.documentElement;
+            const body = document.body;
+            if ((root && root.classList.contains('is-software-renderer')) || (body && (body.classList.contains('perf-low') || body.classList.contains('perf-minimal')))) {
+                this._perfTier = 'low';
+            } else if (vfx.shadows === false && vfx.blur === false) {
+                this._perfTier = 'low';
+            } else {
+                this._perfTier = 'high';
+            }
+        } else {
+            this._perfTier = (vfx.shadows === false && vfx.blur === false) ? 'low' : 'high';
+        }
+        if (prevLow !== this._isLowPerf() && this._canvas) {
+            this.handleResize();
+        }
+    }
+
     _isLowPerf() {
+        if (this._perfTier === 'low') return true;
         if (typeof document === 'undefined') return false;
         const root = document.documentElement;
         const body = document.body;
@@ -606,11 +667,20 @@ export class PrismVisualizer extends VisualizerBase {
 
     _syncEmotion() {
         const list = Array.isArray(globalThis.aiEmotionWords) ? globalThis.aiEmotionWords : null;
-        if (list !== this._emotionRef) {
-            this._emotionRef = list;
-            this._layoutCache.clear();
-            this._dirty = true;
-        }
+        if (list === this._emotionRef) return;
+        this._emotionRef = list;
+        const len = list ? list.length : 0;
+        const head = len > 0 && list ? `${list[0]?.word || ''}:${list[0]?.color || ''}:${list[0]?.line ?? ''}` : '';
+        const tail = len > 1 && list ? `${list[len - 1]?.word || ''}:${list[len - 1]?.color || ''}:${list[len - 1]?.line ?? ''}` : '';
+        const key = `${len}|${head}|${tail}`;
+        if (key === this._emotionKey) return;
+        this._emotionKey = key;
+        this._layoutCache.clear();
+        this._plateSigLight = '';
+        this._plateSigDark = '';
+        this._frozenPlateSigLight = '';
+        this._frozenPlateSigDark = '';
+        this._dirty = true;
     }
 
     /** @param {boolean} force */
@@ -1632,24 +1702,69 @@ export class PrismVisualizer extends VisualizerBase {
         return mode !== 'frozen-reuse';
     }
 
-    _renderShotTextPlates(shot, layout, disp, timeMs, palette, lowPerf) {
-        if (!this._curPlateLightCtx || !this._curPlateLight || !layout.dirtyRect) return false;
+    _computePlateSig(shot, layout, disp, timeMs, palette, lowPerf) {
+        const fullReveal = !!this._posterFullReveal;
+        let glyphsState = '';
+        for (let i = 0; i < layout.glyphs.length; i++) {
+            const g = layout.glyphs[i];
+            const enterDelay = shot.startTimeMs + i * 22;
+            const enterT = fullReveal ? 1 : clamp01((timeMs - enterDelay) / 380);
+            if (enterT <= 0.01) {
+                glyphsState += '0;';
+                continue;
+            }
+            const span = Math.max(150, g.end - g.start);
+            const singFrac = fullReveal ? 1 : clamp01((timeMs - (g.start - 40)) / (span + 40));
+            const afterglow = fullReveal ? 0.72 : (timeMs <= g.end ? (singFrac * singFrac * (3 - 2 * singFrac)) : clamp01(1 - (timeMs - g.end) / 380));
+            const eQ = Math.round(enterT * 24);
+            const sQ = Math.round(singFrac * 32);
+            const aQ = Math.round(afterglow * 16);
+            glyphsState += `${eQ},${sQ},${aQ};`;
+        }
+        return `${shot.index}|${layout.w}x${layout.h}|${this._dpr}|${palette.accent}|${palette.ink}|${palette.darkInk}|${lowPerf ? 1 : 0}|${fullReveal ? 1 : 0}|${disp.toFixed(2)}|${glyphsState}`;
+    }
+
+    _rasterizeDirtyPlate(pCtx, sigProp, baseSig, shot, layout, invert, disp, timeMs, palette, lowPerf) {
         const dr = layout.dirtyRect;
+        if (!pCtx || !dr) return false;
+        const sig = `${baseSig}|${invert ? 'D' : 'L'}`;
+        if (this[sigProp] === sig) return true;
+        this[sigProp] = sig;
+
         const dpr = this._dpr;
-        const pCtx = this._curPlateLightCtx;
+        const cx = Math.max(0, dr.x - 4);
+        const cy = Math.max(0, dr.y - 4);
+        const cw = Math.max(1, Math.min(layout.w - cx, dr.w + 8));
+        const ch = Math.max(1, Math.min(layout.h - cy, dr.h + 8));
+
         pCtx.save();
         pCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        pCtx.clearRect(0, 0, layout.w, layout.h);
-        this._drawShotGlyphsToPlate(pCtx, shot, layout, false, disp, timeMs, palette, lowPerf);
+        pCtx.clearRect(cx, cy, cw, ch);
+        pCtx.beginPath();
+        pCtx.rect(cx, cy, cw, ch);
+        pCtx.clip();
+        this._drawShotGlyphsToPlate(pCtx, shot, layout, invert, disp, timeMs, palette, lowPerf);
         pCtx.restore();
+        return true;
+    }
 
+    _renderShotTextPlates(shot, layout, disp, timeMs, palette, lowPerf) {
+        if (!this._curPlateLightCtx || !this._curPlateLight || !layout.dirtyRect) return false;
+        const isFrozen = this._curPlateLight === this._plateFrozenLight;
+        const baseSig = this._computePlateSig(shot, layout, disp, timeMs, palette, lowPerf);
+        this._rasterizeDirtyPlate(
+            this._curPlateLightCtx,
+            isFrozen ? '_frozenPlateSigLight' : '_plateSigLight',
+            baseSig,
+            shot, layout, false, disp, timeMs, palette, lowPerf,
+        );
         if (layout.hasInvert && this._curPlateDarkCtx) {
-            const dCtx = this._curPlateDarkCtx;
-            dCtx.save();
-            dCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-            dCtx.clearRect(0, 0, layout.w, layout.h);
-            this._drawShotGlyphsToPlate(dCtx, shot, layout, true, disp, timeMs, palette, lowPerf);
-            dCtx.restore();
+            this._rasterizeDirtyPlate(
+                this._curPlateDarkCtx,
+                isFrozen ? '_frozenPlateSigDark' : '_plateSigDark',
+                baseSig,
+                shot, layout, true, disp, timeMs, palette, lowPerf,
+            );
         }
         return true;
     }

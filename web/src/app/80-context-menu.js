@@ -38,7 +38,8 @@ const CTX_ICONS = {
             pulse: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>',
             loop: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"></polyline><path d="M3 11V9a4 4 0 0 1 4-4h14"></path><polyline points="7 23 3 19 7 15"></polyline><path d="M21 13v2a4 4 0 0 1-4 4H3"></path></svg>',
             /* 歌词海报（需求 2）：相框 + 山，一眼是「出图」 */
-            photo: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"></rect><circle cx="8.5" cy="8.5" r="1.5"></circle><polyline points="21 15 16 10 5 21"></polyline></svg>'
+            photo: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"></rect><circle cx="8.5" cy="8.5" r="1.5"></circle><polyline points="21 15 16 10 5 21"></polyline></svg>',
+            radio: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2.2"></circle><path d="M16.24 7.76a6 6 0 0 1 0 8.48"></path><path d="M7.76 16.24a6 6 0 0 1 0-8.48"></path></svg>'
         };
 
 globalThis.submenuHideTimer = null;
@@ -203,7 +204,7 @@ function showCtxConfirm(title, msg, onConfirm) {
 
 /* 点击空白关闭菜单 */
 if (typeof document !== "undefined") document.addEventListener('click', (e) => {
-            if (!ctxMenu.contains(e.target) && (!ctxSubmenuEl || !ctxSubmenuEl.contains(e.target)) && e.target !== moreBtn && !moreBtn.contains(e.target)) {
+            if (!ctxMenu.contains(e.target) && (!ctxSubmenuEl || !ctxSubmenuEl.contains(e.target)) && (!moreBtn || (e.target !== moreBtn && !moreBtn.contains(e.target)))) {
                 hideCtxMenu();
             }
         });

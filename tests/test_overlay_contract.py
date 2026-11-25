@@ -160,23 +160,25 @@ with sync_playwright() as p:
     check("desktop-keeps-the-performance-dialog", desk["perfShown"] is True, desk)
     check("browser-still-shows-the-welcome-overlay", desk["backVisible"] is True, desk)
 
-    # 一次 ESC 只关一层（回归：120/125 各自绑过 ESC，与 150 的逐层链叠加会连关两层）
+    # 一次 ESC 只关一层（回归：120/125 各自绑过 ESC，与 150 的逐层链叠加会连关两层；
+    # Workspace Hub 下 searchOverlay 与 favoritesOverlay 为互斥页面，故在 Hub 页面上叠开
+    # 二级静态浮层 addToPlaylistOverlay，同时验证 315 的 hasTopModal 守卫不会误关底层 Hub）
     esc = page.evaluate("""() => {
         const open = (id) => document.getElementById(id).classList.add('visible');
         const vis = (id) => document.getElementById(id).classList.contains('visible');
         open('searchOverlay');
-        open('favoritesOverlay');
-        return { before: [vis('searchOverlay'), vis('favoritesOverlay')] };
+        open('addToPlaylistOverlay');
+        return { before: [vis('searchOverlay'), vis('addToPlaylistOverlay')] };
     }""")
     page.wait_for_timeout(150)
     page.keyboard.press('Escape')
     page.wait_for_timeout(250)
     after1 = page.evaluate("""() => ({
         search: document.getElementById('searchOverlay').classList.contains('visible'),
-        fav: document.getElementById('favoritesOverlay').classList.contains('visible'),
+        addPl: document.getElementById('addToPlaylistOverlay').classList.contains('visible'),
     })""")
     check("esc-closes-only-the-top-static-layer",
-          after1["search"] is True and after1["fav"] is False,
+          after1["search"] is True and after1["addPl"] is False,
           {"before": esc["before"], "after": after1})
     page.keyboard.press('Escape')
     page.wait_for_timeout(250)
@@ -279,6 +281,7 @@ with sync_playwright() as p:
           nest2["open"] == 0 and nest2["outerDone"] and nest2["outerVal"] is False, nest2)
 
     # ══ 3. 点遮罩关闭（真实鼠标；先确认指针真的能到达遮罩）══
+    # 顶部 48px 为固定无边框标题栏 #appTitlebar（保留拖窗/关闭能力），在标题栏下方探测左侧导轨上方遮罩
     strip_first_run_layers(page)
     page.evaluate("""() => {
         window.__bd = { done: false, value: undefined };
@@ -287,11 +290,11 @@ with sync_playwright() as p:
     }""")
     page.wait_for_selector('.aria-dialog-overlay', timeout=4000)
     page.wait_for_timeout(250)
-    hit = page.evaluate("() => { const t = document.elementFromPoint(8, 8);"
+    hit = page.evaluate("() => { const t = document.elementFromPoint(8, 60);"
                         " return t ? String(t.className) : null; }")
     check("corner-point-hits-the-dialog-backdrop",
           bool(hit) and 'aria-dialog-overlay' in hit, hit)
-    page.mouse.click(8, 8)
+    page.mouse.click(8, 60)
     page.wait_for_timeout(350)
     bd = page.evaluate("""() => ({
         n: document.querySelectorAll('.aria-dialog-overlay').length,
@@ -300,8 +303,9 @@ with sync_playwright() as p:
     check("backdrop-click-cancels", bd["done"] and bd["value"] is False and bd["n"] == 0, bd)
 
     # ══ 4. 焦点移入 + Tab 陷阱 + 关闭后归还 ══
+    # slimStageToolbar 下 #openSettingsBtn 隐藏在「⋯」菜单内不可聚焦，取常驻可见的 #openViewModeBtn 作为触发锚点
     strip_first_run_layers(page)
-    page.evaluate("() => { const b = document.getElementById('openSettingsBtn'); if (b) b.focus(); }")
+    page.evaluate("() => { const b = document.getElementById('openViewModeBtn'); if (b) b.focus(); }")
     page.wait_for_timeout(100)
     page.evaluate("""() => {
         window.__fc = { done: false, value: undefined };
@@ -334,7 +338,7 @@ with sync_playwright() as p:
     page.wait_for_timeout(350)
     f2 = page.evaluate("() => { const a = document.activeElement;"
                        " return { id: a ? a.id : null, done: window.__fc.done, value: window.__fc.value }; }")
-    check("focus-restored-to-opener-after-close", f2["id"] == "openSettingsBtn", f2)
+    check("focus-restored-to-opener-after-close", f2["id"] == "openViewModeBtn", f2)
 
     # ══ 5. prompt：await 拿到字符串 + onSubmit 同步回调（AutoEQ 的失效点）══
     page.evaluate("""() => {

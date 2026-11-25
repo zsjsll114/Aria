@@ -2,6 +2,7 @@
 /* 默认强调色指向 config/themePalette.js 的 DEFAULT_ACCENT：色板只有一份，
    这里再写字面量就会出现「改了色板但新装用户还是旧金色」的分裂。 */
 import { DEFAULT_ACCENT } from './themePalette.js';
+import { AI_PROVIDERS } from './constants.js';
 export const DEFAULT_SONG = {
     id: '2716424334',
     mid: '',
@@ -40,9 +41,8 @@ export const DEFAULT_SETTINGS = {
            也开着，则**让位**给后者（它已经在做淡入），避免两套斜坡抢写 audio.volume。
            落地：core/fadeController.js 的 fadeInOnStart() + app/307-start-fade.js。 */
         startFade: true,
-        /* Automix 智能交叉混音（Automix-技术方案.md）：默认关——开启后本地/缓存源
-           在歌尾自动进入等功率交叉，在线源 v1 仍走原生 ended。 */
-        automix: { enabled: false },
+        /* Automix 智能交叉混音：开启后支持节拍对齐、Bass Swap、滤波扫频、响度平衡与人声避让 */
+        automix: { enabled: false, mode: 'smart', skipSameAlbum: true },
         retryOnFail: true,
         retryCount: 3,
         /* ★ 听力健康提醒（需求 16，2026-10-05）：默认开。连续播放 2 小时或音量
@@ -392,17 +392,15 @@ export const DEFAULT_SETTINGS = {
         apiBase: '',
         model: '',
         enabled: false,
-        providerConfigs: {
-            openai:     { apiKey: '', apiBase: '', model: 'gpt-4o-mini' },
-            deepseek:   { apiKey: '', apiBase: '', model: 'deepseek-chat' },
-            gemini:     { apiKey: '', apiBase: 'https://zsjsll-cf.de5.net', model: 'gemini-3.5-flash-lite' },
-            openrouter: { apiKey: '', apiBase: '', model: 'google/gemini-2.0-flash-exp:free' },
-            'z-ai':     { apiKey: '', apiBase: '', model: 'glm-4-flash' },
-            aliyun:     { apiKey: '', apiBase: '', model: 'qwen-plus' },
-            minimax:    { apiKey: '', apiBase: '', model: 'MiniMax-Text-01' },
-            hunyuan:    { apiKey: '', apiBase: '', model: 'hunyuan-standard' },
-            nvidia:     { apiKey: '', apiBase: '', model: 'meta/llama-3.3-70b-instruct' },
-            custom:     { apiKey: '', apiBase: '', model: 'gpt-4o-mini' }
-        }
+        providerConfigs: Object.fromEntries(
+            Object.entries(AI_PROVIDERS).map(([id, cfg]) => [
+                id,
+                {
+                    apiKey: '',
+                    apiBase: id === 'gemini' ? 'https://zsjsll-cf.de5.net' : '',
+                    model: cfg.defaultModel || ''
+                }
+            ])
+        )
     }
 };

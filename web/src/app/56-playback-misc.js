@@ -124,6 +124,8 @@ if (typeof window !== 'undefined') {
          * 使用螺旋搜索 + AABB 碰撞检测确保各行绝对不重叠。
          */
 function layoutWordCloud() {
+            const pc = typeof document !== 'undefined' ? document.querySelector('.player-container') : null;
+            if (!pc || !pc.classList.contains('view-wordcloud')) return;
             const scrollEl = typeof document !== 'undefined' ? document.getElementById('lyricsScroll') : null;
             const container = typeof document !== 'undefined' ? document.querySelector('.lyrics-container') : null;
             if (!scrollEl || !container || lineElements.length === 0) return;
@@ -155,7 +157,8 @@ function layoutWordCloud() {
             }
             zoomLayer.style.width = wordcloudCanvasW + 'px';
             zoomLayer.style.height = wordcloudCanvasH + 'px';
-            zoomLayer.style.zoom = '1';
+            zoomLayer.style.zoom = '';
+            zoomLayer.style.willChange = 'transform';
             zoomLayer.style.transform = '';
 
             /* 移除旧星轨 SVG */
@@ -299,16 +302,38 @@ function layoutWordCloud() {
 
                 lineEl.style.left = px.toFixed(1) + 'px';
                 lineEl.style.top = py.toFixed(1) + 'px';
+                lineEl.style.visibility = '';
                 const cx = px + w / 2;
                 const cy = py + h / 2;
                 const ax = cx;
                 const ay = py + h + 10; /* 星锚置于句底基线下方，不穿透当前演唱字形 */
+                /* ★ 缓存画布坐标系包围盒，彻底消除播放/移动中每词 3 次 getBoundingClientRect 强制回流 */
+                lineEl._wcBox = { x: px, y: py, w, h, cx, cy };
                 placed.push({ idx: i, x: px, y: py, w, h, cx, cy, ax, ay });
                 prevCx = cx;
                 prevCy = cy;
             }
 
-            /* 阶段 4：生成轻盈的星轨连线与星尘坐标 SVG（挂在 #wcZoom 底层，随镜头同步缩放平移） */
+            /* ★ 阶段 3.5：单次批量采集每个逐字元素相对其行的局部偏移（静态常量，播放期零回流） */
+            for (let i = 0; i < placed.length; i++) {
+                const pt = placed[i];
+                const words = (typeof wordElementsByLine !== 'undefined' && wordElementsByLine[pt.idx]) || [];
+                for (let j = 0; j < words.length; j++) {
+                    const wEl = words[j];
+                    if (!wEl) continue;
+                    const ox = wEl.offsetLeft + wEl.offsetWidth * 0.5;
+                    const oy = wEl.offsetTop + wEl.offsetHeight * 0.5;
+                    wEl._wcPos = {
+                        wx: pt.x + (ox > 0 ? ox : pt.w * 0.5),
+                        wy: pt.y + (oy > 0 ? oy : pt.h * 0.5),
+                    };
+                }
+            }
+
+            /* 阶段 4：生成轻盈的星轨连线与星尘坐标 SVG（挂在 #wcZoom 底层，随镜头同步缩放平移）
+               同时按行号索引，切行时 O(1) 切换旧/新 2 条连线与 1 个星点，避免 querySelectorAll 扫整张 SVG */
+            const threadByLine = new Map();
+            const starByLine = new Map();
             if (placed.length >= 2) {
                 const svgNS = 'http://www.w3.org/2000/svg';
                 const svg = document.createElementNS(svgNS, 'svg');
@@ -347,6 +372,10 @@ function layoutWordCloud() {
                     path.dataset.from = String(a.idx);
                     path.dataset.to = String(b.idx);
                     svg.appendChild(path);
+                    if (!threadByLine.has(a.idx)) threadByLine.set(a.idx, []);
+                    if (!threadByLine.has(b.idx)) threadByLine.set(b.idx, []);
+                    threadByLine.get(a.idx).push(path);
+                    threadByLine.get(b.idx).push(path);
                 }
 
                 /* 句锚点星芒节点 */
@@ -358,10 +387,13 @@ function layoutWordCloud() {
                     dot.setAttribute('class', 'wc-star-node');
                     dot.dataset.line = String(pt.idx);
                     svg.appendChild(dot);
+                    starByLine.set(pt.idx, dot);
                 }
 
                 zoomLayer.insertBefore(svg, zoomLayer.firstChild);
             }
+            zoomLayer._wcThreadByLine = threadByLine;
+            zoomLayer._wcStarByLine = starByLine;
 
             wordcloudLayoutDone = true;
             wordcloudLayoutVer++;
@@ -375,7 +407,11 @@ function layoutWordCloud() {
             __wcSetCam(wordcloudCurrentX, wordcloudCurrentY, 1, false);
 
             if (activeLineIndex >= 0 && lineElements[activeLineIndex]) {
-                updateWordcloudCamera();
+                if (typeof Aria !== 'undefined' && typeof Aria.__wcSnapCamera === 'function') {
+                    Aria.__wcSnapCamera();
+                } else {
+                    updateWordcloudCamera();
+                }
             }
         }
 

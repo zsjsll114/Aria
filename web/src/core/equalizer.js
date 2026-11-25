@@ -23,6 +23,7 @@ import {
     spatialTuningFor, SPATIAL_DEFAULT, IR_DEFAULT, IR_ORDER, IR_SAMPLE_RATE, irFor, resampleLinear,
 } from './spatialTuning.js';
 import { logWarn, logError, logCatch, logInfo } from '../services/log.js';
+import { onRoleSwap } from './dualDeck.js';
 
 const CUSTOM_EQ_KEY = 'aria_eq_custom';
 
@@ -41,13 +42,79 @@ const _deckSources = new Map();
    时，必须保证它有一条通往 destination 的活路径，否则永久静音。见 _ensurePassthrough。 */
 let _passthrough = false;
 
+/** 构造单 deck 的 DJ 通道条：`source → hpf → lpf → lowShelf → midDip → gain`（闲置全透明旁通） */
 /**
- * 取（或建立）某 deck 元素的 MediaElementSource + 增益通道（Automix Phase 2）。
- * 幂等；交叉执行器在 CROSSING 开始时对主/shadow 各取一次，随后对两个 gain
- * 铺等功率曲线。EQ 未初始化（含 CORS 回退路径）返回 null——调用方应降级为
- * 元素 volume 交叉。
+ * @param {AudioContext} ctx
+ * @param {MediaElementAudioSourceNode} source
+ * @param {GainNode} gain
+ * @returns {{source: MediaElementAudioSourceNode, gain: GainNode, hpf?: BiquadFilterNode, lpf?: BiquadFilterNode, lowShelf?: BiquadFilterNode, midDip?: BiquadFilterNode, neutralLpf?: number}}
+ */
+function _wireDeckStrip(ctx, source, gain) {
+    const neutralLpf = Math.min(22000, Math.max(8000, Math.floor((ctx.sampleRate || 44100) * 0.48)));
+    if (typeof ctx.createBiquadFilter !== 'function') {
+        source.connect(gain);
+        return { source, gain, neutralLpf };
+    }
+    const hpf = ctx.createBiquadFilter();
+    hpf.type = 'highpass';
+    hpf.frequency.value = 18;
+    hpf.Q.value = 0.707;
+
+    const lpf = ctx.createBiquadFilter();
+    lpf.type = 'lowpass';
+    lpf.frequency.value = neutralLpf;
+    lpf.Q.value = 0.5;
+
+    const lowShelf = ctx.createBiquadFilter();
+    lowShelf.type = 'lowshelf';
+    lowShelf.frequency.value = 120;
+    lowShelf.gain.value = 0;
+
+    const midDip = ctx.createBiquadFilter();
+    midDip.type = 'peaking';
+    midDip.frequency.value = 1800;
+    midDip.Q.value = 0.85;
+    midDip.gain.value = 0;
+
+    source.connect(hpf);
+    hpf.connect(lpf);
+    lpf.connect(lowShelf);
+    lowShelf.connect(midDip);
+    midDip.connect(gain);
+    return { source, gain, hpf, lpf, lowShelf, midDip, neutralLpf };
+}
+
+/**
+ * 取消 deck 通道条的预调度曲线并恢复透明直通值（Automix 收尾 / abort / 拆图复用）。
+ * @param {any} rec
+ * @param {number} [atTime]
+ */
+export function resetDeckStrip(rec, atTime = 0) {
+    if (!rec) return;
+    const t = Number.isFinite(atTime) ? atTime : 0;
+    const neutralLpf = rec.neutralLpf || 21000;
+    /** @param {any} param @param {number} val */
+    const rst = (param, val) => {
+        if (!param) return;
+        try {
+            if (typeof param.cancelScheduledValues === 'function') param.cancelScheduledValues(t);
+            param.setValueAtTime ? param.setValueAtTime(val, t) : (param.value = val);
+        } catch (/** @type {any} */ e) { logCatch('eq', e); }
+    };
+    rst(rec.gain && rec.gain.gain, 1);
+    rst(rec.hpf && rec.hpf.frequency, 18);
+    rst(rec.lpf && rec.lpf.frequency, neutralLpf);
+    rst(rec.lowShelf && rec.lowShelf.gain, 0);
+    rst(rec.midDip && rec.midDip.gain, 0);
+}
+
+/**
+ * 取（或建立）某 deck 元素的 MediaElementSource + DJ 通道条 + 增益通道（Automix Phase 2+）。
+ * 幂等；交叉执行器在 CROSSING 开始时对主/shadow 各取一次，随后对两个通道条
+ * 铺等功率曲线、Bass Swap、HPF/LPF 扫频与人声凹陷。EQ 未初始化返回 null——
+ * 调用方应降级为元素 volume 交叉。
  * @param {HTMLAudioElement} el
- * @returns {{source: MediaElementAudioSourceNode, gain: GainNode}|null}
+ * @returns {{source: MediaElementAudioSourceNode, gain: GainNode, hpf?: BiquadFilterNode, lpf?: BiquadFilterNode, lowShelf?: BiquadFilterNode, midDip?: BiquadFilterNode, neutralLpf?: number}|null}
  */
 export function ensureDeckSource(el) {
     if (!el) return null;
@@ -57,9 +124,8 @@ export function ensureDeckSource(el) {
     try {
         const source = state.audioCtx.createMediaElementSource(el);
         const gain = state.audioCtx.createGain();
-        source.connect(gain);
+        const rec = _wireDeckStrip(state.audioCtx, source, gain);
         gain.connect(state.eqMixBus);
-        const rec = { source, gain };
         _deckSources.set(el, rec);
         return rec;
     } catch (/** @type {any} */ e) {
@@ -70,6 +136,7 @@ export function ensureDeckSource(el) {
 
 /** @type {any} */
 let _audio = null;
+let _eqSwapHooked = false;
 /** @type {any} */
 let _onPlayError = null;   /* CORS 回退后恢复播放失败时回调（活实现是 handleAudioPlayError） */
 /** @type {any} */
@@ -91,11 +158,30 @@ export function initEqualizer(deps) {
     _onChanged = deps.onChanged || null;
     _onBandChanged = deps.onBandChanged || null;
     _onPresetApplied = deps.onPresetApplied || null;
+    if (!_eqSwapHooked) {
+        _eqSwapHooked = true;
+        onRoleSwap((/** @type {any} */ newActive) => {
+            if (!newActive) return;
+            const isHtmlAudio = (typeof HTMLAudioElement !== 'undefined' && newActive instanceof HTMLAudioElement)
+                || _deckSources.has(newActive)
+                || (typeof newActive.tagName === 'string' && newActive.tagName.toUpperCase() === 'AUDIO');
+            if (!isHtmlAudio) return;
+            _audio = newActive;
+            const rec = _deckSources.get(newActive);
+            state.eqSourceNode = (rec && rec.source) || null;
+            state.eqDeckGain = (rec && rec.gain) || null;
+        });
+    }
 }
 
 /** 当前 AudioContext（Automix 交叉铺曲线用；未初始化返回 null）。 */
 export function getEqAudioContext() {
     return state.eqInited && state.audioCtx ? state.audioCtx : null;
+}
+
+/** 当前双 deck 汇流总线（Automix loop-extend 临时 BufferSource 接入用；未初始化返回 null）。 */
+export function getEqMixBus() {
+    return state.eqInited && state.eqMixBus ? state.eqMixBus : null;
 }
 
 /* ★ 音频链健康自愈（2026-10-05）：AudioContext 中途被系统挂起后**没有任何代码把它
@@ -250,7 +336,7 @@ export function cleanupEqAudioGraph() {
        若那条记录被复用（影子元素轮换回主 deck）就会把活跃 deck 掐成静音。 */
     for (const rec of _deckSources.values()) {
         try { rec.gain.disconnect(); } catch (/** @type {any} */ e) { logCatch('eq', e); }
-        try { rec.gain.gain.cancelScheduledValues(0); rec.gain.gain.value = 1; } catch (/** @type {any} */ e) { logCatch('eq', e); }
+        resetDeckStrip(rec, 0);
     }
     if (state.eqDeckGain) {
         try { state.eqDeckGain.disconnect(); } catch (/** @type {any} */ e) { logCatch('eq', e); }
@@ -687,6 +773,8 @@ export function wantsAudioGraph() {
     if (_graphBuiltOnce) return true;
     if ((state.channelMode || CHANNEL_DEFAULT) !== CHANNEL_DEFAULT) return true;
     if (state.spatialOn || state.stageOn) return true;
+    const am = state.appSettings && state.appSettings.playback && state.appSettings.playback.automix;
+    if (am && am.enabled) return true;
     const gains = Array.isArray(state.eqGains) ? state.eqGains : [];
     if (gains.some((g) => Math.abs(Number(g) || 0) > 0.01)) return true;
     return false;
@@ -728,9 +816,17 @@ export async function initEqAudioGraph() {
     const savedTime = _audio.currentTime;
     const wasPlaying = !_audio.paused;
     const isBlob = currentSrc.startsWith('blob:');
+    const isSameOrigin = (() => {
+        try {
+            return typeof window !== 'undefined' && new URL(currentSrc, window.location.href).origin === window.location.origin;
+        } catch (/** @type {any} */ e) {
+            logCatch('eq', e);
+            return currentSrc.startsWith('/');
+        }
+    })();
 
-    /* 跨域音频需要 crossOrigin='anonymous' 才能通过 Web Audio 输出，先重载测试，失败则回退 */
-    if (!isBlob) {
+    /* 仅跨域音频才需要 crossOrigin='anonymous' + 重载测试；同源（/local-file, /api/audio/stream）与 blob 无需重载打断 */
+    if (!isBlob && !isSameOrigin) {
         _audio.crossOrigin = 'anonymous';
         const reloadOk = await new Promise((resolve) => {
             const onCanPlay = () => {
@@ -791,18 +887,28 @@ export async function initEqAudioGraph() {
            主/shadow 两个 deckGain 铺等功率曲线（AudioContext 时钟，后台精确）。 */
         state.eqDeckGain = state.audioCtx.createGain();
         state.eqMixBus = state.audioCtx.createGain();
-        /* 复用时先断 source 的旧下游再改接新 deckGain（source 只连自己的 deckGain，
-           disconnect 无副作用；不断的话旧 deckGain 废弃后会留一条悬挂连接，每次 init 累积）。 */
+        /* 复用时先断 source 及旧通道条的下游连接，再建新通道条：
+           `source → hpf → lpf → lowShelf → midDip → deckGain → mixBus` */
+        const oldMainRec = _deckSources.get(_audio);
+        if (oldMainRec) {
+            for (const n of [oldMainRec.hpf, oldMainRec.lpf, oldMainRec.lowShelf, oldMainRec.midDip, oldMainRec.gain]) {
+                if (n) { try { n.disconnect(); } catch (/** @type {any} */ e) { logCatch('eq', e); } }
+            }
+        }
         try { state.eqSourceNode.disconnect(); } catch (/** @type {any} */ e) { logCatch('eq', e); }
-        state.eqSourceNode.connect(state.eqDeckGain);
+        const mainRec = _wireDeckStrip(state.audioCtx, state.eqSourceNode, state.eqDeckGain);
         state.eqDeckGain.connect(state.eqMixBus);
-        _deckSources.set(_audio, { source: state.eqSourceNode, gain: state.eqDeckGain });
-        /* ★ 影子 deck（Automix）：它的 source 不可重建 ⇒ 只把 gain 改接到新 mixBus。
-           不重连的话，重开音效后影子 deck 会连在已废的旧 mixBus 上（交叉时没声音）。 */
+        _deckSources.set(_audio, mainRec);
+        /* ★ 影子 deck（Automix）：它的 source 不可重建 ⇒ 重建/复位其通道条并改接到新 mixBus。 */
         for (const [el, rec] of _deckSources) {
             if (el === _audio || !rec || !rec.gain) continue;
-            try { rec.gain.disconnect(); } catch (/** @type {any} */ e) { logCatch('eq', e); }
-            try { rec.gain.connect(state.eqMixBus); } catch (/** @type {any} */ e) { logCatch('eq', e); }
+            for (const n of [rec.source, rec.hpf, rec.lpf, rec.lowShelf, rec.midDip, rec.gain]) {
+                if (n) { try { n.disconnect(); } catch (/** @type {any} */ e) { logCatch('eq', e); } }
+            }
+            const nextRec = _wireDeckStrip(state.audioCtx, rec.source, rec.gain);
+            try { nextRec.gain.connect(state.eqMixBus); } catch (/** @type {any} */ e) { logCatch('eq', e); }
+            resetDeckStrip(nextRec, state.audioCtx.currentTime || 0);
+            _deckSources.set(el, nextRec);
         }
         state.eqFilterNodes = EQ_BANDS.map((freq, i) => {
             const f = state.audioCtx.createBiquadFilter();

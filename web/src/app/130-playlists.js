@@ -5,10 +5,12 @@
  * ============================================================ */
 import { API_BASE, PLAYLIST_STORAGE_KEY } from '../config/constants.js';
 import { escapeHtml } from '../utils/formatters.js';
+import { songSourceIconHtml } from '../utils/platformIcons.js';
 import { parseNeteaseYrc } from '../parsers/yrcParser.js';
 import { parseLrc } from '../parsers/lrcParser.js';
 import { detectAndParseLyrics, mergeLyrics } from '../parsers/lyricMerger.js';
-import { fetchKugouLyric, fetchLyricWithFallback } from '../services/musicApi.js';
+import { hasRealWordTiming } from '../parsers/wordTiming.js';
+import { fetchKugouLyric, fetchLyricWithFallback, searchCrossSourceCandidates } from '../services/musicApi.js';
 import { parseEnhancedLrc, convertToEnhancedLrc } from '../services/enhancedLrcConverter.js';
 import { calculateLyricMatchScore } from '../services/lyricMatcher.js';
 import { localMusicManager } from './10-config-state.js';
@@ -26,16 +28,11 @@ import { debouncedSaveConfigToBackend, getStreamCachedAudioUrl } from './180-boo
 /* ★ 自建平台歌单（网易云/酷狗/QQ）接入歌单页 */
 import { fetchStatus, selfhostEnabled, selfhostPlaylists, selfhostPlaylistSongs, selfhostCreatePlaylist, selfhostDeletePlaylist, selfhostPlaylistMutateTracks } from './selfhost-runtime.js';
 import { buildCollectionQueue, enqueueTrack, insertNextAndPlay } from '../core/playlistQueue.js';
+import { collectCoverUrls, preloadImages, registerRoutePrewarmer } from '../services/hubPreloader.js';
 import { logInfo, logWarn, logError, logCatch } from '../services/log.js';
 
-/* ===== 平台来源图标（src/img 官方 SVG；供各歌单列表右下角复用） ===== */
-(function installPlatformIconHelper() {
-  const MAP = { tencent: 'QQMusicIcon.svg', qq: 'QQMusicIcon.svg', netease: 'NeteaseMusicIcon.svg', kugou: 'KugouMusicIcon.svg', kuwo: 'KuwoMusicIcon.svg' };
-  Aria.__platformIconHTML = (source, size) => {
-    const file = MAP[source];
-    return file ? `<img src="src/img/${file}" alt="" style="width:${size || 13}px;height:${size || 13}px;vertical-align:-2px;margin-left:5px;border-radius:2px;opacity:.9;">` : '';
-  };
-})();
+/* ===== 平台来源图标（内联品牌 SVG；供各歌单/队列列表复用） ===== */
+Aria.__platformIconHTML = (sourceOrSong, size, fallbackSource) => songSourceIconHtml(sourceOrSong, size || 13, fallbackSource || '');
 
 /* ========== 歌单系统 ========== */
 const playlistsOverlay = typeof document !== 'undefined' ? document.getElementById('playlistsOverlay') : null;
@@ -388,6 +385,72 @@ function removeFromPlaylist(playlistId, songIndex) {
             renderPlaylistDetail(playlistId);
         }
 
+/* 构建快捷入口封面 HTML（优先真实歌曲封面，缺失时回退矢量图标） */
+function buildQuickEntryCoverHtml(coverUrl, fallbackSvg, bgStyle) {
+  if (coverUrl) {
+    return `<div class="playlist-cover has-art"${bgStyle ? ` style="${bgStyle}"` : ''}><img src="${escapeHtml(coverUrl)}" alt="" loading="eager"></div>`;
+  }
+  return `<div class="playlist-cover"${bgStyle ? ` style="${bgStyle}"` : ''}><span class="playlist-cover-fallback">${fallbackSvg}</span></div>`;
+}
+
+/* 构建自定义歌单封面 HTML（>=4 张不同封面时呈 2×2 四宫格拼贴） */
+function buildCustomPlaylistCoverHtml(pl) {
+  const seen = [];
+  if (pl && pl.cover) seen.push(pl.cover);
+  if (pl && Array.isArray(pl.songs)) {
+    for (const s of pl.songs) {
+      if (s && s.cover && !seen.includes(s.cover)) {
+        seen.push(s.cover);
+        if (seen.length >= 4) break;
+      }
+    }
+  }
+  if (seen.length >= 4) {
+    return `<div class="playlist-cover is-mosaic">${seen.slice(0, 4).map((u) => `<img src="${escapeHtml(u)}" alt="" loading="eager">`).join('')}</div>`;
+  }
+  if (seen.length >= 1) {
+    return `<div class="playlist-cover has-art"><img src="${escapeHtml(seen[0])}" alt="" loading="eager"></div>`;
+  }
+  return `<div class="playlist-cover"><span class="playlist-cover-fallback"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg></span></div>`;
+}
+
+/* 云端歌单预览条（仅已登录且已缓存卡片的平台展示，直接点击进歌单歌曲） */
+function buildCloudPlaylistShelfHtml() {
+  const pm = selfPlatMetaCache || {};
+  const previews = [];
+  ['netease', 'kugou', 'qq'].forEach((src) => {
+    if (pm[src] === false) return;
+    const cached = selfPlatCardsCache[src];
+    if (!cached || !Array.isArray(cached.cards) || !cached.cards.length) return;
+    cached.cards.slice(0, 4).forEach((card, idx) => {
+      previews.push({ src, card, idx });
+    });
+  });
+  if (!previews.length) return '';
+  const shown = previews.slice(0, 8);
+  return `
+    <div class="pl-cloud-preview-block">
+      <div class="pl-sub-label">已同步云端歌单</div>
+      <div class="pl-cloud-cards-grid">
+        ${shown.map(({ src, card, idx }) => {
+          const ui = SELF_PLAT_UI[src] || { name: src, icon: '' };
+          const cov = card.cover || '';
+          const cntText = card.count > 0 ? `${card.count} 首` : '';
+          return `
+            <button type="button" class="pl-cloud-card" data-selfplat-card="${escapeHtml(src)}:${idx}">
+              <div class="pl-cloud-card-art">
+                ${cov
+                  ? `<img src="${escapeHtml(cov)}" alt="" loading="eager">`
+                  : `<span class="pl-cloud-card-ph"><img src="${escapeHtml(ui.icon)}" alt=""></span>`}
+              </div>
+              <div class="pl-cloud-card-name">${escapeHtml(card.name || '未命名歌单')}</div>
+              <div class="pl-cloud-card-meta"><span>${escapeHtml(ui.name)}</span>${cntText ? `<span class="pl-meta-sep" aria-hidden="true"></span><span>${escapeHtml(cntText)}</span>` : ''}</div>
+            </button>`;
+        }).join('')}
+      </div>
+    </div>`;
+}
+
 /* 渲染歌单列表视图 */
 async function renderPlaylistsView() {
             resetListScroll();
@@ -407,136 +470,202 @@ async function renderPlaylistsView() {
             /* ★ 同步渲染（本地已有缓存/乐观状态），网络数据后台静默刷新：
                返回/切换歌单视图时立即可见，不再等网络往返 */
             const playlists = getPlaylists();
-            let html = '';
-
-            /* 当前播放队列入口 */
-            const nowPlayingCount = playlist.length;
-            html += `
-                <div class="playlist-item now-playing-entry" data-pid="__now_playing__">
-                    <div class="playlist-cover">
-                        <span class="playlist-cover-fallback"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg></span>
-                    </div>
-                    <div class="playlist-info">
-                        <div class="playlist-name">当前播放</div>
-                        <div class="playlist-meta">${nowPlayingCount > 0 ? nowPlayingCount + ' 首歌曲' : '队列为空'}</div>
-                    </div>
-                </div>`;
-
-            /* 最近播放入口（历史记录见 258-rankings.js） */
-            const recentCount = (typeof window !== 'undefined' && typeof window.getRecentHistory === 'function' && window.getRecentHistory().length) || 0;
-            html += `
-                <div class="playlist-item recent-entry" data-pid="__recent__">
-                    <div class="playlist-cover" style="background: rgba(var(--theme-color-rgb), 0.12); color: var(--theme-color);">
-                        <span class="playlist-cover-fallback"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"></circle><polyline points="12 7 12 12 15 14"></polyline></svg></span>
-                    </div>
-                    <div class="playlist-info">
-                        <div class="playlist-name">历史播放</div>
-                        <div class="playlist-meta" id="recentEntryMeta">${recentCount > 0 ? recentCount + ' 首 · 点击查看' : '暂无播放记录'}</div>
-                    </div>
-                </div>`;
-
-            /* 本地音乐专属入口 */
+            const recentList = (typeof window !== 'undefined' && typeof window.getRecentHistory === 'function')
+                ? (window.getRecentHistory() || [])
+                : [];
+            const recentCount = recentList.length;
             const localCount = localSongsCache.length;
-            html += `
-                <div class="playlist-item local-music-entry" data-pid="__local_music__">
-                    <div class="playlist-cover" style="background: rgba(var(--theme-color-rgb), 0.15); color: var(--theme-color);">
-                        <span class="playlist-cover-fallback"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg></span>
-                    </div>
-                    <div class="playlist-info">
-                        <div class="playlist-name" style="display:flex;align-items:center;gap:6px;">本地音乐 <span class="lyric-badge feat-active" style="font-size:10px;padding:1px 6px;">E-LRC</span></div>
-                        <div class="playlist-meta">${localCount > 0 ? localCount + ' 首结构化单曲' : '点击上传 / 暂无歌曲'}</div>
-                    </div>
-                </div>`;
+            const nowPlayingCount = playlist.length;
+            const nowCover = (currentSongData && currentSongData.cover)
+                || (Array.isArray(playlist) && playlist.find(t => t && t.cover)?.cover)
+                || '';
+            const recentCover = (recentList.find(t => t && t.cover) || {}).cover || '';
+            const localCover = (localSongsCache.find(t => t && t.cover) || {}).cover || '';
 
-            /* ★ 自建平台歌单入口：网易云 → 酷狗 → QQ（未登录/未启用也显示，点击可提示登录）
-               状态优先用缓存 selfPlatMetaCache，null=尚未加载→乐观显示可点击 */
-            {
-                const pm = selfPlatMetaCache;
-                const SELF_PLAT = { netease: { name: '网易云音乐', mark: '网', color: 'rgba(223,42,42,.25)' }, kugou: { name: '酷狗', mark: '狗', color: 'rgba(0,163,232,.25)' }, qq: { name: 'QQ音乐', mark: 'Q', color: 'rgba(47,200,135,.25)' } };
-                ['netease', 'kugou', 'qq'].forEach(src => {
+            const quickSvgPlay = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><polygon points="6 4 19 12 6 20 6 4"></polygon></svg>';
+            const quickSvgRecent = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"></circle><polyline points="12 7 12 12 15 14"></polyline></svg>';
+            const quickSvgLocal = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>';
+
+            const pm = selfPlatMetaCache;
+            const SELF_PLAT = {
+              netease: { name: '网易云音乐', icon: 'src/img/NeteaseMusicIcon.svg', tint: 'rgba(223, 42, 42, 0.16)' },
+              kugou: { name: '酷狗音乐', icon: 'src/img/KugouMusicIcon.svg', tint: 'rgba(0, 163, 232, 0.16)' },
+              qq: { name: 'QQ音乐', icon: 'src/img/QQMusicIcon.svg', tint: 'rgba(47, 200, 135, 0.16)' },
+            };
+
+            const quickSectionHtml = `
+              <section class="pl-hub-section">
+                <div class="pl-section-head">
+                  <div class="pl-section-title">快捷入口</div>
+                  <div class="pl-section-sub">队列、近期常听与本地结构化音乐</div>
+                </div>
+                <div class="pl-quick-grid">
+                  <div class="playlist-item now-playing-entry" data-pid="__now_playing__">
+                    ${buildQuickEntryCoverHtml(nowCover, quickSvgPlay, 'background: rgba(var(--aria-accent-rgb), 0.14); color: var(--aria-accent);')}
+                    <div class="playlist-info">
+                      <div class="playlist-name">当前播放</div>
+                      <div class="playlist-meta">${nowPlayingCount > 0 ? `${nowPlayingCount} 首待播曲目` : '队列为空'}</div>
+                    </div>
+                  </div>
+                  <div class="playlist-item recent-entry" data-pid="__recent__">
+                    ${buildQuickEntryCoverHtml(recentCover, quickSvgRecent, 'background: rgba(255, 255, 255, 0.08); color: rgba(255, 255, 255, 0.84);')}
+                    <div class="playlist-info">
+                      <div class="playlist-name">历史播放</div>
+                      <div class="playlist-meta" id="recentEntryMeta">${recentCount > 0 ? `${recentCount} 首最近收听` : '暂无播放记录'}</div>
+                    </div>
+                  </div>
+                  <div class="playlist-item local-music-entry" data-pid="__local_music__">
+                    ${buildQuickEntryCoverHtml(localCover, quickSvgLocal, 'background: rgba(255, 255, 255, 0.08); color: rgba(255, 255, 255, 0.84);')}
+                    <div class="playlist-info">
+                      <div class="playlist-name" style="display:flex;align-items:center;gap:6px;">本地音乐 <span class="pl-elrc-tag">E-LRC</span></div>
+                      <div class="playlist-meta">${localCount > 0 ? `${localCount} 首结构化单曲` : '点击上传本地音频'}</div>
+                    </div>
+                  </div>
+                </div>
+              </section>`;
+
+            const chevronSvg = '<svg class="pl-plat-chevron" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>';
+            const cloudSectionHtml = `
+              <section class="pl-hub-section">
+                <div class="pl-section-head">
+                  <div class="pl-section-title">云端平台歌单</div>
+                  <div class="pl-section-sub">直连个人云端收藏与自建服务账号</div>
+                </div>
+                <div class="pl-cloud-plats-grid">
+                  ${['netease', 'kugou', 'qq'].map((src) => {
                     const meta = SELF_PLAT[src];
-                    const ok = pm ? !!pm[src] : null;          /* true=已登录 false=未登录 null=未知(乐观) */
-                    const shown = ok === null ? '点击查看' + meta.name + '歌单'
-                        : (ok ? '点击查看我的' + meta.name + '歌单' : '未登录，点击去「设置 → 自建服务」登录');
+                    const ok = pm ? !!pm[src] : null;
+                    const cached = selfPlatCardsCache[src];
+                    const countHint = ok && cached && Array.isArray(cached.cards) && cached.cards.length
+                      ? `已同步 ${cached.cards.length} 个歌单`
+                      : (ok === null ? '点击查看平台歌单' : (ok ? '点击查看我的歌单' : '未登录，点击前往绑定'));
                     const off = ok === false;
-                    html += `
-                <div class="playlist-item selfplat-entry${off ? ' selfplat-off' : ''}" data-selfplat="${escapeHtml(src)}"${off ? ` style="opacity:.55;"` : ''}>
-                    <div class="playlist-cover" style="background: ${meta.color}; color: var(--theme-color);">
-                        <span class="playlist-cover-fallback" style="font-size:17px;font-weight:800;">${meta.mark}</span>
-                    </div>
-                    <div class="playlist-info">
-                        <div class="playlist-name">${escapeHtml(meta.name)}歌单</div>
-                        <div class="playlist-meta">${shown}</div>
-                    </div>
-                </div>`;
-                });
-            }
-
-            if (playlists.length === 0 && localCount === 0) {
-                Aria.__clearSongView?.(playlistsListEl, false);
-                playlistsListEl.innerHTML = html + '<div class="empty-hint">还没有自定义歌单，点击 + 创建</div>';
-                playlistsHintEl.textContent = '';
-                return;
-            }
-            playlistsHintEl.textContent = `共 ${playlists.length} 个歌单 · ${localCount} 首本地音乐`;
-            playlists.forEach(pl => {
-                const name = escapeHtml(pl.name || '未命名歌单');
-                const count = pl.songs.length;
-                const coverHtml = pl.cover
-                    ? `<img src="${escapeHtml(pl.cover)}" alt="" loading="lazy">`
-                    : `<span class="playlist-cover-fallback"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg></span>`;
-                html += `
-                    <div class="playlist-item custom-playlist-item" draggable="true" data-pid="${escapeHtml(pl.id)}">
-                        <div class="playlist-cover">${coverHtml}</div>
-                        <div class="playlist-info">
-                            <div class="playlist-name">${name}</div>
-                            <div class="playlist-meta">${count} 首歌曲</div>
+                    return `
+                      <div class="playlist-item selfplat-entry${off ? ' selfplat-off' : ''}" data-selfplat="${escapeHtml(src)}">
+                        <div class="playlist-cover pl-plat-logo-box" style="background: ${meta.tint};">
+                          <img src="${escapeHtml(meta.icon)}" alt="" class="pl-plat-svg-logo">
                         </div>
-                        <button class="fav-item-delete" data-del-pl="${escapeHtml(pl.id)}" title="删除歌单">
-                            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-                                <polyline points="3 6 5 6 21 6"></polyline>
-                                <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
-                            </svg>
-                        </button>
-                    </div>`;
+                        <div class="playlist-info">
+                          <div class="playlist-name">${escapeHtml(meta.name)}</div>
+                          <div class="playlist-meta">${escapeHtml(countHint)}</div>
+                        </div>
+                        ${chevronSvg}
+                      </div>`;
+                  }).join('')}
+                </div>
+                ${buildCloudPlaylistShelfHtml()}
+              </section>`;
+
+            const customCardsHtml = playlists.map((pl) => {
+              const name = escapeHtml(pl.name || '未命名歌单');
+              const count = pl.songs.length;
+              return `
+                <div class="playlist-item custom-playlist-item is-poster" draggable="true" data-pid="${escapeHtml(pl.id)}">
+                  ${buildCustomPlaylistCoverHtml(pl)}
+                  <div class="playlist-info">
+                    <div class="playlist-name">${name}</div>
+                    <div class="playlist-meta">${count} 首歌曲</div>
+                  </div>
+                  <button class="fav-item-delete" data-del-pl="${escapeHtml(pl.id)}" title="删除歌单">
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                      <polyline points="3 6 5 6 21 6"></polyline>
+                      <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+                    </svg>
+                  </button>
+                </div>`;
+            }).join('');
+
+            const plusSvg = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>';
+            const linkSvg = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>';
+            const mineSectionHtml = `
+              <section class="pl-hub-section">
+                <div class="pl-section-head">
+                  <div>
+                    <div class="pl-section-title">我的歌单${playlists.length ? ` (${playlists.length})` : ''}</div>
+                    <div class="pl-section-sub">支持拖拽排序、链接导入与歌单合并</div>
+                  </div>
+                  <div class="pl-section-actions">
+                    <button type="button" class="pl-head-pill" id="plHubImportAction">${linkSvg}<span>从链接导入</span></button>
+                    <button type="button" class="pl-head-pill is-accent" id="plHubCreateAction">${plusSvg}<span>新建歌单</span></button>
+                  </div>
+                </div>
+                ${playlists.length ? `
+                <div class="pl-poster-grid">
+                  ${customCardsHtml}
+                </div>` : `
+                <div class="pl-mine-empty">暂无自建歌单，可通过上方「新建歌单」或「从链接导入」创建合集</div>`}
+              </section>`;
+
+            playlistsListEl.innerHTML = `<div class="pl-hub-shell">${quickSectionHtml}${cloudSectionHtml}${mineSectionHtml}</div>`;
+
+            const openPlatform = (src) => {
+              const known = !!(selfPlatMetaCache && (src in selfPlatMetaCache));
+              const okNow = known ? !!selfPlatMetaCache[src] : true;
+              if (!okNow) {
+                if (typeof setHint === 'function') setHint('请先到「设置 → 自建服务」登录对应平台');
+                const ob = typeof document !== 'undefined' ? document.getElementById('openSettingsBtn') : null;
+                if (ob) { ob.click(); if (window.switchSettingsTab) setTimeout(() => { try { window.switchSettingsTab('selfhost'); } catch (_e) { logCatch('playlists', _e); } }, 80); }
+                return;
+              }
+              renderSelfPlatList(src);
+            };
+
+            playlistsListEl.querySelectorAll('.selfplat-entry').forEach((el) => {
+              el.addEventListener('click', () => {
+                const src = el.dataset.selfplat;
+                if (src) openPlatform(src);
+              });
             });
-            playlistsListEl.innerHTML = html;
-            playlistsListEl.querySelectorAll('.selfplat-entry').forEach(el => {
-                el.addEventListener('click', () => {
-                    const src = el.dataset.selfplat;
-                    const known = !!(selfPlatMetaCache && (src in selfPlatMetaCache));
-                    const okNow = known ? !!selfPlatMetaCache[src] : true; /* 未知→乐观尝试，失败后再提示 */
-                    if (!okNow) {
-                        /* 未登录：引导去设置 → 自建服务登录 */
-                        if (typeof setHint === 'function') setHint('请先到「设置 → 自建服务」登录对应平台');
-                        const ob = typeof document !== 'undefined' ? document.getElementById('openSettingsBtn') : null;
-                        if (ob) { ob.click(); if (window.switchSettingsTab) setTimeout(() => { try { window.switchSettingsTab('selfhost'); } catch (_e) { logCatch('playlists', _e); } }, 80); }
-                        return;
-                    }
-                    renderSelfPlatList(src);
-                });
+
+            playlistsListEl.querySelectorAll('[data-selfplat-card]').forEach((btn) => {
+              btn.addEventListener('click', () => {
+                const raw = btn.getAttribute('data-selfplat-card') || '';
+                const [src, idxStr] = raw.split(':');
+                const cached = selfPlatCardsCache[src];
+                const card = cached && Array.isArray(cached.cards) ? cached.cards[Number(idxStr)] : null;
+                if (!card) return;
+                selfPlatState = { src, cards: cached.cards, card, sub: card.key, navTitle: card.name || '歌单', songs: [] };
+                Aria.__playlistBackHook = () => renderPlaylistsView();
+                renderSelfPlatSongs(card);
+              });
             });
-            playlistsHintEl.textContent = `共 ${playlists.length} 个歌单 · ${localCount} 首本地音乐${selfPlatMetaCache ? ' · 4 平台' : ''}`;
-            _bindFlipDrag(playlistsListEl, '.custom-playlist-item', () => {
-                const newOrderPids = Array.from(playlistsListEl.querySelectorAll('.custom-playlist-item')).map(el => el.dataset.pid);
+
+            const triggerCreate = () => playlistCreateToggleBtn?.click();
+            const triggerImport = () => playlistImportToggleBtn?.click();
+            document.getElementById('plHubCreateTile')?.addEventListener('click', triggerCreate);
+            document.getElementById('plHubCreateAction')?.addEventListener('click', triggerCreate);
+            document.getElementById('plHubImportTile')?.addEventListener('click', triggerImport);
+            document.getElementById('plHubImportAction')?.addEventListener('click', triggerImport);
+
+            playlistsHintEl.textContent = playlists.length > 0
+              ? `共 ${playlists.length} 个自建歌单，${localCount} 首本地音乐`
+              : '';
+
+            const posterGrid = playlistsListEl.querySelector('.pl-poster-grid');
+            if (posterGrid) {
+              _bindFlipDrag(posterGrid, '.custom-playlist-item', () => {
+                const newOrderPids = Array.from(posterGrid.querySelectorAll('.custom-playlist-item')).map(el => el.dataset.pid);
                 const currentPls = getPlaylists();
                 const plMap = new Map(currentPls.map(p => [p.id, p]));
                 const reordered = [];
                 newOrderPids.forEach(id => {
-                    if (plMap.has(id)) reordered.push(plMap.get(id));
+                  if (plMap.has(id)) reordered.push(plMap.get(id));
                 });
                 currentPls.forEach(p => {
-                    if (!reordered.includes(p)) reordered.push(p);
+                  if (!reordered.includes(p)) reordered.push(p);
                 });
                 savePlaylists(reordered);
-            });
+              });
+            }
 
-            /* ★ 后台静默刷新：本地歌曲计数 + 三平台登录状态（不阻塞已渲染内容） */
+            /* ★ 后台静默刷新：本地歌曲计数 + 三平台登录状态与歌单封面 */
             _refreshPlaylistDynamic();
         }
 
 /* 自建平台登录状态缓存：{netease:bool, kugou:bool, qq:bool}；null=尚未加载 */
 let selfPlatMetaCache = null;
+/** @type {Record<string, { cards: any[], at: number }>} */
+const selfPlatCardsCache = {};
 
 /* 后台刷新歌单列表页的动态信息（本地歌曲数 / 自建平台登录态），seq 防竞态 */
 let _plRefreshSeq = 0;
@@ -552,7 +681,7 @@ async function _refreshPlaylistDynamic() {
   if (Array.isArray(songs)) {
     localSongsCache = songs;
     const localMetaEl = playlistsListEl?.querySelector('.local-music-entry .playlist-meta');
-    if (localMetaEl) localMetaEl.textContent = songs.length > 0 ? `${songs.length} 首结构化单曲` : '点击上传 / 暂无歌曲';
+    if (localMetaEl) localMetaEl.textContent = songs.length > 0 ? `${songs.length} 首结构化单曲` : '点击上传本地音频';
   }
   if (status && typeof status === 'object') {
     selfPlatMetaCache = {};
@@ -561,16 +690,83 @@ async function _refreshPlaylistDynamic() {
       selfPlatMetaCache[src] = !!(selfhostEnabled(src) && s && s.alive && s.loggedIn);
     });
     playlistsListEl?.querySelectorAll('.selfplat-entry').forEach(el => {
-      const ok = !!selfPlatMetaCache[el.dataset.selfplat];
-      const metaName = (el.querySelector('.playlist-name') || {}).textContent || '';
+      const src = el.dataset.selfplat || '';
+      const ok = !!selfPlatMetaCache[src];
       el.classList.toggle('selfplat-off', !ok);
-      el.style.opacity = ok ? '' : '.55';
+      const dot = el.querySelector('.pl-plat-state-dot');
+      if (dot) dot.classList.toggle('is-online', ok);
       const metaEl = el.querySelector('.playlist-meta');
-      if (metaEl) metaEl.textContent = ok ? '点击查看我的' + (metaName.replace('歌单', '')) + '歌单' : '未登录，点击去「设置 → 自建服务」登录';
+      const cached = selfPlatCardsCache[src];
+      if (metaEl) {
+        metaEl.textContent = ok
+          ? (cached && cached.cards?.length ? `已同步 ${cached.cards.length} 个歌单` : '点击查看我的歌单')
+          : '未登录 · 点击前往绑定';
+      }
     });
-    playlistsHintEl.textContent = `共 ${getPlaylists().length} 个歌单 · ${localSongsCache.length} 首本地音乐 · 3 平台`;
+    const onlineSrcs = ['netease', 'kugou', 'qq'].filter(src => selfPlatMetaCache[src]);
+    if (onlineSrcs.length) {
+      let updatedCards = false;
+      await Promise.all(onlineSrcs.map(async (src) => {
+        const cached = selfPlatCardsCache[src];
+        if (cached && Date.now() - cached.at < 120000) return;
+        try {
+          const r = await selfhostPlaylists(src);
+          if (r && r.ok && Array.isArray(r.cards)) {
+            selfPlatCardsCache[src] = { cards: r.cards, at: Date.now() };
+            preloadImages(collectCoverUrls(r.cards, 8), { limit: 8 });
+            updatedCards = true;
+          }
+        } catch (e) { logCatch('playlists', e); }
+      }));
+      if (updatedCards && seq === _plRefreshSeq && playlistViewMode === 'list') {
+        renderPlaylistsView();
+      }
+    }
   }
 }
+
+registerRoutePrewarmer('playlists', async () => {
+  const urls = [];
+  if (currentSongData && currentSongData.cover) urls.push(currentSongData.cover);
+  urls.push(...collectCoverUrls(playlist, 4));
+  const recent = (typeof window !== 'undefined' && typeof window.getRecentHistory === 'function')
+    ? (window.getRecentHistory() || [])
+    : [];
+  urls.push(...collectCoverUrls(recent, 4));
+  urls.push(...collectCoverUrls(getPlaylists(), 12));
+
+  const [songs, status] = await Promise.all([
+    localMusicManager.getLocalSongs().catch(() => null),
+    fetchStatus(false).catch(() => null),
+  ]);
+  if (Array.isArray(songs)) {
+    localSongsCache = songs;
+    urls.push(...collectCoverUrls(songs, 4));
+  }
+  if (status && typeof status === 'object') {
+    selfPlatMetaCache = {};
+    ['netease', 'kugou', 'qq'].forEach(src => {
+      const s = status[src];
+      selfPlatMetaCache[src] = !!(selfhostEnabled(src) && s && s.alive && s.loggedIn);
+    });
+    const onlineSrcs = ['netease', 'kugou', 'qq'].filter(src => selfPlatMetaCache[src]);
+    await Promise.all(onlineSrcs.map(async (src) => {
+      const cached = selfPlatCardsCache[src];
+      if (cached && Date.now() - cached.at < 120000) {
+        urls.push(...collectCoverUrls(cached.cards, 6));
+        return;
+      }
+      try {
+        const r = await selfhostPlaylists(src);
+        if (r && r.ok && Array.isArray(r.cards)) {
+          selfPlatCardsCache[src] = { cards: r.cards, at: Date.now() };
+          urls.push(...collectCoverUrls(r.cards, 6));
+        }
+      } catch (e) { logCatch('playlists', e); }
+    }));
+  }
+  await preloadImages(urls, { limit: 24 });
+});
 
 /* ============================================================
  * 自建平台歌单视图（网易云/酷狗/QQ）：平台列表 → 平台歌单宫格 → 歌单歌曲
@@ -590,7 +786,10 @@ async function renderSelfPlatList(src, forceRefresh = false) {
   resetListScroll();
   const meta = SELF_PLAT_UI[src] || { name: src, icon: '', bg: 'linear-gradient(150deg,#5b6b7f,#3f4b5c)' };
   const token = ++selfPlatSeq;
-  if (selfPlatState.src !== src) selfPlatState = { src, cards: [], card: null, sub: null, navTitle: '', songs: [] };
+  if (selfPlatState.src !== src) {
+    const cached = selfPlatCardsCache[src];
+    selfPlatState = { src, cards: (cached && Array.isArray(cached.cards)) ? cached.cards : [], card: null, sub: null, navTitle: '', songs: [] };
+  }
   selfPlatState.src = src;
   playlistViewMode = 'selfplat-list';
   currentPlaylistId = '__selfplat_list__';
@@ -613,6 +812,8 @@ async function renderSelfPlatList(src, forceRefresh = false) {
     return;
   }
   selfPlatState.cards = res.cards || [];
+  selfPlatCardsCache[src] = { cards: selfPlatState.cards, at: Date.now() };
+  preloadImages(collectCoverUrls(selfPlatState.cards, 12), { limit: 12 });
   buildSelfPlatCards(meta);
   playlistsHintEl.textContent = `来自 ${meta.name} · 共 ${selfPlatState.cards.length} 个歌单`;
 }
@@ -746,7 +947,7 @@ function _renderSelfPlatSongsList(songs, preserveScroll) {
   playlistsListEl.innerHTML = `
     <div class="rank-list-head">
       <div class="play-all-btn" id="selfPlatPlayAll">
-        <svg viewBox="0 0 24 24" width="14" height="14" fill="#fff"><path d="M6 4l14 8-14 8V4z" stroke="#fff" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"></path></svg>
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M6 4l14 8-14 8V4z"></path></svg>
         <span>播放全部（${songs.length}）</span>
       </div>
       <button class="setting-btn icon-btn" id="selfPlatDl" style="width:34px;height:34px;padding:0;display:inline-flex;align-items:center;justify-content:center;" title="批量下载整单歌曲" aria-label="批量下载">
@@ -762,12 +963,13 @@ function _renderSelfPlatSongsList(songs, preserveScroll) {
     const coverHtml = cover
       ? `<img class="result-cover" src="${escapeHtml(cover)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">`
       : `<div class="result-cover" style="display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,0.1);"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="rgba(255,255,255,0.4)" stroke-width="2"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg></div>`;
+    const srcIconHtml = songSourceIconHtml(s, 13, selfPlatState.src);
     return `<div class="result-item${np}" data-soid="${i}">
       <span class="rank-sno">${i + 1}</span>
       ${coverHtml}
       <div class="result-info">
         <div class="result-title">${escapeHtml(name)}</div>
-        <div class="result-artist">${escapeHtml(singer)} ${(typeof Aria.__platformIconHTML === 'function' ? Aria.__platformIconHTML(s.source || s.src) : '')}</div>
+        <div class="result-artist result-artist-with-src">${srcIconHtml}<span class="result-artist-txt">${escapeHtml(singer)}</span></div>
       </div>
       <div class="result-actions">
         <button class="result-action-btn" data-soact="playnext" data-soid="${i}" title="下一首播放">
@@ -917,11 +1119,13 @@ function renderRecentDetail() {
   const rows = list.map((it, i) => {
     const cover = it.cover || '';
     const np = (window.currentSongData && window.currentSongData.id === String(it.id)) ? ' now-playing-active' : '';
+    const srcIconHtml = songSourceIconHtml(it, 13);
+    const timeText = it.at ? new Date(it.at).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
     return `<div class="result-item${np}" data-rh="${i}">
       ${cover ? `<img class="result-cover" src="${escapeHtml(cover)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">` : `<div class="result-cover" style="display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,0.1);"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="rgba(255,255,255,0.4)" stroke-width="2"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg></div>`}
       <div class="result-info">
         <div class="result-title">${escapeHtml(it.title || '未知歌曲')}</div>
-        <div class="result-artist">${escapeHtml(it.artist || '未知歌手')}${it.source ? ' · ' + ({ tencent: 'QQ', kugou: '酷狗', netease: '网易', kuwo: '酷我' }[it.source] || it.source) : ''} · ${it.at ? new Date(it.at).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : ''}</div>
+        <div class="result-artist result-artist-with-src">${srcIconHtml}<span class="result-artist-txt">${escapeHtml(it.artist || '未知歌手')}${timeText ? ' · ' + escapeHtml(timeText) : ''}</span></div>
       </div>
       <div class="result-actions">
         <button class="result-action-btn" data-rhplaynext="${i}" title="下一首播放">
@@ -942,7 +1146,7 @@ function renderRecentDetail() {
   playlistsListEl.innerHTML = `
     <div class="rank-list-head">
       <div class="play-all-btn" id="rcPlayAll">
-        <svg viewBox="0 0 24 24" width="14" height="14" fill="#fff"><path d="M6 4l14 8-14 8V4z" stroke="#fff" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"></path></svg>
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M6 4l14 8-14 8V4z"></path></svg>
         <span>播放全部（${list.length}）</span>
       </div>
       <button class="setting-btn" id="rcClearBtn" title="清空全部播放记录" style="padding:6px 10px;white-space:nowrap;">清空记录</button>
@@ -1100,7 +1304,7 @@ async function renderLocalMusicDetail() {
             html += `
                 <div class="rank-list-head">
                     <div class="play-all-btn" id="playAllLocalBtn">
-                        <svg viewBox="0 0 24 24" width="14" height="14" fill="#fff"><path d="M6 4l14 8-14 8V4z" stroke="#fff" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"></path></svg>
+                        <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M6 4l14 8-14 8V4z"></path></svg>
                         <span>播放全部（${localSongsCache.length}）</span>
                     </div>
                 </div>`;
@@ -1125,12 +1329,13 @@ async function renderLocalMusicDetail() {
                     ? `<span class="lyric-badge score-high" style="margin-left:4px;">${score}% 契合</span>`
                     : (score > 0 ? `<span class="lyric-badge score-low" style="margin-left:4px;">${score}% 契合</span>` : '');
 
+                const localIconHtml = songSourceIconHtml('local', 13);
                 html += `
                     <div class="result-item" data-local-idx="${idx}" data-folder="${escapeHtml(song.folder)}">
                         ${coverHtml}
                         <div class="result-info">
                             <div class="result-title" style="display:flex;align-items:center;">${title} ${badgeHtml} ${scoreBadge}</div>
-                            <div class="result-artist">${artist} ${song.album ? '· ' + escapeHtml(song.album) : ''}</div>
+                            <div class="result-artist result-artist-with-src">${localIconHtml}<span class="result-artist-txt">${artist} ${song.album ? '· ' + escapeHtml(song.album) : ''}</span></div>
                         </div>
                         <div class="result-actions">
                             <button class="result-action-btn" data-action="playnext-local" data-idx="${idx}" title="下一首播放">
@@ -1228,54 +1433,7 @@ function _bindLocalMusicBannerEvents() {
                 if (files.length === 0) return;
                 pBox.style.display = 'block';
 
-                const lyricFetchers = {
-                    fetchKugou: async (song, singer) => {
-                        const res = await fetchKugouLyric({ song, singer, duration: 0 });
-                        return res ? { lines: res.parsedList, isWordLevel: true, hasTranslation: false } : null;
-                    },
-                    fetchNetease: async (song, singer) => {
-                        const word = `${song} ${singer}`.trim();
-                        const sRes = await fetch(`${API_BASE}/netease?word=${encodeURIComponent(word)}&num=1`).then(r => r.json());
-                        if (sRes.code === 200 && sRes.data) {
-                            const songItem = Array.isArray(sRes.data) ? sRes.data[0] : sRes.data;
-                            if (songItem && songItem.id) {
-                                const lData = await fetchLyricWithFallback(String(songItem.id), 'netease');
-                                if (lData.yrc) return { lines: parseNeteaseYrc(lData.yrc), isWordLevel: true, hasTranslation: Boolean(lData.trans) };
-                                if (lData.lrc) return { lines: parseLrc(lData.lrc), isWordLevel: false, hasTranslation: Boolean(lData.trans) };
-                            }
-                        }
-                        return null;
-                    },
-                    fetchQQ: async (song, singer) => {
-                        const word = `${song} ${singer}`.trim();
-                        const sRes = await fetch(`${API_BASE}/tencent?word=${encodeURIComponent(word)}&num=1`).then(r => r.json());
-                        if (sRes.code === 200 && sRes.data) {
-                            const songItem = Array.isArray(sRes.data) ? sRes.data[0] : sRes.data;
-                            if (songItem && songItem.id) {
-                                const lData = await fetchLyricWithFallback(String(songItem.id), 'tencent');
-                                if (lData.qrc) return { lines: parseNeteaseYrc(lData.qrc), isWordLevel: true, hasTranslation: Boolean(lData.trans) };
-                                if (lData.lrc) return { lines: parseLrc(lData.lrc), isWordLevel: false, hasTranslation: Boolean(lData.trans) };
-                            }
-                        }
-                        return null;
-                    },
-                    fetchLrcLib: async (song, singer) => {
-                        const q = new URLSearchParams({
-                            track_name: song,
-                            artist_name: singer || ''
-                        });
-                        try {
-                            const res = await fetch(`https://lrclib.net/api/get?${q.toString()}`);
-                            if (res.ok) {
-                                const json = await res.json();
-                                if (json.syncedLyrics) {
-                                    return { lines: parseLrc(json.syncedLyrics).map(l => ({ start: l.time, end: l.time + 4000, original: l.text })), isWordLevel: false, hasTranslation: false };
-                                }
-                            }
-                        } catch (e) { logWarn('playlists', 'lrclib 歌词兜底失败:', e); }
-                        return null;
-                    }
-                };
+                const lyricFetchers = createLocalLyricFetchers();
 
                 for (let i = 0; i < files.length; i++) {
                     const f = files[i];
@@ -1295,7 +1453,7 @@ function _bindLocalMusicBannerEvents() {
 /* 播放本地结构化单曲 */
 async function playLocalMusicSong(song, opts) {
             if (!song) return;
-            if (!opts || opts.closePanel !== false) closePlaylists();
+            if ((!opts || opts.closePanel !== false) && !document.body.classList.contains('aria-hub-open')) closePlaylists();
             if (typeof setHint === 'function') setHint(`正在加载本地音乐: ${song.title}`);
 
             // 1. 设置音轨信息
@@ -1380,8 +1538,99 @@ if (typeof window !== 'undefined') window.playLocalMusicSong = playLocalMusicSon
 /* ==================== 本地音乐「在线重新匹配歌词」====================
  * 参考 上游参考项目 LyricMatchModal：本地歌曲 → 4 源（酷狗/网易云/QQ/LRCLIB）歌词候选
  * → 按升级版匹配评分（lyricMatcher）排序展示 → 用户点选采用 → 转 E-LRC 保存。
- * 候选歌名/歌手缺失时用本地元数据回填（评分仍以长短句/质量维度生效）。 */
+ * 不再用本地歌名/歌手伪造缺失候选元数据，真实反映命中度。 */
 const _llmOverlayRef = { el: null };
+
+/* 本地音乐多源获词共享工厂（供上传识别与手动歌词匹配复用，保留真实候选元数据防误评分） */
+function createLocalLyricFetchers(meta = {}) {
+  const refDur = Number(meta.duration) || 0;
+  const parseCandItem = (cand, parsed) => {
+    const originals = (parsed && parsed.originals) || [];
+    if (!originals.length) return null;
+    return {
+      title: String(cand.song || cand.name || ''),
+      artist: String(cand.singer || (Array.isArray(cand.ar || cand.artists) ? (cand.ar || cand.artists).map(x => x && x.name).filter(Boolean).join('/') : '')),
+      album: String(cand.album || (cand.al && cand.al.name) || ''),
+      duration: Number(cand.interval || cand.duration || 0),
+      lines: originals,
+      isWordLevel: hasRealWordTiming(originals),
+      hasTranslation: Array.isArray(parsed.translations) && parsed.translations.length > 0,
+    };
+  };
+  const pickRankedItem = (list, song, singer) => {
+    if (!Array.isArray(list) || !list.length) return null;
+    const sLow = String(song || '').toLowerCase().trim();
+    const aLow = String(singer || '').toLowerCase().trim();
+    return list.find(it => {
+      const t = String(it.song || it.name || '').toLowerCase();
+      const a = String(it.singer || '').toLowerCase();
+      return t === sLow && (!aLow || a.includes(aLow));
+    }) || list.find(it => {
+      const t = String(it.song || it.name || '').toLowerCase();
+      return t && sLow && (t.includes(sLow) || sLow.includes(t));
+    }) || list[0];
+  };
+  return {
+    fetchKugou: async (song, singer) => {
+      const res = await fetchKugouLyric({ song, singer, duration: refDur });
+      if (!res || !Array.isArray(res.parsedList) || !res.parsedList.length) return null;
+      return {
+        title: res.title || '',
+        artist: res.artist || '',
+        album: res.album || '',
+        duration: Number(res.duration) || 0,
+        lines: res.parsedList,
+        isWordLevel: hasRealWordTiming(res.parsedList),
+        hasTranslation: false,
+      };
+    },
+    fetchNetease: async (song, singer) => {
+      const word = `${song} ${singer || ''}`.trim();
+      let list = await searchCrossSourceCandidates('netease', word).catch(e => { logCatch('playlists', e); return []; });
+      if (!list.length) {
+        const sRes = await fetch(`${API_BASE}/netease?word=${encodeURIComponent(word)}&num=5`).then(r => r.json()).catch(e => { logCatch('playlists', e); return {}; });
+        list = (sRes && sRes.code === 200 && sRes.data) ? (Array.isArray(sRes.data) ? sRes.data : [sRes.data]) : [];
+      }
+      const item = pickRankedItem(list, song, singer);
+      if (!item || !item.id) return null;
+      const lData = await fetchLyricWithFallback({ ...item, source: 'netease' }, 'netease');
+      return parseCandItem(item, detectAndParseLyrics(lData));
+    },
+    fetchQQ: async (song, singer) => {
+      const word = `${song} ${singer || ''}`.trim();
+      let list = await searchCrossSourceCandidates('tencent', word).catch(e => { logCatch('playlists', e); return []; });
+      if (!list.length) {
+        const sRes = await fetch(`${API_BASE}/tencent?word=${encodeURIComponent(word)}&num=5`).then(r => r.json()).catch(e => { logCatch('playlists', e); return {}; });
+        list = (sRes && sRes.code === 200 && sRes.data) ? (Array.isArray(sRes.data) ? sRes.data : [sRes.data]) : [];
+      }
+      const item = pickRankedItem(list, song, singer);
+      if (!item || (!item.id && !item.mid)) return null;
+      const lData = await fetchLyricWithFallback({ ...item, source: 'tencent' }, 'tencent');
+      return parseCandItem(item, detectAndParseLyrics(lData));
+    },
+    fetchLrcLib: async (song, singer) => {
+      const q = new URLSearchParams({ track_name: song, artist_name: singer || '' });
+      try {
+        const res = await fetch(`https://lrclib.net/api/get?${q.toString()}`);
+        if (!res.ok) return null;
+        const json = await res.json();
+        if (!json.syncedLyrics) return null;
+        return {
+          title: json.trackName || '',
+          artist: json.artistName || '',
+          album: json.albumName || '',
+          duration: Number(json.duration) || 0,
+          lines: parseLrc(json.syncedLyrics).map(l => ({ start: l.time, end: l.time + 4000, original: l.text })),
+          isWordLevel: false,
+          hasTranslation: false,
+        };
+      } catch (e) {
+        logWarn('playlists', 'lrclib 歌词兜底失败:', e);
+        return null;
+      }
+    },
+  };
+}
 
 function _llmRadioEmoji(r) {
   if (!r) return '';
@@ -1421,71 +1670,31 @@ async function openLocalLyricMatch(idx, folder) {
     duration: Number(song.duration) || 0
   };
 
-  /* 4 源获词器（与本地导入共用同一套取词逻辑） */
+  /* 4 源获词器（与本地导入共用同一套取词逻辑，不伪造未返回的歌名/歌手） */
+  const f = createLocalLyricFetchers(meta);
   const sources = [
-    {
-      label: '酷狗音乐', key: 'kugou',
-      fn: async () => {
-        const res = await fetchKugouLyric({ song: meta.title, singer: meta.artist, duration: 0 });
-        return res ? { title: res.title || meta.title, artist: res.artist || meta.artist, lines: res.parsedList, isWordLevel: true, hasTranslation: false } : null;
-      }
-    },
-    {
-      label: '网易云音乐', key: 'netease',
-      fn: async () => {
-        const word = `${meta.title} ${meta.artist}`.trim();
-        const sRes = await fetch(`${API_BASE}/netease?word=${encodeURIComponent(word)}&num=1`).then(r => r.json());
-        if (sRes.code === 200 && sRes.data) {
-          const item = Array.isArray(sRes.data) ? sRes.data[0] : sRes.data;
-          if (item && item.id) {
-            const lData = await fetchLyricWithFallback(String(item.id), 'netease');
-            if (lData.yrc) return { title: item.name || meta.title, artist: (item.singers || [] ).map(x => x.name).join(',') || meta.artist, lines: parseNeteaseYrc(lData.yrc), isWordLevel: true, hasTranslation: Boolean(lData.trans) };
-            if (lData.lrc) return { title: item.name || meta.title, artist: meta.artist, lines: parseLrc(lData.lrc), isWordLevel: false, hasTranslation: Boolean(lData.trans) };
-          }
-        }
-        return null;
-      }
-    },
-    {
-      label: 'QQ音乐', key: 'tencent',
-      fn: async () => {
-        const word = `${meta.title} ${meta.artist}`.trim();
-        const sRes = await fetch(`${API_BASE}/tencent?word=${encodeURIComponent(word)}&num=1`).then(r => r.json());
-        if (sRes.code === 200 && sRes.data) {
-          const item = Array.isArray(sRes.data) ? sRes.data[0] : sRes.data;
-          if (item && item.id) {
-            const lData = await fetchLyricWithFallback(String(item.id), 'tencent');
-            if (lData.qrc) return { title: item.name || meta.title, artist: meta.artist, lines: parseNeteaseYrc(lData.qrc), isWordLevel: true, hasTranslation: Boolean(lData.trans) };
-            if (lData.lrc) return { title: item.name || meta.title, artist: meta.artist, lines: parseLrc(lData.lrc), isWordLevel: false, hasTranslation: Boolean(lData.trans) };
-          }
-        }
-        return null;
-      }
-    },
-    {
-      label: 'LRCLIB 开放词库', key: 'lrclib',
-      fn: async () => {
-        const q = new URLSearchParams({ track_name: meta.title, artist_name: meta.artist || '' });
-        const res = await fetch(`https://lrclib.net/api/get?${q.toString()}`);
-        if (res.ok) {
-          const json = await res.json();
-          if (json.syncedLyrics) {
-            return { title: meta.title, artist: meta.artist, lines: parseLrc(json.syncedLyrics).map(l => ({ start: l.time, end: l.time + 4000, original: l.text })), isWordLevel: false, hasTranslation: false };
-          }
-        }
-        return null;
-      }
-    }
+    { label: '酷狗音乐', key: 'kugou', fn: () => f.fetchKugou(meta.title, meta.artist) },
+    { label: '网易云音乐', key: 'netease', fn: () => f.fetchNetease(meta.title, meta.artist) },
+    { label: 'QQ音乐', key: 'tencent', fn: () => f.fetchQQ(meta.title, meta.artist) },
+    { label: 'LRCLIB 开放词库', key: 'lrclib', fn: () => f.fetchLrcLib(meta.title, meta.artist) },
   ];
 
   const outcomes = (await Promise.all(sources.map(async (s) => {
     try {
       const r = await s.fn();
       if (!r || !Array.isArray(r.lines) || r.lines.length === 0) return { src: s, cand: null };
-      const cand = { ...r, label: s.label, title: r.title || meta.title, artist: r.artist || meta.artist };
+      const cand = {
+        ...r,
+        label: s.label,
+        title: r.title || '',
+        artist: r.artist || '',
+        album: r.album || '',
+        duration: Number(r.duration) || 0,
+      };
       cand.score = calculateLyricMatchScore(meta, cand);
       return { src: s, cand };
     } catch (e) {
+      logCatch('playlists', e);
       return { src: s, cand: null };
     }
   })));
@@ -1497,19 +1706,19 @@ async function openLocalLyricMatch(idx, folder) {
   }
 
   body.innerHTML = cands.map((c, i) => {
-    const preview = (c.lines.slice(0, 2).map(l => escapeHtml(l.original || l.text || '')).join(' / ')) || '（无文本预览）';
-    const first = i === 0 && c.score >= 60;
+    const first = i === 0 && c.score >= 70;
     const tagCls = c.isWordLevel ? 'feat-active' : 'score-med';
+    const scoreCls = c.score >= 85 ? 'score-high' : (c.score >= 65 ? 'score-med' : 'score-low');
     return `
       <div class="lyric-source-option" data-llm-pick="${i}" style="align-items:flex-start;gap:10px;${first ? 'border-color:var(--theme-color,#3b82f6);' : ''}">
         <div style="flex:1;min-width:0;">
           <div style="font-weight:600;font-size:13px;color:#fff;display:flex;align-items:center;gap:6px;">
-            ${escapeHtml(c.title || meta.title)} ${first ? '<span style="font-size:10px;color:var(--theme-color,#3b82f6);">推荐</span>' : ''}
+            ${escapeHtml(c.title || '（无曲名）')} ${first ? '<span style="font-size:10px;color:var(--theme-color,#3b82f6);">推荐</span>' : ''}
           </div>
-          <div style="font-size:11px;opacity:.7;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(c.artist || meta.artist || '未知歌手')}</div>
+          <div style="font-size:11px;opacity:.7;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(c.artist || '未知歌手')}</div>
         </div>
         <span class="lyric-badge ${tagCls}" style="flex:0 0 auto;">${_llmRadioEmoji(c)}</span>
-        <span class="lyric-badge score-high" style="flex:0 0 auto;">${c.score}%</span>
+        <span class="lyric-badge ${scoreCls}" style="flex:0 0 auto;">${c.score}%</span>
         <div style="flex:0 0 auto;display:flex;gap:8px;">
           <span class="lyric-badge" style="flex:0 0 auto;">${escapeHtml(c.sourceName || c.label)}</span>
           <button class="setting-btn primary" style="padding:4px 12px;" data-llm-adopt="${i}">采用</button>
@@ -1569,7 +1778,7 @@ function renderNowPlayingDetail() {
             html += `
                 <div class="rank-list-head">
                     <div class="play-all-btn" id="playAllBtn" data-pid="__now_playing__">
-                        <svg viewBox="0 0 24 24" width="14" height="14" fill="#fff"><path d="M6 4l14 8-14 8V4z" stroke="#fff" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"></path></svg>
+                        <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M6 4l14 8-14 8V4z"></path></svg>
                         <span>播放全部（${playlist.length}）</span>
                     </div>
                     ${playlist.length >= 2 ? `<button class="setting-btn icon-btn" id="npShuffleBtn" title="随机排序（打乱当前队列）" aria-label="随机排序" style="width:34px;height:34px;padding:0;display:inline-flex;align-items:center;justify-content:center;">
@@ -1581,12 +1790,13 @@ function renderNowPlayingDetail() {
                 const artist = escapeHtml(track.artist || '未知歌手');
                 const cover = track.cover || '';
                 const isActive = (idx === currentTrackIndex);
+                const srcIconHtml = songSourceIconHtml(track, 13);
                 html += ``
                     + `<div class="result-item${isActive ? ' now-playing-active' : ''}" data-sidx="${idx}">`
                         + `<img class="result-cover" src="${escapeHtml(cover)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">`
                         + `<div class="result-info">`
                             + `<div class="result-title">${title}</div>`
-                            + `<div class="result-artist">${artist}${(typeof Aria.__platformIconHTML === 'function' ? Aria.__platformIconHTML(track.source || track.src) : '')}</div>`
+                            + `<div class="result-artist result-artist-with-src">${srcIconHtml}<span class="result-artist-txt">${artist}</span></div>`
                         + `</div>`
                         + `<div class="result-actions">`
                             + `<button class="result-action-btn" data-action="addpl-np" data-sidx="${idx}" title="添加到歌单">`
@@ -1643,7 +1853,7 @@ function renderPlaylistDetail(playlistId) {
             html += `
                 <div class="rank-list-head">
                     <div class="play-all-btn" id="playAllBtn" data-pid="${escapeHtml(pl.id)}">
-                        <svg viewBox="0 0 24 24" width="14" height="14" fill="#fff"><path d="M6 4l14 8-14 8V4z" stroke="#fff" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"></path></svg>
+                        <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M6 4l14 8-14 8V4z"></path></svg>
                         <span>播放全部（${pl.songs.length}）</span>
                     </div>
                     ${bEdit
@@ -1676,13 +1886,14 @@ function renderPlaylistDetail(playlistId) {
                     ? `<img class="result-cover" src="${escapeHtml(cover)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">`
                     : `<div class="result-cover" style="display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,0.1);"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="rgba(255,255,255,0.4)" stroke-width="2"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg></div>`;
                 const checked = bSel.has(idx) ? ' checked' : '';
+                const srcIconHtml = songSourceIconHtml(song, 13);
                 html += `
                     <div class="result-item playlist-song-drag-item${bEdit ? ' pl-edit-on' : ''}" draggable="true" data-pid="${escapeHtml(pl.id)}" data-sidx="${idx}">
                         ${bEdit ? `<input type="checkbox" class="pl-multi-cb" data-sidx="${idx}"${checked}>` : ''}
                         ${coverHtml}
                         <div class="result-info">
                             <div class="result-title">${title}</div>
-                            <div class="result-artist">${artist}${(typeof Aria.__platformIconHTML === 'function' ? Aria.__platformIconHTML(song.source || song.src) : '')}</div>
+                            <div class="result-artist result-artist-with-src">${srcIconHtml}<span class="result-artist-txt">${artist}</span></div>
                         </div>
                         <div class="result-actions">
                             <button class="result-action-btn" data-action="playnext-pl" data-sidx="${idx}" title="下一首播放">
@@ -1862,7 +2073,7 @@ function renderAddToPlaylistList() {
 
 /* 从歌单歌曲对象播放（复用 loadOnlineSong / 本地播放逻辑） */
 async function playFromPlaylistSong(song) {
-            closePlaylists();
+            if (!document.body.classList.contains('aria-hub-open')) closePlaylists();
             playlistsHintEl.textContent = `加载中: ${song.title}`;
             if (song.source && song.id) {
                 const songInfo = { id: song.id, mid: song.mid || '', song: song.title, singer: song.artist, cover: song.cover };
@@ -1913,7 +2124,7 @@ async function playEntirePlaylist(playlistId) {
             const playlists = getPlaylists();
             const pl = playlists.find(p => p.id === playlistId);
             if (!pl || pl.songs.length === 0) return;
-            closePlaylists();
+            if (!document.body.classList.contains('aria-hub-open')) closePlaylists();
             playlistsHintEl.textContent = `正在加载歌单: ${pl.name}`;
             const q = buildCollectionQueue(pl.songs, 0);
             if (!q.playlist.length) return;

@@ -48,6 +48,7 @@ let _env = null;
 let _installed = false;
 let _tier = TIER_NONE;
 let _occluded = false;
+let _stageOccluded = false;
 /** @type {any} */
 let _blurTimer = null;
 /** @type {any} */
@@ -161,9 +162,26 @@ export function backgroundThrottleSnapshot() {
         hidden,
         focused,
         occluded: _occluded,
+        stageOccluded: _stageOccluded,
         paused: Array.from(_paused.keys()),
         targets: _targets.map(t => t.id),
     };
+}
+
+/**
+ * 虚拟舞台遮挡（例如双态工作区切入「发现/曲库」玻璃层时）：
+ * 立刻休眠 TIER_HIDDEN 下的重型视觉/GPU 渲染循环，音频、桌面歌词与底栏轻歌词照常运行。
+ * @param {boolean} occluded
+ */
+export function setStageOccluded(occluded) {
+    const next = !!occluded;
+    if (_stageOccluded === next) return _tier;
+    _stageOccluded = next;
+    return syncBackgroundThrottle(next ? 'stage-occluded' : 'stage-visible');
+}
+
+export function isStageOccluded() {
+    return _stageOccluded;
 }
 
 /** @param {any} reason @returns {void} */
@@ -187,6 +205,7 @@ export function onBackgroundThrottleChange(listener) {
 
 function computeTier() {
     if (!bgThrottlePrefs().enabled) return TIER_NONE;
+    if (_stageOccluded) return TIER_HIDDEN;
     const doc = _env && _env.document;
     if (!doc) return TIER_NONE;
     if (doc.hidden === true) return TIER_HIDDEN;
@@ -374,6 +393,7 @@ export function installBackgroundThrottle(deps = {}) {
         clearBlurTimer();
         stopReassert();
         _occluded = false;
+        _stageOccluded = false;
         /** @type {any[]} */ (unbinds).forEach(fn => { try { fn(); } catch (e) { logCatch('backgroundThrottle', e); } });
         /* 卸载必须把停下过的循环交还原主，不能给下一次装配留脏账 */
         syncBackgroundThrottle('uninstall', TIER_NONE);

@@ -6,6 +6,7 @@
 import { setHint } from './120-search-results.js';
 import { loadOnlineSong } from './175-track-index-online.js';
 import { logInfo, logWarn, logError } from '../services/log.js';
+import { toSimplified } from '../services/vendor/han-convert/index.mjs';
 
 /* 从随机API获取一首歌并播放（限流：最多2s内4次） */
 globalThis.randomFetchCount = 0;
@@ -85,33 +86,54 @@ if (typeof window !== 'undefined') window.showToast = showToast;
 function calculateSongMatchScore(targetTitle, targetArtist, candTitle, candArtist, targetAlbum, candAlbum, targetDurMs, candDurMs) {
             if (!candTitle) return 0;
 
-            /* ---- 归一化 ---- */
-            // 去 (feat. Xxx) / (Live) / [伴奏] 等版本与 feat 标记
+            /* ---- 归一化（含繁简统一 + 全角半角） ---- */
+            const VER_RE = /(instrumental|inst\b|off\s*vocal|karaoke|remix|mix\b|version|ver\.?|cover|live|edit|arrange|demo|speed\s*up|slowed?|伴奏|纯音乐|无人声|钢琴版|吉他版|翻唱|dj版?|加速版?|减速版?|完整版|片段|铃声|试听|戏腔|现场|カラオケ|インスト|リミックス|remaster(?:ed)?)/iu;
+            const hasVerTag = (s) => {
+                let hit = false;
+                String(s || '').replace(/[\(\[（【]([^\)\]）】]+)[\)\]）】]/gu, (_, c) => { if (VER_RE.test(c)) hit = true; return ''; });
+                return hit;
+            };
             const stripMeta = s => (s || '')
                 .replace(/[\(\[（【]\s*(feat|featuring|ft)\.?\s+[^\)\]）】]+[\)\]）】]/gi, '')
                 .replace(/\b(feat|featuring|ft)\.?\s+.+$/i, '')
-                .replace(/[\(\[（【]([^\)\]）】]+)[\)\]）】]/g, (m, content) => {
-                    return /(instrumental|inst|off\s*vocal|karaoke|remix|mix|version|ver\.?|cover|live|edit|arrange|伴奏|カラオケ|インスト|リミックス|remaster)/iu.test(content) ? m : '';
-                });
-            const normalize = str => (str || '')
+                .replace(/[\(\[（【]([^\)\]）】]+)[\)\]）】]/g, (m, content) => (VER_RE.test(content) ? m : ''));
+            const normalize = str => toSimplified(str || '')
+                .replace(/[０-９Ａ-Ｚａ-ｚ]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
                 .toLowerCase()
                 .replace(/[\p{P}\p{S}\s\u3000]/gu, '')
                 .trim();
             const nT = normalize(stripMeta(targetTitle));
             const nC = normalize(stripMeta(candTitle));
 
-            if (!nT || !nC) return 50;
+            if (!nT || !nC) return 45;
+            const versionMismatch = hasVerTag(targetTitle) !== hasVerTag(candTitle);
 
-            /* ---- 文本相似度（Jaccard 字符集 + 包含长度比） ---- */
+            /* ---- 顺序敏感相似度（LCS 占比 + 字符集 Jaccard） ---- */
+            const lcsLen = (a, b) => {
+                let prev = new Uint16Array(b.length + 1);
+                let cur = new Uint16Array(b.length + 1);
+                for (let i = 1; i <= a.length; i++) {
+                    const ca = a.charCodeAt(i - 1);
+                    for (let j = 1; j <= b.length; j++) {
+                        cur[j] = ca === b.charCodeAt(j - 1) ? prev[j - 1] + 1 : Math.max(prev[j], cur[j - 1]);
+                    }
+                    const tmp = prev; prev = cur; cur = tmp; cur.fill(0);
+                }
+                return prev[b.length];
+            };
             const similarity = (a, b) => {
                 if (!a || !b) return 0;
                 if (a === b) return 1;
-                if (a.includes(b) || b.includes(a)) return Math.min(a.length, b.length) / Math.max(a.length, b.length);
+                const minLen = Math.min(a.length, b.length);
+                const maxLen = Math.max(a.length, b.length);
+                if ((a.includes(b) || b.includes(a)) && minLen >= 2) return minLen / maxLen;
+                const lcs = lcsLen(a, b) / maxLen;
                 const setA = new Set(a);
                 const setB = new Set(b);
                 let inter = 0;
                 for (const ch of setA) if (setB.has(ch)) inter++;
-                return inter / Math.max(new Set([...setA, ...setB]).size, 1);
+                const jacc = inter / Math.max(new Set([...setA, ...setB]).size, 1);
+                return 0.72 * lcs + 0.28 * jacc;
             };
 
             /* ---- 歌手拆分（feat/与/、等分隔符），主歌手命中加权 ---- */
@@ -121,7 +143,8 @@ function calculateSongMatchScore(targetTitle, targetArtist, candTitle, candArtis
             const sArtists = splitArtists(candArtist);
             let artistSim;
             if (tArtists.length === 0 || sArtists.length === 0) {
-                artistSim = similarity(targetArtist, candArtist);
+                artistSim = (tArtists.length === 0 && sArtists.length === 0) ? 0.65
+                    : (tArtists.length === 0 ? 0.65 : 0);
             } else {
                 let matchCount = 0;
                 for (const a1 of tArtists) {
@@ -135,45 +158,43 @@ function calculateSongMatchScore(targetTitle, targetArtist, candTitle, candArtis
                 const tokenSim = matchCount / Math.max(tArtists.length, sArtists.length);
                 const mainHit = tArtists[0] && sArtists[0] &&
                     (tArtists[0] === sArtists[0] || (tArtists[0].length >= 3 && sArtists[0].includes(tArtists[0])) || (sArtists[0].length >= 3 && tArtists[0].includes(sArtists[0])));
-                artistSim = Math.max(mainHit ? Math.max(tokenSim, 0.7) : tokenSim, similarity(targetArtist, candArtist));
+                artistSim = Math.max(mainHit ? Math.max(tokenSim, 0.72) : tokenSim, similarity(normalize(targetArtist), normalize(candArtist)));
             }
 
-            /* ---- 权重评分 ---- */
-            const TITLE_W = 45, ARTIST_W = 25, ALBUM_W = 30;
+            /* ---- 权重评分：缺失专辑时不送白分 ---- */
+            const hasAlbumPair = Boolean(targetAlbum && targetAlbum.trim() && candAlbum && candAlbum.trim());
+            const TITLE_W = hasAlbumPair ? 45 : 58;
+            const ARTIST_W = hasAlbumPair ? 25 : 34;
+            const ALBUM_W = hasAlbumPair ? 30 : 0;
             const titleSim = similarity(nT, nC);
             const titleScore = titleSim * TITLE_W;
-            const artistScore = (targetArtist && targetArtist.trim()) ? artistSim * ARTIST_W : ARTIST_W;
-            let albumScore = ALBUM_W;
+            const artistScore = (targetArtist && targetArtist.trim()) ? artistSim * ARTIST_W : (ARTIST_W * 0.7);
+            let albumScore = hasAlbumPair ? 0 : 8; // 仅缺专辑时保留最高 92+8=100 上限
             let albumSim = null;
-            if (targetAlbum && targetAlbum.trim()) {
-                if (candAlbum && candAlbum.trim()) {
-                    albumSim = similarity(normalize(stripMeta(targetAlbum)), normalize(stripMeta(candAlbum)));
-                    albumScore = albumSim * ALBUM_W;
-                } else {
-                    albumScore = 0; // 目标有专辑但候选无 → 不给分
-                }
+            if (hasAlbumPair) {
+                albumSim = similarity(normalize(stripMeta(targetAlbum)), normalize(stripMeta(candAlbum)));
+                albumScore = albumSim * ALBUM_W;
             }
             const identityScore = titleScore + artistScore + albumScore;
 
-            /* ---- 身份硬约束：标题或歌手专辑双丢 → 封顶 74（上游参考项目 AUTO_MATCH_COMPONENT_MISS_SCORE_CAP） ---- */
-            const titleMatched = titleSim >= 0.65;
-            const artistMatched = !(targetArtist && targetArtist.trim()) || artistSim >= 0.5;
-            const albumMatched = (targetAlbum && targetAlbum.trim())
-                ? (candAlbum && candAlbum.trim() ? (albumSim ?? 0) >= 0.65 : null)
-                : null;
+            /* ---- 身份硬约束 ---- */
+            const titleMatched = titleSim >= 0.68;
+            const artistMatched = !(targetArtist && targetArtist.trim()) || artistSim >= 0.55;
+            const albumMatched = hasAlbumPair ? (albumSim ?? 0) >= 0.65 : null;
             const hasReliableIdentity = artistMatched || albumMatched === true;
-            let finalScore = (!titleMatched || !hasReliableIdentity) ? Math.min(identityScore, 74) : identityScore;
+            let finalScore = (!titleMatched || !hasReliableIdentity) ? Math.min(identityScore, 66) : identityScore;
+            if (versionMismatch) finalScore = Math.min(finalScore, 64);
 
-            /* ---- 时长乘子（上游参考项目 duration）：±1s=1.0 / ±3s=0.95 / ±5s=0.75 / ±10s=0.35 / 更远=0.1 ---- */
+            /* ---- 时长乘子 ---- */
             const normalizeDur = d => {
                 if (!d || !Number.isFinite(d) || d <= 0) return 0;
-                return d > 12 * 60 * 60 * 1000 ? d / 1000 : d; // 防御 ms×1000 误传
+                return d > 12 * 60 * 60 * 1000 ? d / 1000 : d;
             };
             const td = normalizeDur(targetDurMs);
             const cd = normalizeDur(candDurMs);
             if (td > 0 && cd > 0) {
                 const diff = Math.abs(td - cd);
-                const mult = diff <= 1000 ? 1 : diff <= 3000 ? 0.95 : diff <= 5000 ? 0.75 : diff <= 10000 ? 0.35 : 0.1;
+                const mult = diff <= 1500 ? 1 : diff <= 4000 ? 0.94 : diff <= 8000 ? 0.72 : diff <= 15000 ? 0.42 : 0.15;
                 finalScore = finalScore * mult;
             }
 

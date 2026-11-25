@@ -5,10 +5,10 @@
  * ============================================================ */
 import { PVEngine } from '../core/pvEngine/PVEngine.js';
 import { TunnelEngine } from '../core/tunnelEngine/TunnelEngine.js';
-import { triggerAiAnalysisIfNeeded } from '../core/aiAnalyzer.js';
-import { updateAiSettingsPreview } from '../services/aiAnalyzer.js';
+import { triggerAiAnalysisIfNeeded, updateAiSettingsPreview } from '../services/aiAnalyzer.js';
 import { state } from '../infrastructure/state.js';
-import { EQ_STORAGE_KEY, SETTINGS_STORAGE_KEY } from '../config/constants.js';
+import { AI_PROVIDERS, EQ_STORAGE_KEY, SETTINGS_STORAGE_KEY } from '../config/constants.js';
+import { createAiProviderIconEl } from '../config/aiProviderIcons.js';
 import { formatTime } from '../utils/formatters.js';
 import { volumePercentToGain } from '../utils/volumeCurve.js';
 import { aiCacheCount } from '../services/aiCache.js';
@@ -310,7 +310,8 @@ function refreshSettingsUI() {
                 const statusText = document.getElementById('aiStatusText');
                 const statusDetail = document.getElementById('aiStatusDetail');
                 if (statusText) {
-                    const hasKey = Boolean(appSettings.ai && appSettings.ai.apiKey && appSettings.ai.apiKey.trim().length >= 5);
+                    const _aiProvCfg = AI_PROVIDERS[(appSettings.ai && appSettings.ai.provider) || 'openai'] || {};
+                    const hasKey = Boolean(_aiProvCfg.noAuthRequired || (appSettings.ai && appSettings.ai.apiKey && appSettings.ai.apiKey.trim().length >= 5));
                     statusText.textContent = hasKey ? '未分析' : '未配置 Key';
                 }
                 if (statusDetail) {
@@ -609,6 +610,17 @@ document.getElementById('profileEffectItems').innerHTML = effectsHtml;
 
 /* ========== 自定义下拉选择器（委托给 ui/settingsPrimitives.js） ========== */
 /* DROPDOWN_OPTIONS 已提升至顶部 */
+function decorateAiProviderDropdownEl(opt, el) {
+            if (!opt || !el) return;
+            const labelText = el.textContent || opt.label || '';
+            el.textContent = '';
+            el.appendChild(createAiProviderIconEl(String(opt.value || 'custom')));
+            const span = document.createElement('span');
+            span.className = 'setting-dd-lbl';
+            span.textContent = labelText;
+            el.appendChild(span);
+        }
+
 function initCustomDropdowns() {
             ensureDropdownDocClose();
 
@@ -624,7 +636,11 @@ function initCustomDropdowns() {
                 if (!setting) return;
                 const options = DROPDOWN_OPTIONS[setting] || [];
                 const currentVal = getSettingValue(setting);
+                const extraOpts = setting === 'aiProvider'
+                    ? { decorateItem: decorateAiProviderDropdownEl, decorateTrigger: decorateAiProviderDropdownEl }
+                    : {};
                 mountDropdown(dd, options, currentVal, {
+                    ...extraOpts,
                     onSelect: (opt) => setSettingValue(setting, opt.value),
                 });
             });
@@ -828,22 +844,12 @@ if (typeof window !== "undefined") window.addEventListener('load', function() {
             }
 
             function switchView(mode) {
-                /* ★ 模式切换丝滑过渡：快速主题色弥散遮罩淡入→切换→淡出，消除硬切感 */
-                try {
-                    const fade = document.createElement('div');
-                    fade.className = 'view-switch-fade';
-                    document.body.appendChild(fade);
-                    requestAnimationFrame(() => {
-                        fade.style.opacity = '1';
-                        setTimeout(() => {
-                            fade.style.opacity = '0';
-                            setTimeout(() => fade.remove(), 420);
-                        }, 150);
-                    });
-                } catch (e) { /* 过渡失败不影响切换 */ }
-
-                const wasFlyin = playerContainer.classList.contains('view-flyin');
-                const wasWordcloud = playerContainer.classList.contains('view-wordcloud');
+                /* ★ 轻量中性柔光切换提示：取消全屏主题色实底遮罩（避免切玻璃龛等延迟编译模式时全屏闪一下主题色空屏） */
+                const wasFlyin = playerContainer.classList.contains('view-flyin') || currentViewMode === 'flyin';
+                const wasWordcloud = playerContainer.classList.contains('view-wordcloud')
+                    || currentViewMode === 'wordcloud'
+                    || !!wordcloudLayoutDone
+                    || !!(typeof document !== 'undefined' && document.getElementById('wcZoom'));
                 currentViewMode = mode;
                 if (typeof window !== 'undefined') window.currentViewMode = mode;
                 
@@ -859,7 +865,10 @@ if (typeof window !== "undefined") window.addEventListener('load', function() {
                     if (appSettings.modeSettings && appSettings.modeSettings[mode]) {
                         mainVisManager.applySettings(appSettings.modeSettings[mode]);
                     }
-                    mainVisManager.update(audio ? audio.currentTime : 0);
+                    const visBaseMs = (audio && (audio.readyState > 0 || audio.currentTime > 0))
+                        ? audio.currentTime * 1000
+                        : (typeof currentTime === 'number' ? currentTime : 0);
+                    mainVisManager.update(Math.max(0, visBaseMs + (typeof lyricOffset === 'number' ? lyricOffset : 0)) / 1000);
                 } else {
                     if (mainVisManager) mainVisManager.destroy();
                 }
@@ -1057,8 +1066,9 @@ setTimeout(() => { if (typeof flyinAutoScaleFont === 'function') flyinAutoScaleF
                             updateLyricsHighlight();
                         }
                     }
-                    /* 延迟执行词云排版，确保 DOM 已渲染 */
+                    /* 延迟执行词云排版，确保 DOM 已渲染（若期间已切走则跳过，避免回染其它模式） */
                     setTimeout(() => {
+                        if (!playerContainer.classList.contains('view-wordcloud')) return;
                         layoutWordCloud();
                         if (activeLineIndex >= 0) {
                             updateWordcloudCamera();
@@ -1068,6 +1078,11 @@ setTimeout(() => { if (typeof flyinAutoScaleFont === 'function') flyinAutoScaleF
                     /* 移除飞入模式几何线框 */
                     const wfEl = typeof document !== 'undefined' ? document.getElementById('view-flyin-wireframes') : null;
                     if (wfEl) wfEl.remove();
+                }
+                /* 从词云模式切回其他模式：先清理词云排版内联样式、#wcZoom 焦距层与 scrollEl 巨大宽高，
+                   再做下方的一次性重渲染与滚动吸附（避免先渲染后清理导致测量错宽与双重重绘） */
+                if (wasWordcloud && mode !== 'wordcloud') {
+                    cleanupWordCloud();
                 }
                 /* 从飞入或词云模式切回普通模式：重新渲染歌词，清除模式特有内联样式 */
                 if ((wasFlyin || wasWordcloud) && mode !== 'flyin' && mode !== 'wordcloud') {
@@ -1089,20 +1104,6 @@ setTimeout(() => { if (typeof flyinAutoScaleFont === 'function') flyinAutoScaleF
                     });
                     if (activeLineIndex >= 0 && lineElements.length > 0) {
                         /* ★ 渲染后立即吸附到当前行（旧逻辑手写同一计算，改为复用统一函数） */
-                        snapScrollToActiveLine();
-                    }
-                }
-                /* 从词云模式切回其他模式：清理排版内联样式并重新渲染 */
-                if (wasWordcloud && mode !== 'wordcloud') {
-                    cleanupWordCloud();
-                    if (lyrics.length > 0) {
-                        renderLyrics(lyrics);
-                        if (activeLineIndex >= 0) {
-                            updateLyricsHighlight();
-                        }
-                    }
-                    /* 恢复滚动定位 */
-                    if (activeLineIndex >= 0 && lineElements.length > 0) {
                         snapScrollToActiveLine();
                     }
                 }
@@ -1147,6 +1148,7 @@ setTimeout(() => { if (typeof flyinAutoScaleFont === 'function') flyinAutoScaleF
             }
 
             /* 打开样式切换弹窗 */
+            /* 打开样式切换弹窗（提前预热视觉引擎模块，切玻璃龛等 WebGL 模式首帧零卡顿） */
             function openViewModePopup() {
                 if (!viewModeOverlay) return;
                 /* 先更新选中状态 */
@@ -1154,6 +1156,11 @@ setTimeout(() => { if (typeof flyinAutoScaleFont === 'function') flyinAutoScaleF
                     card.classList.toggle('active', card.dataset.mode === currentViewMode);
                 });
                 viewModeOverlay.classList.add('visible');
+                if (mainVisManager && typeof mainVisManager.preload === 'function') {
+                    ['vitrail', 'prism', 'jizura', 'astrolabe', 'focalcut'].forEach((m) => {
+                        try { mainVisManager.preload(m); } catch (_err) { /* ignore */ }
+                    });
+                }
             }
 
             /* 关闭样式切换弹窗 */
@@ -1353,7 +1360,10 @@ setTimeout(() => { if (typeof flyinAutoScaleFont === 'function') flyinAutoScaleF
             const bottomPlayModeIcon = typeof document !== 'undefined' ? document.getElementById('bottomPlayModeIcon') : null;
             function updateBottomPlayMode() {
                 const modeLabels = { loop: '单曲循环', random: '随机播放', sequence: '顺序播放' };
-                if (bottomModeText) bottomModeText.textContent = modeLabels[playMode] || playMode;
+                const rawModeLbl = modeLabels[playMode] || playMode;
+                if (bottomModeText) bottomModeText.textContent = (globalThis.AriaI18n && typeof globalThis.AriaI18n.translatePhrase === 'function')
+                    ? globalThis.AriaI18n.translatePhrase(rawModeLbl)
+                    : rawModeLbl;
                 /* 同步图标 */
                 if (bottomPlayModeIcon && playModeIcons[playMode]) {
                     bottomPlayModeIcon.innerHTML = playModeIcons[playMode];
@@ -1579,9 +1589,9 @@ setTimeout(() => { if (typeof flyinAutoScaleFont === 'function') flyinAutoScaleF
 
             /* ========== 关闭所有弹出菜单 ========== */
             function closeAllPopups() {
-                speedSubmenu.classList.remove('open');
-                volumeSliderPopup.classList.remove('open');
-                moreSubmenu.classList.remove('open');
+                speedSubmenu?.classList.remove('open');
+                volumeSliderPopup?.classList.remove('open');
+                moreSubmenu?.classList.remove('open');
             }
             if (typeof document !== "undefined") document.addEventListener('click', (e) => {
                 if (!e.target.closest('.speed-menu-wrapper') &&

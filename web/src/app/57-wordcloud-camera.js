@@ -14,17 +14,100 @@ import { updateMobileLyricPreview } from './60-mobile-dual-page.js';
    埋点每帧一次 Map.get + 几次数值运算，无分配、不读 DOM。 */
 import { frame as probeFrame, registerLoop } from '../core/frameProbe.js';
 
-/* ★ 摄像机统一写入入口：平移 + 缩放走纯 GPU 合成器层（零 CSS zoom 重栅格化抖动） */
+/* ★ 摄像机统一写入入口：平移 + 缩放走纯 GPU 合成器层（零每帧 zoom 重排、零冗余 DOM 查询） */
+let _wcZoomRef = null;
+let _wcLastPosWritten = '';
+let _wcLastScaleWritten = -1;
+let _wcViewW = 0;
+let _wcViewH = 0;
+let _wcResizeObs = null;
+
+function _wcSyncViewportSize(container) {
+    if (!container) return;
+    const w = container.clientWidth;
+    const h = container.clientHeight;
+    if (w >= 40 && h >= 40) {
+        _wcViewW = w;
+        _wcViewH = h;
+    }
+    if (!_wcResizeObs && typeof ResizeObserver !== 'undefined') {
+        try {
+            _wcResizeObs = new ResizeObserver((entries) => {
+                for (let i = 0; i < entries.length; i++) {
+                    const cr = entries[i].contentRect;
+                    if (cr && cr.width >= 40 && cr.height >= 40) {
+                        _wcViewW = cr.width;
+                        _wcViewH = cr.height;
+                    }
+                }
+            });
+            _wcResizeObs.observe(container);
+        } catch {
+            /* ResizeObserver 不可用时退回惰性读取 */
+        }
+    }
+}
+
 globalThis.__wcSetCam = function (x, y, s, settled) {
-    const sc = typeof document !== 'undefined' ? document.getElementById('lyricsScroll') : null;
+    if (!wcScrollRef || !wcScrollRef.isConnected) {
+        wcScrollRef = typeof document !== 'undefined' ? document.getElementById('lyricsScroll') : null;
+        _wcZoomRef = null;
+        _wcLastPosWritten = '';
+        _wcLastScaleWritten = -1;
+    }
+    const sc = wcScrollRef;
     if (!sc) return;
-    sc.style.transform = `translate3d(${x.toFixed(2)}px, ${y.toFixed(2)}px, 0)`;
-    const z = sc.querySelector('#wcZoom');
+    const posKey = `${x.toFixed(2)},${y.toFixed(2)}`;
+    if (posKey !== _wcLastPosWritten) {
+        _wcLastPosWritten = posKey;
+        sc.style.transform = `translate3d(${x.toFixed(2)}px, ${y.toFixed(2)}px, 0)`;
+    }
+    if (!_wcZoomRef || !_wcZoomRef.isConnected) {
+        _wcZoomRef = sc.querySelector('#wcZoom');
+        _wcLastScaleWritten = -1;
+    }
+    const z = _wcZoomRef;
     if (!z) return;
     if (typeof settled === 'boolean') globalThis.__wcCamSettled = settled;
-    z.style.zoom = '1';
-    z.style.transform = `scale(${s.toFixed(4)})`;
+    if (Math.abs(s - _wcLastScaleWritten) >= 0.0002) {
+        _wcLastScaleWritten = s;
+        z.style.transform = `scale(${s.toFixed(4)})`;
+    }
 };
+
+/* ★ 临界阻尼弹簧相机状态（C1 速度连续，消除逐字重启补间导致的顿挫与急刹） */
+const wcSpring = {
+    vx: 0,
+    vy: 0,
+    vs: 0,
+    targetX: null,
+    targetY: null,
+    targetS: null,
+    omega: 9.5,
+    lastTs: 0,
+    rafId: 0,
+    manualMode: false,
+    dragPending: false,
+    dragX: 0,
+    dragY: 0,
+};
+
+function _wcStopManualRaf() {
+    if (wcSpring.rafId && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(wcSpring.rafId);
+    }
+    wcSpring.rafId = 0;
+}
+
+function _wcStepSpringAxis(cur, target, vel, omega, dt) {
+    const d = cur - target;
+    const e = Math.exp(-omega * dt);
+    const b = vel + omega * d;
+    return [
+        target + (d + b * dt) * e,
+        (vel - omega * b * dt) * e,
+    ];
+}
 
 /* ★ 切回前台时对齐物理状态：防止后台久停后纵波跨 30 行暴走或词云旧补间瞬移 */
 function snapLyricsWaveOnResume() {
@@ -39,13 +122,58 @@ function snapLyricsWaveOnResume() {
             nd.lastY = -99999;
         }
     }
+    _wcStopManualRaf();
     wcTween = null;
+    wcSpring.vx = 0;
+    wcSpring.vy = 0;
+    wcSpring.vs = 0;
+    wcSpring.lastTs = 0;
+    wcSpring.manualMode = false;
     wcLastTransform = '';
+    _wcLastPosWritten = '';
+    _wcLastScaleWritten = -1;
 }
 
 let wcSettleAt = 0;
 let wcLastFocusLine = -1;
 let wcLastDepthLine = -1;
+let _wcLastCullX = -99999;
+let _wcLastCullY = -99999;
+let _wcLastCullS = -1;
+let _wcLastCullLine = -1;
+
+/* ★ 词云视口裁剪（画布坐标 O(N) 标量比较，零回流）：
+   仅让视口 + 360px 预加载边距内的 ~10~15 行参与 GPU 模糊合成，隐藏远端离屏行 */
+function cullWordcloudLines(camX, camY, camS, viewW, viewH, force = false) {
+    if (!wordcloudLayoutDone || !lineElements.length || camS <= 0) return;
+    if (!force &&
+        Math.abs(camX - _wcLastCullX) < 48 &&
+        Math.abs(camY - _wcLastCullY) < 48 &&
+        Math.abs(camS - _wcLastCullS) < 0.04 &&
+        activeLineIndex === _wcLastCullLine) {
+        return;
+    }
+    _wcLastCullX = camX;
+    _wcLastCullY = camY;
+    _wcLastCullS = camS;
+    _wcLastCullLine = activeLineIndex;
+
+    const pad = 360;
+    const minX = (-camX - pad) / camS;
+    const maxX = (viewW - camX + pad) / camS;
+    const minY = (-camY - pad) / camS;
+    const maxY = (viewH - camY + pad) / camS;
+    for (let i = 0; i < lineElements.length; i++) {
+        const el = lineElements[i];
+        if (!el) continue;
+        const box = el._wcBox;
+        if (!box) continue;
+        const keep = Math.abs(i - activeLineIndex) <= 2 ||
+            (box.x + box.w >= minX && box.x <= maxX && box.y + box.h >= minY && box.y <= maxY);
+        const want = keep ? '' : 'hidden';
+        if (el.style.visibility !== want) el.style.visibility = want;
+    }
+}
 
 /* ============================================================
  * ★ 默认/歌词模式：AM 风格弹性滚动 + 间奏三点（Apple Music / AMLL 思路）
@@ -1070,6 +1198,258 @@ function applyLineSpringPolicy(activeIdx) {
 /* 模块即启动：默认/歌词模式常驻 rAF（播放/暂停/滚轮浏览都可用） */
 ensureLyricsFxLoop();
 
+/* ★ 增量景深与星轨高亮：仅更新旧/新邻域，避免切行时扫描整张 DOM/SVG 引发卡顿 */
+function _wcSyncDepthAndConstellation(scrollEl, prevLine, curLine) {
+    const n = lineElements.length;
+    if (prevLine < 0 || prevLine >= n) {
+        for (let i = 0; i < n; i++) {
+            const dist = Math.abs(i - curLine);
+            const depth = dist === 0 ? '0' : (dist === 1 ? '1' : (dist <= 3 ? '2' : '3'));
+            if (lineElements[i].dataset.wcDepth !== depth) {
+                lineElements[i].dataset.wcDepth = depth;
+            }
+        }
+    } else {
+        const updateRange = (center) => {
+            const lo = Math.max(0, center - 4);
+            const hi = Math.min(n - 1, center + 4);
+            for (let i = lo; i <= hi; i++) {
+                const dist = Math.abs(i - curLine);
+                const depth = dist === 0 ? '0' : (dist === 1 ? '1' : (dist <= 3 ? '2' : '3'));
+                if (lineElements[i].dataset.wcDepth !== depth) {
+                    lineElements[i].dataset.wcDepth = depth;
+                }
+            }
+        };
+        updateRange(prevLine);
+        updateRange(curLine);
+    }
+
+    const zl = _wcZoomRef && _wcZoomRef.isConnected ? _wcZoomRef : scrollEl.querySelector('#wcZoom');
+    const threadMap = zl && zl._wcThreadByLine;
+    const starMap = zl && zl._wcStarByLine;
+    if (threadMap && starMap) {
+        const oldThreads = prevLine >= 0 ? threadMap.get(prevLine) : null;
+        if (oldThreads) {
+            for (let k = 0; k < oldThreads.length; k++) oldThreads[k].classList.remove('is-active');
+        }
+        const newThreads = threadMap.get(curLine);
+        if (newThreads) {
+            for (let k = 0; k < newThreads.length; k++) newThreads[k].classList.add('is-active');
+        }
+        const oldStar = prevLine >= 0 ? starMap.get(prevLine) : null;
+        if (oldStar) oldStar.classList.remove('is-active');
+        const newStar = starMap.get(curLine);
+        if (newStar) newStar.classList.add('is-active');
+    } else {
+        const svg = scrollEl.querySelector('#wcConstellation');
+        if (svg) {
+            svg.querySelectorAll('.wc-thread').forEach(p => {
+                const f = Number(p.dataset.from);
+                const to = Number(p.dataset.to);
+                p.classList.toggle('is-active', to === curLine || f === curLine);
+            });
+            svg.querySelectorAll('.wc-star-node').forEach(d => {
+                d.classList.toggle('is-active', Number(d.dataset.line) === curLine);
+            });
+        }
+    }
+}
+
+/* ★ 计算目标画布焦点与缩放（零 getBoundingClientRect：直接读取 layoutWordCloud 缓存坐标） */
+function _wcComputeTarget(t, scrollEl, viewW, viewH) {
+    const activeLineEl = lineElements[activeLineIndex];
+    if (!activeLineEl) return null;
+    const activeWords = wordElementsByLine[activeLineIndex] || [];
+
+    const rawFont = parseFloat(activeLineEl.dataset.wcFontSize || '2.5');
+    const targetRaw = getWordcloudTargetFontRem();
+    const fWidth = (globalThis.wordcloudZoomFov) || 1;
+    /* ★ 温和克制的焦距缩放区间（0.76x~2.25x）：既突出当前句主体，又不把短句放大成糊屏巨幅 */
+    const endScale = Math.max(0.76, Math.min(2.25, (targetRaw * 0.88 * fWidth) / (rawFont || 2.4)));
+
+    const lineBox = activeLineEl._wcBox;
+    let wordX, wordY;
+
+    if (lineBox) {
+        let wordCx = lineBox.cx;
+        let wordCy = lineBox.cy;
+        if (activeWords.length > 0 && typeof t === 'number') {
+            let curIdx = 0;
+            for (let j = 0; j < activeWords.length; j++) {
+                const wEl = activeWords[j];
+                if (!wEl) continue;
+                let timing = _wordTimingCache.get(wEl);
+                if (timing === undefined) {
+                    timing = { s: parseInt(wEl.dataset.start) || 0, e: parseInt(wEl.dataset.end) || 0 };
+                    _wordTimingCache.set(wEl, timing);
+                }
+                if (timing.s <= t) curIdx = j;
+                else break;
+            }
+            const curWord = activeWords[curIdx];
+            const nextWord = activeWords[curIdx + 1];
+            const p0 = curWord && curWord._wcPos;
+            const p1 = nextWord && nextWord._wcPos;
+            if (p0) {
+                wordCx = p0.wx;
+                wordCy = p0.wy;
+                /* ★ 句内连续滑移插值：随当前字进度平滑过渡到下一字，消除字间跳变顿挫 */
+                if (p1) {
+                    const tm = _wordTimingCache.get(curWord);
+                    const dur = tm ? (tm.e - tm.s) : 0;
+                    if (tm && dur > 20 && t > tm.s) {
+                        const u = Math.max(0, Math.min(1, (t - tm.s) / dur));
+                        const smoothU = u * u * (3 - 2 * u);
+                        wordCx = p0.wx + (p1.wx - p0.wx) * smoothU;
+                        wordCy = p0.wy + (p1.wy - p0.wy) * smoothU;
+                    }
+                }
+            }
+        } else if (activeWords.length > 0) {
+            let focusEl = null;
+            for (let j = activeWords.length - 1; j >= 0; j--) {
+                if (activeWords[j] && activeWords[j].classList.contains('active')) {
+                    focusEl = activeWords[j];
+                    break;
+                }
+            }
+            if (focusEl && focusEl._wcPos) {
+                wordCx = focusEl._wcPos.wx;
+                wordCy = focusEl._wcPos.wy;
+            }
+        }
+        /* 镜头柔柔牵引当前演唱字，同时保住整句居中构图（58% 句心 + 42% 字心） */
+        wordX = lineBox.cx * 0.58 + wordCx * 0.42;
+        wordY = lineBox.cy * 0.65 + wordCy * 0.35;
+    } else {
+        /* 极罕见兜底：若布局缓存尚未就绪才读取一次包围盒 */
+        const focusEl = activeWords[0] || activeLineEl;
+        const s0 = wordcloudCurrentScale || 1;
+        const wordRect = focusEl.getBoundingClientRect();
+        const lineRect = activeLineEl.getBoundingClientRect();
+        const canvasRect = scrollEl.getBoundingClientRect();
+        const wordCx = (wordRect.left + wordRect.width / 2 - canvasRect.left) / s0;
+        const wordCy = (wordRect.top + wordRect.height / 2 - canvasRect.top) / s0;
+        const lineCx = (lineRect.left + lineRect.width / 2 - canvasRect.left) / s0;
+        const lineCy = (lineRect.top + lineRect.height / 2 - canvasRect.top) / s0;
+        wordX = lineCx * 0.58 + wordCx * 0.42;
+        wordY = lineCy * 0.65 + wordCy * 0.35;
+    }
+
+    const endX = viewW / 2 - wordX * endScale;
+    /* 视觉重心略微上移 4%，为底部译文舱与控制栏留出优雅呼吸区 */
+    const endY = viewH * 0.46 - wordY * endScale;
+    return { endX, endY, endScale };
+}
+
+/* ★ 自停平滑 rAF：供手动滚轮缩放、拖拽跟手/惯性与暂停态切行平滑收敛，静止后自动停表（0% CPU） */
+function _wcEnsureSmoothRaf() {
+    if (wcSpring.rafId || typeof requestAnimationFrame !== 'function') return;
+    if (typeof document !== 'undefined' && (document.hidden || (document.documentElement && document.documentElement.classList.contains('is-bg-throttled')))) {
+        return;
+    }
+    const tick = (now) => {
+        wcSpring.rafId = 0;
+        if (!wordcloudLayoutDone || !playerContainer || !playerContainer.classList.contains('view-wordcloud')) {
+            return;
+        }
+        if (typeof document !== 'undefined' && (document.hidden || (document.documentElement && document.documentElement.classList.contains('is-bg-throttled')))) {
+            return;
+        }
+        if (!wcContainerRef || !wcContainerRef.isConnected) wcContainerRef = document.querySelector('.lyrics-container');
+        if (_wcViewW < 40 || _wcViewH < 40) _wcSyncViewportSize(wcContainerRef);
+
+        if (wcSpring.dragPending) {
+            wcSpring.dragPending = false;
+            wordcloudCurrentX = wcSpring.dragX;
+            wordcloudCurrentY = wcSpring.dragY;
+            __wcSetCam(wordcloudCurrentX, wordcloudCurrentY, wordcloudCurrentScale, false);
+            cullWordcloudLines(wordcloudCurrentX, wordcloudCurrentY, wordcloudCurrentScale, _wcViewW || window.innerWidth, _wcViewH || window.innerHeight);
+            return;
+        }
+
+        if (!wcSpring.manualMode || wcSpring.targetX == null) return;
+        const dt = wcSpring.lastTs > 0 ? Math.min(0.05, Math.max(0.001, (now - wcSpring.lastTs) / 1000)) : 1 / 60;
+        wcSpring.lastTs = now;
+        const omega = wcSpring.omega || 14;
+        [wordcloudCurrentX, wcSpring.vx] = _wcStepSpringAxis(wordcloudCurrentX, wcSpring.targetX, wcSpring.vx, omega, dt);
+        [wordcloudCurrentY, wcSpring.vy] = _wcStepSpringAxis(wordcloudCurrentY, wcSpring.targetY, wcSpring.vy, omega, dt);
+        [wordcloudCurrentScale, wcSpring.vs] = _wcStepSpringAxis(wordcloudCurrentScale, wcSpring.targetS, wcSpring.vs, omega, dt);
+
+        const done = Math.abs(wordcloudCurrentX - wcSpring.targetX) < 0.2 &&
+                     Math.abs(wordcloudCurrentY - wcSpring.targetY) < 0.2 &&
+                     Math.abs(wordcloudCurrentScale - wcSpring.targetS) < 0.0005 &&
+                     Math.abs(wcSpring.vx) < 0.5 && Math.abs(wcSpring.vy) < 0.5;
+        if (done) {
+            wordcloudCurrentX = wcSpring.targetX;
+            wordcloudCurrentY = wcSpring.targetY;
+            wordcloudCurrentScale = wcSpring.targetS;
+            wcSpring.vx = 0; wcSpring.vy = 0; wcSpring.vs = 0;
+            wcSpring.manualMode = false;
+        }
+        __wcSetCam(wordcloudCurrentX, wordcloudCurrentY, wordcloudCurrentScale, done);
+        cullWordcloudLines(wordcloudCurrentX, wordcloudCurrentY, wordcloudCurrentScale, _wcViewW || window.innerWidth, _wcViewH || window.innerHeight);
+        if (!done) {
+            wcSpring.rafId = requestAnimationFrame(tick);
+        }
+    };
+    wcSpring.rafId = requestAnimationFrame(tick);
+}
+
+/* ★ 交互钩子：滚轮平滑变焦 / 拖拽按帧合批 / 初始瞬时对焦 */
+globalThis.Aria.__wcSetManualTarget = function (tx, ty, ts, omega = 15) {
+    wcTween = null;
+    wcSpring.manualMode = true;
+    wcSpring.targetX = tx;
+    wcSpring.targetY = ty;
+    wcSpring.targetS = ts;
+    wcSpring.omega = omega;
+    wcSpring.lastTs = performance.now();
+    _wcEnsureSmoothRaf();
+};
+
+globalThis.Aria.__wcDragTo = function (x, y, vx = 0, vy = 0) {
+    wcTween = null;
+    wcSpring.manualMode = false;
+    wcSpring.vx = vx;
+    wcSpring.vy = vy;
+    wcSpring.vs = 0;
+    wcSpring.dragX = x;
+    wcSpring.dragY = y;
+    wcSpring.dragPending = true;
+    _wcEnsureSmoothRaf();
+};
+
+globalThis.Aria.__wcSnapCamera = function () {
+    if (!wordcloudLayoutDone || activeLineIndex < 0) return;
+    if (!wcContainerRef || !wcContainerRef.isConnected) wcContainerRef = document.querySelector('.lyrics-container');
+    if (!wcScrollRef || !wcScrollRef.isConnected) wcScrollRef = document.getElementById('lyricsScroll');
+    if (!wcContainerRef || !wcScrollRef) return;
+    _wcSyncViewportSize(wcContainerRef);
+    const viewW = _wcViewW || wcContainerRef.clientWidth;
+    const viewH = _wcViewH || wcContainerRef.clientHeight;
+    if (viewW < 40 || viewH < 40) return;
+
+    if (wcLastDepthLine !== activeLineIndex) {
+        const prev = wcLastDepthLine;
+        wcLastDepthLine = activeLineIndex;
+        _wcSyncDepthAndConstellation(wcScrollRef, prev, activeLineIndex);
+    }
+    const tgt = _wcComputeTarget(undefined, wcScrollRef, viewW, viewH);
+    if (!tgt) return;
+    _wcStopManualRaf();
+    wcSpring.vx = 0; wcSpring.vy = 0; wcSpring.vs = 0;
+    wcSpring.targetX = tgt.endX; wcSpring.targetY = tgt.endY; wcSpring.targetS = tgt.endScale;
+    wcSpring.lastTs = performance.now();
+    wordcloudCurrentX = tgt.endX;
+    wordcloudCurrentY = tgt.endY;
+    wordcloudCurrentScale = tgt.endScale;
+    wcLastFocusLine = activeLineIndex;
+    __wcSetCam(wordcloudCurrentX, wordcloudCurrentY, wordcloudCurrentScale, true);
+    cullWordcloudLines(wordcloudCurrentX, wordcloudCurrentY, wordcloudCurrentScale, viewW, viewH, true);
+};
+
 function updateWordcloudCamera(t) {
             if (!wordcloudLayoutDone || activeLineIndex < 0) return;
             /* 拖动中暂停自动跟焦 */
@@ -1077,167 +1457,81 @@ function updateWordcloudCamera(t) {
             /* 滚轮缩放后 3s 内暂停自动跟焦 */
             if (wcZoomTimer) return;
 
-            if (!wcContainerRef || !wcContainerRef.isConnected) wcContainerRef = document.querySelector('.lyrics-container');
+            if (!wcContainerRef || !wcContainerRef.isConnected) {
+                wcContainerRef = document.querySelector('.lyrics-container');
+                _wcViewW = 0; _wcViewH = 0;
+            }
             if (!wcScrollRef || !wcScrollRef.isConnected) wcScrollRef = document.getElementById('lyricsScroll');
             const container = wcContainerRef;
             const scrollEl = wcScrollRef;
             if (!container || !scrollEl) return;
 
-            const viewW = container.clientWidth;
-            const viewH = container.clientHeight;
+            if (_wcViewW < 40 || _wcViewH < 40) _wcSyncViewportSize(container);
+            const viewW = _wcViewW || container.clientWidth;
+            const viewH = _wcViewH || container.clientHeight;
             /* ★ 最小化/隐藏时视口为 0×0，跳过相机更新以免污染坐标缓存 */
             if (viewW < 40 || viewH < 40) return;
 
-            /* ★ 按距离为词云所有行分级景深（0=当前焦点 / 1=相邻承接句 / 2=中景 / 3=远景星云），
-               并点亮当前句与前一句之间的星轨连线 */
+            /* ★ 按距离为词云邻域行分级景深并 O(1) 点亮当前星轨连线 */
             if (wcLastDepthLine !== activeLineIndex) {
+                const prevLine = wcLastDepthLine;
                 wcLastDepthLine = activeLineIndex;
-                for (let i = 0; i < lineElements.length; i++) {
-                    const dist = Math.abs(i - activeLineIndex);
-                    const depth = dist === 0 ? '0' : (dist === 1 ? '1' : (dist <= 3 ? '2' : '3'));
-                    if (lineElements[i].dataset.wcDepth !== depth) {
-                        lineElements[i].dataset.wcDepth = depth;
-                    }
-                }
-                const svg = scrollEl.querySelector('#wcConstellation');
-                if (svg) {
-                    svg.querySelectorAll('.wc-thread').forEach(p => {
-                        const f = Number(p.dataset.from);
-                        const to = Number(p.dataset.to);
-                        const lit = (to === activeLineIndex || f === activeLineIndex);
-                        p.classList.toggle('is-active', lit);
-                    });
-                    svg.querySelectorAll('.wc-star-node').forEach(d => {
-                        d.classList.toggle('is-active', Number(d.dataset.line) === activeLineIndex);
-                    });
-                }
+                _wcSyncDepthAndConstellation(scrollEl, prevLine, activeLineIndex);
             }
 
-            /* ★ 按"当前播放时间"选取焦点字，而非"最后一个上浮的 .active"。
-               .active 只加不减（Apple Music 上浮风格），若据此跟焦，进度条回拖时
-               焦点会锁死在最靠后的字上，摄像机永不左移/回退。改为按时间取"当前唱到
-               或即将唱到"的字，进度条任意回拖都能立即改变焦点。 */
-            const activeWords = wordElementsByLine[activeLineIndex] || [];
-            let focusEl = null;
-            if (typeof t === 'number') {
-                for (let j = 0; j < activeWords.length; j++) {
-                    const ws = parseInt(activeWords[j]?.dataset?.start);
-                    if (!isNaN(ws) && ws <= t) focusEl = activeWords[j];
-                    else if (!isNaN(ws) && ws > t) break;
-                }
-                /* t 早于该行第一个字 → 焦点对准即将唱到的第一个字 */
-                if (!focusEl && activeWords.length) focusEl = activeWords[0];
-            } else {
-                /* 无时间参数（如刚排版完成）：跟焦最后一个已上浮的字 */
-                for (let j = activeWords.length - 1; j >= 0; j--) {
-                    if (activeWords[j] && activeWords[j].classList.contains('active')) {
-                        focusEl = activeWords[j];
-                        break;
-                    }
-                }
-            }
-            /* 无逐字数据 → 跟焦到活动行 */
-            if (!focusEl) focusEl = lineElements[activeLineIndex];
-            if (!focusEl) return;
-
-            const activeLineEl = lineElements[activeLineIndex];
-            const rawFont = parseFloat(activeLineEl?.dataset.wcFontSize || '2.5');
-            const targetRaw = getWordcloudTargetFontRem();
-
-            const fWidth = (globalThis.wordcloudZoomFov) || 1;
-            /* ★ 温和克制的焦距缩放区间（0.76x~2.25x）：既突出当前句主体，又不把短句放大成糊屏巨幅 */
-            const targetScale = Math.max(0.76, Math.min(2.25, (targetRaw * 0.88 * fWidth) / (rawFont || 2.4)));
+            const tgt = _wcComputeTarget(t, scrollEl, viewW, viewH);
+            if (!tgt) return;
 
             const wcSetting = (appSettings.modeSettings && appSettings.modeSettings.wordcloud) || {};
             const tweenDur = wcLerpToDuration(wcSetting.wcLerpFactor);
+            /* 将原有平滑时长映射为临界阻尼弹簧自然频率 ω（高响应≈16，默认≈9.2，慢柔≈3.2） */
+            const baseOmega = Math.max(2.6, Math.min(18, 2.4 / Math.max(0.12, Math.min(1.6, tweenDur))));
+            const lineChanged = (wcLastFocusLine !== activeLineIndex);
+            if (lineChanged) wcLastFocusLine = activeLineIndex;
 
-            if (wordcloudCamCache == null || wordcloudCamCache.el !== focusEl || wordcloudCamCache.ver !== wordcloudLayoutVer) {
-                const s0 = wordcloudCurrentScale || 1;
-                const wordRect = focusEl.getBoundingClientRect();
-                const lineRect = activeLineEl ? activeLineEl.getBoundingClientRect() : wordRect;
-                const canvasRect = scrollEl.getBoundingClientRect();
-                const wordCx = (wordRect.left + wordRect.width / 2 - canvasRect.left) / s0;
-                const wordCy = (wordRect.top + wordRect.height / 2 - canvasRect.top) / s0;
-                const lineCx = (lineRect.left + lineRect.width / 2 - canvasRect.left) / s0;
-                const lineCy = (lineRect.top + lineRect.height / 2 - canvasRect.top) / s0;
-                /* 镜头柔柔牵引当前演唱字，同时保住整句居中构图（55% 句心 + 45% 字心） */
-                wordcloudCamCache = {
-                    el: focusEl,
-                    ver: wordcloudLayoutVer,
-                    seq: ++wcCacheSeq,
-                    wx: lineCx * 0.55 + wordCx * 0.45,
-                    wy: lineCy * 0.60 + wordCy * 0.40
-                };
-            }
-            const wordX = wordcloudCamCache.wx;
-            const wordY = wordcloudCamCache.wy;
+            wcSpring.manualMode = false;
+            wcSpring.targetX = tgt.endX;
+            wcSpring.targetY = tgt.endY;
+            wcSpring.targetS = tgt.endScale;
 
-            const endScale = targetScale;
-            const endX = viewW / 2 - wordX * endScale;
-            /* 视觉重心略微上移 4%，为底部译文舱与控制栏留出优雅呼吸区 */
-            const endY = viewH * 0.46 - wordY * endScale;
+            const now = performance.now();
+            const dt = wcSpring.lastTs > 0 ? Math.min(0.05, Math.max(0.001, (now - wcSpring.lastTs) / 1000)) : 1 / 60;
+            wcSpring.lastTs = now;
 
-            /* ★ 非线性(缓动)补间：逐字/逐句乃至缩放变化都用【时间驱动 + easeOut 缓动】
-               替代原先的"固定比例 Lerp"。固定 Lerp 每帧按同一比例靠拢，速度看起来是
-               匀速机械的（生硬）；easeOut 先快后慢、有加速到减速的曲线感，且到达目标后
-               精确停稳（不漂移），切句/切字都不再突兀。 */
-            const sig = `${wordcloudCamCache.seq}:${endScale.toFixed(3)}`;
-            if (wcTween && wcTween.sig !== sig) {
-                /* 目标变化 → 从当前位置起启一段新的缓动补间。
-                 * ★ 句间切换（焦点行变化）用一半时长：跨句位移大、语义上"换句就该立刻
-                 *   到位"；句内逐字推进用正常时长。此前的补间时长不分行内外，快歌逐字
-                 *   重启补间（每字 < dur）导致镜头永远慢半拍、跨句拖沓。 */
-                const lineChanged = (wcLastFocusLine !== activeLineIndex);
-                wcLastFocusLine = activeLineIndex;
-                wcTween = {
-                    sig,
-                    t0: performance.now(),
-                    dur: lineChanged ? Math.max(0.08, tweenDur * 0.5) : tweenDur,
-                    start: { x: wordcloudCurrentX, y: wordcloudCurrentY, s: wordcloudCurrentScale },
-                    target: { x: endX, y: endY, s: endScale }
-                };
-            } else if (!wcTween) {
-                /* 无进行中补间：若未到目标（如用户拖动/缩放后刚恢复跟焦）则启新补间，
-                   已精确位于目标则保持不动，避免每帧重建无效补间 */
-                const settled = Math.abs(wordcloudCurrentX - endX) < 0.5 &&
-                                Math.abs(wordcloudCurrentY - endY) < 0.5 &&
-                                Math.abs(wordcloudCurrentScale - endScale) < 0.002;
-                if (!settled) {
-                    const lineChanged = (wcLastFocusLine !== activeLineIndex);
-                    wcLastFocusLine = activeLineIndex;
-                    wcTween = {
-                        sig,
-                        t0: performance.now(),
-                        dur: lineChanged ? Math.max(0.08, tweenDur * 0.5) : tweenDur,
-                        start: { x: wordcloudCurrentX, y: wordcloudCurrentY, s: wordcloudCurrentScale },
-                        target: { x: endX, y: endY, s: endScale }
-                    };
+            const settled = Math.abs(wordcloudCurrentX - tgt.endX) < 0.15 &&
+                            Math.abs(wordcloudCurrentY - tgt.endY) < 0.15 &&
+                            Math.abs(wordcloudCurrentScale - tgt.endScale) < 0.0004 &&
+                            Math.abs(wcSpring.vx) < 0.4 &&
+                            Math.abs(wcSpring.vy) < 0.4 &&
+                            Math.abs(wcSpring.vs) < 0.002;
+
+            if (!settled) {
+                const omegaPos = baseOmega;
+                const omegaScale = baseOmega * 0.82;
+                [wordcloudCurrentX, wcSpring.vx] = _wcStepSpringAxis(wordcloudCurrentX, tgt.endX, wcSpring.vx, omegaPos, dt);
+                [wordcloudCurrentY, wcSpring.vy] = _wcStepSpringAxis(wordcloudCurrentY, tgt.endY, wcSpring.vy, omegaPos, dt);
+                [wordcloudCurrentScale, wcSpring.vs] = _wcStepSpringAxis(wordcloudCurrentScale, tgt.endScale, wcSpring.vs, omegaScale, dt);
+                wcSettleAt = 0;
+                /* 暂停态点击跳转或刚切入词云时，由自停平滑 rAF 接力把运镜走完，不僵在半路 */
+                if (!isPlaying) {
+                    wcSpring.manualMode = true;
+                    wcSpring.omega = omegaPos;
+                    _wcEnsureSmoothRaf();
                 }
-            }
-
-            if (wcTween) {
-                const tt = (performance.now() - wcTween.t0) / (wcTween.dur * 1000);
-                const k = tt >= 1 ? 1 : (1 - Math.pow(1 - tt, 5));   /* easeOutQuint：0→1，前段比 Quart 更快收敛（逐字重启补间时滞更小） */
-                wordcloudCurrentX = wcTween.start.x + (wcTween.target.x - wcTween.start.x) * k;
-                wordcloudCurrentY = wcTween.start.y + (wcTween.target.y - wcTween.start.y) * k;
-                wordcloudCurrentScale = wcTween.start.s + (wcTween.target.s - wcTween.start.s) * k;
-                if (tt >= 1) { wcTween = null; wcSettleAt = performance.now(); }   /* 到位后清除，动画结束，位置精确停稳 */
-            }
-
-            /* ★ 静止时跳过重复写入：值不变时跳过，词云模式下逐字高亮每帧都在弄脏布局，
-                相机这里省一次是一次。平移→scrollEl.transform；焦距→运动中 transform:scale
-                （合成器、不卡顿），补间结束且缓冲 350ms 后吸附为 CSS zoom（文字高清重栅格化） */
-            let settledNow = false;
-            if (!wcTween) {
-                if (wcSettleAt === 0) wcSettleAt = performance.now();
-                settledNow = (performance.now() - wcSettleAt) >= 350;
             } else {
-                wcSettleAt = 0; /* 新的运动开始 → 撤销缓冲，动画期间保持 transform scale */
+                wordcloudCurrentX = tgt.endX;
+                wordcloudCurrentY = tgt.endY;
+                wordcloudCurrentScale = tgt.endScale;
+                wcSpring.vx = 0; wcSpring.vy = 0; wcSpring.vs = 0;
+                if (wcSettleAt === 0) wcSettleAt = now;
             }
+
+            const settledNow = settled && (now - wcSettleAt >= 200);
             const camTransform = `${wordcloudCurrentX.toFixed(2)},${wordcloudCurrentY.toFixed(2)}|${wordcloudCurrentScale.toFixed(4)}|${settledNow ? 1 : 0}`;
             if (camTransform !== wcLastTransform) {
                 wcLastTransform = camTransform;
                 __wcSetCam(wordcloudCurrentX, wordcloudCurrentY, wordcloudCurrentScale, settledNow);
+                cullWordcloudLines(wordcloudCurrentX, wordcloudCurrentY, wordcloudCurrentScale, viewW, viewH);
             }
         }
 
@@ -1255,22 +1549,35 @@ function cleanupWordCloud() {
                     const svg = zl.querySelector('#wcConstellation');
                     if (svg) svg.remove();
                     zl.style.transform = '';
-                    zl.style.zoom = '1';
+                    zl.style.willChange = '';
+                    zl.style.zoom = '';
+                    delete zl._wcThreadByLine;
+                    delete zl._wcStarByLine;
                     while (zl.firstChild) scrollEl.appendChild(zl.firstChild);
                     zl.remove();
                 }
+                _wcZoomRef = null;
+                _wcLastPosWritten = '';
+                _wcLastScaleWritten = -1;
                 globalThis.__wcCamSettled = true;
             }
+            _wcStopManualRaf();
+            wcSpring.vx = 0; wcSpring.vy = 0; wcSpring.vs = 0;
+            wcSpring.targetX = null; wcSpring.targetY = null; wcSpring.targetS = null;
+            wcSpring.lastTs = 0; wcSpring.manualMode = false; wcSpring.dragPending = false;
             lineElements.forEach(el => {
                 el.style.left = '';
                 el.style.top = '';
                 el.style.fontSize = '';
                 el.style.zIndex = '';
+                el.style.visibility = '';
                 el.style.removeProperty('--wc-tilt');
                 delete el.dataset.wcTier;
                 delete el.dataset.wcDepth;
+                delete el._wcBox;
             });
             wcLastDepthLine = -1;
+            _wcLastCullX = -99999; _wcLastCullY = -99999; _wcLastCullS = -1; _wcLastCullLine = -1;
             wordcloudLayoutDone = false;
             wordcloudLayoutVer++;      /* 使相机焦点缓存失效 */
             wordcloudCamCache = null;
@@ -1504,10 +1811,12 @@ function updateLyricsHighlight() {
                 }
             }
 
-            /* 词云模式：每帧驱动镜头阻尼跟焦
-               ★ 性能分档：关闭时停用跟焦；开启时按 updateIntervalMs 节流相机写入 */
+            /* 词云模式：每帧以原生显示器刷新率驱动临界阻尼弹簧运镜
+               ★ 移除原 >=16ms/33ms 时间门槛：旧门槛在 60Hz（16.6ms 抖动）与 120Hz+ 屏幕上会
+                 稳定隔帧丢帧（30fps/1-2-1-2 节拍顿挫）；当前相机更新已零回流、纯合成器写入，
+                 仅在极简软件渲染（intervalMs >= 80）保留轻节流即可。 */
             if (playerContainer.classList.contains('view-wordcloud') && _wcPerf.enabled) {
-                if (_wcPerf.intervalMs > 0) {
+                if (_wcPerf.intervalMs >= 80) {
                     const now = performance.now();
                     if (now - _wcLastWrite >= _wcPerf.intervalMs) {
                         _wcLastWrite = now;

@@ -65,7 +65,7 @@ fn wait_for_http(port: u16, path: &str, timeout: Duration) -> bool {
     }
 }
 
-/* ★ 前端就绪信标：index.html 内联脚本在 DOMContentLoaded 时调用 page_loaded。
+/* ★ 前端就绪信标：index.html 内联脚本在页面加载完成时调用 page_loaded。
    Rust 端据此确认"页面真的加载成功"，避免把连接错误页当成加载完成。 */
 static PAGE_LOADED: AtomicBool = AtomicBool::new(false);
 
@@ -377,25 +377,26 @@ pub fn run() {
             if !start_sidecar(&state) {
                 eprintln!("[sidecar] auto-start failed; frontend may retry via sidecar_start");
             }
-            /* ★ 启动体验修复：主窗口配置为 visible:false，此处等待 Python 服务
-               真正可响应 HTTP 后再导航并显示窗口。用户看到窗口时页面已可交互，
-               不再出现"透明边框/长时间白屏/标题栏延迟出现"。
-               ★ 导航以 page_loaded 信标确认成功，失败自动重试（最多 3 次），
-                 杜绝首次导航命中半就绪服务或 WebView 未初始化竞态后停在错误页。 */
+            /* ★ Microsoft Store 式全窗启动屏：
+               - `main` 主窗口以原尺寸（1200×800）visible:true 启动，直接加载 dist-stub/splash.html，
+                 双击即刻弹出完整窗口（不再是独立小窗，也不再隐藏黑等）；
+               - 后台线程等 Python(8001) TCP/HTTP 就绪后，原地导航 `main` 到 http://localhost:8001/index.html；
+               - `index.html` 首帧内联完全同款的 `#ariaSplashScreen` 无缝接力（刷新页面同样生效），
+                 待前端 `bootApp` 落地后平滑淡出露出主界面。 */
             if let Some(window) = app.get_webview_window("main") {
-                window.hide().ok();
                 let win = window.clone();
                 std::thread::spawn(move || {
                     let ready = wait_for_port("127.0.0.1", 8001, Duration::from_secs(45));
                     if !ready {
-                        eprintln!("[sidecar] server not ready within timeout, showing window anyway");
-                        let _ = win.show();
-                        let _ = win.set_focus();
+                        eprintln!("[sidecar] server not ready within timeout");
+                        let _ = win.eval(
+                            "if(window.__setSplashNotice){window.__setSplashNotice('本地服务启动超时，请确认 8001 端口未被占用','Local service timed out (port 8001)');}"
+                        );
                         return;
                     }
                     /* TCP 就绪后再等 HTTP 200（Python listen 后仍在初始化） */
                     if !wait_for_http(8001, "/index.html", Duration::from_secs(30)) {
-                        eprintln!("[sidecar] http probe failed within timeout, showing window anyway");
+                        eprintln!("[sidecar] http probe failed within timeout");
                     }
                     /* ★ 同 lyrics.html：窗口必须走 localhost —— AI 反代 Worker 的来源
                        白名单只放行 http://localhost:8001，用 127.0.0.1 会 403。 */
@@ -405,11 +406,11 @@ pub fn run() {
                             if let Err(e) = win.navigate(url.clone()) {
                                 eprintln!("[boot] navigate attempt {} error: {}", attempt, e);
                             }
-                            /* 等待前端信标确认加载成功 */
+                            /* 等待前端信标确认导航加载成功 */
                             let deadline = Instant::now() + Duration::from_secs(if attempt == 1 { 6 } else { 4 });
                             while Instant::now() < deadline {
                                 if PAGE_LOADED.load(Ordering::SeqCst) { break; }
-                                std::thread::sleep(Duration::from_millis(150));
+                                std::thread::sleep(Duration::from_millis(120));
                             }
                             if PAGE_LOADED.load(Ordering::SeqCst) {
                                 break;
@@ -417,18 +418,15 @@ pub fn run() {
                             eprintln!("[boot] page load not confirmed (attempt {}), retrying", attempt);
                         }
                     }
-                    let _ = win.show();
-                    let _ = win.set_focus();
                 });
             }
-            // 显式设置窗口图标，确保任务栏使用 Aria logo 而非 Tauri 默认图标
-            if let Some(window) = app.get_webview_window("main") {
-                let icon_bytes = include_bytes!("../icons/icon.png");
-                if let Ok(dyn_img) = image::load_from_memory(icon_bytes) {
-                    let rgba = dyn_img.to_rgba8();
-                    let (w, h) = rgba.dimensions();
-                    let tauri_img = tauri::image::Image::new(rgba.as_raw(), w, h);
-                    let _ = window.set_icon(tauri_img);
+            // 显式设置主窗口图标，确保任务栏全程使用 Aria logo 而非 Tauri 默认图标
+            let icon_bytes = include_bytes!("../icons/icon.png");
+            if let Ok(dyn_img) = image::load_from_memory(icon_bytes) {
+                let rgba = dyn_img.to_rgba8();
+                let (w, h) = rgba.dimensions();
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.set_icon(tauri::image::Image::new(rgba.as_raw(), w, h));
                     let _ = window.set_title("Aria");
                 }
             }

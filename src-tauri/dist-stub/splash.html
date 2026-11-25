@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Aria</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: transparent;
+    user-select: none;
+    -webkit-user-select: none;
+    font-family: "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .splash-shell {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    border-radius: 12px;
+    overflow: hidden;
+    background:
+      radial-gradient(62% 54% at 50% 46%, rgba(104, 199, 159, 0.09) 0%, rgba(92, 194, 214, 0.04) 38%, transparent 72%),
+      #0e1017;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+    display: flex;
+    flex-direction: column;
+  }
+  html.is-maximized .splash-shell {
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  /* 顶部标题栏：与主界面 #appTitlebar 保持完全一致的 38px 高度与控件位，无缝过渡 */
+  .splash-titlebar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 38px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-left: 16px;
+    z-index: 10;
+  }
+  .tb-left {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    height: 100%;
+    pointer-events: none;
+  }
+  .tb-logo {
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.08);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .tb-logo img {
+    width: 14px;
+    height: 14px;
+    border-radius: 3px;
+    display: block;
+    object-fit: contain;
+  }
+  .tb-brand {
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: 0.5px;
+    color: rgba(255, 255, 255, 0.92);
+  }
+  .tb-center {
+    flex: 1;
+    height: 100%;
+  }
+  .tb-right {
+    display: flex;
+    align-items: center;
+    height: 100%;
+  }
+  .tb-btn {
+    width: 44px;
+    height: 100%;
+    border: none;
+    background: transparent;
+    color: rgba(255, 255, 255, 0.85);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background 0.16s ease, color 0.16s ease;
+  }
+  .tb-btn:hover {
+    background: rgba(255, 255, 255, 0.1);
+  }
+  .tb-btn.tb-close:hover {
+    background: #e81123;
+    color: #ffffff;
+  }
+
+  /* 中心构图：仿 Microsoft Store 居中应用图标 + Aria 品牌字标 + Fluent 环形加载器 */
+  .splash-stage {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 18px;
+  }
+  .splash-logo-wrap {
+    position: relative;
+    width: 96px;
+    height: 96px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .splash-logo-glow {
+    position: absolute;
+    inset: -26px;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(104, 199, 159, 0.24) 0%, rgba(92, 194, 214, 0.1) 46%, transparent 72%);
+    filter: blur(16px);
+    pointer-events: none;
+  }
+  .splash-logo {
+    position: relative;
+    width: 88px;
+    height: 88px;
+    object-fit: contain;
+    filter: drop-shadow(0 12px 26px rgba(0, 0, 0, 0.45));
+    z-index: 1;
+    pointer-events: none;
+    -webkit-user-drag: none;
+  }
+  .splash-brand {
+    font-size: 26px;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-indent: 0.12em;
+    color: rgba(244, 248, 246, 0.94);
+    line-height: 1.15;
+    margin-bottom: 10px;
+  }
+
+  /* WinUI / MS Store 风格 Fluent ProgressRing */
+  .fluent-ring {
+    width: 30px;
+    height: 30px;
+    animation: ringRotate 1.8s linear infinite;
+  }
+  .fluent-ring circle {
+    fill: none;
+    stroke: #68C79F;
+    stroke-width: 2.6;
+    stroke-linecap: round;
+    stroke-dasharray: 1, 150;
+    stroke-dashoffset: 0;
+    animation: ringDash 1.45s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  }
+
+  .splash-hint {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 32px;
+    text-align: center;
+    font-size: 12px;
+    letter-spacing: 0.03em;
+    color: rgba(255, 255, 255, 0.36);
+    opacity: 0;
+    transition: opacity 0.25s ease;
+  }
+  .splash-hint.visible {
+    opacity: 1;
+  }
+
+  @keyframes ringRotate {
+    100% { transform: rotate(360deg); }
+  }
+  @keyframes ringDash {
+    0%   { stroke-dasharray: 1, 150; stroke-dashoffset: 0; }
+    50%  { stroke-dasharray: 64, 150; stroke-dashoffset: -18; }
+    100% { stroke-dasharray: 64, 150; stroke-dashoffset: -75; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .fluent-ring, .fluent-ring circle { animation: none; }
+    .fluent-ring circle { stroke-dasharray: 48, 150; }
+  }
+</style>
+</head>
+<body>
+  <div class="splash-shell">
+    <div class="splash-titlebar" id="splashTitlebar">
+      <div class="tb-left">
+        <span class="tb-logo"><img src="splash-icon.png" alt=""></span>
+        <span class="tb-brand">Aria</span>
+      </div>
+      <div class="tb-center" id="splashDragArea"></div>
+      <div class="tb-right">
+        <button class="tb-btn" id="spMin" aria-label="最小化">
+          <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.2">
+            <line x1="1" y1="6" x2="11" y2="6"></line>
+          </svg>
+        </button>
+        <button class="tb-btn" id="spMax" aria-label="最大化">
+          <svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.2">
+            <rect x="1.8" y="1.8" width="8.4" height="8.4" rx="1.2"></rect>
+          </svg>
+        </button>
+        <button class="tb-btn tb-close" id="spClose" aria-label="关闭">
+          <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.2">
+            <line x1="2" y1="2" x2="10" y2="10"></line>
+            <line x1="10" y1="2" x2="2" y2="10"></line>
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="splash-stage" role="status" aria-label="Loading Aria">
+      <div class="splash-logo-wrap">
+        <div class="splash-logo-glow"></div>
+        <img class="splash-logo" src="splash-icon.png" alt="Aria" draggable="false">
+      </div>
+      <div class="splash-brand">Aria</div>
+      <svg class="fluent-ring" viewBox="0 0 32 32" aria-hidden="true">
+        <circle cx="16" cy="16" r="12"></circle>
+      </svg>
+    </div>
+
+    <div class="splash-hint" id="splashHint"></div>
+  </div>
+<script>
+(function () {
+  var isZh = /^zh\b/i.test(navigator.language || 'zh-CN');
+  var hintEl = document.getElementById('splashHint');
+
+  /* 仅在启动异常超时时才显示极简提示，正常启动保持 MS Store 纯净观感 */
+  window.__setSplashNotice = function (msgZh, msgEn) {
+    if (!hintEl) return;
+    hintEl.textContent = isZh ? msgZh : (msgEn || msgZh);
+    hintEl.classList.add('visible');
+  };
+
+  /* 绑定窗口拖动与三大金刚键，启动过程中立即可交互 */
+  try {
+    var api = window.__TAURI__ && window.__TAURI__.window;
+    var win = api && typeof api.getCurrentWindow === 'function' ? api.getCurrentWindow() : null;
+    if (win) {
+      var syncMax = function () {
+        win.isMaximized().then(function (m) {
+          document.documentElement.classList.toggle('is-maximized', !!m);
+        }).catch(function () {});
+      };
+      syncMax();
+      var drag = document.getElementById('splashDragArea');
+      if (drag) {
+        drag.addEventListener('mousedown', function (e) {
+          if (e.button === 0 && e.detail === 1) win.startDragging().catch(function () {});
+        });
+        drag.addEventListener('dblclick', function () {
+          win.toggleMaximize().then(syncMax).catch(function () {});
+        });
+      }
+      var btnMin = document.getElementById('spMin');
+      var btnMax = document.getElementById('spMax');
+      var btnClose = document.getElementById('spClose');
+      if (btnMin) btnMin.addEventListener('click', function () { win.minimize().catch(function () {}); });
+      if (btnMax) btnMax.addEventListener('click', function () { win.toggleMaximize().then(syncMax).catch(function () {}); });
+      if (btnClose) btnClose.addEventListener('click', function () { win.close().catch(function () {}); });
+    }
+  } catch (e) {}
+})();
+</script>
+</body>
+</html>

@@ -12,7 +12,7 @@
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { fetchSameSongUrlFrom, isTrustworthyCrossMatch, normSongName } from '../../web/src/services/musicApi.js';
+import { fetchSameSongUrlFrom, isTrustworthyCrossMatch, normSongName, rankCrossSourceCandidates } from '../../web/src/services/musicApi.js';
 
 const realFetch = globalThis.fetch;
 
@@ -57,15 +57,14 @@ test('酷狗：双匹配(歌名+歌手)优先于仅歌名', async () => {
     assert.ok(direct.includes('HASH2'), `应取歌手精确匹配的 HASH2，实际 ${direct}`);
 });
 
-test('酷狗：无歌手匹配时回退到第一条', async () => {
+test('酷狗：无歌手匹配时拒绝误选他人同名曲，返回 null', async () => {
     const calls = installMock(kugouRoutes([
         { songname: '雾里看花', singername: '王二', hash: 'HASH1' },
         { songname: '雾里看花', singername: '张三', hash: 'HASH2' }
     ], 'http://music.example.com/kg.mp3'));
     const r = await fetchSameSongUrlFrom('kugou', '雾里看花', '李四');
-    assert.equal(r.url, 'http://music.example.com/kg.mp3');
-    const direct = calls.find(u => u.includes('getSongInfo.php'));
-    assert.ok(direct.includes('HASH1'), `应回退到 HASH1，实际 ${direct}`);
+    assert.equal(r, null);
+    assert.ok(!calls.some(u => u.includes('getSongInfo.php')), '无歌手匹配不得盲目取第一条直链');
 });
 
 test('酷狗：原始歌名无垃圾标记时过滤 DJ版/Cover 候选', async () => {
@@ -200,4 +199,44 @@ test('isTrustworthyCrossMatch：同歌手同名的纯音乐/伴奏版必须被�
     assert.equal(isTrustworthyCrossMatch({ singer: '周杰伦' }, T), true);
     // ⑤ 空候选
     assert.equal(isTrustworthyCrossMatch(null, T), false);
+    // ⑥ 禁止无分隔符子串误配（"十年" 不能命中 "十年人间"）
+    assert.equal(isTrustworthyCrossMatch({ song: '十年人间', singer: '陈奕迅' }, '十年'), false);
+});
+
+test('rankCrossSourceCandidates 与 QQ/网易：严禁错配子串、错误歌手、时长不符与盲目 pool[0]', async () => {
+    const cands = [
+        { song: '十年人间', singer: '陈奕迅', id: 1, duration: 240 },
+        { song: '十年 (DJ版)', singer: '陈奕迅', id: 2, duration: 205 },
+        { song: '十年', singer: '张三翻唱', id: 3, duration: 205 },
+        { song: '十年', singer: '陈奕迅', duration: 48, id: 4 },
+        { song: '十年 (Live)', singer: '陈奕迅', id: 5, duration: 210 },
+        { song: '十年', singer: '陳奕迅', id: 6, duration: 205 },
+    ];
+    const ranked = rankCrossSourceCandidates(cands, '十年', '陈奕迅', { expSec: 205 });
+    assert.deepEqual(ranked.map(x => x.id), [6, 5], '仅保留同名同歌手且时长相近的候选，且录音室版优先于 Live');
+
+    // 多歌手分隔符与简繁兼容
+    const duo = rankCrossSourceCandidates([
+        { song: '說好不哭', singer: '周杰伦 / 五月天阿信', id: 9, duration: 220 },
+    ], '说好不哭', '周杰伦/阿信', { expSec: 222 });
+    assert.equal(duo.length, 1);
+
+    // 网易与 QQ 候选全部不匹配时必须返回 null，禁止盲目回退 pool[0]
+    installMock([
+        ['/netease?word=', () => jsonRes({
+            code: 200,
+            data: [
+                { song: '完全不同的歌', singer: '无关歌手', id: 101, interval: '03:30' },
+                { song: '晴天', singer: '翻唱小号', id: 102, interval: '04:29' },
+            ]
+        })],
+        ['/tencent?word=', () => jsonRes({
+            code: 200,
+            data: [
+                { song: '晴天故事', singer: '周杰伦', id: 201, mid: 'M201', interval: '04:00' },
+            ]
+        })],
+    ]);
+    assert.equal(await fetchSameSongUrlFrom('netease', '晴天', '周杰伦', { expSec: 269 }), null);
+    assert.equal(await fetchSameSongUrlFrom('tencent', '晴天', '周杰伦', { expSec: 269 }), null);
 });

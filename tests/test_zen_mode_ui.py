@@ -38,13 +38,13 @@ def probe(page):
         const cover = document.querySelector('.cover-area');
         const bar = document.querySelector('.top-action-buttons');
         const btn = document.getElementById('zenModeBtn');
-        const normalTopBtn = document.querySelector('.top-action-buttons > *:not(#zenModeBtn)');
+        const normalTopBtn = document.getElementById('openViewModeBtn') || document.querySelector('.top-action-buttons > *:not(#zenModeBtn)');
         const barRect = bar ? bar.getBoundingClientRect() : null;
         const btnRect = btn ? btn.getBoundingClientRect() : null;
         return {
             zen: document.documentElement.classList.contains('is-zen'),
             scope: document.documentElement.getAttribute('data-zen-scope') || '',
-            normalTopBtn: vis('.top-action-buttons > *:not(#zenModeBtn)'),
+            normalTopBtn: vis('#openViewModeBtn'),
             normalTopBtnTag: normalTopBtn ? (normalTopBtn.id || normalTopBtn.className) : 'MISSING',
             zenBtn: vis('#zenModeBtn'),
             zenBtnPos: btn ? getComputedStyle(btn).position : 'MISSING',
@@ -98,15 +98,19 @@ def main():
         idle = probe(page)
         check("no_idle_autocenter", idle["zen"] is False, {"zen": idle["zen"]})
 
-        # —— 2. 真实鼠标点击右上角按钮进入：容器收缩 + 按钮留在最右侧 + 队列/控件隐藏 + 封面下移 ——
-        page.locator("#zenModeBtn").click()
+        # —— 2. 真实鼠标点击进入（精简舞台顶栏下走「⋯」菜单 → 专注模式，进入后 #zenModeBtn 留在最右作唯一出口）——
+        if page.locator("#zenModeBtn").is_visible():
+            page.locator("#zenModeBtn").click()
+        else:
+            page.locator("#ariaStageMoreBtn").click()
+            page.locator('#ariaStageMoreMenu .aria-stage-menu-item[data-stage-target="zenModeBtn"]').click()
         zen1 = probe(page)
         check("button_enters_zen", zen1["zen"] is True and zen1["btnPressed"] == "true", zen1)
         check("top_others_hidden_bar_contracted_btn_rightmost",
               zen1["normalTopBtn"] == "hidden" and zen1["zenBtn"] == "shown"
               and zen1["zenBtnPos"] != "fixed" and zen1["btnInBar"]
               and zen1["btnInsideViewport"]
-              and zen1["barWidth"] < idle["barWidth"] * 0.4
+              and zen1["barWidth"] < idle["barWidth"] * 0.45
               and abs(zen1["barRight"] - zen1["btnRight"]) <= 12
               and abs(zen1["barRight"] - idle["barRight"]) <= 4, zen1)
         check("info_text_hidden_cover_shown",

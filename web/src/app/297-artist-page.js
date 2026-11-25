@@ -239,7 +239,7 @@ function songsHtml(d) {
     if (!d.songs.length) return emptyHtml(d.partial ? '作品暂时拉不到，稍后再试' : '暂无作品');
     const favs = getFavorites();
     let html = `<div class="play-all-btn" id="artistPlayAllBtn">
-        <svg viewBox="0 0 24 24" width="14" height="14" fill="#fff"><path d="M6 4l14 8-14 8V4z" stroke="#fff" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"></path></svg>
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M6 4l14 8-14 8V4z"></path></svg>
         <span>播放全部（${d.songs.length}）</span>
     </div>`;
     d.songs.forEach((s, i) => {

@@ -527,7 +527,10 @@ def _proxy_raw(name, method, path_and_query, body=None, headers=None):
     if name == 'kugou' and _STATE[name].cookie:
         path_and_query = f'{path_and_query}{sep}{urllib.parse.urlencode(_parse_kugou_cookie(_STATE[name].cookie))}'
     elif name == 'qq' and _STATE[name].cookie:
-        path_and_query = f'{path_and_query}{sep}cookie={urllib.parse.quote(_STATE[name].cookie)}'
+        q_cookie = urllib.parse.quote(_STATE[name].cookie)
+        # ★ 长浏览器 Cookie 塞 query 易触超长 URL 截断；短 Cookie 同步保留兼容 query，统一附加 X-Custom-Cookie
+        if len(path_and_query) + len(q_cookie) < 2800:
+            path_and_query = f'{path_and_query}{sep}cookie={q_cookie}'
     elif name == 'netease' and _STATE[name].cookie:
         inject_cookie_header = _STATE[name].cookie
         # ★ 带登录态的动态/鉴权请求携带唯一 _t 绕过 vendor apicache(2min)；
@@ -541,6 +544,8 @@ def _proxy_raw(name, method, path_and_query, body=None, headers=None):
     hdrs = {'User-Agent': 'Mozilla/5.0', 'Accept': '*/*', 'Content-Type': 'application/json'}
     if inject_cookie_header:
         hdrs['Cookie'] = inject_cookie_header
+    elif name == 'qq' and _STATE[name].cookie:
+        hdrs['X-Custom-Cookie'] = _STATE[name].cookie
     if headers:
         hdrs.update(headers)
     if body is not None:
@@ -1105,11 +1110,19 @@ def _do_kugou_checkin(token, userid):
 
 # ==================== 状态聚合 ====================
 def _resolve_uid(name):
-    """返回当前登录账号的数字 id；netease 有 cookie 且无 uid 时懒查询一次。"""
+    """返回当前登录账号的数字 id；netease 有 cookie 且无 uid 时懒查询一次；qq 缺少 uid 时从 cookie 回填。"""
     if name == 'kugou':
         return _parse_kugou_cookie(_STATE[name].cookie or '').get('userid', '')
     if name == 'qq':
-        return _normalize_qq_uid(_STATE[name].uid)
+        uid = _normalize_qq_uid(_STATE[name].uid)
+        if not uid and _STATE[name].cookie:
+            import re as _re
+            m = _re.search(r'(?:^|;)\s*(?:qqmusic_uin|wxuin|uin)\s*=\s*([^;]+)', _STATE[name].cookie)
+            if m:
+                uid = _normalize_qq_uid(m.group(1))
+                if uid:
+                    _STATE[name].uid = uid
+        return uid
     if name == 'netease':
         if not _STATE[name].uid and _STATE[name].cookie:
             _STATE[name].uid = _fetch_netease_uid(name)
@@ -1142,11 +1155,12 @@ def _probe_netease_login(name):
 # 这里在 status_all 内做真实校验（TTL 缓存 30min，异常保守判"仍有效"不冤枉掉线）。
 _LG_CACHE = {}          # name -> {'at': ts, 'ok': bool}
 _LOGIN_CHECK_TTL = 1800.0
+_LOGIN_FAIL_TTL = 120.0   # 失效状态短缓存 2 分钟，避免临时抖动或重登后锁死 30 分钟
 
 
 def _invalidate_login_state(name):
     """登录态变化（扫码/填 Cookie/退出）时清掉校验负缓存，避免扫码成功后
-    仍命中旧的"未登录"缓存（_LG_CACHE TTL 30min）导致 UI 一直显示未登录。"""
+    仍命中旧的"未登录"缓存（_LG_CACHE TTL）导致 UI 一直显示未登录。"""
     _LG_CACHE.pop(name, None)
     if name == 'netease':
         _NET_PR['at'] = 0.0
@@ -1157,7 +1171,8 @@ def _verify_login(name):
     校验失败（网络/风控等异常）保守返回 True，仅把明确失效的判定为掉线。"""
     now = time.time()
     c = _LG_CACHE.get(name)
-    if c and now - c['at'] < _LOGIN_CHECK_TTL:
+    ttl = _LOGIN_CHECK_TTL if (c and c['ok']) else _LOGIN_FAIL_TTL
+    if c and now - c['at'] < ttl:
         return c['ok']
     ok = True
     try:
@@ -1184,6 +1199,16 @@ def _verify_login(name):
                 d = data if isinstance(data, dict) else {}
                 root = (d.get('response') if isinstance(d.get('response'), dict) else None) or d
                 ok = bool(root.get('code') == 0)
+                if not ok and st >= 500:
+                    # ★ c6.y.qq.com 偶发 502（微信登录/隐私主页或 TLS 波动）不应把有效 Cookie 锁死 30min；改查 u.y.qq.com VIP 接口二次确认
+                    st2, data2, _ = proxy_request('qq', 'GET', f'/user/getVipInfo?_t={_now_ms()}')
+                    d2 = data2 if isinstance(data2, dict) else {}
+                    req1 = ((d2.get('response') or {}) if isinstance(d2.get('response'), dict) else d2).get('req_1')
+                    if st2 < 400 and isinstance(req1, dict) and req1.get('code') == 0:
+                        ok = True
+                    elif st2 >= 500:
+                        # 双端均 5xx 属于上游/网络抖动：保守维持有效且不写负缓存
+                        return True
         elif name == 'netease':
             # /login/status 拿得到 profile.userId 才算有效（proxy 对 netease 自动带 _t 防缓存）
             st, data, _ = proxy_request('netease', 'GET', '/login/status')

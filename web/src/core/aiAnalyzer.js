@@ -111,16 +111,17 @@ export function getLyricsTextForAI() {
  * @returns {any}
  */
 export function buildAIRequest(provider, apiKey, apiBase, model, systemPrompt, userPrompt, stream, isReasoningModel, useProxy = true) {
-    const useGeminiProxy = provider === 'gemini' && useProxy !== false;
+    const providerCfg = /** @type {Record<string, any>} */ (AI_PROVIDERS)[provider] || AI_PROVIDERS.openai;
+    const format = providerCfg.format || (provider === 'gemini' ? 'gemini' : (provider === 'anthropic' ? 'anthropic' : 'openai'));
+    const useGeminiProxy = format === 'gemini' && useProxy !== false;
     /* ★ 模型原生最大输出 Token：按「provider + 模型名」回落模型上限，
        Gemini 3.5 Flash Lite / 3.5 Flash 放开到 65536，其余 8192。
        注意用「回退默认后的最终模型名」（mdl）判断，与调用方传空 model 时行为一致 */
     /** @param {string} mdl @returns {number} */
 function modelMaxOutput(mdl) {
-        return (provider === 'gemini' && /(3\.5[-_]?|flash[-_]?lite)/.test(mdl)) ? 65536 : 8192;
+        return (format === 'gemini' && /(3\.5[-_]?|flash[-_]?lite)/.test(mdl)) ? 65536 : 8192;
     }
-    const providerCfg = /** @type {Record<string, any>} */ (AI_PROVIDERS)[provider] || AI_PROVIDERS.openai;
-    if (provider === 'gemini') {
+    if (format === 'gemini') {
         const base = cleanApiBase(apiBase, useGeminiProxy);
         const mdl = (model || GEMINI_DEFAULT_MODEL).trim();
         const action = stream ? 'streamGenerateContent' : 'generateContent';
@@ -148,10 +149,35 @@ function modelMaxOutput(mdl) {
         const headers = { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey };
         if (useGeminiProxy && proxyToken) headers['x-proxy-token'] = proxyToken;
         return { url, headers, body: JSON.stringify(body) };
-    } else {
-        let base = (apiBase || providerCfg.defaultBase).replace(/\/+$/, '');
+    } else if (format === 'anthropic') {
+        const baseRaw = (apiBase || providerCfg.defaultBase || 'https://api.anthropic.com/v1').replace(/\/+$/, '');
+        const url = baseRaw.endsWith('/messages')
+            ? baseRaw
+            : (/\/v\d+$/.test(baseRaw) ? `${baseRaw}/messages` : `${baseRaw}/v1/messages`);
         const mdl = model || providerCfg.defaultModel;
-        const url = `${base}/chat/completions`;
+        /** @type {{model:any, max_tokens:number, messages:any[], stream:boolean, system?:string, temperature?:number}} */
+        const body = {
+            model: mdl,
+            max_tokens: modelMaxOutput(mdl),
+            messages: [{ role: 'user', content: userPrompt }],
+            stream: !!stream
+        };
+        if (systemPrompt && systemPrompt.trim()) body.system = systemPrompt.trim();
+        if (!isReasoningModel) body.temperature = 0.7;
+        return {
+            url,
+            headers: {
+                'Content-Type': 'application/json',
+                'x-api-key': apiKey,
+                'anthropic-version': '2023-06-01',
+                'anthropic-dangerous-direct-browser-access': 'true'
+            },
+            body: JSON.stringify(body)
+        };
+    } else {
+        const base = (apiBase || providerCfg.defaultBase || 'https://api.openai.com/v1').replace(/\/+$/, '');
+        const mdl = model || providerCfg.defaultModel;
+        const url = base.endsWith('/chat/completions') ? base : `${base}/chat/completions`;
         /** @type {{model:any, messages:any[], stream:boolean, max_tokens:number, temperature?:number}} */
         const body = {
             model: mdl,
@@ -163,7 +189,11 @@ function modelMaxOutput(mdl) {
             max_tokens: modelMaxOutput(mdl)
         };
         if (!isReasoningModel) body.temperature = 0.7;
-        return { url, headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` }, body: JSON.stringify(body) };
+        const authKey = (apiKey || '').trim() || (providerCfg.noAuthRequired ? provider : '');
+        /** @type {Record<string, string>} */
+        const headers = { 'Content-Type': 'application/json' };
+        if (authKey) headers.Authorization = `Bearer ${authKey}`;
+        return { url, headers, body: JSON.stringify(body) };
     }
 }
 
@@ -174,20 +204,41 @@ function modelMaxOutput(mdl) {
  * @returns {{text:string, finishReason:string|null}}
  */
 export function extractAIStreamChunk(provider, chunk) {
-    if (provider === 'gemini') {
+    const cfg = /** @type {Record<string, any>} */ (AI_PROVIDERS)[provider];
+    const format = (cfg && cfg.format) || (provider === 'gemini' ? 'gemini' : (provider === 'anthropic' ? 'anthropic' : 'openai'));
+    if (format === 'gemini') {
         if (chunk.candidates && chunk.candidates[0]) {
             const c = chunk.candidates[0];
+            let text = '';
             if (c.content && c.content.parts) {
-                let text = '';
                 for (const part of c.content.parts) { if (part.text) text += part.text; }
-                return { text, finishReason: c.finishReason || null };
             }
+            return { text, finishReason: c.finishReason || null };
+        }
+        return { text: '', finishReason: null };
+    } else if (format === 'anthropic') {
+        if (chunk.type === 'content_block_delta' && chunk.delta) {
+            return { text: chunk.delta.text || chunk.delta.thinking || '', finishReason: null };
+        }
+        if (chunk.type === 'message_delta' && chunk.delta) {
+            const sr = chunk.delta.stop_reason || null;
+            return { text: '', finishReason: sr === 'max_tokens' ? 'length' : sr };
+        }
+        /* 若网关将 Claude 转发为 OpenAI choices 形态，同步兼容 */
+        if (chunk.choices && chunk.choices[0]) {
+            const choice = chunk.choices[0];
+            const delta = choice.delta || {};
+            return { text: delta.content || delta.text || '', finishReason: choice.finish_reason || null };
         }
         return { text: '', finishReason: null };
     } else {
         if (chunk.choices && chunk.choices[0]) {
             const choice = chunk.choices[0];
-            const text = (choice.delta && choice.delta.content) || '';
+            const delta = choice.delta || {};
+            let text = '';
+            if (delta.content) text += delta.content;
+            if (delta.reasoning_content) text += delta.reasoning_content;
+            if (delta.text) text += delta.text;
             return { text, finishReason: choice.finish_reason || null };
         }
         return { text: '', finishReason: null };
@@ -201,18 +252,33 @@ export function extractAIStreamChunk(provider, chunk) {
  * @returns {string}
  */
 export function extractAIResponseText(provider, data) {
-    if (provider === 'gemini') {
+    if (!data) return '';
+    const cfg = /** @type {Record<string, any>} */ (AI_PROVIDERS)[provider];
+    const format = (cfg && cfg.format) || (provider === 'gemini' ? 'gemini' : (provider === 'anthropic' ? 'anthropic' : 'openai'));
+    if (format === 'gemini') {
         const candidate = data.candidates && data.candidates[0];
         if (candidate && candidate.content && candidate.content.parts) {
             return /** @type {any[]} */ (candidate.content.parts).map(p => p.text || '').join('');
         }
         return '';
+    } else if (format === 'anthropic') {
+        if (Array.isArray(data.content)) {
+            return data.content
+                .filter((/** @type {any} */ b) => b && b.type === 'text' && b.text)
+                .map((/** @type {any} */ b) => b.text)
+                .join('');
+        }
+        if (data.choices && data.choices[0]) {
+            const c = data.choices[0];
+            return (c.message && c.message.content) || c.text || '';
+        }
+        return typeof data.content === 'string' ? data.content : '';
     } else {
         if (data.choices && data.choices[0]) {
             const c = data.choices[0];
             return (c.message && c.message.content) || c.text || (c.message && c.message.reasoning_content) || '';
         }
-        return data.content || data.output || data.result || '';
+        return (typeof data.content === 'string' ? data.content : '') || data.output || data.result || '';
     }
 }
 
@@ -226,7 +292,9 @@ export function extractAIResponseText(provider, data) {
  */
 export async function analyzeSongWithAI(songTitle, artist, lyricsText, forceRefresh) {
     const ai = state.appSettings.ai;
-    if (!ai.apiKey || ai.apiKey.trim().length < 10) return null;
+    const provider = ai.provider || 'openai';
+    const providerCfg = /** @type {Record<string, any>} */ (AI_PROVIDERS)[provider] || AI_PROVIDERS.openai;
+    if (!providerCfg.noAuthRequired && (!ai.apiKey || ai.apiKey.trim().length < 10)) return null;
     if (!songTitle) return null;
 
     const cacheKey = `${songTitle} - ${artist}`;
@@ -258,11 +326,9 @@ export async function analyzeSongWithAI(songTitle, artist, lyricsText, forceRefr
     state.isAiAnalyzing = true;
     eventBus.emit(EVENTS.AI_ANALYSIS_START, { songKey: cacheKey });
 
-    const systemPrompt = buildSystemPrompt();
+    const systemPrompt = buildSystemPrompt({ lyricsText: lyricsText || '' });
     const userPrompt = `请分析这首歌：《${songTitle}》- ${artist}。歌词片段：\n${lyricsText || '(无歌词)'}`;
 
-    const provider = ai.provider || 'openai';
-    const providerCfg = /** @type {Record<string, any>} */ (AI_PROVIDERS)[provider] || AI_PROVIDERS.openai;
     const model = ai.model || providerCfg.defaultModel;
     const isReasoningModel = /nemotron|o1|o3|deepseek-r1|reasoning|think/i.test(model);
 
@@ -355,6 +421,9 @@ export async function analyzeSongWithAI(songTitle, artist, lyricsText, forceRefr
         let jsonStr = content.trim();
         jsonStr = jsonStr.replace(/^```(?:json)?\s*/i, '').replace(/\s*```\s*$/, '');
         const themeObj = JSON.parse(jsonStr);
+        if (themeObj && Array.isArray(themeObj.emotion_words)) {
+            themeObj.emotion_words = enforceEmotionWordQuota(themeObj.emotion_words, lyricsText || '');
+        }
 
         /* 缓存结果 */
         state.aiThemeCache[cacheKey] = themeObj;
@@ -401,6 +470,125 @@ export async function triggerAiAnalysisIfNeeded() {
 }
 
 /**
+ * 根据歌词实际有效内容长度动态计算 emotion_words 合理配额。
+ * 纯音乐提示（如“纯音乐 请欣赏”）/ 无实质歌词 / 极短样本不再强行索要 20~40 个词，
+ * 避免短句被拆得五颜六色。
+ * @param {string|Array<any>} [lyricsInput]
+ * @returns {{min:number, max:number, tier:string, effectiveChars:number, effectiveLineCount:number}}
+ */
+export function computeEmotionWordQuota(lyricsInput) {
+    /** @type {string[]} */
+    let rawLines = [];
+    if (Array.isArray(lyricsInput)) {
+        rawLines = lyricsInput.map(l => String((l && (l.original || l.text)) || ''));
+    } else if (typeof lyricsInput === 'string') {
+        rawLines = lyricsInput.split(/\r?\n/);
+    }
+    const INSTRUMENTAL_NOTICE_RE = /^(?:(?:此歌曲为)?(?:没有填词的)?纯音乐(?:[,，、\s]*(?:请|请您)?欣赏)?|纯音乐[,，、\s]*(?:请|请您)?欣赏|(?:please\s+)?enjoy(?:\s+the)?\s+instrumental|instrumental(?:\s+only|\s+music)?|no\s+lyrics?|interlude|music|间奏|尾奏|前奏|伴奏|无人声|暂无歌词|无歌词)[!！.。♪♫\s]*$/iu;
+    const CREDIT_PREFIX_RE = /^(?:作词|作曲|编曲|词|曲|编|制作人?|监制|混音|母带|录音|出品人?|发行|版权|和声|配唱|吉他|贝斯|钢琴|弦乐|企划|策划|统筹|文案|翻译|原唱|翻唱|演唱|歌手|后期|OP|SP)\s*[:：]/iu;
+
+    let cjkChars = 0;
+    let latinWords = 0;
+    let effectiveLineCount = 0;
+
+    for (const raw of rawLines) {
+        const cleaned = String(raw || '')
+            .replace(/^L\d+\s+/u, '')
+            .replace(/^\[\d+ms\](?:★\[CHORUS\]|[★◆])?\s*/u, '')
+            .replace(/^★\[CHORUS\]\s*/u, '')
+            .replace(/\[\d{1,3}:\d{2}(?:\.\d{1,3})?\]/g, '')
+            .replace(/[\(（](?:无歌词|no\s*lyrics?)[\)）]/giu, '')
+            .trim();
+        if (!cleaned) continue;
+        if (INSTRUMENTAL_NOTICE_RE.test(cleaned)) continue;
+        if (CREDIT_PREFIX_RE.test(cleaned)) continue;
+        if (/^[♪♫★☆.\-·—~～…\s]+$/u.test(cleaned)) continue;
+
+        const cjkMatches = cleaned.match(/[\u4e00-\u9fff\u3400-\u4dbf\u3040-\u30ff\uac00-\ud7af]/gu);
+        const nonCjk = cleaned.replace(/[\u4e00-\u9fff\u3400-\u4dbf\u3040-\u30ff\uac00-\ud7af]/gu, ' ');
+        const wordMatches = nonCjk.match(/[A-Za-z0-9\u00C0-\u024F\u0400-\u04FF]+(?:['’-][A-Za-z0-9\u00C0-\u024F\u0400-\u04FF]+)*/gu);
+        const lineCjk = cjkMatches ? cjkMatches.length : 0;
+        const lineLatin = wordMatches ? wordMatches.length : 0;
+        if (lineCjk + lineLatin === 0) continue;
+
+        cjkChars += lineCjk;
+        latinWords += lineLatin;
+        effectiveLineCount += 1;
+    }
+
+    const effectiveChars = cjkChars + latinWords * 2;
+    if (effectiveLineCount === 0 || effectiveChars < 15) {
+        return { min: 0, max: 0, tier: 'none', effectiveChars, effectiveLineCount };
+    }
+    if (effectiveChars < 60) {
+        const max = Math.max(1, Math.min(4, Math.floor(effectiveChars / 15)));
+        return { min: 1, max, tier: 'micro', effectiveChars, effectiveLineCount };
+    }
+    if (effectiveChars < 150) {
+        const max = Math.max(3, Math.min(8, Math.round(effectiveChars / 18)));
+        return { min: Math.min(3, max), max, tier: 'short', effectiveChars, effectiveLineCount };
+    }
+    if (effectiveChars < 300) {
+        const max = Math.max(8, Math.min(16, Math.round(effectiveChars / 18)));
+        return { min: 6, max, tier: 'medium', effectiveChars, effectiveLineCount };
+    }
+    if (effectiveChars < 600) {
+        const max = Math.max(14, Math.min(26, Math.round(effectiveChars / 22)));
+        return { min: 12, max, tier: 'standard', effectiveChars, effectiveLineCount };
+    }
+    return { min: 18, max: 36, tier: 'long', effectiveChars, effectiveLineCount };
+}
+
+/**
+ * 按歌词长度配额对 AI 返回/缓存的 emotion_words 做后端兜底裁切与纯音乐过滤。
+ * @param {Array<any>} words
+ * @param {string|Array<any>|undefined} lyricsInput
+ * @returns {Array<any>}
+ */
+export function enforceEmotionWordQuota(words, lyricsInput) {
+    if (!Array.isArray(words)) return [];
+    if (lyricsInput === undefined) return words;
+    const quota = computeEmotionWordQuota(lyricsInput);
+    if (quota.max === 0) return [];
+
+    const NOTICE_WORD_RE = /^(?:纯音乐|请欣赏|请您欣赏|欣赏|无歌词|暂无歌词|music|instrumental)$/iu;
+    const out = [];
+    let usedChars = 0;
+    const shortCharBudget = quota.effectiveChars < 120
+        ? Math.max(4, Math.floor(quota.effectiveChars * 0.45))
+        : Infinity;
+
+    for (const item of words) {
+        if (!item || !item.word) continue;
+        const w = String(item.word).trim();
+        if (!w) continue;
+        if ((quota.tier === 'micro' || quota.tier === 'short') && NOTICE_WORD_RE.test(w)) continue;
+        const unitLen = /[\u4e00-\u9fff\u3400-\u4dbf\u3040-\u30ff\uac00-\ud7af]/u.test(w) ? w.length : 2;
+        if (out.length >= 1 && usedChars + unitLen > shortCharBudget) continue;
+        out.push(item);
+        usedChars += unitLen;
+        if (out.length >= quota.max) break;
+    }
+    return out;
+}
+
+/**
+ * 构建动态 emotion_words 数量要求说明。
+ * @param {any} opts
+ * @returns {string}
+ */
+function buildEmotionQuotaLine(opts) {
+    if (!opts || opts.lyricsText === undefined) {
+        return '- 数量必须根据歌词实际长度动态克制选取（常规长度建议 10～30 个，短歌 2～8 个；若为纯音乐/“纯音乐 请欣赏”或无实质歌词必须返回空数组 []；必须是歌词中出现的原文，去掉 L 行号前缀和时间标记，与歌词文字完全一致）';
+    }
+    const q = computeEmotionWordQuota(opts.lyricsText);
+    if (q.max === 0) {
+        return '- 【重要】本曲为纯音乐或无实质歌词内容（例如仅“纯音乐 请欣赏”等提示），"emotion_words" 必须返回空数组 []，严禁对提示文字拆分选词或强行凑数';
+    }
+    return `- 数量必须严格按当前歌词长度克制选取（本曲有效歌词约 ${q.effectiveChars} 单位 / ${q.effectiveLineCount} 行）：返回 ${q.min}～${q.max} 个最核心的情感词即可，宁缺毋滥，不要为凑数拆分无关字词（必须是歌词中出现的原文，去掉 L 行号前缀和时间标记，与歌词文字完全一致）`;
+}
+
+/**
  * ★ 统一的 AI 分析系统提示词（唯一权威版本）
  * 供 aiAnalyzer.analyzeSongWithAI（旧单请求路径）使用。
  * ★ 排版分页（line_analyses）已改为程序化本地生成（proceduralLayout.js，
@@ -409,9 +597,11 @@ export async function triggerAiAnalysisIfNeeded() {
  *
  * @param {any} [opts]
  *   `opts.chorusInfo`：额外注入的高潮时间轴提示片段（构建方在外部拼好）
+ *   `opts.lyricsText`：歌词文本（用于按长度计算情感词合理配额）
  */
 export function buildSystemPrompt(opts = {}) {
     const chorusInfo = (opts && opts.chorusInfo) ? opts.chorusInfo : '';
+    const quotaLine = buildEmotionQuotaLine(opts);
     return `
 你是一个专业的音乐情绪视觉设计师。请分析以下歌曲的标题、艺人名和歌词片段，提取其核心情绪氛围，生成一套适合Web播放器的视觉参数。
 
@@ -443,7 +633,7 @@ export function buildSystemPrompt(opts = {}) {
 }
 
 ▌ emotion_words 要求：
-- 返回至少 20 个、至多 40 个（必须是歌词中出现的原文，去掉 L 行号前缀和时间标记，与歌词文字完全一致）
+${quotaLine}
 - 优先从 ★ 标记的高潮行与【高潮时间轴】范围内选取
 - 同一个词只需出现一次（着色会覆盖全文匹配处），不要重复
 - 每个词分配能反映其情感的十六进制颜色，整组必须像一套精心调配的高级色板，而非随机荧光色：
@@ -470,6 +660,7 @@ export function buildSystemPrompt(opts = {}) {
  */
 export function buildEmotionSystemPrompt(opts = {}) {
     const chorusInfo = (opts && opts.chorusInfo) ? opts.chorusInfo : '';
+    const quotaLine = buildEmotionQuotaLine(opts);
     return `
 你是一个专业的音乐情绪视觉设计师。请分析以下歌曲的标题、艺人名和歌词片段，提取其核心情绪氛围，生成一套适合Web播放器的视觉参数和情感词着色。
 
@@ -501,7 +692,7 @@ export function buildEmotionSystemPrompt(opts = {}) {
 }
 
 ▌ emotion_words 要求：
-- 返回至少 20 个、至多 40 个（必须是歌词中出现的原文，去掉 L 行号前缀和时间标记，与歌词文字完全一致）
+${quotaLine}
 - 优先从 ★ 标记的高潮行与【高潮时间轴】范围内选取
 - 同一个词只需出现一次（着色会覆盖全文匹配处），不要重复
 - 每个词分配能反映其情感的十六进制颜色，整组必须像一套精心调配的高级色板，而非随机荧光色：
@@ -523,7 +714,9 @@ const AIAnalyzer = {
     extractAIStreamChunk,
     extractAIResponseText,
     buildSystemPrompt,
-    buildEmotionSystemPrompt
+    buildEmotionSystemPrompt,
+    computeEmotionWordQuota,
+    enforceEmotionWordQuota
 };
 
 if (typeof window !== 'undefined') {

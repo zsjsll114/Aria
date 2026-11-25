@@ -39,8 +39,10 @@ export const esc = escapeHtml;
  */
 export function processTextForLatin(text) {
     if (!text) return '';
-    const latinRegex = /([a-zA-Z0-9\s\p{P}\p{S}]+)/gu;
-    return text.replace(latinRegex, '<span class="word-latin">$1</span>');
+    return String(text).replace(
+        /(&(?:#\d+|#x[\da-fA-F]+|[a-zA-Z]+);)|([A-Za-z\u00C0-\u024F\u1E00-\u1EFF]+)/g,
+        (_full, entity, latin) => (entity ? entity : `<span class="word-latin">${latin}</span>`)
+    );
 }
 
 /**
@@ -63,4 +65,95 @@ export function splitLongLine(text, maxChars = 20) {
     }
     if (current) result.push(current);
     return result.length > 0 ? result : [text];
+}
+
+/**
+ * 清洗酷狗曲目标题与歌手：酷狗检索/歌单/榜单常将 FileName/filename（形如「歌手 - 歌名」）
+ * 塞入歌名字段，而 OriSongName + Suffix 才是纯歌名；当歌名自带「歌手 - 」前缀或来源于文件名时，
+ * 剥离前缀并保留原版后缀（如「(Live)」「(超盛大弦乐)」），并在歌手缺失时顺便补齐歌手。
+ * @param {{
+ *   song?: any,
+ *   oriSongName?: any,
+ *   suffix?: any,
+ *   fileName?: any,
+ *   singer?: any,
+ * }} [fields]
+ * @returns {{ song: string, singer: string }}
+ */
+export function cleanKugouSongMeta(fields = {}) {
+    const cleanField = (/** @type {any} */ v) => String(v == null ? '' : v)
+        .replace(/<\/?em>/gi, '')
+        .replace(/<[^>]*>/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+    const rawOri = cleanField(fields.oriSongName);
+    const rawSuf = cleanField(fields.suffix);
+    const rawSong = cleanField(fields.song);
+    const rawFile = cleanField(fields.fileName);
+    let outSinger = cleanField(fields.singer);
+
+    const splitDash = (/** @type {string} */ s) => {
+        const m = s.match(/^(.*?)\s*-\s*(.+)$/);
+        const left = m && m[1] ? m[1].trim() : '';
+        const right = m && m[2] ? m[2].trim() : '';
+        return (left && right) ? { left, right } : null;
+    };
+
+    const tokenizeArtist = (/** @type {string} */ s) => cleanField(s)
+        .replace(/[（(][^)）]*[)）]/g, '')
+        .toLowerCase()
+        .split(/[/、,&;+×·]+/)
+        .map(t => t.replace(/\s+/g, ''))
+        .filter(Boolean);
+
+    const sameArtistPrefix = (/** @type {string} */ left, /** @type {string} */ curSinger) => {
+        const lFlat = left.replace(/[/、,&;+\s]+/g, '').toLowerCase();
+        const sFlat = curSinger.replace(/[/、,&;+\s]+/g, '').toLowerCase();
+        if (!sFlat) return true;
+        if (!lFlat) return false;
+        if (lFlat === sFlat) return true;
+        const lToks = tokenizeArtist(left);
+        const sToks = tokenizeArtist(curSinger);
+        return lToks.some(t => sToks.includes(t));
+    };
+
+    const oriCombined = rawOri
+        ? (rawSuf && !rawOri.toLowerCase().endsWith(rawSuf.toLowerCase()) ? `${rawOri} ${rawSuf}`.trim() : rawOri)
+        : '';
+
+    let outSong = rawSong;
+    let fromFile = false;
+
+    if (!outSong && oriCombined) {
+        outSong = oriCombined;
+    } else if (!outSong && rawFile) {
+        outSong = rawFile;
+        fromFile = true;
+    }
+
+    if (outSong) {
+        const parsed = splitDash(outSong);
+        if (parsed) {
+            const matchesFile = Boolean(rawFile && outSong === rawFile);
+            if (fromFile || matchesFile || !outSinger || sameArtistPrefix(parsed.left, outSinger)) {
+                if (!outSinger) outSinger = parsed.left;
+                outSong = parsed.right;
+            }
+        }
+    }
+
+    if (oriCombined && (!outSong || (rawFile && rawSong === rawFile))) {
+        outSong = oriCombined;
+    }
+
+    if (!outSinger && rawFile) {
+        const fileParsed = splitDash(rawFile);
+        if (fileParsed) outSinger = fileParsed.left;
+    }
+
+    return {
+        song: outSong,
+        singer: outSinger,
+    };
 }

@@ -206,7 +206,7 @@
             .player-container.view-cover .mobile-lyric-preview .mlp-original {
                 --mlp-p: calc(100% * min(max(var(--mlp-progress, 0), 0), 1));
                 font-size: clamp(12px, 2.8vw, 13px);
-                font-weight: 600;
+                font-weight: 800;
                 color: transparent;
                 background-image: linear-gradient(to right, var(--highlight-color, #ffffff) var(--mlp-p), var(--highlight-inactive-color, rgba(255,255,255,0.6)) var(--mlp-p));
                 -webkit-background-clip: text;
@@ -227,7 +227,11 @@
 
             .player-container.view-cover .mobile-lyric-preview .mlp-words-container {
                 display: inline-block;
+                font-weight: inherit;
                 white-space: pre;
+            }
+            .player-container.view-cover .mobile-lyric-preview .mlp-words-container * {
+                font-weight: inherit;
             }
 
             .player-container.view-cover .mobile-lyric-preview .mlp-word {
@@ -288,8 +292,6 @@
             }
             .player-container.view-cover .song-title { font-size: clamp(19px, 5.4vw, 24px); }
             .player-container.view-cover .song-artist { font-size: clamp(14px, 3.9vw, 17px); }
-            .lyrics-empty-state { padding: 16px; }
-            .les-card { padding: 24px 20px; border-radius: 20px; }
 
             /* ★ 预览播放器保持自身布局，不受手机版双页规则影响 */
             .preview-player {

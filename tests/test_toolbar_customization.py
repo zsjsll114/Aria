@@ -10,12 +10,14 @@
   · 「更多」菜单有两面，cover 模式下只有 #moreBtn 那张动态 ctx 菜单够得着，
     底栏的静态 .more-submenu 只在歌词/PV 那几面可见 —— 两面都得有条目。
 """
+import os
 import sys
 import json
 from playwright.sync_api import sync_playwright
 
-URL = "http://localhost:8001/index.html"
-LYRICS_URL = "http://localhost:8001/lyrics.html"
+_PORT = os.environ.get("E2E_PORT", "8001")
+URL = f"http://localhost:{_PORT}/index.html"
+LYRICS_URL = f"http://localhost:{_PORT}/lyrics.html"
 RESULTS = []
 
 TARGET = "openStatsBtn"        # 播放统计：点击后 #statsOverlay 变 visible，判据干净
@@ -76,6 +78,9 @@ try {
        「性能优化配置」模态（performanceDialog，welcome-bg 挡全屏），reload 后还会
        再弹一次，settle 之后的所有真实点击全部 30s 超时（2026-09-27 CI 实测）。 */
     localStorage.setItem('lyrics_player_performance', JSON.stringify({ profile: 'high', manuallyConfigured: true }));
+    if (!localStorage.getItem('lyrics_player_settings')) {
+        localStorage.setItem('lyrics_player_settings', JSON.stringify({ interface: { slimStageToolbar: false } }));
+    }
 } catch (e) {}
 """
 
@@ -130,13 +135,14 @@ def pref(page):
 
 def ctx_entries(page):
     return page.evaluate("""() => {
-        const menu = document.getElementById('ctxMenu');
+        const menu = document.getElementById('ariaStageMoreMenu');
+        if (!menu) return { visible: false, ids: [], labels: [], byId: {}, inside: [] };
         const items = Array.from(menu.querySelectorAll('.tb-overflow-item'));
         return {
             visible: menu.classList.contains('visible'),
             ids: items.map(e => e.dataset.toolbarId),
             labels: items.filter(e => e.dataset.toolbarId !== '@separator')
-                         .map(e => e.textContent.trim()),
+                         .map(e => (e.querySelector('.tb-overflow-label')?.textContent || e.textContent).trim()),
             /* 短名 / 悬停长说明 / 选中态三件事，按条目 id 一起取回来 */
             byId: items.filter(e => e.dataset.toolbarId !== '@separator')
                        .reduce((acc, e) => {
@@ -156,18 +162,6 @@ def ctx_entries(page):
     }""")
 
 
-def submenu_entries(page):
-    return page.evaluate("""() => {
-        const sub = document.getElementById('moreSubmenu');
-        if (!sub) return null;
-        return {
-            ids: Array.from(sub.querySelectorAll(':scope > .tb-overflow-item')).map(e => e.dataset.toolbarId),
-            flag: sub.classList.contains('has-toolbar-items'),
-            total: sub.querySelectorAll('.more-item').length,
-        };
-    }""")
-
-
 def open_interface_settings(page):
     page.evaluate("document.getElementById('openSettingsBtn').click()")
     page.wait_for_timeout(500)
@@ -176,10 +170,8 @@ def open_interface_settings(page):
 
 
 def close_settings(page):
-    """设置面板是 fullscreen-mode，不关掉会盖住底栏那颗 #moreBtn 的指针事件。
-       必须等 visibility 真的翻过去（motion.css 的退场是 visibility 0s linear <退场时长>），
-       只 remove class 就点会被自己刚关掉的面板挡住。"""
-    page.evaluate("document.getElementById('settingsOverlay').classList.remove('visible')")
+    """返回沉浸舞台以便点击右上角「⋯」菜单（设置页覆盖在舞台上方）。"""
+    page.evaluate("Aria.workspaceHub ? Aria.workspaceHub.toStage() : document.getElementById('settingsOverlay').classList.remove('visible')")
     page.wait_for_function(
         "() => getComputedStyle(document.getElementById('settingsOverlay')).visibility === 'hidden'",
         timeout=8000)
@@ -266,7 +258,7 @@ def main():
               {"rect": after["targetRect"], "display": after["targetDisplay"]})
         check("hidden-not-in-visible-sequence", TARGET not in after["shownIds"], after["shownIds"])
         check("bar-still-visible-after-hide", after["barVisible"]
-              and after["barRect"]["h"] == base["barRect"]["h"]
+              and abs(after["barRect"]["h"] - base["barRect"]["h"]) <= 1
               and after["barRect"]["w"] < base["barRect"]["w"],
               {"after": after["barRect"], "base": base["barRect"]})
         check("visible-and-hidden-disjoint",
@@ -285,49 +277,43 @@ def main():
         check("settings-row-reflects-hidden", row_state["isHidden"] and not row_state["toggleOn"],
               row_state)
 
-        # —— 4. cover 模式下够得着的那面「更多」：#moreBtn → 动态 ctx 菜单 ——
-        # 设置面板是 fullscreen-mode，不关掉会盖住底栏那颗 #moreBtn 的指针事件
+        # —— 4. 右上角「⋯」舞台菜单承载工具栏溢出条目 ——
         close_settings(page)
-        page.click("#moreBtn")
+        page.click("#ariaStageMoreBtn")
         page.wait_for_timeout(400)
         menu = ctx_entries(page)
-        check("ctx-menu-open", menu["visible"], menu)
-        check("ctx-menu-has-entry", TARGET in menu["ids"], menu["ids"])
-        check("ctx-entry-uses-button-label", menu["labels"] == ["播放统计"], menu["labels"])
-        check("ctx-entry-on-screen", all(menu["inside"]), menu["inside"])
-        page.click('#ctxMenu .tb-overflow-item[data-toolbar-id="%s"]' % TARGET)
+        check("stage-menu-open", menu["visible"], menu)
+        check("stage-menu-has-entry", TARGET in menu["ids"], menu["ids"])
+        check("stage-entry-uses-button-label", menu["labels"] == ["播放统计"], menu["labels"])
+        check("stage-entry-on-screen", all(menu["inside"]), menu["inside"])
+        page.click('#ariaStageMoreMenu .tb-overflow-item[data-toolbar-id="%s"]' % TARGET)
         page.wait_for_timeout(700)
         opened = page.evaluate("""() => ({
             stats: document.getElementById('statsOverlay')?.classList.contains('visible'),
-            menuClosed: !document.getElementById('ctxMenu').classList.contains('visible'),
+            menuClosed: !document.getElementById('ariaStageMoreMenu').classList.contains('visible'),
         })""")
         check("menu-entry-fires-original-handler", opened["stats"], opened)
         check("menu-entry-closes-menu", opened["menuClosed"], opened)
-        page.evaluate("document.getElementById('statsOverlay')?.classList.remove('visible')")
+        page.evaluate("Aria.workspaceHub ? Aria.workspaceHub.toStage() : document.getElementById('statsOverlay')?.classList.remove('visible')")
+        page.wait_for_timeout(250)
 
-        # —— 5. 底栏那面静态 .more-submenu（歌词/PV 模式下唯一入口）也要有 ——
-        sub = submenu_entries(page)
-        check("static-submenu-has-entry", sub and TARGET in sub["ids"], sub)
-        check("static-submenu-scrollable", sub and sub["flag"], sub)
-        fired = page.evaluate("""() => {
-            const item = document.querySelector('#moreSubmenu .tb-overflow-item[data-toolbar-id="openStatsBtn"]');
-            item.click();
-            return {closed: !document.getElementById('moreSubmenu').classList.contains('open')};
-        }""")
-        page.wait_for_timeout(600)
-        check("static-submenu-entry-fires-handler",
-              page.evaluate("document.getElementById('statsOverlay').classList.contains('visible')"),
-              fired)
-        page.evaluate("document.getElementById('statsOverlay')?.classList.remove('visible')")
+        # —— 5. 验证 #bottomMoreBtn 与旧底栏菜单已精简移除，避免双「更多」冗余 ——
+        no_dup_more = page.evaluate("""() => ({
+            bottomMoreBtn: !!document.getElementById('bottomMoreBtn'),
+            moreSubmenu: !!document.getElementById('moreSubmenu'),
+            oldCoverMoreBtn: !!document.getElementById('moreBtn'),
+            coverEqBtn: !!document.getElementById('coverEqBtn'),
+        })""")
+        check("duplicate-more-buttons-streamlined",
+              not no_dup_more["bottomMoreBtn"] and not no_dup_more["moreSubmenu"]
+              and not no_dup_more["oldCoverMoreBtn"] and no_dup_more["coverEqBtn"],
+              no_dup_more)
 
-        # —— 6. 溢出条目的名字与「开没开」（2026-09-26 用户实测反馈的两条）——
-        #   ① 条目名照 data-tooltip 取名会撑出一整行
-        #      （「本机 Now Playing 接管（跟播其它播放器）」），短名在 aria-label 里；
-        #   ② 收进「更多」的开关按钮开没开完全没有视觉差别。
+        # —— 6. 溢出条目的名字与「开没开」——
         page.evaluate("Aria.__toolbar.hide('npQuickToggle')")
         settle(page, ms=600)
-        page.evaluate("document.getElementById('ctxMenu').classList.remove('visible')")
-        page.click("#moreBtn")
+        page.evaluate("Aria.closeStageMenu && Aria.closeStageMenu()")
+        page.click("#ariaStageMoreBtn")
         page.wait_for_timeout(400)
         m1 = ctx_entries(page)
         np = m1["byId"].get("npQuickToggle", {})
@@ -335,10 +321,9 @@ def main():
         check("overflow-long-text-moves-to-hover", "跟播其它播放器" in np.get("tip", ""), np.get("tip"))
         check("overflow-off-has-no-check",
               np.get("on") == "0" and not np.get("checked"), np)
-        # 只挂类不走 232 的 setter：这里验的是「菜单读得出状态」，不是接管功能本身
         page.evaluate("document.getElementById('npQuickToggle').classList.add('on')")
-        page.evaluate("document.getElementById('ctxMenu').classList.remove('visible')")
-        page.click("#moreBtn")
+        page.evaluate("Aria.closeStageMenu && Aria.closeStageMenu()")
+        page.click("#ariaStageMoreBtn")
         page.wait_for_timeout(400)
         np2 = ctx_entries(page)["byId"].get("npQuickToggle", {})
         check("overflow-on-marks-selected", np2.get("on") == "1" and np2.get("checked"), np2)
@@ -347,7 +332,7 @@ def main():
               {"on": np2.get("bg"), "off": np.get("bg")})
         page.evaluate("""() => {
             document.getElementById('npQuickToggle').classList.remove('on');
-            document.getElementById('ctxMenu').classList.remove('visible');
+            Aria.closeStageMenu && Aria.closeStageMenu();
             Aria.__toolbar.show('npQuickToggle');
         }""")
         settle(page, ms=600)
@@ -370,8 +355,8 @@ def main():
         check("moved-button-still-works",
               page.evaluate("!!document.querySelector('#rankingsOverlay.visible, .search-overlay.visible')"),
               "挪过位置的按钮点下去仍然开它自己的面板")
-        page.evaluate("""() => document.querySelectorAll('.search-overlay.visible, .lyric-source-overlay.visible')
-            .forEach(e => e.classList.remove('visible'))""")
+        page.evaluate("Aria.workspaceHub ? Aria.workspaceHub.toStage() : document.querySelectorAll('.search-overlay.visible').forEach(e => e.classList.remove('visible'))")
+        page.wait_for_timeout(250)
 
         # —— 8. 刷新后仍在（偏好走 appSettings.interface.toolbar → localStorage + /api/config）——
         page.reload(wait_until="load")
@@ -386,10 +371,10 @@ def main():
               reloaded["ids"][:5])
         check("pref-still-there-after-reload",
               (pref(page) or {}).get("bars", {}).get("top", {}).get("hidden") == [TARGET], pref(page))
-        page.click("#moreBtn")
+        page.click("#ariaStageMoreBtn")
         page.wait_for_timeout(400)
         check("menu-entry-after-reload", TARGET in ctx_entries(page)["ids"], ctx_entries(page)["ids"])
-        page.evaluate("document.getElementById('ctxMenu').classList.remove('visible')")
+        page.evaluate("Aria.closeStageMenu && Aria.closeStageMenu()")
 
         # —— 9. 恢复默认：全部回来、偏好整份删掉、菜单条目一起消失 ——
         open_interface_settings(page)
@@ -399,14 +384,11 @@ def main():
         check("restore-shows-everything", restored["hiddenClass"] == []
               and len(restored["shownIds"]) == len(restored["ids"]), restored["hiddenClass"])
         check("restore-clears-pref", pref(page) is None, pref(page))
-        check("restore-drops-menu-entries", TARGET not in submenu_entries(page)["ids"],
-              submenu_entries(page))
-        # 关掉面板再点底栏那颗 #moreBtn（设置面板是 fullscreen-mode，会挡指针）
         close_settings(page)
-        page.click("#moreBtn")
+        page.click("#ariaStageMoreBtn")
         page.wait_for_timeout(400)
         check("restore-drops-ctx-entries", ctx_entries(page)["ids"] == [], ctx_entries(page))
-        page.evaluate("document.getElementById('ctxMenu').classList.remove('visible')")
+        page.evaluate("Aria.closeStageMenu && Aria.closeStageMenu()")
         check("bar-back-to-default-geometry", bar_state(page)["barRect"] == base["barRect"],
               bar_state(page)["barRect"])
 

@@ -18,8 +18,8 @@
  * 本模块全部入口直接短路——合入零行为变化。
  * ============================================================ */
 import { analyzeTrack } from './analyzer.js';
-import { decideCrossfade, beatmatchRate } from './decision.js';
-import { initCrossfader, armCrossfade, abortCrossfade, startCrossing,
+import { planCrossfade, isSameAlbumSequential } from './decision.js';
+import { initCrossfader, armCrossfade, prepareShadowDeck, prerollShadow, abortCrossfade, startCrossing,
     crossfaderPhase, crossfadeProgress, CROSSFADER_IDLE, CROSSFADER_ARMED } from './crossfader.js';
 import { getActiveAudio, getShadowAudio, swapRoles } from '../dualDeck.js';
 import { trackTitle, trackArtist } from '../nextUp.js';
@@ -50,31 +50,6 @@ export const AUTOMIX_DEFAULTS = {
      *      （差值 10s，留 2s 给 B 的 canplay）。 */
     armLeadMs: 26000,
 };
-
-/**
- * 重叠时长：优先由 A 的结构点决定。
- *
- * analyzer 把 outroPointMs 定义为「A **最早可以开始交叉的位置**」——从尾部回扫
- * 第一个能量 ≥ 峰值 30% 的窗口末端，即音乐内容已入衰减、但**仍有声**的地方。
- * 从那儿开始交叉，重叠长度天然等于 durationMs - outroPointMs，听感是「叠加」
- * 而不是「等 A 停了再进 B」——这才是 Apple Music 的行为。
- *
- * 兜底链：outroPointMs 缺失 → outroSparsePointMs（能量 ≤10%，已近静音，只能算
- * 不坏了）→ 固定 overlapMs。尾部突然截断（outroPoint = 全曲长，无自然淡出）
- * 时同样退到固定值——那种重叠只能切在响处，是已知取舍。
- * @param {object|null} anA A 的分析结果
- * @returns {number} 毫秒
- */
-function _resolveOverlap(anA) {
-    const d = AUTOMIX_DEFAULTS;
-    if (!anA || !(anA.durationMs > 0)) return d.overlapMs;
-    let natural = (anA.outroPointMs > 0) ? anA.durationMs - anA.outroPointMs : 0;
-    if (!(natural > 500) && anA.outroSparsePointMs > 0) {
-        natural = anA.durationMs - anA.outroSparsePointMs;
-    }
-    if (!(natural > 500)) return d.overlapMs;
-    return Math.max(d.minOverlapMs, Math.min(d.maxOverlapMs, natural));
-}
 
 /** ARM 期单侧分析的超时：分析只是观感优化，卡住的请求宁可放弃本轮，
  *  也绝不能把 _arming 卡成 true 让 automix 永久瘫痪（真机无超时实测踩坑）。 */
@@ -109,6 +84,7 @@ let _analysisMemo = new Map();   /* url → Promise<analysis|null>（进程内�
 let _currentUrl = null;          /* 当前曲分析对应的 URL（swap 后失效） */
 let _arming = false;             /* _armAndGo 在途（防 timeupdate 每帧重入） */
 let _armedNext = null;           /* ARM 成功时存的 { track, index }，swap 完成时交给 app */
+let _armedPlan = null;           /* 本轮交叉完整策划单（含风格、DSP 包络与节拍锚点） */
 let _plannedOverlapMs = 0;       /* 本轮计划的交叉时长（segue 稀疏区短交叉 < 6000） */
 let _shadowReady = false;        /* 影子 deck canplay 已触发（交叉开始的必要条件之一） */
 let _shadowProbe = null;         /* [el, type, fn] B 的 canplay 一次性探针 */
@@ -178,6 +154,7 @@ export function initScheduler(deps) {
         onSwapped: (info) => _handleCrossfadeDone(info),
         onAborted: (reason) => {
             _armedNext = null;
+            _armedPlan = null;
             _clearShadowProbe();
             if (reason !== 'too-late') logInfo('automix.scheduler', `本轮 automix 放弃：${reason}`);
         },
@@ -207,6 +184,12 @@ export function notifyTrackStarted(track, prewarm = false) {
         return;
     }
     _currentUrl = url;
+    if (prewarm && typeof _deps.ensureAudioGraph === 'function') {
+        const isLocalOrProxy = url.startsWith('blob:') || url.startsWith('/') || url.includes('localhost:8001') || url.includes('127.0.0.1:8001');
+        if (isLocalOrProxy) {
+            Promise.resolve(_deps.ensureAudioGraph('automix')).catch((e) => logCatch('automix.scheduler', e));
+        }
+    }
     ensureAnalyzed(t, url).catch((e) => logCatch('automix.scheduler', e));
     if (prewarm) _prewarmNext();
 }
@@ -286,13 +269,16 @@ export function onTimeUpdate() {
     }
     const remainingMs = (a.duration - a.currentTime) * 1000;
     if (phase === CROSSFADER_ARMED) {
-        /* 交叉开始窗口：A 剩余 ≤ 计划重叠时长 且 B 已就绪。canplay 只标记
-           就绪、不直接开交叉——ARM 在剩 15s，B 缓存命中后 1s 内就能 canplay，
-           「canplay 即开」会把交叉打在 A 的正常播放段并提前结束（实测踩坑）。 */
         const overlap = _plannedOverlapMs || AUTOMIX_DEFAULTS.overlapMs;
         if (remainingMs <= overlap && _shadowReady) {
             _clearShadowProbe();
             startCrossing();
+            return;
+        }
+        /* ★ 静默 Pre-Roll 预唤醒：交叉开始前 ~800ms 让 B 静音提前滚起，消除冷启管线抖动 */
+        const preRollMs = (_armedPlan && _armedPlan.fx && _armedPlan.fx.preRollMs) || 0;
+        if (preRollMs > 0 && _shadowReady && remainingMs > overlap && remainingMs <= overlap + preRollMs) {
+            prerollShadow(remainingMs - overlap);
             return;
         }
         /* 窗口下沿还没就绪 → 放弃，让原生 ended 接管 */
@@ -347,10 +333,15 @@ async function _armAndGo() {
                （与 analyzer.fetch 同类型坑，真机实测教训）。预算见
                AUTOMIX_DEFAULTS.resolveTimeoutMs，与 armLeadMs 的不变量绑定。 */
             let resolveTimedOut = false;
-            nextUrl = await Promise.race([
-                Promise.resolve(_deps.resolveOnlinePlayUrl(next.track)).catch(() => ''),
-                new Promise((r) => setTimeout(() => { resolveTimedOut = true; r(''); }, AUTOMIX_DEFAULTS.resolveTimeoutMs)),
-            ]);
+            let resolveTimer = null;
+            try {
+                nextUrl = await Promise.race([
+                    Promise.resolve(_deps.resolveOnlinePlayUrl(next.track)).catch(() => ''),
+                    new Promise((r) => { resolveTimer = setTimeout(() => { resolveTimedOut = true; r(''); }, AUTOMIX_DEFAULTS.resolveTimeoutMs); }),
+                ]);
+            } finally {
+                if (resolveTimer !== null) clearTimeout(resolveTimer);
+            }
             if (!nextUrl) {
                 /* ★ 区分「取链超时」与「解析链明确返回空」——排查方向完全不同：
                    前者是超时预算/网络，后者是这首歌在所有渠道都没有可用直链。 */
@@ -363,9 +354,13 @@ async function _armAndGo() {
         }
         /* 超时兜底：ensureAnalyzed 内部 fetch 若挂起（无响应/代理截胡），race
            到 null 让决策走 none 放弃本轮，_arming 由 finally 释放 */
-        const raceTimeout = (p) => Promise.race([
-            p, new Promise((r) => setTimeout(() => r(null), ANALYZE_TIMEOUT_MS)),
-        ]);
+        const raceTimeout = (p) => {
+            let t = null;
+            return Promise.race([
+                Promise.resolve(p),
+                new Promise((r) => { t = setTimeout(() => r(null), ANALYZE_TIMEOUT_MS); }),
+            ]).finally(() => { if (t !== null) clearTimeout(t); });
+        };
         const [anA, anB] = await Promise.all([
             raceTimeout(ensureAnalyzed(cur, curUrl)),
             raceTimeout(ensureAnalyzed(next.track, nextUrl)),
@@ -376,8 +371,29 @@ async function _armAndGo() {
             return;
         }
 
-        const verdict = decideCrossfade(anA, anB);
-        if (verdict === 'none') {
+        const opts = (typeof _deps.getAutomixOptions === 'function' ? _deps.getAutomixOptions() : null) || {};
+        const isShuffle = typeof _deps.isShuffleMode === 'function' ? !!_deps.isShuffleMode() : false;
+        const sameAlbum = isSameAlbumSequential(cur, next.track, {
+            isShuffle,
+            skipSameAlbum: opts.skipSameAlbum !== false,
+        });
+        if (sameAlbum) {
+            logInfo('automix.scheduler', `同专辑连播豁免（gapless）：A=${cur.title || '?'} → B=${next.track.title || next.index}`);
+            return;
+        }
+
+        const vocalA = typeof _deps.getTrackVocals === 'function' ? _deps.getTrackVocals(cur) : null;
+        const vocalB = typeof _deps.getTrackVocals === 'function' ? _deps.getTrackVocals(next.track) : null;
+        const plan = planCrossfade(anA, anB, {
+            vocalA,
+            vocalB,
+            sameAlbum,
+            mode: opts.mode || 'smart',
+            overlapFallbackMs: AUTOMIX_DEFAULTS.overlapMs,
+            minOverlapMs: AUTOMIX_DEFAULTS.minOverlapMs,
+            maxOverlapMs: AUTOMIX_DEFAULTS.maxOverlapMs,
+        });
+        if (plan.verdict === 'none') {
             const why = !anA ? 'A 分析缺失' : (!anB ? 'B 分析缺失' : 'A 无有效出口点');
             logInfo('automix.scheduler',
                 `决策 none（${why}），走原生播放（A[bpm=${_fmtBpm(anA)} conf=${_fmtConf(anA)} outro=${_fmtOutro(anA)}] `
@@ -391,30 +407,52 @@ async function _armAndGo() {
             return;
         }
         try {
+            b.preload = 'auto';
             b.src = nextUrl;
             b.load();
         } catch (e) { logCatch('automix.scheduler', e); return; }
 
-        /* 交叉计划：重叠时长由 A 的结构出口决定（_resolveOverlap），三层策略只
-           决定「要不要变速」——beatmatch 对拍变速，breath/segue 两端都不动速率。
-           不做交叉的只有 none（分析缺失 / 无处可出）。 */
-        const plan = {
-            overlapMs: _resolveOverlap(anA),
-            rate: verdict === 'beatmatch' ? beatmatchRate(anA, anB) : 1,
-            introOffsetMs: (anB && anB.introPointMs) || 0,
-        };
+        /* 收集供 crossfader 实时 PLL 微锁的节拍锚点 */
+        if (plan.verdict === 'beatmatch' && anA.bpm > 0 && anB.bpm > 0) {
+            const pickNearestBeat = (beats, targetMs) => {
+                if (!Array.isArray(beats) || !beats.length) return targetMs;
+                let best = beats[0];
+                let dBest = Math.abs(best - targetMs);
+                for (let i = 1; i < beats.length; i++) {
+                    const d = Math.abs(beats[i] - targetMs);
+                    if (d < dBest) { dBest = d; best = beats[i]; }
+                }
+                return best;
+            };
+            plan.beatSync = {
+                anchorAMs: pickNearestBeat(anA.outroBeatsMs, plan.outStartMs),
+                periodAMs: anA.beatPeriodMs || (60000 / anA.bpm),
+                anchorBMs: pickNearestBeat(anB.introBeatsMs, plan.introOffsetMs),
+                periodBMs: anB.beatPeriodMs || (60000 / anB.bpm),
+            };
+        }
+
+        /* 若计划为 4 拍 Loop 延展，后台提前解密立体声 AudioBuffer 供开场时秒接管（失败静默退回普通淡出） */
+        if (plan.style === 'loop-extend' && typeof _deps.getAudioBufferForUrl === 'function' && curUrl) {
+            Promise.resolve(_deps.getAudioBufferForUrl(curUrl))
+                .then((buf) => { if (buf && _armedPlan === plan) plan.loopAudioBuffer = buf; })
+                .catch((e) => logCatch('automix.scheduler', e));
+        }
+
         if (!armCrossfade(plan)) {
             logInfo('automix.scheduler', `ARM 放弃：crossfader 状态非 IDLE（当前 ${crossfaderPhase()}）`);
             return;
         }
         _armedNext = next;
+        _armedPlan = plan;
         _plannedOverlapMs = plan.overlapMs;
         _swapApplied = false;
         _armShadowProbe(b);
         logInfo('automix.scheduler',
-            `已 ARM：${verdict}，overlap=${Math.round(plan.overlapMs / 1000)}s，rate=${plan.rate.toFixed(3)}，`
-            + `A[bpm=${_fmtBpm(anA)} conf=${_fmtConf(anA)} outro=${_fmtOutro(anA)} sparse=${_fmtSparse(anA)}]，`
-            + `B=${next.track.title || next.index}`);
+            `已 ARM：${plan.verdict}/${plan.style}，overlap=${(plan.overlapMs / 1000).toFixed(1)}s，rate=${plan.rate.toFixed(4)}，`
+            + `key=${plan.harmonic?.keyA || '—'}→${plan.harmonic?.keyB || '—'}(${plan.harmonic?.label || '—'})，`
+            + `balB=${plan.gainBalanceB.toFixed(2)}，`
+            + `A[bpm=${_fmtBpm(anA)} outro=${_fmtOutro(anA)}]，B=${next.track.title || next.index}`);
     } catch (e) {
         logCatch('automix.scheduler', e);
     } finally {
@@ -427,7 +465,12 @@ async function _armAndGo() {
 function _armShadowProbe(b) {
     _clearShadowProbe();
     _shadowReady = false;
-    const fn = () => { _shadowReady = true; _shadowProbe = null; };
+    const fn = () => {
+        _shadowReady = true;
+        _shadowProbe = null;
+        /* ★ 趁 ARM 缓冲充裕提前接入 Web Audio 节点 + 预校倍速/位置，把冷启卡顿清出混音入口 */
+        prepareShadowDeck();
+    };
     _shadowProbe = [b, 'canplay', fn];
     try { b.addEventListener('canplay', fn, { once: true }); } catch (e) { logCatch('automix.scheduler', e); }
 }
@@ -443,7 +486,6 @@ function _clearShadowProbe() {
 function _fmtBpm(an) { return an && an.bpm != null ? an.bpm.toFixed(1) : '—'; }
 function _fmtConf(an) { return an ? Number(an.bpmConfidence || 0).toFixed(2) : '—'; }
 function _fmtOutro(an) { return an && an.outroPointMs > 0 ? (an.outroPointMs / 1000).toFixed(1) + 's' : '无'; }
-function _fmtSparse(an) { return an && an.outroSparsePointMs > 0 ? (an.outroSparsePointMs / 1000).toFixed(1) + 's' : '无'; }
 
 /**
  * ★ 角色顶替（交接点调用，也可由曲线收尾兜底补做）：把「当前曲」整体切到 B。
@@ -482,6 +524,7 @@ function _handleCrossfadeDone(info) {
     const retired = getShadowAudio();
     try { if (retired) { retired.pause(); retired.currentTime = 0; } } catch (e) { logCatch('automix.scheduler', e); }
     _plannedOverlapMs = 0;
+    _armedPlan = null;
     _shadowReady = false;
     _swapApplied = false;
 }
@@ -516,6 +559,7 @@ export function automixSnapshot() {
         swapApplied: _swapApplied,
         shadowReady: _shadowReady,
         plannedOverlapMs: _plannedOverlapMs,
+        plannedStyle: _armedPlan ? _armedPlan.style : null,
         currentUrl: _currentUrl ? String(_currentUrl).slice(0, 90) : null,
         memoSize: _analysisMemo.size,
         deckA: a ? a.tagName : null,
@@ -542,7 +586,9 @@ export function _resetSchedulerForTest() {
     _currentUrl = null;
     _arming = false;
     _armedNext = null;
+    _armedPlan = null;
     _plannedOverlapMs = 0;
+    _armedPlan = null;
     _shadowReady = false;
     _swapApplied = false;
     _warnedDuration = false;

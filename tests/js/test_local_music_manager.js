@@ -12,8 +12,12 @@
  * ============================================================ */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 
 import { LocalMusicManager } from '../../web/src/services/localMusicManager.js';
+
+const REPO = path.resolve(import.meta.dirname, '../..');
 
 const mgr = new LocalMusicManager();
 const parse = (name) => mgr._parseMetadataFromFilename(name);
@@ -79,4 +83,18 @@ test('分隔符两侧为空：不抛异常（这正是那两处索引访问的�
     const under = parse('_.mp3');
     assert.equal(under.title, '');
     assert.equal(under.artist, '');
+});
+
+test('回归守护：多源试探与本地匹配禁止伪造候选元数据或硬编码 90+ 假分数', () => {
+    const src170 = fs.readFileSync(path.join(REPO, 'web/src/app/170-lyric-sources.js'), 'utf8');
+    const srcLocal = fs.readFileSync(path.join(REPO, 'web/src/services/localMusicManager.js'), 'utf8');
+
+    assert.ok(!src170.includes('result.score || 90') && src170.includes('Number.isFinite(result.score)'),
+        '0 分不得被 result.score || 90 兜底显示成 90%');
+    assert.ok(!/score:\s*(?:94|95|98)\b/.test(src170),
+        'probe 家族禁止硬编码 94/95/98 假高分');
+    assert.ok(!src170.includes('Math.max(score, 82)'),
+        'probeLrclib 禁止用 Math.max(score, 82) 虚抬分数');
+    assert.ok(!srcLocal.includes('res.title || title') && !srcLocal.includes('res.artist || artist'),
+        'localMusicManager 不得把本地歌曲标题/歌手伪造回填给未验证候选');
 });

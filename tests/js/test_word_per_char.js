@@ -11,10 +11,16 @@
  * ============================================================ */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 
 import { hasRealWordTiming, lineSimilarity, lyricMatchRate, normalizeLyricLine } from '../../web/src/parsers/lyricMatch.js';
-import { PER_CHAR_MODES, WORD_UPGRADE_MIN_COVERAGE, WORD_UPGRADE_MIN_MATCH_RATE, orderWordCandidateSources, perCharSynthesisWanted, wordUpgradeWanted } from '../../web/src/config/wordPerChar.js';
+import { PER_CHAR_MODES, WORD_UPGRADE_MIN_COVERAGE, orderWordCandidateSources, perCharSynthesisWanted, wordUpgradeWanted } from '../../web/src/config/wordPerChar.js';
+import { calculateLyricMatchScore } from '../../web/src/services/lyricMatcher.js';
+import { processTextForLatin } from '../../web/src/utils/formatters.js';
 import { candidateWordLevel, currentLineLevel } from '../fixtures/lyric_pair_qingtian.mjs';
+
+const REPO = path.resolve(import.meta.dirname, '../..');
 
 /* ---------- 归一化 ---------- */
 
@@ -206,4 +212,113 @@ test('老配置没有这两个键 → 行为与约束 17 落地后一致（默�
     assert.equal(wordUpgradeWanted({ lyrics: {} }), false);
     assert.equal(perCharSynthesisWanted(undefined, 'cover'), true, 'settings 整个缺失也不能抛');
     assert.equal(wordUpgradeWanted(null), false);
+});
+
+test('★ 繁简互转 + 扩展制作信息行 + 说话人前缀不影响同歌高覆盖率与 revCoverage', () => {
+    assert.equal(normalizeLyricLine('刮風這天我試著留你'), '刮风这天我试着留你');
+    assert.equal(normalizeLyricLine('男：〜晴天♪'), '晴天');
+    const neteaseTrad = [
+        { text: '詞：方文山' },
+        { text: '原唱：周杰倫' },
+        { text: '故事的小黃花' },
+        { text: '從出生那年就飄著' },
+        { text: '童年的蕩秋千' },
+        { text: '隨記憶一直晃到現在' },
+    ];
+    const qqSimpSplit = [
+        { text: '作词：方文山' },
+        { text: '企划：杰威尔' },
+        { text: '故事的小黄花' },
+        { text: '从出生那年就飘着' },
+        { text: '童年的荡秋千' },
+        { text: '随记忆一直晃到现在' },
+    ];
+    const r = lyricMatchRate(neteaseTrad, qqSimpSplit);
+    assert.ok(r.coverage >= WORD_UPGRADE_MIN_COVERAGE, `繁体行级 vs 简体逐字 coverage=${r.coverage} 应过门槛`);
+    assert.ok(r.revCoverage >= 0.78, `双向覆盖 revCoverage=${r.revCoverage} 应达标`);
+
+    const bloated = [...qqSimpSplit, ...OTHER, ...OTHER];
+    const rBloated = lyricMatchRate(neteaseTrad, bloated);
+    assert.ok(rBloated.revCoverage < 0.5, `候选夹带无关歌词时 revCoverage=${rBloated.revCoverage} 应跌破门槛`);
+});
+
+test('★ 多源匹配评分：错歌/版别冲突/时长不符/歌词不符不得虚高 90+', () => {
+    const sampleLines = SAME.map((l, i) => ({ start: (i + 1) * 38000, end: (i + 1) * 38000 + 8000, original: l.text }));
+    const shortLines = SAME.map((l, i) => ({ start: (i + 1) * 10000, end: (i + 1) * 10000 + 5000, original: l.text }));
+    const otherLines = OTHER.map((l, i) => ({ start: (i + 1) * 38000, end: (i + 1) * 38000 + 8000, original: l.text }));
+
+    /* 完全匹配且有逐字：应 ≥ 88 */
+    const goodScore = calculateLyricMatchScore(
+        { title: '晴天', artist: '周杰伦', duration: 269, referenceLines: SAME },
+        { title: '晴天', artist: '周杰伦', duration: 269, isWordLevel: true, parsedLines: sampleLines }
+    );
+    assert.ok(goodScore >= 88, `真实匹配应 ≥ 88，实际 ${goodScore}`);
+
+    /* 无候选总时长且歌词末行过早结束（铃声/残片）：封顶 ≤ 58 */
+    const snippetScore = calculateLyricMatchScore(
+        { title: '晴天', artist: '周杰伦', duration: 269 },
+        { title: '晴天', artist: '周杰伦', duration: 0, isWordLevel: true, parsedLines: shortLines }
+    );
+    assert.ok(snippetScore <= 58, `短片段歌词应 ≤ 58，实际 ${snippetScore}`);
+
+    /* 完全不匹配的歌或缺失候选作者/歌名：绝不能虚高到 90% */
+    const wrongSong = calculateLyricMatchScore(
+        { title: '晴天', artist: '周杰伦', duration: 269, referenceLines: SAME },
+        { title: '夜曲', artist: '林俊杰', duration: 269, isWordLevel: true, parsedLines: otherLines }
+    );
+    assert.ok(wrongSong <= 35, `错歌应 ≤ 35，实际 ${wrongSong}`);
+
+    const blankMeta = calculateLyricMatchScore(
+        { title: '晴天', artist: '周杰伦', duration: 269 },
+        { title: '', artist: '', duration: 269, isWordLevel: false, parsedLines: otherLines }
+    );
+    assert.ok(blankMeta <= 68, `缺元数据候选不得高分，实际 ${blankMeta}`);
+
+    /* 版本冲突（原版 vs DJ版 / 伴奏）：封顶 ≤ 64 */
+    const djMismatch = calculateLyricMatchScore(
+        { title: '晴天', artist: '周杰伦', duration: 269 },
+        { title: '晴天 (DJ版)', artist: '周杰伦', duration: 269, isWordLevel: true, parsedLines: sampleLines }
+    );
+    assert.ok(djMismatch <= 64, `版本冲突应 ≤ 64，实际 ${djMismatch}`);
+
+    /* 时长明显不符：封顶 ≤ 58 */
+    const durMismatch = calculateLyricMatchScore(
+        { title: '晴天', artist: '周杰伦', duration: 269 },
+        { title: '晴天', artist: '周杰伦', duration: 150, isWordLevel: true, parsedLines: sampleLines }
+    );
+    assert.ok(durMismatch <= 58, `时长严重偏差应 ≤ 58，实际 ${durMismatch}`);
+
+    /* 乱序同字歌名（如我爱你 vs 你爱我）不得拿到 100% 标题分 */
+    const anagramScore = calculateLyricMatchScore(
+        { title: '我爱你', artist: '张三', duration: 180 },
+        { title: '你爱我', artist: '张三', duration: 180, isWordLevel: true, parsedLines: sampleLines }
+    );
+    assert.ok(anagramScore < 85, `乱序同字标题不得误判高分，实际 ${anagramScore}`);
+});
+
+test('★ 字重统一契约：processTextForLatin 不包裹空格与实体 + 样式表强制 inherit', () => {
+    assert.equal(
+        processTextForLatin('Hello 世界'),
+        '<span class="word-latin">Hello</span> 世界',
+        '空格和中文不得被套进 .word-latin'
+    );
+    assert.equal(
+        processTextForLatin('Rock &amp; Roll'),
+        '<span class="word-latin">Rock</span> &amp; <span class="word-latin">Roll</span>',
+        'HTML 实体 &amp; 不得被拆开成 word-latin'
+    );
+
+    const baseCss = fs.readFileSync(path.join(REPO, 'web/src/styles/base.css'), 'utf8');
+    const appearanceCss = fs.readFileSync(path.join(REPO, 'web/src/styles/appearance.css'), 'utf8');
+    const responsiveCss = fs.readFileSync(path.join(REPO, 'web/src/styles/responsive.css'), 'utf8');
+    assert.ok(
+        baseCss.includes('.words-container *,\n.lrc-original .lrc-emotion-word {\n    font-weight: inherit;')
+        || baseCss.includes('.words-container *'),
+        'base.css 必须用 .words-container * { font-weight: inherit; } 覆盖 * { font-weight: 800; }'
+    );
+    assert.ok(appearanceCss.includes('.preview-words-container *'), 'appearance.css 预览容器需同步继承字重');
+    assert.ok(responsiveCss.includes('.mlp-words-container *'), 'responsive.css 移动播放页容器需同步继承字重');
+    assert.ok(/\.lrc-original\s*\{[^}]*font-weight:\s*800\b/.test(baseCss), 'base.css 原文歌词必须维持 800 字重，避免中文字符偏轻');
+    assert.ok(/\.preview-lrc-original\s*\{[^}]*font-weight:\s*800\b/.test(appearanceCss), 'appearance.css 预览原文保持 800 字重');
+    assert.ok(/\.mlp-original\s*\{[^}]*font-weight:\s*800\b/.test(responsiveCss), 'responsive.css 移动预览保持 800 字重');
 });

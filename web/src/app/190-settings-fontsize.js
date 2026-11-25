@@ -5,6 +5,7 @@
  * ============================================================ */
 import { EQ_PRESETS, EQ_STORAGE_KEY } from '../config/constants.js';
 import { playerConfig } from '../config/defaults.js';
+import { DEFAULT_ACCENT } from '../config/themePalette.js';
 import { getBlurBgLayers } from '../infrastructure/dom.js';
 import { volumePercentToGain } from '../utils/volumeCurve.js';
 import { audio, renderLyrics } from './20-lyrics-render.js';
@@ -218,14 +219,14 @@ function applyModeSettings(mode) {
                 appSettings.modeSettings = {
                     cover: { align: 'left', fontSize: 1.0, blurLevel: 5, highlightColor: '#ffffff', highlightInactiveColor: 'rgba(255,255,255,0.6)', inactiveColor: '#ffffff', showTranslation: true, showRomaji: true, bgBlur: 60, bgBrightness: 0.35, swayEnabled: true, swayAmp: 12, swayDuration: 16, fontFamily: 'default', emotionGlow: 10 },
                     lyrics: { align: 'center', fontSize: 1.0, blurLevel: 5, highlightColor: '#ffffff', highlightInactiveColor: 'rgba(255,255,255,0.6)', inactiveColor: '#ffffff', showTranslation: true, showRomaji: true, bgBlur: 60, bgBrightness: 0.35, swayEnabled: true, swayAmp: 12, swayDuration: 16, fontFamily: 'default', emotionGlow: 10 },
-                    flyin: { align: 'center', fontSize: 1.0, blurLevel: 5, highlightColor: '#ffffff', showTranslation: true, showRomaji: true, graphicColor: '#E8BE6A', bgBlur: 80, bgBrightness: 0.12, swayEnabled: true, swayAmp: 12, swayDuration: 16, fontFamily: 'default', flyinTranslateY: 14, flyinScale: 0.8, flyinGlow: 8, flyinTransSize: 15, flyinTransBottom: 16, emotionGlow: 10 },
+                    flyin: { align: 'center', fontSize: 1.0, blurLevel: 5, highlightColor: '#ffffff', showTranslation: true, showRomaji: true, graphicColor: DEFAULT_ACCENT, bgBlur: 80, bgBrightness: 0.12, swayEnabled: true, swayAmp: 12, swayDuration: 16, fontFamily: 'default', flyinTranslateY: 14, flyinScale: 0.8, flyinGlow: 8, flyinTransSize: 15, flyinTransBottom: 16, emotionGlow: 10 },
                     wordcloud: { align: 'center', fontSize: 20, blurLevel: 5, highlightColor: '#ffffff', showTranslation: true, showRomaji: true, bgBlur: 60, bgBrightness: 0.35, swayEnabled: true, swayAmp: 12, swayDuration: 16, fontFamily: 'default', wcFontMin: 14, wcFontMax: 36, wcDensity: 20, wcDimBlur: 4, wcDimOpacity: 0.25, wcLerpFactor: 0.04, emotionGlow: 10 },
-                    pv: { align: 'center', fontSize: 36, blurLevel: 5, highlightColor: '#ffffff', showTranslation: true, showRomaji: true, graphicColor: '#E8BE6A', bgBlur: 60, bgBrightness: 0.35, swayEnabled: true, swayAmp: 12, swayDuration: 16, fontFamily: 'default', preset: 'dream', cameraSpeed: 1.0, cameraZoom: 1.0, showHud: true, showParticles: true, showDecorations: true, aiColorSync: true, animationIntensity: 'normal', postProcessEnabled: false, postProcessGrain: 0.2, postProcessContrast: 0, postProcessRgbShift: 0, postProcessHalftone: 0, postProcessVignette: 0.85, postProcessLensDistortion: 0.3, postProcessLensDispersion: 0.6, showOnlyText: false, showGuide: true, showGiantDecorativeText: true, showFixedGeo: true, cameraIntensity: 1, typographyMotion: 1, mgDensity: 1, outerFrameMode: 'full', interludeStaff: false, emotionGlow: 10 },
+                    pv: { align: 'center', fontSize: 36, blurLevel: 5, highlightColor: '#ffffff', showTranslation: true, showRomaji: true, graphicColor: DEFAULT_ACCENT, bgBlur: 60, bgBrightness: 0.35, swayEnabled: true, swayAmp: 12, swayDuration: 16, fontFamily: 'default', preset: 'dream', cameraSpeed: 1.0, cameraZoom: 1.0, showHud: true, showParticles: true, showDecorations: true, aiColorSync: true, animationIntensity: 'normal', postProcessEnabled: false, postProcessGrain: 0.2, postProcessContrast: 0, postProcessRgbShift: 0, postProcessHalftone: 0, postProcessVignette: 0.85, postProcessLensDistortion: 0.3, postProcessLensDispersion: 0.6, showOnlyText: false, showGuide: true, showGiantDecorativeText: true, showFixedGeo: true, cameraIntensity: 1, typographyMotion: 1, mgDensity: 1, outerFrameMode: 'full', interludeStaff: false, emotionGlow: 10 },
                     /* ★ neon/letterpress 缺席时 applyModeSettings 会 fallback 到 cover 档
                        （错档的字号/字体设置被错误应用），与 defaults.js 保持同键 */
                     neon: { align: 'center', fontSize: 1.0, highlightColor: '#ffffff', showTranslation: true, fontFamily: 'default', emotionGlow: 14 },
                     letterpress: { align: 'center', fontSize: 1.0, highlightColor: '#ffffff', showTranslation: true, fontFamily: 'default', emotionGlow: 14 },
-                    dimension: { align: 'center', fontSize: 32, blurLevel: 5, highlightColor: '#ffffff', showTranslation: true, showRomaji: true, bgColor: '#E8BE6A', bgBlur: 60, bgBrightness: 0.35, swayEnabled: true, swayAmp: 12, swayDuration: 16, fontFamily: 'default', emotionGlow: 10 },
+                    dimension: { align: 'center', fontSize: 32, blurLevel: 5, highlightColor: '#ffffff', showTranslation: true, showRomaji: true, bgColor: DEFAULT_ACCENT, bgBlur: 60, bgBrightness: 0.35, swayEnabled: true, swayAmp: 12, swayDuration: 16, fontFamily: 'default', emotionGlow: 10 },
                     /* ★ 字面 · Jizura 缺席时的兜底——不补就会 fallback 到 cover 档
                        （错档的字号/字体被错误应用），与 defaults.js 保持同键 */
                     jizura: { align: 'center', fontSize: 1.0, highlightColor: '#ffffff', showTranslation: true, fontFamily: 'default', emotionGlow: 12, style: 'ai', mood: null, extra: true, aspect: '16:9', fps: 24, fast: null, perf: 'auto', beat: 'every', wordSync: 'off', motion: 0.7, glitch: 0.55, chroma: 0.7, decor: 0.5, density: 0.55, texture: 0.6, flash: true, hud: 'auto' },
@@ -275,7 +276,7 @@ function applyModeSettings(mode) {
                 applyLyricFontSize(fsVal);
             }
             /* 全局主题色：控制全局控件/按钮/强调色 */
-            const effectiveThemeColor = appSettings.interface.themeColor || '#E8BE6A';
+            const effectiveThemeColor = appSettings.interface.themeColor || DEFAULT_ACCENT;
             applyThemeColor(effectiveThemeColor);
             /* 背景设置（模糊度、亮度、摇摆）：不再污染全局 appSettings.background.*，按本模式覆写传给 applyBackgroundSettings */
             applyBackgroundSettings(s);
@@ -489,7 +490,7 @@ function setSettingValue(key, value) {
             }
             if (key === 'aiProvider' && typeof updateAiProviderUI === 'function') {
                 updateAiProviderUI(value);
-                saveSettings();
+                saveSettings({ immediate: true });
                 return;
             }
             writeFlatSettingValue(key, value, appSettings);

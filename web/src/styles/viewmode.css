@@ -5,25 +5,41 @@
             left: 0;
             width: 100%;
             height: 100%;
-            background: rgba(0, 0, 0, 0.45);
-            backdrop-filter: saturate(180%) blur(40px);
-            -webkit-backdrop-filter: saturate(180%) blur(40px);
+            box-sizing: border-box;
+            background: transparent;
+            backdrop-filter: none;
+            -webkit-backdrop-filter: none;
             align-items: center;
             justify-content: center;
-            z-index: 1000;
+            z-index: 1090;
             padding: 20px;
+        }
+
+        .view-mode-overlay::before {
+            content: '';
+            position: absolute;
+            inset: 0;
+            z-index: -1;
+            pointer-events: none;
+            background: rgba(8, 10, 18, 0.36);
+            backdrop-filter: saturate(165%) blur(14px);
+            -webkit-backdrop-filter: saturate(165%) blur(14px);
         }
 
         /* display / 遮罩淡入淡出由 motion.css 的浮层机制接管 */
 
         .view-mode-modal {
             width: min(560px, 100%);
-            background: rgba(255, 255, 255, 0.12);
-            backdrop-filter: saturate(200%) blur(60px);
-            -webkit-backdrop-filter: saturate(200%) blur(60px);
-            border: 1px solid rgba(255, 255, 255, 0.18);
+            max-width: 100%;
+            max-height: 100%;
+            display: flex;
+            flex-direction: column;
+            background: rgba(255, 255, 255, 0.13);
+            backdrop-filter: saturate(200%) blur(56px);
+            -webkit-backdrop-filter: saturate(200%) blur(56px);
+            border: 1px solid rgba(255, 255, 255, 0.22);
             border-radius: 24px;
-            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.35);
+            box-shadow: 0 20px 56px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.22);
             overflow: hidden;
         }
 
@@ -32,6 +48,7 @@
             align-items: center;
             justify-content: space-between;
             padding: 18px 24px 12px;
+            flex-shrink: 0;
         }
 
         .view-mode-title {
@@ -62,10 +79,15 @@
         .view-mode-cards {
             display: grid;
             grid-template-columns: repeat(2, 1fr);
+            grid-auto-rows: max-content;
+            align-content: start;
             gap: 16px;
             padding: 8px 24px 24px;
-            max-height: 60vh;
+            flex: 1 1 auto;
+            min-height: 0;
+            max-height: none;
             overflow-y: auto;
+            overscroll-behavior: contain;
             align-items: stretch;
         }
 
@@ -85,7 +107,10 @@
         }
 
         .view-mode-card {
+            display: flex;
+            flex-direction: column;
             width: 100%;
+            min-height: 0;
             position: relative;
             border-radius: 16px;
             overflow: hidden;
@@ -107,6 +132,7 @@
         }
 
         .view-mode-preview {
+            flex-shrink: 0;
             width: 100%;
             height: 150px;
             overflow: hidden;
@@ -268,6 +294,7 @@
         }
 
         .view-mode-info {
+            flex-shrink: 0;
             padding: 12px 14px;
             /* ★ 信息栏保持透明、仅跟随卡片底色：
                - 移除背景/backdrop-filter，避免滤镜从 overflow:hidden 卡片泄漏到圆角外形成"直角"
@@ -489,7 +516,7 @@
         /* ===== 字体放大（大/中/小设置仍然有效） ===== */
         /* 字体缩放由 JS 直接设置 style.fontSize，不再使用 CSS 变量 */
         .view-flyin .line .lrc-original {
-            font-weight: 700 !important;
+            font-weight: 800 !important;
             line-height: 1.3 !important;
             margin: 0 auto !important;
             /* 上下 padding 留出发光空间，左右 padding 防止贴边 */
@@ -753,14 +780,11 @@
         }
 
         /* ========== 词云视图模式 (.view-wordcloud) — 星海词云重制版 ========== */
-        /* 封面浸染星云背景：柔和保留专辑主色与流光，告别死黑灰蒙 */
+        /* 封面浸染星云背景：静态放大铺满，停用每帧旋转 blur(76px) 全屏层的 GPU 空烧 */
         .view-wordcloud .blur-background {
             filter: blur(76px) brightness(0.32) saturate(1.45) !important;
-            animation: view-wordcloud-bg 26s ease-in-out infinite !important;
-        }
-        @keyframes view-wordcloud-bg {
-            0%, 100% { transform: rotate(-4deg) scale(1.12); }
-            50%      { transform: rotate(4deg) scale(1.18); }
+            transform: scale(1.14) !important;
+            animation: none !important;
         }
         /* 星海径向暗角与极光氛围幕 */
         .player-container.view-wordcloud::before {
@@ -831,7 +855,7 @@
             stroke: rgba(255, 255, 255, 0.08);
             stroke-width: 1.2;
             stroke-dasharray: 5 8;
-            transition: stroke 0.55s ease, stroke-width 0.55s ease, opacity 0.55s ease;
+            transition: stroke 0.45s var(--e-enter-soft), opacity 0.45s var(--e-enter-soft);
         }
         .wc-thread.is-active {
             stroke: rgba(var(--aria-accent-rgb), 0.42);
@@ -840,13 +864,16 @@
         }
         .wc-star-node {
             fill: rgba(255, 255, 255, 0.16);
-            transition: fill 0.45s ease, r 0.45s ease;
+            transition: fill 0.35s var(--e-enter-soft);
         }
         .wc-star-node.is-active {
             fill: var(--aria-accent);
         }
 
-        /* 歌词行：分级光学景深 + 微倾角（当前行自动摆正并绽放光晕） */
+        /* 歌词行：分级光学景深 + 微倾角（当前行自动摆正并绽放光晕）
+           ★ 性能：transition 仅保留纯合成器属性 opacity/transform，移除 filter 与 text-shadow 过渡
+             （每帧插值高斯模糊半径会在镜头移动时强制 GPU 重栅格化，造成明显掉帧卡顿）；
+             contain: layout style 隔离活动行逐字 --reveal 写入，避免牵连整张画布重算样式。 */
         .view-wordcloud .line {
             position: absolute !important;
             display: inline-block !important;
@@ -854,6 +881,7 @@
             width: auto !important;
             max-width: none !important;
             box-sizing: content-box !important;
+            contain: layout style;
             padding: 10px 18px !important;
             border-radius: 14px !important;
             background-color: transparent !important;
@@ -863,10 +891,8 @@
             opacity: var(--wc-dim-opacity, 0.16) !important;
             filter: blur(calc(var(--wc-dim-blur, 3.2px) * 1.2)) !important;
             transition:
-                opacity 0.55s var(--e-enter-soft),
-                filter 0.55s var(--e-enter-soft),
-                transform 0.55s var(--e-enter-soft),
-                text-shadow 0.45s ease !important;
+                opacity 0.42s var(--e-enter-soft),
+                transform 0.42s var(--e-enter-soft) !important;
         }
         .view-wordcloud .line[data-wc-depth="1"] {
             opacity: 0.44 !important;
@@ -880,6 +906,10 @@
         .view-wordcloud .line[data-wc-tier="hero"] .lrc-original {
             font-weight: 900 !important;
             letter-spacing: 0.04em;
+        }
+        .view-wordcloud .line[data-wc-tier="hero"] .word-latin,
+        .view-wordcloud .line[data-wc-tier="hero"] .word-highlight-latin {
+            font-weight: inherit;
         }
         .view-wordcloud .line[data-wc-tier="soft"] .lrc-original {
             font-weight: 600 !important;
@@ -904,7 +934,7 @@
             width: auto !important;
             max-width: none !important;
             overflow: visible !important;
-            font-weight: 700 !important;
+            font-weight: 800 !important;
             font-size: inherit !important;
             line-height: 1.28 !important;
             margin: 0 !important;

@@ -5,11 +5,13 @@
 仅在 QQ主链 + 酷狗 + 咪咕 全失败后才被调用（前端触发），不占主链延迟。
 """
 import json
+import re
 import ssl
 import threading
 import time
 import urllib.parse
 import urllib.request
+import unicodedata
 from collections import OrderedDict
 
 try:
@@ -80,52 +82,94 @@ def _search(source, keyword, count=6, page=1):
     return out
 
 
+_JUNK_TITLE_RE = re.compile(
+    r'纯音乐|伴奏|instrumental|off\s*vocal|karaoke|无人声|钢琴版|吉他版|试听|官方伴奏|伴唱|消音|和声|铃声|有声书',
+    re.IGNORECASE,
+)
+_VERSION_TITLE_RE = re.compile(
+    r'(?:dj版?|remix|翻唱|\bcover\b|加速版?|减速版?|0\.\d+x|1\.\d+x|sped\s*up|slowed|nightcore|剪辑版|短版|\bshort\b|片段|戏腔)',
+    re.IGNORECASE,
+)
+_LIVE_RE = re.compile(r'live|现场|演唱会', re.IGNORECASE)
+_BRACKET_RE = re.compile(r'[（(【\[][^）)】\]]*[）)】\]]')
+_PUNCT_RE = re.compile(r'[^\w\u4e00-\u9fff]+')
+_UNKNOWN_ARTIST = {'未知歌手', '未知', 'unknown', 'variousartists', '群星'}
+
+
+def _norm_agg_core(s):
+    txt = unicodedata.normalize('NFKC', str(s or ''))
+    txt = _BRACKET_RE.sub('', txt).lower()
+    return _PUNCT_RE.sub('', txt).strip()
+
+
+def _strip_agg_brackets(s):
+    txt = unicodedata.normalize('NFKC', str(s or ''))
+    return _BRACKET_RE.sub('', txt).strip()
+
+
+def _agg_artist_tokens(s):
+    txt = unicodedata.normalize('NFKC', str(s or '')).strip()
+    if not txt or _PUNCT_RE.sub('', txt.lower()) in _UNKNOWN_ARTIST:
+        return set()
+    toks = set()
+    for part in re.split(r'[/、,&;+×·\s]+', txt):
+        p = part.strip()
+        if not p:
+            continue
+        core = _PUNCT_RE.sub('', p.lower())
+        if core and core not in _UNKNOWN_ARTIST:
+            toks.add(core)
+        no_br = _PUNCT_RE.sub('', _BRACKET_RE.sub('', p).lower())
+        if no_br and no_br not in _UNKNOWN_ARTIST:
+            toks.add(no_br)
+        for run in re.findall(r'[\u4e00-\u9fff]{2,}|[a-z0-9]{2,}', p.lower()):
+            toks.add(run)
+    return toks
+
+
 def _pick_best(items, title, artist, keep=2):
-    """名称相似度排序：完全相等 > 括号前缀相等 > 包含；歌手包含加分。
-    提供歌手时先做硬过滤；硬过滤为空时降级为仅名称全等(>=3分)并标记 artist_mismatch。"""
-    t = (title or '').lower().replace(' ', '')
-    a = (artist or '').lower().strip()
+    """严格匹配歌名与歌手：仅接受去括号后等价或分隔符副标题等价，拒绝任意子串与跨歌手误配。"""
+    t_raw = str(title or '').strip()
+    t_core = _norm_agg_core(t_raw)
+    t_main = _norm_agg_core(re.split(r'\s[-—]\s|[：:]', _strip_agg_brackets(t_raw))[0])
+    if not t_core:
+        return []
+    want_tokens = _agg_artist_tokens(artist)
+    orig_junk = bool(_JUNK_TITLE_RE.search(t_raw))
+    orig_ver = bool(_VERSION_TITLE_RE.search(t_raw))
+    orig_live = bool(_LIVE_RE.search(t_raw))
 
-    def _base(n):
-        return n.split('(')[0].split('（')[0].strip()
-
-    def _score(it):
-        n = it['name'].lower().replace(' ', '')
-        if n == t:
-            s = 4
-        elif _base(n) == t:
-            s = 3
-        elif t and (t in n or n in t):
-            s = 2
-        elif t and (t in _base(n) or _base(n) in t):
-            s = 1
+    scored = []
+    for idx, it in enumerate(items or []):
+        cname = str(it.get('name') or '').strip()
+        cartist = str(it.get('artist') or '').strip()
+        if not orig_junk and (_JUNK_TITLE_RE.search(cname) or _JUNK_TITLE_RE.search(cartist)):
+            continue
+        if not orig_ver and _VERSION_TITLE_RE.search(cname):
+            continue
+        n_core = _norm_agg_core(cname)
+        n_main = _norm_agg_core(re.split(r'\s[-—]\s|[：:]', _strip_agg_brackets(cname))[0])
+        if n_core == t_core:
+            score = 100
+        elif (n_main and n_main == t_core) or (t_main and t_main == n_core) or (t_main and n_main and t_main == n_main):
+            score = 72
         else:
-            return 0
-        if a and a in it['artist'].lower():
-            s += 2
-        return s
+            continue
+        if want_tokens:
+            cand_tokens = _agg_artist_tokens(cartist)
+            overlap = sum(
+                1 for wt in want_tokens
+                if any(ct == wt or (min(len(ct), len(wt)) >= 4 and (ct in wt or wt in ct)) for ct in cand_tokens)
+            )
+            if overlap <= 0:
+                continue
+            score += overlap * 20
+        if orig_live == bool(_LIVE_RE.search(cname)):
+            score += 15
+        scored.append((score, -idx, it))
 
-    strict = [it for it in items if a in it['artist'].lower()] if a else []
-    pool = strict if strict else items
-
-    scored = sorted(((_score(it), it) for it in pool if _score(it) > 0),
-                    key=lambda x: -x[0])
-
-    out = []
-    for s, it in scored[:keep]:
-        copy = dict(it)
-        if a and a not in it['artist'].lower():
-            copy['artist_mismatch'] = True
-        out.append(copy)
-    # 硬过滤为空时：允许名称完全相等(>=3分)的匹配作为最后手段（标记歌手不匹配）
-    if not out and t:
-        for it in items:
-            if _score(it) >= 3:
-                copy = dict(it)
-                copy['artist_mismatch'] = True
-                out.append(copy)
-                break
-    return out
+    scored.sort(key=lambda x: (x[0], x[1]), reverse=True)
+    return [dict(it) for _, _, it in scored[:keep]]
 
 
 def _url(source, song_id, br):
@@ -340,9 +384,10 @@ def resolve_kuwo_song(song_id, quality=None, expect_dur=None):
     return None
 
 
-def resolve_same_song(title, artist=''):
+def resolve_same_song(title, artist='', exp_dur=None):
     """跨源同名歌兜底主入口。成功: {ok,url,provider,quality,song,...}；失败: {ok:False,err,tried}"""
-    key = f'{(title or "").strip()}|{(artist or "").strip()}'.lower()
+    dur_val = float(exp_dur) if (exp_dur and float(exp_dur) > 30) else None
+    key = f'{(title or "").strip()}|{(artist or "").strip()}|{int(round(dur_val)) if dur_val else 0}'.lower()
     now = time.time()
     with _CACHE_LOCK:
         hit = _CACHE.get(key)
@@ -383,13 +428,13 @@ def resolve_same_song(title, artist=''):
                 duration = None
                 if _validate is not None:
                     try:
-                        v = _validate(url, timeout=10)
+                        v = _validate(url, expect_dur=dur_val, timeout=10)
                     except Exception:
                         v = {'ok': False}
                     if not (isinstance(v, dict) and v.get('ok')):
                         tried.append({'provider': label, 'step': 'validate', 'ok': False, 'br': br})
                         continue
-                    duration = v.get('duration')
+                    duration = v.get('duration') or v.get('dur')
                 _health_record(label, True)
                 result = {'ok': True, 'url': url, 'provider': label, 'quality': br,
                           'song': f"{it['name']} - {it['artist']}", 'duration': duration,

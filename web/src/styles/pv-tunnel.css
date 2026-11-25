@@ -1175,9 +1175,9 @@ html#ariaRoot.is-software-renderer .tunnel-layer-mosaic::after {
     inset: 0;
     z-index: 100001;
     pointer-events: none;
-    background: color-mix(in srgb, var(--aria-accent) 88%, #05040a);
+    background: rgba(8, 10, 18, 0.18);
     opacity: 0;
-    transition: opacity 0.34s ease;
+    transition: opacity 0.24s ease;
 }
 
 .tunnel-block-mosaic-enter .tunnel-char.active {
@@ -1334,6 +1334,10 @@ html#ariaRoot.is-software-renderer .tunnel-layer-mosaic::after {
 .tunnel-view-container.is-mondrian-mode .tunnel-block-hero[data-m-tone="blue"]::before {
     background: var(--m-blue);
 }
+.tunnel-view-container.is-mondrian-mode .tunnel-block-emotion[data-has-ai-color="1"]::before {
+    background: color-mix(in srgb, var(--m-deep, #15161A) 90%, var(--tunnel-block-color, var(--m-red)));
+    border-color: color-mix(in srgb, var(--tunnel-block-color, var(--m-ink)) 65%, var(--m-ink));
+}
 .tunnel-view-container.is-mondrian-mode .tunnel-block-hero[data-m-tone="yellow"]::before {
     background: var(--m-yellow);
 }
@@ -1417,12 +1421,31 @@ html#ariaRoot.is-software-renderer .tunnel-layer-mosaic::after {
     text-shadow: 0.02em 0.02em 0 rgba(255, 255, 255, 0.35);
 }
 
+/* 携带 AI 情感词颜色的词格：字形保留 AI 情感上色（含发光）+ 风格派深墨边框底板衬托 */
+.tunnel-view-container.is-mondrian-mode .tunnel-block-emotion[data-has-ai-color="1"] .tunnel-char-emotion.active {
+    color: var(--tunnel-char-color, #ff5c7a) !important;
+    text-shadow:
+        0.04em 0.04em 0 var(--m-ink),
+        0 0 var(--tunnel-glow, 10px) color-mix(in srgb, var(--tunnel-char-color, #ff5c7a) 44%, transparent) !important;
+}
+.tunnel-view-container.is-mondrian-mode .tunnel-block-emotion[data-has-ai-color="1"] .tunnel-char-emotion.passed,
+.tunnel-view-container.is-mondrian-mode .tunnel-block-emotion[data-has-ai-color="1"] .tunnel-char-emotion.sung {
+    color: var(--tunnel-char-color, #ff5c7a) !important;
+    text-shadow: 0.03em 0.03em 0 rgba(0, 0, 0, 0.72) !important;
+}
+
 /* 若落到浅纸 background block 上的反色词块 */
 .tunnel-view-container.is-mondrian-mode .tunnel-block-invert .tunnel-char.active,
 .tunnel-view-container.is-mondrian-mode .tunnel-block-invert .tunnel-char.passed,
 .tunnel-view-container.is-mondrian-mode .tunnel-block-invert .tunnel-char.sung {
     color: var(--m-ink) !important;
     text-shadow: none !important;
+}
+.tunnel-view-container.is-mondrian-mode .tunnel-block-invert.tunnel-block-emotion[data-has-ai-color="1"] .tunnel-char-emotion.active,
+.tunnel-view-container.is-mondrian-mode .tunnel-block-invert.tunnel-block-emotion[data-has-ai-color="1"] .tunnel-char-emotion.passed,
+.tunnel-view-container.is-mondrian-mode .tunnel-block-invert.tunnel-block-emotion[data-has-ai-color="1"] .tunnel-char-emotion.sung {
+    color: var(--tunnel-char-color, #ff5c7a) !important;
+    text-shadow: 0.03em 0.03em 0 var(--m-ink) !important;
 }
 
 /* 分镜网格结构标尺（上下细线 + 对角原色方点） */

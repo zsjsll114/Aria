@@ -1268,11 +1268,15 @@ export class TunnelEngine {
       blockEl.style.setProperty('--text-tilt', `${textTilt.toFixed(2)}deg`);
       // ★ 情感词独立高饱和暖色：AI 给了独立情感色就用；若退化成主题 accent
       //   （emotionColor 未赋值/等于 accent → 与普通词同色分不清），回退暖粉高饱和色保证一眼可辨
-      const emotionCharColor = (b.isEmotion && b.emotionColor && b.emotionColor !== activeAccent)
+      const hasExplicitAiColor = Boolean(b.isEmotion && this.aiColorSync && b.emotionColor);
+      const emotionCharColor = (b.isEmotion && b.emotionColor && (this.mosaicMode || b.emotionColor !== activeAccent))
         ? b.emotionColor
         : '#ff5c7a';
       blockEl.style.setProperty('--tunnel-block-color', b.isEmotion ? emotionCharColor : activeAccent);
-      if (b.isEmotion) blockEl.dataset.emotion = '1';
+      if (b.isEmotion) {
+        blockEl.dataset.emotion = '1';
+        blockEl.dataset.hasAiColor = hasExplicitAiColor ? '1' : '0';
+      }
 
       const wordAt = (typeof b.start === 'number') ? b.start : shot.start;
       // ★ 切页入场加速：收紧上限 ENTER_MAX 到 300ms，唱响 300ms 内必须开始动；
@@ -1295,8 +1299,8 @@ export class TunnelEngine {
         span.dataset.start = ch.start;
         span.dataset.end = ch.end;
         if (b.isEmotion) {
-          // ★ 情感词：非反色块给高饱和情感色 + 发光类；反色（浅底）块保持深墨保证可读
-          if (!shouldInvert) {
+          // ★ 情感词：非反色块（及蒙德里安深墨情感牌）给高饱和情感色 + 发光类；非蒙德里安浅底反色块保持深墨保证可读
+          if (this.mosaicMode || !shouldInvert) {
             span.style.setProperty('--tunnel-char-color', emotionCharColor);
             span.classList.add('tunnel-char-emotion');
           }

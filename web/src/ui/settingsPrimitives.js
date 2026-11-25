@@ -95,17 +95,33 @@ export function ensureDropdownShell(dd) {
 }
 
 /**
+ * @param {HTMLElement|null} trigger
+ * @param {{value:string|number, label:string}|null} opt
+ * @param {string|undefined} fallbackText
+ * @param {((opt:any, trigger:HTMLElement)=>void)|undefined} decorateTrigger
+ */
+function renderDropdownTrigger(trigger, opt, fallbackText, decorateTrigger) {
+    if (!trigger) return;
+    trigger.textContent = opt ? opt.label : (fallbackText ?? '');
+    trigger.dataset.value = opt ? String(opt.value) : '';
+    if (typeof decorateTrigger === 'function') {
+        try { decorateTrigger(opt || null, trigger); } catch (e) { logCatch(TAG, e); }
+    }
+}
+
+/**
  * 向指定 `.setting-dropdown` 渲染或增量更新选项列表。
  * 全程采用 `createElement` + `textContent`，杜绝非转义 HTML 拼串。
  * @param {HTMLElement} dd
  * @param {Array<{value:string, label:string, [k:string]:any}>} options
  * @param {string|number} currentVal
- * @param {object} [opts]
- * @param {(opt:any, info:{dd:HTMLElement, trigger:HTMLElement, menu:HTMLElement, item:HTMLElement})=>void} [opts.onSelect]
- * @param {(opt:any, item:HTMLElement)=>void} [opts.decorateItem]
- * @param {(opt:any, trigger:HTMLElement)=>void} [opts.decorateTrigger]
- * @param {string} [opts.placeholder]
- * @param {boolean} [opts.fallbackFirst=true]
+ * @param {{
+ *   onSelect?: (opt:any, info:{dd:HTMLElement, trigger:HTMLElement, menu:HTMLElement, item:HTMLElement})=>void,
+ *   decorateItem?: (opt:any, item:HTMLElement)=>void,
+ *   decorateTrigger?: (opt:any, trigger:HTMLElement)=>void,
+ *   placeholder?: string,
+ *   fallbackFirst?: boolean
+ * }} [opts]
  */
 export function mountDropdown(dd, options, currentVal, opts = {}) {
     const shell = ensureDropdownShell(dd);
@@ -113,8 +129,12 @@ export function mountDropdown(dd, options, currentVal, opts = {}) {
     const { trigger, menu } = shell;
     const fallbackFirst = opts.fallbackFirst !== false;
     const valStr = currentVal == null ? '' : String(currentVal);
+    if (typeof opts.decorateTrigger === 'function') {
+        /** @type {any} */ (dd).__ariaDecorateTrigger = opts.decorateTrigger;
+    }
 
     menu.textContent = '';
+    /** @type {{value:string, label:string, [k:string]:any}|null} */
     let matchedOpt = null;
     options.forEach((opt) => {
         const optVal = String(opt.value);
@@ -132,11 +152,7 @@ export function mountDropdown(dd, options, currentVal, opts = {}) {
             e.stopPropagation();
             menu.querySelectorAll('.setting-dropdown-item').forEach((n) => n.classList.remove('selected'));
             item.classList.add('selected');
-            trigger.textContent = opt.label;
-            trigger.dataset.value = optVal;
-            if (typeof opts.decorateTrigger === 'function') {
-                try { opts.decorateTrigger(opt, trigger); } catch (err) { logCatch(TAG, err); }
-            }
+            renderDropdownTrigger(trigger, opt, opts.placeholder, opts.decorateTrigger);
             dd.classList.remove('open');
             trigger.setAttribute('aria-expanded', 'false');
             if (typeof opts.onSelect === 'function') {
@@ -146,12 +162,8 @@ export function mountDropdown(dd, options, currentVal, opts = {}) {
         menu.appendChild(item);
     });
 
-    const activeOpt = matchedOpt || (fallbackFirst ? options[0] : null);
-    trigger.textContent = activeOpt ? activeOpt.label : (opts.placeholder ?? '');
-    trigger.dataset.value = activeOpt ? String(activeOpt.value) : '';
-    if (typeof opts.decorateTrigger === 'function') {
-        try { opts.decorateTrigger(activeOpt, trigger); } catch (e) { logCatch(TAG, e); }
-    }
+    const activeOpt = matchedOpt || (fallbackFirst ? (options[0] || null) : null);
+    renderDropdownTrigger(trigger, activeOpt, opts.placeholder, opts.decorateTrigger);
     return shell;
 }
 
@@ -160,7 +172,7 @@ export function mountDropdown(dd, options, currentVal, opts = {}) {
  * @param {HTMLElement} dd
  * @param {*} currentVal
  * @param {Array<{value:string, label:string}>|null} [options]
- * @param {{ fallbackFirst?: boolean }} [opts]
+ * @param {{ fallbackFirst?: boolean, decorateTrigger?: (opt:any, trigger:HTMLElement)=>void }} [opts]
  * @returns {boolean} 是否命中有效选项
  */
 export function syncDropdownSelection(dd, currentVal, options = null, opts = {}) {
@@ -168,6 +180,10 @@ export function syncDropdownSelection(dd, currentVal, options = null, opts = {})
     const trigger = /** @type {HTMLElement|null} */ (dd.querySelector('.setting-dropdown-trigger'));
     const items = /** @type {HTMLElement[]} */ (Array.from(dd.querySelectorAll('.setting-dropdown-item')));
     const valStr = currentVal == null ? '' : String(currentVal);
+    /** @type {((opt:any, trigger:HTMLElement)=>void)|undefined} */
+    const decorateTrigger = typeof opts.decorateTrigger === 'function'
+        ? opts.decorateTrigger
+        : /** @type {any} */ (dd).__ariaDecorateTrigger;
 
     let hitItem = items.find((i) => String(i.dataset.value) === valStr) || null;
     if (!hitItem && opts.fallbackFirst && items.length > 0) hitItem = items[0] || null;
@@ -175,18 +191,23 @@ export function syncDropdownSelection(dd, currentVal, options = null, opts = {})
     if (items.length > 0) {
         items.forEach((i) => i.classList.toggle('selected', i === hitItem));
         if (trigger && hitItem) {
-            trigger.textContent = hitItem.textContent;
-            trigger.dataset.value = hitItem.dataset.value || '';
+            const optObj = Array.isArray(options)
+                ? (options.find((o) => String(o.value) === String(hitItem.dataset.value)) || { value: hitItem.dataset.value || '', label: hitItem.textContent || '' })
+                : { value: hitItem.dataset.value || '', label: hitItem.textContent || '' };
+            renderDropdownTrigger(trigger, optObj, '', decorateTrigger);
+            if (!decorateTrigger) {
+                const ico = hitItem.querySelector('.setting-dd-ico');
+                if (ico) trigger.prepend(ico.cloneNode(true));
+            }
             return true;
         }
         return false;
     }
 
     if (Array.isArray(options) && trigger) {
-        const hitOpt = options.find((o) => String(o.value) === valStr) || (opts.fallbackFirst ? options[0] : null);
+        const hitOpt = options.find((o) => String(o.value) === valStr) || (opts.fallbackFirst ? (options[0] || null) : null);
         if (hitOpt) {
-            trigger.textContent = hitOpt.label;
-            trigger.dataset.value = String(hitOpt.value);
+            renderDropdownTrigger(trigger, hitOpt, '', decorateTrigger);
             return true;
         }
     }

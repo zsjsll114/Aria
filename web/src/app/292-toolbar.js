@@ -462,6 +462,11 @@ function renderSettings() {
  * 判据必须带 .active——不看当前页签的话，停在「视觉模式」时也会误挪。
  * 本分片不改 index.html（不是我的文件），这里只保证自己的控件不会静默不可达。
  */
+function isSlimStageActive() {
+    const d = doc();
+    return Boolean(d && d.body && d.body.classList && d.body.classList.contains('aria-ws-slim-tb'));
+}
+
 function syncGroupHost() {
     const d = doc();
     if (!d) return;
@@ -469,6 +474,10 @@ function syncGroupHost() {
     const section = q('[data-section="interface"]');
     const body = byId('settingsBody');
     if (!group || !body) return;
+    const slim = isSlimStageActive();
+    group.hidden = slim;
+    /* ★ 精简工作区工具栏模式下该组整块隐藏，绝不读取 section.offsetParent 触发同步回流 */
+    if (slim) return;
     const active = !!(section && section.classList.contains('active'));
     const sectionRenders = !!(section && section.offsetParent);
     const inInterface = !!(section && group.closest && group.closest('[data-section="interface"]') === section);
@@ -577,6 +586,17 @@ function watchConfigLanded() {
         try {
             new MutationObserver(onConfig)
                 .observe(d.documentElement, { attributes: true, attributeFilter: ['style'] });
+            if (d.body) {
+                let lastSlim = isSlimStageActive();
+                new MutationObserver(() => {
+                    try {
+                        const slim = isSlimStageActive();
+                        if (slim === lastSlim) return;
+                        lastSlim = slim;
+                        syncGroupHost();
+                    } catch (e) { logCatch(TAG, e); }
+                }).observe(d.body, { attributes: true, attributeFilter: ['class'] });
+            }
         } catch (e) { logCatch(TAG, e); }
     }
     if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
@@ -616,6 +636,14 @@ function boot() {
                 show: id => commit(setHidden(sanitizeLayout('top', layoutFor('top')), id,
                     false, isRemovable('top', id))),
                 controls: () => listedControls('top'),
+                overflow: () => TOOLBAR_BARS.reduce((acc, bar) => acc.concat(overflowControls(bar)), []).map((ctrl) => ({
+                    id: ctrl.id,
+                    el: ctrl.el,
+                    label: labelOf(ctrl.el),
+                    tip: (ctrl.el.getAttribute('data-tooltip') || '').trim(),
+                    on: isOnOf(ctrl.el),
+                    activate: () => onOverflowActivate(ctrl.el),
+                })),
             };
         }
     } catch (e) {

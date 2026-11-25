@@ -333,7 +333,43 @@ function resolveDtkFontFamily(val, customFonts) {
     /* 旧版存过完整串（含逗号/引号）或未知值：原样透传，交给浏览器解析 */
     return val;
 }
-export { resolveDtkFontFamily };
+
+function resolveDtkFontMeta(val, customFonts) {
+    const familyCss = resolveDtkFontFamily(val, customFonts);
+    const cf = customFonts && val && customFonts[val] ? customFonts[val] : null;
+    const url = (cf && cf.url) ? String(cf.url) : '';
+    const isVf = cf
+        ? /(^|[-_.\s])vf([-_.\s]|$)|variable/i.test(`${cf.label || ''} ${cf.family || ''} ${cf.fileName || ''}`)
+        : false;
+    return { familyCss, url, isVf };
+}
+
+function syncDesktopLyricsFont(val, customFonts) {
+    const fonts = customFonts || (typeof window !== 'undefined' && window.customFonts) || null;
+    const meta = resolveDtkFontMeta(val, fonts);
+    try {
+        if (meta.familyCss) {
+            localStorage.setItem('aria_dtk_fontfamily', meta.familyCss);
+            if (meta.url) localStorage.setItem('aria_dtk_fonturl', meta.url);
+            else localStorage.removeItem('aria_dtk_fonturl');
+            if (meta.isVf) localStorage.setItem('aria_dtk_fontvf', '1');
+            else localStorage.removeItem('aria_dtk_fontvf');
+        } else {
+            localStorage.removeItem('aria_dtk_fontfamily');
+            localStorage.removeItem('aria_dtk_fonturl');
+            localStorage.removeItem('aria_dtk_fontvf');
+        }
+        if (typeof BroadcastChannel !== 'undefined') {
+            const bc = new BroadcastChannel('aria_dtk_sync');
+            bc.postMessage('__dtk_settings__');
+            bc.close();
+        }
+    } catch (e) {
+        logCatch('desktopLyrics', e);
+    }
+    return meta;
+}
+export { resolveDtkFontFamily, resolveDtkFontMeta, syncDesktopLyricsFont };
 
 function initDtkSettingsRows(secEl) {
     const root = secEl || document.querySelector('[data-section="lyrics"]') || document.querySelector('[data-section="interface"]');
@@ -346,15 +382,15 @@ function initDtkSettingsRows(secEl) {
     const persist = () => {
         try {
             localStorage.setItem('aria_dtk_fontsize', String(dls.fontSize || 34));
-            const ff = resolveDtkFontFamily(dls.fontFamily, (typeof window !== 'undefined' && window.customFonts) || null);
-            if (ff) {
-                localStorage.setItem('aria_dtk_fontfamily', ff);
-            } else {
-                localStorage.removeItem('aria_dtk_fontfamily');
-            }
+            syncDesktopLyricsFont(dls.fontFamily, (typeof window !== 'undefined' && window.customFonts) || null);
             localStorage.setItem('aria_dtk_emwords', dls.emotionWords === false ? '0' : '1');
+            if (typeof BroadcastChannel !== 'undefined') {
+                const bc = new BroadcastChannel('aria_dtk_sync');
+                bc.postMessage('__dtk_settings__');
+                bc.close();
+            }
             saveSettings();
-        } catch (e) { /* ignore */ }
+        } catch (e) { logCatch('desktopLyrics', e); }
     };
 
     /* 字号滑杆 */
@@ -370,37 +406,37 @@ function initDtkSettingsRows(secEl) {
         });
     }
 
-    /* 字体下拉（含防重绑定，见 220:513 的 _ariaToggleBound 约定） */
-    const dd = root.querySelector('.setting-dropdown[data-var="dlFontFamily"]');
-    if (dd) {
-        const trigger = dd.querySelector('.setting-dropdown-trigger');
-        const items = [...dd.querySelectorAll('.setting-dropdown-item')];
-        const saved = dls.fontFamily || 'default';
-        const sel = items.find(x => x.dataset.value === saved);
-        if (sel && trigger) {
-            items.forEach(x => x.classList.remove('selected'));
-            sel.classList.add('selected');
-            trigger.textContent = sel.textContent;
+    /* 字体下拉：若 215-multilang-fonts 已就绪，交由 __ariaRefreshFontDropdown 用 mountDropdown 统一接管（含自定义与本地磁盘字体） */
+    if (typeof window !== 'undefined' && typeof window.__ariaRefreshFontDropdown === 'function') {
+        try { window.__ariaRefreshFontDropdown(); } catch (e) { logCatch('desktopLyrics', e); }
+    } else {
+        const dd = root.querySelector('.setting-dropdown[data-var="dlFontFamily"]');
+        if (dd) {
+            const trigger = dd.querySelector('.setting-dropdown-trigger');
+            const items = [...dd.querySelectorAll('.setting-dropdown-item')];
+            const saved = dls.fontFamily || 'default';
+            const sel = items.find(x => x.dataset.value === saved);
+            if (sel && trigger) {
+                items.forEach(x => x.classList.remove('selected'));
+                sel.classList.add('selected');
+                trigger.textContent = sel.textContent;
+            }
+            if (trigger && !trigger._ariaToggleBound) {
+                trigger._ariaToggleBound = true;
+                trigger.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    dd.classList.toggle('open');
+                });
+            }
+            items.forEach(it => it.addEventListener('click', () => {
+                dls.fontFamily = it.dataset.value;
+                items.forEach(x => x.classList.remove('selected'));
+                it.classList.add('selected');
+                if (trigger) trigger.textContent = it.textContent;
+                dd.classList.remove('open');
+                persist();
+            }));
         }
-        /* ★ 开合只挂一次（2026-09-20 修复「桌面歌词字体下拉打不开」）：
-           220 的 initCustomDropdowns 已统一给 trigger 绑 toggle（标志 _ariaToggleBound），
-           这里原来用 _dtkBound 又绑一遍 → 两个 handler 各 toggle 一次互相抵消，
-           点击永远弹不出。改用同一约定标志防重。 */
-        if (trigger && !trigger._ariaToggleBound) {
-            trigger._ariaToggleBound = true;
-            trigger.addEventListener('click', (e) => {
-                e.stopPropagation();
-                dd.classList.toggle('open');
-            });
-        }
-        items.forEach(it => it.addEventListener('click', () => {
-            dls.fontFamily = it.dataset.value;
-            items.forEach(x => x.classList.remove('selected'));
-            it.classList.add('selected');
-            if (trigger) trigger.textContent = it.textContent;
-            dd.classList.remove('open');
-            persist();
-        }));
     }
 
     /* 情感词开关 */

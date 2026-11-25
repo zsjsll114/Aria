@@ -178,16 +178,20 @@ test('ARM 重复保护与 IDLE abort：', () => {
     assert.equal(s.events.aborted.length, 1);
 });
 
-test('对拍速率：rate 写入 B 的 playbackRate + preservesPitch，重叠时长按速率缩放', () => {
+test('对拍速率：rate 写入 B 的 playbackRate + preservesPitch，按 A 实长交叉且后半程平滑归位 1.0', () => {
     const s = setup({ overlapMs: 4000, rate: 1.02 });
     startCrossing();
     assert.equal(s.b.playbackRate, 1.02);
     assert.equal(s.b.preservesPitch, true);
-    /* rAF 帧以 T/rate=3922ms 为分母：推 2000ms 后 p>0.5 */
-    s.clock.advance(2000); s.clock.fireRaf();
-    const g = equalPowerGains(2000 / (4000 / 1.02));
+    /* T = A 真实时钟 4000ms：推进 1600ms 时 p=0.40 仍在对拍域内，volume=0.8*gainA(0.4) */
+    s.clock.advance(1600); s.clock.fireRaf();
+    const g = equalPowerGains(1600 / 4000);
     assert.ok(Math.abs(s.a.volume - 0.8 * g.gainA) < 1e-9, `A volume=${s.a.volume}`);
-    assert.equal(abortCrossfade('done'), true);
+    /* 过半程进入 Tempo Release：3800ms (p=0.95) 接近 1.0，满程完结后精准复位到 1.0 */
+    s.clock.advance(2200); s.clock.fireRaf();
+    assert.ok(s.b.playbackRate < 1.01 && s.b.playbackRate >= 1.0, `rate 应回弹趋向 1.0，实际 ${s.b.playbackRate}`);
+    s.clock.advance(400); s.clock.fireRaf();
+    assert.equal(s.b.playbackRate, 1, '终态务必还原 1.0 原始速度');
 });
 
 test('B 起播失败（play reject）→ 自动 abort', async () => {

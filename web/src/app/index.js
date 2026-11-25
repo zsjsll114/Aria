@@ -85,4 +85,6 @@ import './307-start-fade.js';  /* 起播淡入（需求 18）：点播放/切歌
 import './308-jizura-preload.js';  /* 字面引擎预热：空闲时加载 JIZURA 的 39 个模块，切模式不空等 */
 import './309-jizura-fontpack.js';  /* 字面·日文字体包：把上游字族注册成引擎认的家族名（复用 Aria 字体库持久化） */
 import './310-media-session.js';     /* 系统媒体控制（MediaSession / SMTC / 动态页签标题） */
+import './315-workspace-hub.js';     /* 双态工作区壳层（Stage ↔ 发现/曲库玻璃层 + 底部迷你播控条 + Ctrl+K 搜寻岛） */
+import './320-roaming-mode.js';      /* 听歌漫游模式（多源 FM + 本地种子 + AI DJ 连续流与反馈闭环） */
 import './999-global-audit.js';

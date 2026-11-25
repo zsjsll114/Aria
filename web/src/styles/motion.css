@@ -67,6 +67,11 @@
  * color-picker / view-mode 各自单例），所以这里一处生效、全部覆盖。
  * ============================================================ */
 
+/* ★ 2026-11-21：父级浮层容器自身常驻 opacity: 1，仅由 visibility 开关可见性；
+   淡入淡出交由 ::before（遮罩层）与直接子弹窗面板各自执行 opacity 过渡。
+   根因：Chromium/WebView2 中任何 opacity < 1 的父元素都会建立 Backdrop Root，
+   导致进场 340ms 与退场 160ms 期间所有子元素（含 ::before 与毛玻璃面板）完全无法模糊下方背景，
+   改由兄弟 ::before 与面板各自过渡后，从第 1 帧起即呈现真实毛玻璃。 */
 html#ariaRoot .search-overlay,
 html#ariaRoot .settings-overlay,
 html#ariaRoot .color-picker-overlay,
@@ -74,10 +79,9 @@ html#ariaRoot .lyric-source-overlay,
 html#ariaRoot .view-mode-overlay,
 html#ariaRoot .ai-models-overlay {
     display: flex;
-    opacity: 0;
+    opacity: 1;
     visibility: hidden;
-    transition: opacity var(--d-fast) var(--e-exit),
-                visibility 0s linear var(--d-fast);
+    transition: visibility 0s linear var(--d-fast);
 }
 
 html#ariaRoot .search-overlay.visible,
@@ -88,8 +92,27 @@ html#ariaRoot .view-mode-overlay.visible,
 html#ariaRoot .ai-models-overlay.visible {
     opacity: 1;
     visibility: visible;
-    transition: opacity var(--d-layer) var(--e-enter),
-                visibility 0s linear 0s;
+    transition: visibility 0s linear 0s;
+}
+
+html#ariaRoot .search-overlay::before,
+html#ariaRoot .settings-overlay::before,
+html#ariaRoot .color-picker-overlay::before,
+html#ariaRoot .lyric-source-overlay::before,
+html#ariaRoot .view-mode-overlay::before,
+html#ariaRoot .ai-models-overlay::before {
+    opacity: 0;
+    transition: opacity var(--d-fast) var(--e-exit);
+}
+
+html#ariaRoot .search-overlay.visible::before,
+html#ariaRoot .settings-overlay.visible::before,
+html#ariaRoot .color-picker-overlay.visible::before,
+html#ariaRoot .lyric-source-overlay.visible::before,
+html#ariaRoot .view-mode-overlay.visible::before,
+html#ariaRoot .ai-models-overlay.visible::before {
+    opacity: 1;
+    transition: opacity var(--d-layer) var(--e-enter);
 }
 
 /* ★ 关闭态浮层的子树一律不吃指针事件（2026-10-03 实测补充）。
@@ -115,24 +138,29 @@ html#ariaRoot .ai-models-overlay:not(.visible) * {
     pointer-events: none !important;
 }
 
-/* 面板：退场走 transition（近、快、ease-in） */
-html#ariaRoot .search-overlay .search-modal,
+/* 面板：退场走 transition（近、快、ease-in），覆盖 .search-overlay 全部子面板（含睡眠定时器/视觉配方/识曲等） */
+html#ariaRoot .search-overlay > *,
 html#ariaRoot .settings-overlay .settings-panel,
 html#ariaRoot .color-picker-overlay .color-picker-panel,
 html#ariaRoot .lyric-source-overlay .lyric-source-panel,
 html#ariaRoot .view-mode-overlay .view-mode-modal,
 html#ariaRoot .ai-models-overlay .ai-models-modal {
+    opacity: 0;
     transform: translateY(var(--dy-out)) scale(var(--s-out));
-    transition: transform var(--d-fast) var(--e-exit);
+    transition: opacity var(--d-fast) var(--e-exit),
+                transform var(--d-fast) var(--e-exit);
 }
 
-html#ariaRoot .search-overlay.visible .search-modal,
+html#ariaRoot .search-overlay.visible > *,
 html#ariaRoot .settings-overlay.visible .settings-panel,
 html#ariaRoot .color-picker-overlay.visible .color-picker-panel,
 html#ariaRoot .lyric-source-overlay.visible .lyric-source-panel,
 html#ariaRoot .view-mode-overlay.visible .view-mode-modal,
 html#ariaRoot .ai-models-overlay.visible .ai-models-modal {
+    opacity: 1;
     transform: none;
+    transition: opacity var(--d-base) var(--e-enter),
+                transform var(--d-layer) var(--e-enter);
     /* 入场走 animation（远、慢、expo-out）；结束后落回 transform:none，与 transition 终值一致 */
     animation: ariaLayerIn var(--d-layer) var(--e-enter);
 }
@@ -198,7 +226,13 @@ html#ariaRoot .is-concealing {
     html#ariaRoot .lyric-source-overlay,
     html#ariaRoot .view-mode-overlay,
     html#ariaRoot .ai-models-overlay,
-    html#ariaRoot .search-overlay .search-modal,
+    html#ariaRoot .search-overlay::before,
+    html#ariaRoot .settings-overlay::before,
+    html#ariaRoot .color-picker-overlay::before,
+    html#ariaRoot .lyric-source-overlay::before,
+    html#ariaRoot .view-mode-overlay::before,
+    html#ariaRoot .ai-models-overlay::before,
+    html#ariaRoot .search-overlay > *,
     html#ariaRoot .settings-overlay .settings-panel,
     html#ariaRoot .color-picker-overlay .color-picker-panel,
     html#ariaRoot .lyric-source-overlay .lyric-source-panel,
@@ -208,7 +242,7 @@ html#ariaRoot .is-concealing {
         animation-duration: 1ms;
     }
 
-    html#ariaRoot .search-overlay .search-modal,
+    html#ariaRoot .search-overlay > *,
     html#ariaRoot .settings-overlay .settings-panel,
     html#ariaRoot .color-picker-overlay .color-picker-panel,
     html#ariaRoot .lyric-source-overlay .lyric-source-panel,

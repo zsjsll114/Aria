@@ -309,8 +309,8 @@ test('ARM 全流程：窗口内 → 决策 beatmatch → 预载 B → ARMED → 
     s.a.currentTime = 234.5;   /* remaining=5.5s ≤ overlap 6s */
     onTimeUpdate();
     assert.equal(crossfaderPhase(), CROSSFADER_CROSSING, '就绪+窗口 → CROSSING');
-    /* rate = 121/120 = 1.0083（对拍速率写入 plan，startCrossing 时落到 B） */
-    assert.equal(s.b().playbackRate > 1 && s.b().playbackRate < 1.02, true, '对拍速率在 ±5% 内');
+    /* ★ 方向修正后 rate = a.bpm / b.bpm = 120 / 121 ≈ 0.9917（使 B=121 放慢追齐 A=120） */
+    assert.equal(s.b().playbackRate < 1 && s.b().playbackRate > 0.98, true, '对拍速率在 ±5% 内且向 A 靠拢');
     /* 清理：abort 退出，不驱动完成 */
     abortCrossfade('test-cleanup');
     assert.equal(crossfaderPhase(), 'IDLE');

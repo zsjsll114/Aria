@@ -143,3 +143,83 @@ test('E7 收编是纯增量：只加属性，不动显隐与开闭', () => {
     assert.ok(!/addEventListener/.test(body), '收编不许绑事件（ESC/焦点是 step 2 的事）');
     assert.match(body, /classList\.add\(STATIC_MODAL_CLASS\)/, '必须打上公开标记类');
 });
+
+test('E8 MS Store 式全窗启动屏契约：原窗口尺寸秒开 + 刷新页面同款加载屏平滑退场', () => {
+    const conf = JSON.parse(read('src-tauri/tauri.conf.json'));
+    const windows = (conf.app && conf.app.windows) || [];
+    assert.ok(!windows.some(w => w.label === 'splash'), '不应再单独开小窗启动屏，主窗口本身承担启动屏');
+    const mainWin = windows.find(w => !w.label || w.label === 'main');
+    assert.ok(mainWin, 'tauri.conf.json 必须保留主窗口');
+    assert.equal(mainWin.url, 'splash.html', '主窗口冷启动必须先落本地 dist-stub/splash.html，不依赖 8001 服务');
+    assert.equal(mainWin.visible, true, '主窗口启动即应以原尺寸可见');
+    assert.equal(mainWin.width, 1200, '启动屏必须保持主窗口宽度 1200');
+    assert.equal(mainWin.height, 800, '启动屏必须保持主窗口高度 800');
+
+    const splashHtml = read('src-tauri/dist-stub/splash.html');
+    assert.match(splashHtml, /fluent-ring/, 'dist-stub/splash.html 必须包含 Fluent 环形加载器');
+    assert.match(splashHtml, /splash-titlebar/, 'dist-stub/splash.html 必须保留与主窗一致的标题栏交互');
+    assert.match(splashHtml, /<div class="splash-brand">Aria<\/div>/, 'dist-stub/splash.html 必须展示 Aria 字样');
+    assert.ok(fs.existsSync(path.join(REPO, 'src-tauri/dist-stub/splash-icon.png')), 'splash-icon.png 必须存在');
+
+    const libRs = read('src-tauri/src/lib.rs');
+    assert.match(libRs, /http:\/\/localhost:8001\/index\.html/, 'lib.rs 必须在后端就绪后导航主窗到 localhost:8001/index.html');
+
+    const indexHtml = read('web/index.html');
+    assert.match(indexHtml, /id="ariaSplashScreen"/, 'web/index.html 必须内置同款全窗启动屏，保证刷新页面同样展示');
+    assert.match(indexHtml, /<div class="aria-splash-brand">Aria<\/div>/, 'web/index.html 启动屏必须展示 Aria 字样');
+    assert.match(indexHtml, /aria-splash-ring/, 'web/index.html 启动屏必须带 Fluent 环形加载器');
+    assert.match(indexHtml, /__notifyAriaBootReady/, 'index.html 必须支持等待 bootApp 首帧就绪再淡出启动屏');
+    const bootJs = read('web/src/app/180-boot-config.js');
+    assert.match(bootJs, /__notifyAriaBootReady/, '180-boot-config.js 必须在应用核心设置后触发 __notifyAriaBootReady');
+});
+
+test('E9 视图切换回归：cover 卡片不得在 onclick 中提前剥离 view-wordcloud（否则 cleanupWordCloud 漏执行导致字号巨化）', () => {
+    const indexHtml = read('web/index.html');
+    const m = /<div class="view-mode-card" data-mode="cover"[^>]*>/.exec(indexHtml);
+    assert.ok(m, 'index.html 应包含 data-mode="cover" 卡片');
+    assert.ok(!/classList\.remove\([^)]*view-wordcloud/.test(m[0]),
+        'data-mode="cover" 的内联 onclick 不得提前移除 view-wordcloud，必须交由 switchView 统一清理');
+});
+
+test('E10 双态工作区路由与景深休眠契约：支持栈回退、滚动位保存、底部迷你栏与 GPU 遮挡休眠', async () => {
+    const { createWorkspaceRouter, routeForOverlay } = await import('../../web/src/core/workspaceRouter.js');
+    const router = createWorkspaceRouter();
+    assert.equal(router.snapshot().workspace, 'stage');
+    assert.equal(router.snapshot().inHub, false);
+
+    router.setWorkspace('discover');
+    assert.equal(router.snapshot().workspace, 'discover');
+    assert.equal(router.snapshot().route, 'daily');
+
+    router.navigate('rankings', { resetStack: true });
+    router.saveScrollTop(420);
+    router.navigate('artist', { subTitle: 'XMASwu' });
+    assert.equal(router.snapshot().route, 'artist');
+    assert.equal(router.snapshot().canGoBack, true);
+    assert.equal(router.snapshot().prev.route, 'rankings');
+    assert.equal(router.snapshot().prev.scrollTop, 420);
+
+    const afterBack = router.back();
+    assert.equal(afterBack.route, 'rankings');
+    assert.equal(afterBack.current.scrollTop, 420);
+    assert.equal(afterBack.canGoForward, true);
+
+    const afterFwd = router.forward();
+    assert.equal(afterFwd.route, 'artist');
+    assert.equal(afterFwd.canGoForward, false);
+
+    router.toStage();
+    assert.equal(router.snapshot().inHub, false);
+    assert.equal(router.snapshot().canGoBack, true);
+    assert.equal(router.back().route, 'artist');
+    assert.equal(routeForOverlay('rankingsOverlay', { isDaily: true }), 'daily');
+    assert.equal(routeForOverlay('rankingsOverlay', { isDaily: false }), 'rankings');
+    assert.equal(routeForOverlay('artistOverlay'), 'artist');
+
+    const bt = await import('../../web/src/core/backgroundThrottle.js');
+    assert.equal(typeof bt.setStageOccluded, 'function');
+    assert.equal(bt.isStageOccluded(), false);
+
+    const css = read('web/src/styles/workspace-hub.css');
+    assert.match(css, /#ariaWsBottomBar\.aria-ws-bottombar[\s\S]*bottom:\s*(?:0|14px);/, '迷你播控与实时歌词条必须固定在底部');
+});

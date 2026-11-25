@@ -118,6 +118,7 @@ jobs:
           python -m unittest tests.python.test_kugou_cellphone
           python -m unittest tests.python.test_verify_login
           python -m unittest tests.python.test_selfhost_lifecycle
+          python -m unittest tests.python.test_agg_and_qq_resolver
 
       - name: Run PV regression tests
         run: |
@@ -165,3 +166,4 @@ jobs:
           python tests/test_vfx_intensity_ui.py
           python tests/test_zen_mode_ui.py
           python tests/test_ui_volume_bar_grid_qq.py
+          python tests/test_roaming_mode.py

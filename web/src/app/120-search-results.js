@@ -18,13 +18,8 @@ if (typeof document !== "undefined") document.addEventListener('mousedown', func
         });
 
 function setHint(text) {
-            if (!searchHintEl) {
-                searchHintEl = document.getElementById('searchHint');
-            }
-            if (searchHintEl) {
-                searchHintEl.textContent = text;
-                searchHintEl.style.opacity = text ? '1' : '0';
-            }
+            if (!text) return;
+            if (typeof globalThis.showToast === 'function') globalThis.showToast(text);
         }
 
 function openSearch() {
@@ -62,7 +57,6 @@ updateSearchView();
 if (cached.length > 0 && cacheObj && cacheObj.keyword === searchInput.value.trim()) {
 searchResultsCache = cached;
 if (searchResultsEl && searchResultsEl.children.length === 0) renderSearchResults(cached);
-setHint('');
 /* ★ 歌曲有缓存、但歌手/MV 卡片从没拉过时补拉（ensureSearchExtras 自带去重，
    已拉过的同一关键词会立刻返回，不会重复请求）。 */
 if (cacheObj.keyword) ensureSearchExtras(src, cacheObj.keyword, cached);
@@ -138,12 +132,26 @@ function makeSongKey(song) {
             return 'local:' + (song.url || song.title || '');
         }
 
-/* 更新标题旁收藏按钮的激活状态 */
+/* 更新标题旁、底部控制栏与工作区底栏收藏按钮的激活状态 */
 function updateFavoriteBtn() {
             const favs = getFavorites();
-            const isFav = favs.some(f => f.key === currentSongKey);
-            favoriteBtn.classList.toggle('active', isFav);
-            favoriteBtn.dataset.tooltip = isFav ? '取消收藏' : '收藏';
+            const isFav = Boolean(currentSongKey) && favs.some(f => f.key === currentSongKey);
+            const tip = isFav ? '取消收藏' : '收藏';
+            if (favoriteBtn) {
+                favoriteBtn.classList.toggle('active', isFav);
+                favoriteBtn.dataset.tooltip = tip;
+                favoriteBtn.setAttribute('aria-pressed', String(isFav));
+            }
+            if (typeof document !== 'undefined') {
+                ['bottomFavoriteBtn', 'ariaWsFavBtn'].forEach((id) => {
+                    const btn = document.getElementById(id);
+                    if (!btn) return;
+                    btn.classList.toggle('active', isFav);
+                    btn.dataset.tooltip = tip;
+                    btn.setAttribute('aria-label', tip);
+                    btn.setAttribute('aria-pressed', String(isFav));
+                });
+            }
         }
 
 /* ★ 收藏切换核心（120/130/245/258/259 五处调用点统一）：

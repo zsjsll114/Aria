@@ -459,7 +459,7 @@ if (typeof document !== "undefined") document.addEventListener('keydown', functi
                 prevBtn,
                 nextBtn,
                 favoriteBtn,
-                moreBtn,
+                moreBtn: (typeof document !== 'undefined' && document.getElementById('ariaStageMoreBtn')) || moreBtn,
                 updateVolume,
             });
         });

@@ -544,13 +544,42 @@ def _rank_fallback_ncm(rid=''):
 
 
 class LyricServerHandler(http.server.SimpleHTTPRequestHandler):
+    # ★ 启用 HTTP/1.1 长连接（Keep-Alive）：避免冷启动百余个 JS/CSS/字体/图标请求
+    #   每次新建/拆除 TCP 连接；缺 Content-Length 的流式响应在 end_headers 自动降级 Connection: close。
+    protocol_version = 'HTTP/1.1'
+    timeout = 60
     # ★ 榜单结果服务端短缓存（90s，进程内）；键 = "action|rid"
     _RANK_CACHE = {}
     _RANK_CACHE_TTL = 90
     """静态文件服务 + CORS 代理 + 本地音乐管理 API"""
 
     def __init__(self, *args, **kwargs):
+        self._resp_status = 200
+        self._has_content_length = False
+        self._has_cache_control = False
+        self._has_cors = False
+        self._has_connection = False
         super().__init__(*args, directory=DIRECTORY, **kwargs)
+
+    def send_response(self, code, message=None):
+        self._resp_status = code
+        self._has_content_length = False
+        self._has_cache_control = False
+        self._has_cors = False
+        self._has_connection = False
+        super().send_response(code, message)
+
+    def send_header(self, keyword, value):
+        low = keyword.lower()
+        if low == 'content-length':
+            self._has_content_length = True
+        elif low == 'cache-control':
+            self._has_cache_control = True
+        elif low == 'access-control-allow-origin':
+            self._has_cors = True
+        elif low == 'connection':
+            self._has_connection = True
+        super().send_header(keyword, value)
 
     def _handle_shutdown(self):
         """优雅退出入口（Tauri 关窗时由 lib.rs 触发）：
@@ -783,13 +812,21 @@ class LyricServerHandler(http.server.SimpleHTTPRequestHandler):
             return
 
         ctype = content_type or self.guess_type(path)
-        file_size = os.path.getsize(path)
+        st = os.stat(path)
+        file_size = st.st_size
         total_size = file_size
         if total_override and total_override > file_size:
             total_size = total_override
         range_header = self.headers.get('Range')
-        # 代码文件禁用启发式缓存：强制浏览器重新拉取，避免改码后仍运行旧缓存（音频/字体等大文件不受影响）
-        no_cache_ext = os.path.splitext(path)[1].lower() in ('.js', '.css', '.html', '.htm', '.json', '.svg', '.mjs')
+        ext = os.path.splitext(path)[1].lower()
+        # 代码文件强制重验证（配合 ETag 实现未改动秒回 304，改码即刻生效）；
+        # HTML 禁缓存（no-store）；大体积不可变静态资源（字体/图片/词典）启用长缓存。
+        is_html_ext = ext in ('.html', '.htm')
+        no_cache_ext = ext in ('.js', '.css', '.json', '.svg', '.mjs')
+        long_cache_ext = ext in ('.ttf', '.otf', '.woff', '.woff2', '.png', '.jpg', '.jpeg', '.webp', '.ico', '.gz')
+        etag = None
+        if total_override is None and not is_html_ext:
+            etag = f'"{st.st_mtime_ns:x}-{file_size:x}"'
 
         if range_header and range_header.startswith('bytes='):
             # 解析 Range: bytes=start-end
@@ -817,6 +854,7 @@ class LyricServerHandler(http.server.SimpleHTTPRequestHandler):
             if start >= total_size or start > end:
                 self.send_response(416)
                 self.send_header('Content-Range', f'bytes */{total_size}')
+                self.send_header('Content-Length', '0')
                 self.end_headers()
                 return
 
@@ -825,6 +863,7 @@ class LyricServerHandler(http.server.SimpleHTTPRequestHandler):
             if end < start:
                 self.send_response(416)
                 self.send_header('Content-Range', f'bytes */{total_size}')
+                self.send_header('Content-Length', '0')
                 self.end_headers()
                 return
 
@@ -834,8 +873,14 @@ class LyricServerHandler(http.server.SimpleHTTPRequestHandler):
             self.send_header('Content-Range', f'bytes {start}-{end}/{total_size}')
             self.send_header('Content-Length', str(length))
             self.send_header('Accept-Ranges', 'bytes')
-            if no_cache_ext:
+            if etag:
+                self.send_header('ETag', etag)
+            if is_html_ext:
+                self.send_header('Cache-Control', 'no-store, must-revalidate')
+            elif no_cache_ext:
                 self.send_header('Cache-Control', 'no-cache')
+            elif long_cache_ext and total_override is None:
+                self.send_header('Cache-Control', 'public, max-age=604800')
             self.send_header('Access-Control-Allow-Headers', '*')
             self.send_header('Access-Control-Expose-Headers', 'Content-Range, Content-Length, Accept-Ranges')
             self.end_headers()
@@ -855,13 +900,34 @@ class LyricServerHandler(http.server.SimpleHTTPRequestHandler):
             except (ConnectionResetError, BrokenPipeError, ConnectionAbortedError):
                 pass
         else:
+            # ★ ETag 协商缓存：JS/CSS/字体等静态文件未变更时直接回 304，省去磁盘读取与全量传输
+            if etag:
+                inm = self.headers.get('If-None-Match')
+                if inm:
+                    tokens = [t.strip() for t in inm.split(',')]
+                    if '*' in tokens or any(t == etag or t == f'W/{etag}' for t in tokens):
+                        self.send_response(304)
+                        self.send_header('ETag', etag)
+                        if no_cache_ext:
+                            self.send_header('Cache-Control', 'no-cache')
+                        elif long_cache_ext:
+                            self.send_header('Cache-Control', 'public, max-age=604800')
+                        self.end_headers()
+                        return
+
             # 完整文件请求，附带 Accept-Ranges 允许后续拖拽
             self.send_response(200)
             self.send_header('Content-Type', ctype)
             self.send_header('Content-Length', str(file_size))
             self.send_header('Accept-Ranges', 'bytes')
-            if no_cache_ext:
+            if etag:
+                self.send_header('ETag', etag)
+            if is_html_ext:
+                self.send_header('Cache-Control', 'no-store, must-revalidate')
+            elif no_cache_ext:
                 self.send_header('Cache-Control', 'no-cache')
+            elif long_cache_ext and total_override is None:
+                self.send_header('Cache-Control', 'public, max-age=604800')
             self.send_header('Access-Control-Allow-Headers', '*')
             self.send_header('Access-Control-Expose-Headers', 'Content-Range, Content-Length, Accept-Ranges')
             self.end_headers()
@@ -1483,10 +1549,14 @@ class LyricServerHandler(http.server.SimpleHTTPRequestHandler):
             return
         title = (params.get('title', [''])[0] or '').strip()
         artist = (params.get('artist', [''])[0] or '').strip()
+        try:
+            dur = float(params.get('dur', ['0'])[0] or 0)
+        except ValueError:
+            dur = 0.0
         if not title:
             self._send_json_response({'ok': False, 'err': 'missing title'})
             return
-        result = agg_resolver.resolve_same_song(title, artist)
+        result = agg_resolver.resolve_same_song(title, artist, exp_dur=dur or None)
         print(f"[Agg] {title} / {artist or '?'} -> "
               f"{'OK ' + result.get('provider', '') + ' ' + result.get('song', '') if result.get('ok') else result.get('err')}"
               f"{' [歌手不符]' if result.get('artist_mismatch') else ''}")
@@ -1952,20 +2022,30 @@ class LyricServerHandler(http.server.SimpleHTTPRequestHandler):
             self.wfile.write(body)
 
     def end_headers(self):
-        # 为静态文件响应附加 CORS 头（代理响应已自行处理）
-        if not self.path.startswith('/proxy?url='):
+        # 为静态文件响应附加 CORS 头（避免重复写）
+        if not self._has_cors and not self.path.startswith('/proxy?url='):
             self.send_header('Access-Control-Allow-Origin', '*')
         # ★ 缓存控制：HTML 禁止缓存（no-store），JS/CSS 每次强制重验证（no-cache）。
         #   防止 WebView2/浏览器用陈旧 HTML 引用旧版本模块 URL，导致同一模块双实例。
-        try:
-            path = self.path.split('?')[0].split('#')[0].lower()
-            last = path.rsplit('/', 1)[-1]
-            if path.endswith('.html') or path in ('/', '') or '.' not in last:
-                self.send_header('Cache-Control', 'no-store, must-revalidate')
-            elif last.endswith(('.js', '.mjs', '.css')):
-                self.send_header('Cache-Control', 'no-cache')
-        except Exception:
-            pass
+        if not self._has_cache_control:
+            try:
+                path = self.path.split('?')[0].split('#')[0].lower()
+                last = path.rsplit('/', 1)[-1]
+                if path.endswith('.html') or path in ('/', '') or '.' not in last:
+                    self.send_header('Cache-Control', 'no-store, must-revalidate')
+                elif last.endswith(('.js', '.mjs', '.css')):
+                    self.send_header('Cache-Control', 'no-cache')
+            except Exception:
+                pass
+        # ★ HTTP/1.1 安全守卫：无 body 的状态码（1xx/204/304）允许继续复用长连接；
+        #   其余响应若缺少 Content-Length（例如未知长度的上游音频转发流），必须显式
+        #   Connection: close 并断开连接，否则浏览器会一直等待响应体结束而挂起。
+        status = getattr(self, '_resp_status', 200)
+        bodyless = (status in (204, 304)) or (100 <= status < 200) or (getattr(self, 'command', '') == 'HEAD')
+        if self.protocol_version == 'HTTP/1.1' and not bodyless and not self._has_content_length:
+            self.close_connection = True
+            if not self._has_connection:
+                self.send_header('Connection', 'close')
         super().end_headers()
 
 

@@ -731,8 +731,16 @@ export class VitrailWebGLRenderer {
             gl.enable(gl.DEPTH_TEST);
         };
 
+        const unbindTexUnits = () => {
+            gl.activeTexture(gl.TEXTURE1);
+            gl.bindTexture(gl.TEXTURE_2D, null);
+            gl.activeTexture(gl.TEXTURE0);
+            gl.bindTexture(gl.TEXTURE_2D, null);
+        };
+
         const drawWorldIntoFbo = (targetFbo, entry, theme, drawReflectedGlyphs) => {
             this._bindSceneEntry(entry);
+            unbindTexUnits();
             gl.enable(gl.DEPTH_TEST);
             gl.depthFunc(gl.LEQUAL);
             gl.enable(gl.CULL_FACE);
@@ -751,6 +759,7 @@ export class VitrailWebGLRenderer {
                 gl.frontFace(gl.CW);
                 drawArchitectureAndGlyphs(-1.0, theme, drawReflectedGlyphs);
                 gl.frontFace(gl.CCW);
+                unbindTexUnits();
             }
 
             // ===== Pass 2: 主 3D 圣殿渲染到目标 Scene FBO =====
@@ -787,14 +796,14 @@ export class VitrailWebGLRenderer {
                 gl.uniform3fv(pW.u.uPoint0Color, pt0Rgb);
                 gl.uniform3fv(pW.u.uPoint1Pos, pt1Pos);
                 gl.uniform3fv(pW.u.uPoint1Color, pt1Rgb);
-                gl.uniform1f(pW.u.uHasReflect, (enableReflect && this.fbos.reflect) ? 1.0 : 0.0);
-                if (enableReflect && this.fbos.reflect) {
-                    gl.activeTexture(gl.TEXTURE0);
-                    gl.bindTexture(gl.TEXTURE_2D, this.fbos.reflect.tex);
-                    gl.uniform1i(pW.u.uReflectTex, 0);
-                }
+                const hasRefl = Boolean(enableReflect && this.fbos.reflect);
+                gl.uniform1f(pW.u.uHasReflect, hasRefl ? 1.0 : 0.0);
+                gl.activeTexture(gl.TEXTURE0);
+                gl.bindTexture(gl.TEXTURE_2D, hasRefl ? this.fbos.reflect.tex : null);
+                gl.uniform1i(pW.u.uReflectTex, 0);
                 gl.bindVertexArray(this.vaos.water.vao);
                 gl.drawElements(gl.TRIANGLES, this._waterIdxCount, gl.UNSIGNED_INT, 0);
+                gl.bindTexture(gl.TEXTURE_2D, null);
             }
 
             // 2C: 圣光光束属于建筑光场，随各自场景一同溶解过渡
@@ -909,6 +918,8 @@ export class VitrailWebGLRenderer {
             gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, drawMotes);
         }
 
+        // 主视角 3D 歌词与柔光衬底作为视觉阅读主层，在主圣殿与水面之后关闭深度裁剪，防止柱廊/悬灯遮挡文字
+        gl.disable(gl.DEPTH_TEST);
         gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
         if (this._hasScrim && this.vaos.scrim && this.activeGlyphCount > 0) {
             const pSc = this.programs.pScrim;
@@ -928,10 +939,10 @@ export class VitrailWebGLRenderer {
             drawGlyphs(1.0, mainTheme);
         }
 
+        unbindTexUnits();
         gl.depthMask(true);
         gl.enable(gl.CULL_FACE);
         gl.disable(gl.BLEND);
-        gl.disable(gl.DEPTH_TEST);
 
         // ===== Pass 3: 1/4 分辨率阈值泛光提取与两轮模糊 =====
         let bloomTex = sf.tex;
@@ -993,6 +1004,7 @@ export class VitrailWebGLRenderer {
         gl.bindVertexArray(this.vaos.quad.vao);
         gl.drawArrays(gl.TRIANGLE_FAN, 0, 4);
         gl.bindVertexArray(null);
+        unbindTexUnits();
         return true;
     }
 

@@ -46,8 +46,8 @@
     /* ── 强调色 ── 全仓唯一来源。
        必须与 config/themePalette.js 的 DEFAULT_ACCENT 相等，
        由 tests/js/test_design_tokens.js 钉住（防止 JS / CSS 两处漂移）。 */
-    --aria-accent: #E8BE6A;
-    --aria-accent-rgb: 232, 190, 106;
+    --aria-accent: #68C79F;
+    --aria-accent-rgb: 104, 199, 159;
 
     /* ── 歌词行缩放原点 ── 由 190-settings-fontsize.js 按当前对齐方向写
        （left center / center center / right center）。

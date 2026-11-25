@@ -143,13 +143,14 @@ function renderModeTier(modeId, tierKey, rows) {
   const rowsHtml = rows.map(renderRow).join('');
 
   if (tierKey === 'core') {
-    return `<div class="settings-group ws-tier ws-tier--core"><div class="settings-group-title">${esc(titleText)}</div>${rowsHtml}</div>`;
+    return `<div class="settings-group ws-tier ws-tier--core"><div class="settings-group-title" data-ws-tier="core">${esc(titleText)}</div>${rowsHtml}</div>`;
   }
   if (tierKey === 'advanced') {
-    return `<details class="settings-group ws-tier ws-tier--advanced"><summary class="ws-tier-summary settings-group-title"><span>${esc(titleText)}</span><span class="ws-tier-count">${rows.length} 项</span></summary><div class="ws-tier-body">${rowsHtml}</div></details>`;
+    const countLabel = en ? `${rows.length} items` : `${rows.length} 项`;
+    return `<details class="settings-group ws-tier ws-tier--advanced"><summary class="ws-tier-summary settings-group-title"><span data-ws-tier="advanced">${esc(titleText)}</span><span class="ws-tier-count" data-ws-count="${rows.length}">${esc(countLabel)}</span></summary><div class="ws-tier-body">${rowsHtml}</div></details>`;
   }
   if (tierKey === 'override') {
-    return `<details class="settings-group ws-tier ws-tier--override" data-ws-override-mode="${esc(modeId)}"><summary class="ws-tier-summary settings-group-title"><span>${esc(titleText)}</span><span class="ws-override-badge" data-ws-override-badge="${esc(modeId)}">跟随全局</span></summary><div class="ws-tier-body"><div class="ws-override-bar"><span class="ws-override-note">未改动的项自动跟随「背景」与「字体」全局默认</span><button type="button" class="setting-btn ws-override-reset-btn" data-ws-reset-override="${esc(modeId)}">恢复跟随全局</button></div>${rowsHtml}</div></details>`;
+    return `<details class="settings-group ws-tier ws-tier--override" data-ws-override-mode="${esc(modeId)}"><summary class="ws-tier-summary settings-group-title"><span data-ws-tier="override">${esc(titleText)}</span><span class="ws-override-badge" data-ws-override-badge="${esc(modeId)}">${esc(tx('跟随全局'))}</span></summary><div class="ws-tier-body"><div class="ws-override-bar"><span class="ws-override-note">${esc(tx('未改动的项自动跟随「背景」与「字体」全局默认'))}</span><button type="button" class="setting-btn ws-override-reset-btn" data-ws-reset-override="${esc(modeId)}">${esc(tx('恢复跟随全局'))}</button></div>${rowsHtml}</div></details>`;
   }
   return '';
 }
@@ -178,13 +179,13 @@ function renderWorkshopHeader(initialMode) {
   return `<div class="ws-header">
     <div class="ws-mode-bar">
       <div class="ws-mode-stepper">
-        <button type="button" class="ws-mode-nav-btn" data-ws-step="-1" title="上一个视觉模式" aria-label="上一个视觉模式">‹</button>
+        <button type="button" class="ws-mode-nav-btn" data-ws-step="-1" title="${esc(tx('上一个视觉模式'))}" aria-label="${esc(tx('上一个视觉模式'))}">‹</button>
         <button type="button" class="ws-mode-trigger" id="wsModeTrigger" aria-expanded="false" aria-controls="wsModePopover">
           <span class="ws-mode-family-tag" id="wsModeFamilyTag">${esc(curFamLabel)}</span>
           <span class="ws-mode-name" id="wsModeName">${esc(curModeLabel)}</span>
-          <span class="ws-mode-count">全部 14 种模式 ▾</span>
+          <span class="ws-mode-count">${esc(en ? `All ${APPEARANCE_MODES.length} Modes ▾` : `全部 ${APPEARANCE_MODES.length} 种模式 ▾`)}</span>
         </button>
-        <button type="button" class="ws-mode-nav-btn" data-ws-step="1" title="下一个视觉模式" aria-label="下一个视觉模式">›</button>
+        <button type="button" class="ws-mode-nav-btn" data-ws-step="1" title="${esc(tx('下一个视觉模式'))}" aria-label="${esc(tx('下一个视觉模式'))}">›</button>
       </div>
       <div class="vr-settings-slot" id="vrSettingsSlot"></div>
     </div>
@@ -528,4 +529,54 @@ export function renderSettingsBody(bodyEl, options = {}) {
 
 export function resetSettingsRendererCacheForTest() {
   _mountedKeys.clear();
+}
+
+/** 切换语言时原地同步视觉工坊的模式卡片、家族标题、三层标题与覆写徽章 */
+function syncWorkshopLanguage() {
+  if (typeof document === 'undefined') return;
+  const controls = document.getElementById('lyricStyleControls');
+  if (!controls) return;
+  const en = isEnLang();
+  const famMap = getFamilyMap();
+  const metaMap = /** @type {Record<string, { label: string, labelEn?: string }>} */ (APPEARANCE_TIER_META);
+
+  const activeBtn = controls.querySelector('.appearance-mode-btn.active');
+  const activeMode = (activeBtn && activeBtn.getAttribute('data-mode')) || 'cover';
+  syncWorkshopHeader(activeMode);
+
+  const countEl = controls.querySelector('.ws-mode-count');
+  if (countEl) {
+    countEl.textContent = en ? `All ${APPEARANCE_MODES.length} Modes ▾` : `全部 ${APPEARANCE_MODES.length} 种模式 ▾`;
+  }
+  controls.querySelectorAll('.ws-family-group[data-family]').forEach((gEl) => {
+    const fam = famMap[gEl.getAttribute('data-family') || ''];
+    const hdr = gEl.querySelector('.ws-family-header');
+    if (fam && hdr) hdr.textContent = en ? (fam.labelEn || fam.label) : fam.label;
+  });
+  controls.querySelectorAll('.ws-mode-card[data-mode]').forEach((card) => {
+    const m = /** @type {any} */ (APPEARANCE_MODE_MAP[card.getAttribute('data-mode') || '']);
+    if (!m) return;
+    const tEl = card.querySelector('.ws-card-title');
+    const dEl = card.querySelector('.ws-card-desc');
+    const desc = en ? (m.descEn || m.desc || '') : (m.desc || '');
+    if (tEl) tEl.textContent = en ? (m.labelEn || m.label) : m.label;
+    if (dEl) dEl.textContent = desc;
+    card.setAttribute('title', desc);
+  });
+  controls.querySelectorAll('[data-ws-tier]').forEach((el) => {
+    const tier = el.getAttribute('data-ws-tier') || '';
+    const m = metaMap[tier];
+    if (m) el.textContent = en ? (m.labelEn || m.label) : m.label;
+  });
+  controls.querySelectorAll('.ws-tier-count[data-ws-count]').forEach((el) => {
+    const n = el.getAttribute('data-ws-count') || '0';
+    el.textContent = en ? `${n} items` : `${n} 项`;
+  });
+  syncModeOverrideBadges();
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('aria:languagechange', () => {
+    try { syncWorkshopLanguage(); } catch (e) { logCatch(TAG, e); }
+  });
 }

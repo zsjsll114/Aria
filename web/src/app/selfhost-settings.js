@@ -14,6 +14,7 @@ import { getSelfhostOptions, invalidateSelfhostCaches, kugouTodayStr, saveSelfho
 import { mountDropdown } from '../ui/settingsPrimitives.js';
 import { esc } from '../utils/formatters.js';
 import { logCatch } from '../services/log.js';
+import { platformIconSvg } from '../utils/platformIcons.js';
 const PLATFORM_LABEL = { kugou: '酷狗音乐', qq: 'QQ音乐', netease: '网易云音乐' };
 const PLATFORM_PORTS = { kugou: 3100, qq: 3200, netease: 3201 };
 const PLATFORM_CAPS = {
@@ -150,8 +151,11 @@ export function initSelfhostSection() {
     const b = document.createElement('button');
     b.className = 'setting-btn' + (state.active === name ? ' active' : '');
     b.dataset.sname = name;
+    b.style.cssText = 'display:inline-flex;align-items:center;gap:6px;';
     const dot = st && st.loggedIn ? ' · 已登录' : '';
-    b.textContent = PLATFORM_LABEL[name] + dot;
+    const iconSvg = platformIconSvg(name);
+    const lbl = esc(PLATFORM_LABEL[name] + dot);
+    b.innerHTML = `${iconSvg}<span>${lbl}</span>`;
     b.addEventListener('click', () => showTab(name));
     return b;
   };
@@ -472,6 +476,7 @@ function buildPlatformPanel(name, st, prefs) {
   // 说明
   if (!hasSource) {
     const note = document.createElement('div');
+    note.className = 'setting-desc';
     note.style.cssText = 'opacity:.55;font-size:11px;margin-top:-2px;';
     note.textContent = '本地组件缺失，无法启动服务';
     g.appendChild(note);

@@ -443,24 +443,55 @@ function applyGlassStrength(strength) {
             }
             const s = Math.max(0, Number(strength) || 0);
             const overlayBlur = Math.round(s * 0.6);
+            const scrimBlur = Math.max(s > 0 ? 10 : 0, Math.round(s * 0.35));
             const popBlur = Math.max(s > 0 ? 14 : 0, Math.round(s * 0.7));
-            /* ★ 2026-11-19：设置页的模糊只挂在 .settings-overlay::before（兄弟伪元素），
-               绝不直接给 .settings-overlay / .settings-panel 本身写 backdrop-filter，
-               否则 Chromium 会建立双重 Backdrop Root，彻底阻断内部 .ws-header /
-               .ws-mode-popover / .setting-dropdown-menu 的毛玻璃模糊。 */
+            /* ★ 2026-11-21：所有浮层遮罩的模糊统一挂在 ::before 兄弟伪元素上，
+               绝不直接给 .search-overlay / .settings-overlay / .view-mode-overlay /
+               .lyric-source-overlay / .color-picker-overlay / .ai-models-overlay /
+               .aria-dialog-overlay 本体写 backdrop-filter，
+               彻底消除 Chromium/WebView2 双重 Backdrop Root 嵌套导致子弹窗毛玻璃失效的问题。 */
             style.textContent = `
-                html#ariaRoot:not(.is-software-renderer) body:not(.perf-low):not(.perf-minimal) .search-overlay,
+                html#ariaRoot:not(.is-software-renderer) body:not(.perf-low):not(.perf-minimal) #appTitlebar::before {
+                    backdrop-filter: saturate(200%) blur(${Math.max(s > 0 ? 18 : 0, Math.round(s * 0.85))}px) !important;
+                    -webkit-backdrop-filter: saturate(200%) blur(${Math.max(s > 0 ? 18 : 0, Math.round(s * 0.85))}px) !important;
+                }
                 html#ariaRoot:not(.is-software-renderer) body:not(.perf-low):not(.perf-minimal) .settings-overlay::before {
                     backdrop-filter: saturate(180%) blur(${overlayBlur}px) !important;
                     -webkit-backdrop-filter: saturate(180%) blur(${overlayBlur}px) !important;
                 }
+                html#ariaRoot:not(.is-software-renderer) body:not(.perf-low):not(.perf-minimal) .search-overlay::before,
+                html#ariaRoot:not(.is-software-renderer) body:not(.perf-low):not(.perf-minimal) .view-mode-overlay::before,
+                html#ariaRoot:not(.is-software-renderer) body:not(.perf-low):not(.perf-minimal) .lyric-source-overlay::before,
+                html#ariaRoot:not(.is-software-renderer) body:not(.perf-low):not(.perf-minimal) .color-picker-overlay::before,
+                html#ariaRoot:not(.is-software-renderer) body:not(.perf-low):not(.perf-minimal) .ai-models-overlay::before,
+                html#ariaRoot:not(.is-software-renderer) body:not(.perf-low):not(.perf-minimal) .aria-dialog-overlay::before {
+                    backdrop-filter: saturate(165%) blur(${scrimBlur}px) !important;
+                    -webkit-backdrop-filter: saturate(165%) blur(${scrimBlur}px) !important;
+                }
                 html#ariaRoot:not(.is-software-renderer) body:not(.perf-low):not(.perf-minimal) .search-modal,
+                html#ariaRoot:not(.is-software-renderer) body:not(.perf-low):not(.perf-minimal) .view-mode-modal,
+                html#ariaRoot:not(.is-software-renderer) body:not(.perf-low):not(.perf-minimal) .sleep-timer-panel,
+                html#ariaRoot:not(.is-software-renderer) body:not(.perf-low):not(.perf-minimal) .lyric-source-panel,
+                html#ariaRoot:not(.is-software-renderer) body:not(.perf-low):not(.perf-minimal) .color-picker-panel,
+                html#ariaRoot:not(.is-software-renderer) body:not(.perf-low):not(.perf-minimal) .ai-models-modal,
+                html#ariaRoot:not(.is-software-renderer) body:not(.perf-low):not(.perf-minimal) .aria-dialog,
+                html#ariaRoot:not(.is-software-renderer) body:not(.perf-low):not(.perf-minimal) .vfx-recipe-modal,
+                html#ariaRoot:not(.is-software-renderer) body:not(.perf-low):not(.perf-minimal) .aria-tb-search-drop,
+                html#ariaRoot:not(.is-software-renderer) body:not(.perf-low):not(.perf-minimal) .aria-stage-more-menu,
+                html#ariaRoot:not(.is-software-renderer) body:not(.perf-low):not(.perf-minimal) #ariaWsBackdrop,
+                html#ariaRoot:not(.is-software-renderer) body:not(.perf-low):not(.perf-minimal) #ariaWsRail::before,
+                html#ariaRoot:not(.is-software-renderer) body:not(.perf-low):not(.perf-minimal) #ariaWsBottomBar,
+                html#ariaRoot:not(.is-software-renderer) body:not(.perf-low):not(.perf-minimal) .roam-stage-pill,
+                html#ariaRoot:not(.is-software-renderer) body:not(.perf-low):not(.perf-minimal) .roam-channel-popover,
                 html#ariaRoot:not(.is-software-renderer) body:not(.perf-low):not(.perf-minimal) .ctx-menu,
                 html#ariaRoot:not(.is-software-renderer) body:not(.perf-low):not(.perf-minimal) .eq-panel {
                     backdrop-filter: saturate(200%) blur(${s}px) !important;
                     -webkit-backdrop-filter: saturate(200%) blur(${s}px) !important;
                 }
                 html#ariaRoot:not(.is-software-renderer) body:not(.perf-low):not(.perf-minimal) .setting-dropdown-menu,
+                html#ariaRoot:not(.is-software-renderer) body:not(.perf-low):not(.perf-minimal) .roam-banner,
+                html#ariaRoot:not(.is-software-renderer) body:not(.perf-low):not(.perf-minimal) .roam-channel-card,
+                html#ariaRoot:not(.is-software-renderer) body:not(.perf-low):not(.perf-minimal) .roam-taste-panel,
                 html#ariaRoot:not(.is-software-renderer) body:not(.perf-low):not(.perf-minimal) .ws-header::before,
                 html#ariaRoot:not(.is-software-renderer) body:not(.perf-low):not(.perf-minimal) .ws-mode-popover {
                     backdrop-filter: saturate(185%) blur(${popBlur}px) !important;
@@ -473,8 +504,8 @@ function applyGlassStrength(strength) {
 function syncActiveVisualizerFonts() {
             try {
                 const msRoot = (typeof appSettings !== 'undefined' && appSettings.modeSettings) ? appSettings.modeSettings : {};
-                if (globalThis.mainVisManager && globalThis.mainVisManager.activeMode) {
-                    const activeMode = globalThis.mainVisManager.activeMode;
+                if (globalThis.mainVisManager && globalThis.mainVisManager.currentMode) {
+                    const activeMode = globalThis.mainVisManager.currentMode;
                     const ms = msRoot[activeMode] || {};
                     if (isFollowFontKey(ms.fontFamily) && typeof globalThis.mainVisManager.applySettings === 'function') {
                         globalThis.mainVisManager.applySettings({ ...ms, fontFamily: ms.fontFamily || 'default' });
@@ -557,7 +588,78 @@ if (typeof window !== 'undefined') {
             window.customFonts = customFonts;
         }
 
+/* 全仓字体样式生成唯一来源（供 applyFontFamily 与 215-multilang-fonts 复用）
+   配合 base.css `* { font-family: inherit; }`，全部外壳/工作区/弹窗/漫游控件及后代都会随全局字体同步切换，
+   且不再用 `.player-container *` 误伤霓虹/活字/聚焦切镜的字体变量，也不覆盖等宽徽标/代码框。 */
+function buildFontFamilyStyleCss(fontExpr = 'var(--app-font-family)', extraCss = '') {
+    const ff = fontExpr || 'var(--app-font-family)';
+    const monoKeep = 'ui-monospace, SFMono-Regular, Menlo, Consolas, "Cascadia Mono", monospace';
+    return `
+        html, body,
+        .app-titlebar, .tb-brand,
+        .aria-tb-search-drop, .aria-ws-rail, .aria-ws-subbar, .aria-ws-bottombar, .aria-stage-more-menu,
+        .roam-hud-layer, .settings-overlay, .settings-panel, .settings-body, .setting-dropdown-menu,
+        .dropdown-menu, .ctx-menu, .context-menu, .modal,
+        .search-overlay, .welcome-overlay, .view-mode-overlay, .eq-panel,
+        .ai-models-overlay, .ai-status-panel, .lyric-source-overlay, .color-picker-overlay,
+        .aria-dialog-overlay, .plm-panel, .aria-osd, #aria-tip, #ariaOobeOverlay, .global-floating-toast,
+        button, input, select, textarea,
+        .song-title, .song-artist, .song-album, .playlist-name, .playlist-track-title {
+            font-family: ${ff} !important;
+        }
+        .player-container,
+        .lyrics-container,
+        .lyrics-container *,
+        .scroll-container,
+        .scroll-container *,
+        .line,
+        .line *,
+        .lrc-original,
+        .lrc-translation,
+        .lrc-romaji,
+        .words-container,
+        .words-container *,
+        .word,
+        .word *,
+        .word-highlight,
+        .pv-poster-container,
+        .pv-poster-container *,
+        .pv-poster-line,
+        .pv-word-block,
+        .pv-char,
+        .pv-bg-text,
+        .vis-dimension-stage,
+        .vis-dimension-stage *,
+        .dim-line,
+        .dim-char,
+        .dim-word {
+            font-family: ${ff} !important;
+        }
+        .preview-player,
+        .preview-player * {
+            font-family: var(--preview-font-family, ${ff}) !important;
+        }
+        code, pre, kbd, .aria-ws-kbd, .ps-log, .diag-pre, .vr-textarea, .aria-dialog-input, #selfhostPortHint {
+            font-family: ${monoKeep} !important;
+        }${extraCss || ''}
+    `;
+}
+
+function writeFontFamilyStyle(fontExpr = 'var(--app-font-family)', extraCss = '') {
+    if (typeof document === 'undefined' || !document.head) return;
+    let style = document.getElementById('font-family-style');
+    if (!style) {
+        style = document.createElement('style');
+        style.id = 'font-family-style';
+        document.head.appendChild(style);
+    }
+    style.textContent = buildFontFamilyStyleCss(fontExpr, extraCss);
+}
+
 function applyFontFamily(font) {
+            if (typeof Aria !== 'undefined' && typeof Aria.__ensureFontLoaded === 'function') {
+                Aria.__ensureFontLoaded(font);
+            }
             let ff = resolveFontFamily(font, null);
             document.documentElement.style.setProperty('--app-font-family', ff);
             document.documentElement.style.setProperty('--pv-font-family', ff);
@@ -573,70 +675,7 @@ function applyFontFamily(font) {
 
             /* 未开启高级设置：移除旧的多语言 @font-face，使用全局字体 */
             removeAdvancedFontFaces();
-            let style = document.getElementById('font-family-style');
-            if (!style) {
-                style = document.createElement('style');
-                style.id = 'font-family-style';
-                document.head.appendChild(style);
-            }
-            style.textContent = `
-                body, button, input, select, textarea, .song-title, .song-artist, .song-album, .playlist-name, .playlist-track-title {
-                    font-family: var(--app-font-family);
-                }
-                .player-container,
-                .player-container *,
-                .lyrics-container,
-                .lyrics-container *,
-                .scroll-container,
-                .scroll-container *,
-                .line,
-                .line *,
-                .lrc-original,
-                .lrc-translation,
-                .lrc-romaji,
-                .words-container,
-                .words-container *,
-                .word,
-                .word *,
-                .word-highlight,
-                .pv-poster-container,
-                .pv-poster-container *,
-                .pv-poster-line,
-                .pv-word-block,
-                .pv-char,
-                .pv-bg-text,
-                .vis-dimension-stage,
-                .vis-dimension-stage *,
-                .dim-line,
-                .dim-char,
-                .dim-word {
-                    font-family: var(--app-font-family) !important;
-                }
-                .preview-player,
-                .preview-player * {
-                    font-family: var(--preview-font-family, var(--app-font-family)) !important;
-                }
-                .settings-overlay, .settings-overlay *,
-                .settings-panel, .settings-panel *,
-                .settings-body, .settings-body *,
-                .dropdown-menu, .dropdown-menu *,
-                .context-menu, .context-menu *,
-                .modal, .modal * {
-                    font-family: var(--app-font-family) !important;
-                }
-                /* ★ 弹层界面（搜索/听歌识曲/歌单/收藏/导入/欢迎页/视图切换/
-                 *   均衡器/AI模型/歌词源/取色器/全局提示）同样跟随字体设置 */
-                .search-overlay, .search-overlay *,
-                .welcome-overlay, .welcome-overlay *,
-                .view-mode-overlay, .view-mode-overlay *,
-                .eq-panel, .eq-panel *,
-                .ai-models-overlay, .ai-models-overlay *,
-                .lyric-source-overlay, .lyric-source-overlay *,
-                .color-picker-overlay, .color-picker-overlay *,
-                .global-floating-toast, .global-floating-toast * {
-                    font-family: var(--app-font-family) !important;
-                }
-            `;
+            writeFontFamilyStyle('var(--app-font-family)');
             syncActiveVisualizerFonts();
         }
 
@@ -670,6 +709,9 @@ function applyModeFontFamily(modeFontKey) {
         }
         return;
     }
+    if (typeof Aria !== 'undefined' && typeof Aria.__ensureFontLoaded === 'function') {
+        Aria.__ensureFontLoaded(modeFontKey);
+    }
     const ff = resolveFontFamily(modeFontKey);
     /* --vis-font-family 是画布引擎（霓虹/活字/版画/诗境）取字体的通道。写在容器上是对的：
        引擎若自己用内联值显式指定字体（VisualizerBase），那个更内层、优先级更高。 */
@@ -679,4 +721,4 @@ function applyModeFontFamily(modeFontKey) {
     }
 }
 
-export { applyFontFamily, applyModeFontFamily, applyGlassStrength, hexToHsv, hsvToRgb, openColorPicker, resolveFontFamily, rgbToHex };
+export { applyFontFamily, applyModeFontFamily, applyGlassStrength, hexToHsv, hsvToRgb, openColorPicker, resolveFontFamily, rgbToHex, writeFontFamilyStyle };

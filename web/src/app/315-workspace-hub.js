@@ -1,0 +1,1965 @@
+/* ============================================================
+ * 315-workspace-hub.js — 固定一体骨架（48px 标题栏 + 常驻左导轨 + 底部播控条）
+ *
+ * 交互架构（固定骨架，任何页面切换绝不位移或消失）：
+ *  1. 顶部 48px 固定标题栏（复用 #appTitlebar，空白区可拖窗）：
+ *       左：Aria Logo + 浏览器式 后退 ← / 前进 →
+ *       中：全站唯一全局搜索框（实时历史 + 热门 + 联想下拉，Ctrl+K 直接聚焦）
+ *       右：桌面窗口三大金刚键（网页端自动隐藏）
+ *  2. 左侧常驻导航导轨（#ariaWsRail）：
+ *       正在播放 / 发现（每日推荐·音乐榜单·以词寻歌·听歌识曲）/ 曲库（我的歌单·我喜欢的歌·最近播放·听歌统计）/ 设置
+ *       · 处于「正在播放」舞台时收窄为 56px 细图标列，鼠标静置 3.5s 自动淡出，滑近即现。
+ *       · 处于发现/曲库页面时展开为 216px 完整导轨，与右侧页面无缝衔接。
+ *  3. 舞台右上角仅保留「切换样式 / 桌面歌词 / ⋯」三颗常用键，其余控制收入「⋯」玻璃菜单。
+ *  4. 底部 68px 毛玻璃播控 + 实时单句歌词栏仅在发现/曲库页面出现（点封面/歌名回舞台）。
+ *  5. 记忆上次关闭时所在页面（localStorage），下次启动无缝恢复（首跑引导时不打断）。
+ * ============================================================ */
+import Aria from './000-aria-ns.js';
+import { audio } from './20-lyrics-render.js';
+import { setStageOccluded } from '../core/backgroundThrottle.js';
+import { translatePhrase } from '../core/i18n.js';
+import {
+    createWorkspaceRouter,
+    DISCOVER_TABS,
+    HUB_OVERLAY_IDS,
+    LIBRARY_TABS,
+    PERSISTABLE_ROUTES,
+    ROUTE_META,
+    routeForOverlay,
+} from '../core/workspaceRouter.js';
+import { fetchHotWords, fetchSuggestions, suggestSupported } from '../services/searchSuggest.js';
+import { prewarmRoute, scheduleIdleHubPrewarm } from '../services/hubPreloader.js';
+import { logCatch } from '../services/log.js';
+import { overlayDepth } from '../ui/overlay.js';
+import { esc } from '../utils/formatters.js';
+import { hydrateSourceToggleIcons } from '../utils/platformIcons.js';
+
+const TAG = 'workspaceHub';
+const LAST_ROUTE_KEY = 'aria_last_workspace_route';
+const SEARCH_HISTORY_KEY = 'aria_search_history_v1';
+const SEARCH_HOT_KEY = 'aria_search_hot_v1';
+
+/** @param {string} zh */
+function tx(zh) {
+    try { return translatePhrase(zh); } catch (e) { logCatch(TAG, e); return zh; }
+}
+
+/** @param {string} id */
+function byId(id) {
+    return typeof document !== 'undefined' ? document.getElementById(id) : null;
+}
+
+const ICON_BACK = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>';
+const ICON_FWD = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>';
+const ICON_SEARCH = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7.5"/><line x1="20" y1="20" x2="16.5" y2="16.5"/></svg>';
+const ICON_CLOSE = '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>';
+const ICON_MORE = '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>';
+const ICON_PLAY = '<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" style="transform:translateX(1px)" aria-hidden="true"><path d="M7.5 4.8c0-.95 1.03-1.54 1.85-1.06l10.6 6.2a1.22 1.22 0 0 1 0 2.12l-10.6 6.2c-.82.48-1.85-.11-1.85-1.06V4.8z"/></svg>';
+const ICON_PAUSE = '<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true"><rect x="6" y="4.5" width="4" height="15" rx="1.5"/><rect x="14" y="4.5" width="4" height="15" rx="1.5"/></svg>';
+const ICON_PREV = '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><rect x="5" y="5.2" width="2.1" height="13.6" rx="1"/><path d="M18.6 5.65c0-.88-.96-1.42-1.72-.97l-8.1 4.82a1.12 1.12 0 0 0 0 1.94l8.1 4.82c.76.45 1.72-.09 1.72-.97V5.65z"/></svg>';
+const ICON_NEXT = '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><rect x="16.9" y="5.2" width="2.1" height="13.6" rx="1"/><path d="M5.4 5.65c0-.88.96-1.42 1.72-.97l8.1 4.82a1.12 1.12 0 0 1 0 1.94l-8.1 4.82c-.76.45-1.72-.09-1.72-.97V5.65z"/></svg>';
+const ICON_VOL = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>';
+const ICON_VOL_MUTE = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg>';
+const ICON_QUEUE = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="6" x2="19" y2="6"/><line x1="4" y1="12" x2="14" y2="12"/><line x1="4" y1="18" x2="12" y2="18"/><circle cx="18.2" cy="17.2" r="2.2"/><path d="M20.4 17.2V10.5l2.6.9"/></svg>';
+const ICON_SETTINGS = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>';
+const ICON_STAGE_EXPAND = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>';
+const ICON_FAV_STAR = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>';
+const ICON_LYRIC_WAVE = '<svg viewBox="0 0 12 12" width="11" height="11" fill="currentColor" aria-hidden="true"><rect x="1.5" y="4" width="1.6" height="5" rx="0.8"/><rect x="5.2" y="2" width="1.6" height="8.5" rx="0.8"/><rect x="8.9" y="4.5" width="1.6" height="4.5" rx="0.8"/></svg>';
+
+const NAV_ICONS = Object.freeze({
+    daily: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>',
+    roaming: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="2.2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.48"/><path d="M7.76 16.24a6 6 0 0 1 0-8.48"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/><path d="M4.93 19.07a10 10 0 0 1 0-14.14"/></svg>',
+    rankings: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 20V10"/><path d="M12 20V4"/><path d="M6 20v-6"/></svg>',
+    lyricSearch: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="13" y2="12"/><line x1="4" y1="18" x2="11" y2="18"/><circle cx="17.5" cy="15.5" r="3"/><line x1="20.5" y1="18.5" x2="22" y2="20"/></svg>',
+    recognize: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>',
+    playlists: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="6" x2="15" y2="6"/><line x1="4" y1="12" x2="15" y2="12"/><line x1="4" y1="18" x2="11" y2="18"/><polygon points="17 13 22 16 17 19" fill="currentColor" stroke="none"/></svg>',
+    favorites: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>',
+    recent: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>',
+    stats: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>',
+});
+
+const DEFAULT_COVER_SVG = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 88 88"><defs><radialGradient id="g" cx="50%" cy="42%" r="65%"><stop offset="0%" stop-color="#223a33"/><stop offset="100%" stop-color="#11161f"/></radialGradient></defs><rect width="88" height="88" rx="16" fill="url(#g)"/><circle cx="44" cy="44" r="20" fill="none" stroke="rgba(104,199,159,0.28)" stroke-width="1.5"/><path d="M48 31v18.5a5.5 5.5 0 1 1-3-4.9V34.5l12-3v15a5.5 5.5 0 1 1-3-4.9V35l-6 1.5z" fill="#68C79F" opacity="0.88"/></svg>'
+);
+
+const SUPPRESS_OVERLAY_IDS = ['ariaOobeOverlay', 'welcomeOverlay', 'performanceDialog'];
+
+function initWorkspaceHub() {
+    if (typeof document === 'undefined' || !document.body) return;
+    if (byId('ariaWsRail')) return;
+
+    const router = createWorkspaceRouter();
+    let applyingRoute = false;
+    let lastScrollTargetOverlayId = null;
+    let dropOpen = false;
+    let dropSelectedIdx = -1;
+    let suggestSeq = 0;
+    let suggestTimer = 0;
+    /** @type {string[]} */
+    let cachedHotWords = [];
+    let hotFetchedSrc = '';
+    /** @type {Array<{ run: () => void }>} */
+    let currentDropActions = [];
+    let railIdleTimer = 0;
+    let railPeekTimer = 0;
+    let railCloseTimer = 0;
+    let railIndicatorRaf = 0;
+    let railHovered = false;
+    let railPeeking = false;
+    let suppressPeekUntilLeave = false;
+    let lastInHub = false;
+    let stageMenuOpen = false;
+    let initialRouteRestored = false;
+
+    /* 标记固定骨架就绪：首帧停靠无弹窗闪跳、精简舞台右上角工具栏 */
+    document.body.classList.add('aria-ws-ready');
+    const slimPref = !(typeof window !== 'undefined' && window.appSettings && window.appSettings.interface && window.appSettings.interface.slimStageToolbar === false);
+    document.body.classList.toggle('aria-ws-slim-tb', slimPref);
+
+    /* ==================== 1. 增强固定 48px 标题栏（← → + 唯一真搜索框） ==================== */
+    const titlebar = byId('appTitlebar');
+    if (titlebar) {
+        const tbLeft = titlebar.querySelector('.tb-left');
+        if (tbLeft && !byId('ariaTbNav')) {
+            const navWrap = document.createElement('div');
+            navWrap.id = 'ariaTbNav';
+            navWrap.className = 'aria-tb-nav aria-tb-nodrag';
+            navWrap.innerHTML = `
+                <button type="button" class="aria-tb-nav-btn" id="ariaTbBackBtn" disabled title="${esc(tx('后退'))}" aria-label="${esc(tx('后退'))}">${ICON_BACK}</button>
+                <button type="button" class="aria-tb-nav-btn" id="ariaTbFwdBtn" disabled title="${esc(tx('前进'))}" aria-label="${esc(tx('前进'))}">${ICON_FWD}</button>
+            `;
+            tbLeft.appendChild(navWrap);
+        }
+
+        const tbCenter = titlebar.querySelector('.tb-center');
+        if (tbCenter && !byId('ariaGlobalSearchWrap')) {
+            const searchWrap = document.createElement('div');
+            searchWrap.id = 'ariaGlobalSearchWrap';
+            searchWrap.className = 'aria-tb-search aria-tb-nodrag';
+            searchWrap.innerHTML = `
+                <span class="aria-tb-search-ico" aria-hidden="true">${ICON_SEARCH}</span>
+                <input type="text" class="aria-tb-search-input" id="ariaGlobalSearchInput" autocomplete="off" spellcheck="false" placeholder="${esc(tx('搜索歌曲、歌手…'))}" aria-label="${esc(tx('搜索'))}" />
+                <button type="button" class="aria-tb-search-clear" id="ariaGlobalSearchClear" hidden title="${esc(tx('清空'))}" aria-label="${esc(tx('清空'))}">${ICON_CLOSE}</button>
+                <span class="aria-ws-kbd aria-tb-search-kbd">Ctrl K</span>
+            `;
+            tbCenter.appendChild(searchWrap);
+        }
+    }
+
+    /* 搜索下拉独立挂在 body 下（绝不嵌套在带 backdrop-filter 的搜索胶囊内，避免 Chromium Backdrop Root 吞掉毛玻璃） */
+    const globalSearchDropEl = document.createElement('div');
+    globalSearchDropEl.id = 'ariaGlobalSearchDrop';
+    globalSearchDropEl.className = 'aria-tb-search-drop';
+    globalSearchDropEl.setAttribute('role', 'listbox');
+    globalSearchDropEl.setAttribute('aria-label', tx('搜索'));
+
+    /* ==================== 2. 挂载玻璃底幕 + 常驻左导轨 + 深钻面包屑 + 底部播控条 ==================== */
+    const backdrop = document.createElement('div');
+    backdrop.id = 'ariaWsBackdrop';
+    backdrop.className = 'aria-ws-backdrop';
+    backdrop.setAttribute('aria-hidden', 'true');
+
+    const rail = document.createElement('aside');
+    rail.id = 'ariaWsRail';
+    rail.className = 'aria-ws-rail';
+    rail.setAttribute('aria-label', tx('工作区切换'));
+    const renderRailGroup = (titleZh, list) => `
+        <div class="aria-ws-rail-group">
+            <div class="aria-ws-rail-gtitle"><span class="aria-ws-rail-gtitle-txt" data-ws-gtitle="${esc(titleZh)}">${esc(tx(titleZh))}</span></div>
+            ${list.map((it) => `
+                <button type="button" class="aria-ws-rail-item" data-ws-route="${esc(it.id)}" data-tooltip="${esc(tx(it.label))}" title="${esc(tx(it.label))}">
+                    <span class="aria-ws-rail-ico">${NAV_ICONS[it.id] || ''}</span>
+                    <span class="aria-ws-rail-lbl" data-ws-zh="${esc(it.label)}">${esc(tx(it.label))}</span>
+                </button>
+            `).join('')}
+        </div>
+    `;
+    rail.innerHTML = `
+        <div class="aria-ws-rail-wing-clip" aria-hidden="true"><div class="aria-ws-rail-wing"></div></div>
+        <div class="aria-ws-rail-scroll" id="ariaWsRailScroll">
+            <div class="aria-ws-rail-indicator" id="ariaWsRailIndicator" aria-hidden="true"></div>
+            <button type="button" class="aria-ws-rail-item is-stage active" data-ws-route="stage" id="ariaWsRailStageBtn" data-tooltip="${esc(tx('正在播放'))}" title="${esc(tx('正在播放'))}">
+                <span class="aria-ws-rail-ico"><span class="aria-ws-eq" aria-hidden="true"><span></span><span></span><span></span></span></span>
+                <span class="aria-ws-rail-lbl" data-ws-zh="正在播放">${esc(tx('正在播放'))}</span>
+            </button>
+            ${renderRailGroup('发现', DISCOVER_TABS)}
+            ${renderRailGroup('曲库', LIBRARY_TABS)}
+        </div>
+        <div class="aria-ws-rail-foot">
+            <button type="button" class="aria-ws-rail-item aria-ws-rail-util" data-ws-route="settings" id="ariaWsRailSettingsBtn" data-tooltip="${esc(tx('设置'))}" title="${esc(tx('设置'))}">
+                <span class="aria-ws-rail-ico">${ICON_SETTINGS}</span>
+                <span class="aria-ws-rail-lbl" data-ws-zh="设置">${esc(tx('设置'))}</span>
+            </button>
+        </div>
+    `;
+
+    const subbar = document.createElement('div');
+    subbar.id = 'ariaWsSubbar';
+    subbar.className = 'aria-ws-subbar';
+    subbar.innerHTML = `
+        <div class="aria-ws-subbar-inner">
+            <div class="aria-ws-subtabs" id="ariaWsSubbarLeft"></div>
+        </div>
+    `;
+
+    const bottomBar = document.createElement('div');
+    bottomBar.id = 'ariaWsBottomBar';
+    bottomBar.className = 'aria-ws-bottombar';
+    bottomBar.innerHTML = `
+        <div class="aria-ws-bottom-inner">
+            <div class="aria-ws-now-left" id="ariaWsNowLeft" title="${esc(tx('回到沉浸歌词舞台'))}">
+                <img class="aria-ws-now-cover" id="ariaWsNowCover" src="${DEFAULT_COVER_SVG}" alt="" />
+                <div class="aria-ws-now-meta">
+                    <div class="aria-ws-now-title" id="ariaWsNowTitle">--</div>
+                    <div class="aria-ws-now-sub">
+                        <button type="button" class="aria-ws-now-artist" id="ariaWsNowArtist">--</button>
+                        <span class="aria-ws-now-sep" aria-hidden="true"></span>
+                        <span class="aria-ws-now-lyric-wrap">
+                            <span class="aria-ws-now-lyric-ico" aria-hidden="true">${ICON_LYRIC_WAVE}</span>
+                            <span class="aria-ws-now-lyric" id="ariaWsNowLyric"></span>
+                        </span>
+                    </div>
+                </div>
+            </div>
+            <div class="aria-ws-center-deck">
+                <div class="aria-ws-ctrl-row">
+                    <button type="button" class="aria-ws-ctrl-btn" id="ariaWsPrevBtn" title="${esc(tx('上一曲'))}" aria-label="${esc(tx('上一曲'))}">${ICON_PREV}</button>
+                    <button type="button" class="aria-ws-ctrl-btn is-play" id="ariaWsPlayBtn" title="${esc(tx('播放/暂停'))}" aria-label="${esc(tx('播放/暂停'))}">${ICON_PLAY}</button>
+                    <button type="button" class="aria-ws-ctrl-btn" id="ariaWsNextBtn" title="${esc(tx('下一曲'))}" aria-label="${esc(tx('下一曲'))}">${ICON_NEXT}</button>
+                </div>
+                <div class="aria-ws-scrubber-row">
+                    <span class="aria-ws-time" id="ariaWsTimeCur">00:00</span>
+                    <div class="aria-ws-prog-track" id="ariaWsProgTrack" title="${esc(tx('播放进度'))}">
+                        <div class="aria-ws-prog-fill" id="ariaWsProgFill"></div>
+                    </div>
+                    <span class="aria-ws-time" id="ariaWsTimeDur">00:00</span>
+                </div>
+            </div>
+            <div class="aria-ws-now-right">
+                <button type="button" class="aria-ws-ctrl-btn aria-ws-fav-btn" id="ariaWsFavBtn" title="${esc(tx('收藏'))}" aria-label="${esc(tx('收藏'))}">${ICON_FAV_STAR}</button>
+                <div class="aria-ws-vol-wrap">
+                    <button type="button" class="aria-ws-ctrl-btn" id="ariaWsVolBtn" title="${esc(tx('静音'))}" aria-label="${esc(tx('静音'))}">${ICON_VOL}</button>
+                    <input type="range" class="aria-ws-vol-slider" id="ariaWsVolSlider" min="0" max="100" value="80" aria-label="${esc(tx('音量'))}" />
+                </div>
+                <button type="button" class="aria-ws-ctrl-btn" id="ariaWsQueueBtn" title="${esc(tx('当前播放队列'))}" aria-label="${esc(tx('当前播放队列'))}">${ICON_QUEUE}</button>
+                <button type="button" class="aria-ws-ctrl-btn" id="ariaWsStageBtn" title="${esc(tx('回到沉浸歌词舞台'))}" aria-label="${esc(tx('回到沉浸歌词舞台'))}">${ICON_STAGE_EXPAND}</button>
+            </div>
+        </div>
+    `;
+
+    /* 舞台右上角「⋯」二级玻璃菜单（收拢次要舞台控制） */
+    const stageMenu = document.createElement('div');
+    stageMenu.id = 'ariaStageMoreMenu';
+    stageMenu.className = 'aria-stage-more-menu';
+    stageMenu.setAttribute('role', 'menu');
+
+    const chromeGlass = document.createElement('div');
+    chromeGlass.id = 'ariaWsChromeGlass';
+    chromeGlass.className = 'aria-ws-chrome-glass';
+    chromeGlass.setAttribute('aria-hidden', 'true');
+
+    document.body.appendChild(backdrop);
+    document.body.appendChild(chromeGlass);
+    document.body.appendChild(rail);
+    document.body.appendChild(subbar);
+    document.body.appendChild(bottomBar);
+    document.body.appendChild(stageMenu);
+    document.body.appendChild(globalSearchDropEl);
+
+    /* ==================== 3. 舞台右上角精简为「切换样式 / 桌面歌词 / ⋯」 ==================== */
+    function mountStageOverflowButton() {
+        const bar = document.querySelector('.top-action-buttons');
+        if (!bar || byId('ariaStageMoreBtn')) return;
+        const moreBtn = document.createElement('button');
+        moreBtn.type = 'button';
+        moreBtn.id = 'ariaStageMoreBtn';
+        moreBtn.className = 'icon-action-btn aria-stage-more-btn';
+        moreBtn.setAttribute('data-tooltip', tx('更多舞台控制'));
+        moreBtn.setAttribute('aria-label', tx('更多舞台控制'));
+        moreBtn.setAttribute('aria-haspopup', 'menu');
+        moreBtn.setAttribute('aria-expanded', 'false');
+        moreBtn.innerHTML = ICON_MORE;
+        bar.appendChild(moreBtn);
+
+        moreBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (stageMenuOpen) closeStageMenu();
+            else openStageMenu();
+        });
+    }
+
+    const STAGE_OVERFLOW_ITEMS = [
+        {
+            key: 'eq',
+            label: '均衡器',
+            badge: () => {
+                const st = window.Aria && Aria.stageTools;
+                const p = st && typeof st.getEqPreset === 'function' ? st.getEqPreset() : '';
+                return p && p !== '默认' ? p : '';
+            },
+            isActive: () => {
+                const st = window.Aria && Aria.stageTools;
+                const p = st && typeof st.getEqPreset === 'function' ? st.getEqPreset() : '默认';
+                return Boolean(p && p !== '默认');
+            },
+            onClick: () => {
+                const st = window.Aria && Aria.stageTools;
+                if (st && typeof st.openEqPanel === 'function') st.openEqPanel();
+            },
+        },
+        {
+            key: 'ab-line',
+            label: '单句循环',
+            isAvailable: () => Boolean(window.Aria && Aria.abLoop && typeof Aria.abLoop.toggleLineLoop === 'function'),
+            isActive: () => {
+                try { return Boolean(Aria.abLoop && Aria.abLoop.state().mode === 'line'); }
+                catch (e) { logCatch(TAG, e); return false; }
+            },
+            onClick: () => {
+                try { Aria.abLoop && Aria.abLoop.toggleLineLoop(); } catch (e) { logCatch(TAG, e); }
+            },
+        },
+        {
+            key: 'ab-mark',
+            label: 'A-B 循环',
+            isAvailable: () => Boolean(window.Aria && Aria.abLoop && typeof Aria.abLoop.markBoundary === 'function'),
+            isActive: () => {
+                try { return Boolean(Aria.abLoop && Aria.abLoop.state().mode === 'ab'); }
+                catch (e) { logCatch(TAG, e); return false; }
+            },
+            onClick: () => {
+                try { Aria.abLoop && Aria.abLoop.markBoundary(); } catch (e) { logCatch(TAG, e); }
+            },
+        },
+        {
+            key: 'bilingual',
+            label: '双语排版',
+            isAvailable: () => Boolean(window.Aria && Aria.__bilingualCycle && typeof Aria.__bilingualCycle.cycle === 'function'),
+            onClick: () => {
+                try { Aria.__bilingualCycle && Aria.__bilingualCycle.cycle(); } catch (e) { logCatch(TAG, e); }
+            },
+        },
+        {
+            key: 'lyricsource',
+            label: '切换歌词来源',
+            onClick: () => {
+                const st = window.Aria && Aria.stageTools;
+                if (st && typeof st.switchLyricSource === 'function') st.switchLyricSource();
+                else if (typeof window.switchLyricSource === 'function') window.switchLyricSource();
+            },
+        },
+        {
+            key: 'lyric-poster',
+            label: '歌词海报',
+            isAvailable: () => Boolean(window.Aria && Aria.poster && typeof Aria.poster.openStudio === 'function'),
+            onClick: () => {
+                try {
+                    const p = Aria.poster && Aria.poster.openStudio();
+                    if (p && typeof p.catch === 'function') p.catch((e) => logCatch(TAG, e));
+                } catch (e) { logCatch(TAG, e); }
+            },
+        },
+        {
+            key: 'lyric-download',
+            label: '下载歌词',
+            onClick: () => {
+                const st = window.Aria && Aria.stageTools;
+                if (st && typeof st.openLyricDownloadModal === 'function') st.openLyricDownloadModal();
+            },
+        },
+        {
+            key: 'download',
+            label: '下载',
+            onClick: () => {
+                const st = window.Aria && Aria.stageTools;
+                if (st && typeof st.downloadCurrentSong === 'function') st.downloadCurrentSong();
+            },
+        },
+        {
+            key: 'play-source',
+            label: '取链详情',
+            isAvailable: () => Boolean(window.Aria && Aria.playSource && typeof Aria.playSource.show === 'function'),
+            onClick: () => {
+                try { Aria.playSource && Aria.playSource.show(); } catch (e) { logCatch(TAG, e); }
+            },
+        },
+        {
+            key: 'diagnostics',
+            label: '应用诊断',
+            isAvailable: () => Boolean(window.Aria && Aria.diagnostics && typeof Aria.diagnostics.show === 'function'),
+            onClick: () => {
+                try { Aria.diagnostics && Aria.diagnostics.show(); } catch (e) { logCatch(TAG, e); }
+            },
+        },
+        { divider: true },
+        {
+            key: 'roamingEntry',
+            label: '听歌漫游',
+            isActive: () => Boolean(Aria.roaming && typeof Aria.roaming.isActive === 'function' && Aria.roaming.isActive()),
+            onClick: () => {
+                if (Aria.roaming && typeof Aria.roaming.openHub === 'function') Aria.roaming.openHub();
+            },
+        },
+        {
+            key: 'roaming-seed',
+            label: '从这首歌漫游',
+            isAvailable: () => {
+                const song = window.currentSongData;
+                return Boolean(Aria.roaming && typeof Aria.roaming.startFromCurrent === 'function' && song && (song.title || song.id));
+            },
+            onClick: () => {
+                try { Aria.roaming && Aria.roaming.startFromCurrent(); } catch (e) { logCatch(TAG, e); }
+            },
+        },
+        { id: 'npQuickToggle', label: '本机 Now Playing 接管', activeCls: ['on', 'active'] },
+        { id: 'sleepTimerBtn', label: '睡眠定时器', activeCls: ['active', 'has-timer'] },
+        { id: 'readabilityBtn', label: '护眼高可读', activeCls: ['active', 'on'] },
+        { id: 'zenModeBtn', label: '专注模式', activeCls: ['active', 'on'] },
+        { divider: true },
+        { id: 'openSettingsBtn', label: '设置', activeCls: [] },
+    ];
+
+    function renderStageMenu() {
+        const tbApi = window.Aria && Aria.__toolbar;
+        const tbOverflow = tbApi && typeof tbApi.overflow === 'function' ? tbApi.overflow() : [];
+        const tbOverflowMap = new Map(tbOverflow.map((it) => [it.id, it]));
+        const st = window.Aria && Aria.stageTools;
+        const curRate = st && typeof st.getPlaybackRate === 'function' ? st.getPlaybackRate() : 1;
+        const rateList = (st && typeof st.getRateOptions === 'function' ? st.getRateOptions() : [0.5, 0.75, 1, 1.25, 1.5, 2]) || [];
+        const pitchOn = st && typeof st.getPreservesPitch === 'function' ? st.getPreservesPitch() : true;
+
+        const speedHtml = st ? `
+            <div class="aria-stage-menu-speed-block" role="group" aria-label="${esc(tx('播放倍速'))}">
+                <div class="aria-stage-menu-speed-head">
+                    <span>${esc(tx('播放倍速'))}</span>
+                    <button type="button" class="aria-stage-speed-pill${pitchOn ? ' is-on' : ''}" data-stage-pitch="1">${esc(tx('不变调'))}</button>
+                </div>
+                <div class="aria-stage-menu-speed-pills">
+                    ${rateList.map((r) => `
+                        <button type="button" class="aria-stage-speed-pill${Math.abs(curRate - r) < 0.001 ? ' is-on' : ''}" data-stage-rate="${r}">${r}x</button>
+                    `).join('')}
+                </div>
+            </div>
+        ` : '';
+
+        const emittedIds = new Set();
+        const itemsHtml = STAGE_OVERFLOW_ITEMS.map((item) => {
+            if (item.divider) return '<div class="aria-stage-menu-sep" role="separator"></div>';
+            if (typeof item.isAvailable === 'function' && !item.isAvailable()) return '';
+            if (typeof item.onClick === 'function') {
+                const isOn = Boolean(typeof item.isActive === 'function' && item.isActive());
+                const badgeText = typeof item.badge === 'function' ? item.badge() : '';
+                return `
+                    <button type="button" class="aria-stage-menu-item${isOn ? ' is-on' : ''}" data-stage-key="${esc(item.key || '')}" role="menuitem">
+                        <span class="aria-stage-menu-lbl">${esc(tx(item.label || ''))}</span>
+                        ${badgeText ? `<span class="aria-stage-menu-badge">${esc(tx(badgeText))}</span>` : ''}
+                        <span class="aria-stage-menu-dot" aria-hidden="true"></span>
+                    </button>
+                `;
+            }
+            const btn = item.id ? byId(item.id) : null;
+            if (!btn) return '';
+            if (item.id && tbOverflowMap.has(item.id)) return '';
+            if (item.id) emittedIds.add(item.id);
+            const isOn = Boolean(item.activeCls && item.activeCls.some((c) => btn.classList.contains(c)));
+            return `
+                <button type="button" class="aria-stage-menu-item${isOn ? ' is-on' : ''}" data-stage-target="${esc(item.id || '')}" role="menuitem">
+                    <span class="aria-stage-menu-lbl">${esc(tx(item.label || ''))}</span>
+                    <span class="aria-stage-menu-dot" aria-hidden="true"></span>
+                </button>
+            `;
+        }).join('');
+
+        const extraOverflow = tbOverflow.filter((it) => !emittedIds.has(it.id));
+        const extraHtml = extraOverflow.length
+            ? `<div class="aria-stage-menu-sep tb-overflow-sep" role="separator"></div>` + extraOverflow.map((ctrl) => `
+                <button type="button" class="aria-stage-menu-item tb-overflow-item${ctrl.on ? ' is-on' : ''}" data-toolbar-id="${esc(ctrl.id)}" data-on="${ctrl.on ? '1' : '0'}"${ctrl.tip && ctrl.tip !== ctrl.label ? ` data-tooltip="${esc(ctrl.tip)}"` : ''} role="menuitem">
+                    <span class="aria-stage-menu-lbl tb-overflow-label">${esc(ctrl.label)}</span>
+                    ${ctrl.on ? '<span class="tb-overflow-check" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span>' : '<span class="aria-stage-menu-dot" aria-hidden="true"></span>'}
+                </button>
+            `).join('')
+            : '';
+
+        stageMenu.innerHTML = speedHtml + itemsHtml + extraHtml;
+        const itemCount = stageMenu.querySelectorAll('.aria-stage-menu-item').length;
+        stageMenu.classList.toggle('is-multi', itemCount >= 7);
+
+        stageMenu.querySelectorAll('[data-stage-rate]').forEach((el) => {
+            el.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const rate = parseFloat(el.getAttribute('data-stage-rate') || '1');
+                if (st && typeof st.applyPlaybackRate === 'function' && Number.isFinite(rate)) {
+                    st.applyPlaybackRate(rate);
+                    renderStageMenu();
+                }
+            });
+        });
+        stageMenu.querySelectorAll('[data-stage-pitch]').forEach((el) => {
+            el.addEventListener('click', (e) => {
+                e.stopPropagation();
+                if (st && typeof st.applyPreservesPitch === 'function') {
+                    st.applyPreservesPitch(!st.getPreservesPitch());
+                    renderStageMenu();
+                }
+            });
+        });
+        stageMenu.querySelectorAll('.aria-stage-menu-item').forEach((el) => {
+            el.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const tid = el.getAttribute('data-stage-target');
+                const key = el.getAttribute('data-stage-key');
+                const tbId = el.getAttribute('data-toolbar-id');
+                closeStageMenu();
+                if (tbId) {
+                    const hit = tbOverflowMap.get(tbId);
+                    if (hit && typeof hit.activate === 'function') hit.activate();
+                    return;
+                }
+                if (key) {
+                    const hit = STAGE_OVERFLOW_ITEMS.find((it) => it.key === key);
+                    if (hit && typeof hit.onClick === 'function') hit.onClick();
+                    return;
+                }
+                if (tid) byId(tid)?.click();
+            });
+        });
+    }
+
+    function openStageMenu() {
+        const trigger = byId('ariaStageMoreBtn');
+        renderStageMenu();
+        stageMenu.style.right = '12px';
+        stageMenu.style.top = '60px';
+        stageMenuOpen = true;
+        stageMenu.classList.add('visible');
+        if (trigger) {
+            const r = trigger.getBoundingClientRect();
+            const mh = stageMenu.offsetHeight;
+            const winH = window.innerHeight;
+            const topMin = document.body.classList.contains('aria-ws-ready') ? 54 : 8;
+            let topPx = Math.round(r.bottom + 8);
+            if (topPx + mh > winH - 10) topPx = Math.max(topMin, winH - mh - 10);
+            stageMenu.style.top = `${Math.max(topMin, topPx)}px`;
+            stageMenu.style.right = `${Math.max(12, Math.round(window.innerWidth - r.right))}px`;
+            trigger.setAttribute('aria-expanded', 'true');
+        }
+    }
+
+    function closeStageMenu() {
+        if (!stageMenuOpen) return;
+        stageMenuOpen = false;
+        stageMenu.classList.remove('visible');
+        byId('ariaStageMoreBtn')?.setAttribute('aria-expanded', 'false');
+    }
+
+    mountStageOverflowButton();
+
+    /* ==================== 4. 统一 9 大内容页 58px 顶栏槽位 ==================== */
+    (function unifyPageHeaders() {
+        const rankHdr = document.querySelector('#rankingsOverlay > .search-modal > .search-modal-header');
+        const rankTabs = byId('rankTabs');
+        if (rankHdr && rankTabs && rankTabs.parentElement !== rankHdr) {
+            rankHdr.appendChild(rankTabs);
+        }
+        const injectTitle = (selector, zh) => {
+            const hdr = document.querySelector(selector);
+            if (!hdr || hdr.querySelector('.aria-ws-injected-title')) return;
+            const titleEl = document.createElement('div');
+            titleEl.className = 'favorites-title aria-ws-injected-title';
+            titleEl.setAttribute('data-ws-zh', zh);
+            titleEl.textContent = tx(zh);
+            hdr.insertBefore(titleEl, hdr.firstChild);
+        };
+        injectTitle('#searchOverlay > .search-modal > .search-modal-header', '搜索音乐');
+        injectTitle('#audioRecognizeOverlay > .audio-recognize-modal > .search-modal-header', '听歌识曲');
+        hydrateSourceToggleIcons(document);
+    })();
+
+    /* ==================== 5. 舞台细图标侧栏静置淡出 + 悬停平滑展开抽屉 ==================== */
+    function hideGlobalTooltip() {
+        const tip = byId('aria-tip');
+        if (tip) {
+            tip.classList.remove('visible');
+            tip.style.display = 'none';
+        }
+    }
+
+    function clearRailClosing() {
+        if (railCloseTimer) {
+            clearTimeout(railCloseTimer);
+            railCloseTimer = 0;
+        }
+        rail.classList.remove('is-rail-closing', 'has-modal-backdrop');
+    }
+
+    function startRailClosing() {
+        clearRailClosing();
+        if (router.snapshot().inHub) return;
+        rail.classList.toggle('has-modal-backdrop', Boolean(document.querySelector(STAGE_BACKDROP_MODAL_SEL)));
+        rail.classList.add('is-rail-closing');
+        railCloseTimer = window.setTimeout(() => {
+            railCloseTimer = 0;
+            rail.classList.remove('is-rail-closing', 'has-modal-backdrop');
+        }, 295);
+    }
+
+    const STAGE_BACKDROP_MODAL_SEL = '#viewModeOverlay.visible, #lyricSourceOverlay.visible, #playSourceOverlay.visible, #diagnosticsOverlay.visible, #lyricDownloadOverlay.visible, #colorPickerOverlay.visible, #aiModelsOverlay.visible, #aiTestResultOverlay.visible, #sleepTimerOverlay.visible, #addToPlaylistOverlay.visible, #importPlaylistOverlay.visible, #createPlaylistModalOverlay.visible, #selfFavOverlay.visible, .aria-dialog-overlay, .aria-modal-backdrop.visible';
+
+    function setRailPeek(on) {
+        const next = Boolean(on && !router.snapshot().inHub && window.innerWidth > 820);
+        if (railPeeking === next) return;
+        const wasPeeking = railPeeking;
+        railPeeking = next;
+        if (next) {
+            clearRailClosing();
+            rail.classList.toggle('has-modal-backdrop', Boolean(document.querySelector(STAGE_BACKDROP_MODAL_SEL)));
+            rail.classList.add('aria-rail-peek');
+            titlebar?.classList.add('aria-rail-peek');
+            hideGlobalTooltip();
+        } else {
+            rail.classList.remove('aria-rail-peek');
+            titlebar?.classList.remove('aria-rail-peek');
+            if (wasPeeking && !router.snapshot().inHub) startRailClosing();
+            else rail.classList.remove('has-modal-backdrop');
+        }
+        syncRailTooltips(router.snapshot().inHub || next);
+    }
+
+    function wakeStageRail() {
+        document.body.classList.remove('aria-rail-idle');
+        if (railIdleTimer) clearTimeout(railIdleTimer);
+        if (router.snapshot().inHub || railHovered) return;
+        railIdleTimer = window.setTimeout(() => {
+            if (!router.snapshot().inHub && !railHovered && !dropOpen && !stageMenuOpen) {
+                document.body.classList.add('aria-rail-idle');
+            }
+        }, 3500);
+    }
+
+    rail.addEventListener('mouseenter', () => {
+        railHovered = true;
+        document.body.classList.remove('aria-rail-idle');
+        if (railIdleTimer) clearTimeout(railIdleTimer);
+        if (railPeekTimer) clearTimeout(railPeekTimer);
+        if (!router.snapshot().inHub && !suppressPeekUntilLeave && window.innerWidth > 820) {
+            /* 悬停即准备展开显示完整文字，提前清掉黑气泡避免遮住相邻条目 */
+            syncRailTooltips(true);
+            hideGlobalTooltip();
+            railPeekTimer = window.setTimeout(() => {
+                if (railHovered && !router.snapshot().inHub && !suppressPeekUntilLeave) {
+                    setRailPeek(true);
+                }
+            }, 65);
+        }
+    });
+    rail.addEventListener('mouseover', () => {
+        if (railPeeking || router.snapshot().inHub || (railHovered && !suppressPeekUntilLeave && window.innerWidth > 820)) {
+            hideGlobalTooltip();
+        }
+    }, true);
+    rail.addEventListener('mouseleave', () => {
+        railHovered = false;
+        suppressPeekUntilLeave = false;
+        if (railPeekTimer) { clearTimeout(railPeekTimer); railPeekTimer = 0; }
+        setRailPeek(false);
+        syncRailTooltips(router.snapshot().inHub);
+        wakeStageRail();
+    });
+    document.addEventListener('mousemove', (e) => {
+        if (!router.snapshot().inHub) {
+            /* 收起过渡期间（wing 区域 pointer-events: none 让位弹窗点击），若指针回到 56px 导轨则立即响应再展开 */
+            if (railCloseTimer && !suppressPeekUntilLeave && window.innerWidth > 820 && e.clientX <= 56 && e.clientY >= 48) {
+                railHovered = true;
+                document.body.classList.remove('aria-rail-idle');
+                if (railIdleTimer) clearTimeout(railIdleTimer);
+                clearRailClosing();
+                setRailPeek(true);
+                return;
+            }
+            wakeStageRail();
+        }
+    }, { passive: true });
+
+    /* ==================== 6. 既有浮层联动与路由执行 ==================== */
+    function isOverlayVisible(id) {
+        const el = byId(id);
+        return !!(el && el.classList.contains('visible'));
+    }
+
+    function detectRankingsIsDaily() {
+        const titleEl = byId('rankPageTitle');
+        const txt = titleEl ? (titleEl.textContent || '') : '';
+        return /每日推荐|Daily/i.test(txt);
+    }
+
+    function findScrollableInOverlay(overlayId) {
+        const root = byId(overlayId);
+        if (!root) return null;
+        return root.querySelector('.search-results, .favorites-list, .playlists-body, .artist-body, .stats-body, .rank-content, .rank-list, .ls-results, .roam-body, .settings-body')
+            || root.querySelector('.search-modal, .artist-modal, .settings-panel');
+    }
+
+    function captureCurrentScroll() {
+        if (!lastScrollTargetOverlayId) return;
+        const sc = findScrollableInOverlay(lastScrollTargetOverlayId);
+        if (sc) router.saveScrollTop(sc.scrollTop || 0);
+    }
+
+    const ROUTE_ORDER = ['stage', 'daily', 'roaming', 'rankings', 'search', 'lyricSearch', 'recognize', 'playlists', 'favorites', 'recent', 'stats', 'settings'];
+    let lastRenderedRoute = 'stage';
+
+    /** @param {string} fromRoute @param {string} toRoute */
+    function resolveNavDirection(fromRoute, toRoute) {
+        if (toRoute === 'artist') return 'fwd';
+        if (fromRoute === 'artist') return 'back';
+        const iFrom = ROUTE_ORDER.indexOf(fromRoute || 'stage');
+        const iTo = ROUTE_ORDER.indexOf(toRoute || 'stage');
+        if (iFrom < 0 || iTo < 0 || iTo === iFrom) return 'down';
+        return iTo > iFrom ? 'down' : 'up';
+    }
+
+    /** @param {HTMLElement|null} el @param {string} dir */
+    function replayPageEnter(overlayId, dir) {
+        const root = byId(overlayId);
+        if (!root) return;
+        const pane = /** @type {HTMLElement|null} */ (root.querySelector(':scope > .search-modal, :scope > .artist-modal, :scope > .audio-recognize-modal, :scope > .settings-panel'));
+        if (!pane) return;
+        pane.classList.remove('aria-ws-page-enter');
+        pane.setAttribute('data-ws-in-dir', dir || 'down');
+        void pane.offsetWidth;
+        pane.classList.add('aria-ws-page-enter');
+    }
+
+    /** @param {HTMLElement|null} pane */
+    function replayPaneEnter(pane) {
+        if (!pane) return;
+        pane.classList.remove('aria-ws-pane-enter');
+        void pane.offsetWidth;
+        pane.classList.add('aria-ws-pane-enter');
+    }
+
+    /** 关闭除 keepId 之外的所有工作区内容浮层（保留 160ms 退场交叉过渡） */
+    function closeOtherHubOverlays(keepId, outDir = 'down') {
+        for (const id of HUB_OVERLAY_IDS) {
+            const el = byId(id);
+            if (!el) continue;
+            if (id === keepId) {
+                el.removeAttribute('data-ws-out-dir');
+                continue;
+            }
+            if (el.classList.contains('visible')) {
+                el.setAttribute('data-ws-out-dir', outDir);
+                if (id === 'audioRecognizeOverlay') {
+                    byId('audioRecognizeCloseBtn')?.click();
+                } else {
+                    el.classList.remove('visible');
+                    if (id === 'settingsOverlay') {
+                        try { window.dispatchEvent(new CustomEvent('aria:settings-close')); } catch (_e) { /* ignore */ }
+                    }
+                }
+            }
+        }
+    }
+
+    /** 根据路由打开对应的既有业务浮层 */
+    function triggerRouteOverlay(route, opts = {}) {
+        const prevRoute = lastRenderedRoute;
+        const dir = opts.dir || resolveNavDirection(prevRoute, route);
+        lastRenderedRoute = route || 'stage';
+        if (!route || route === 'stage') {
+            applyingRoute = true;
+            try {
+                closeOtherHubOverlays(null, dir);
+                lastScrollTargetOverlayId = null;
+            } finally {
+                setTimeout(() => { applyingRoute = false; }, 60);
+            }
+            return;
+        }
+        const meta = ROUTE_META[route];
+        if (!meta) return;
+        const wasAlreadyVisible = isOverlayVisible(meta.overlayId);
+        const sameOverlaySwap = wasAlreadyVisible && prevRoute !== route;
+        applyingRoute = true;
+        try {
+            closeOtherHubOverlays(meta.overlayId, dir);
+            switch (route) {
+                case 'daily':
+                    byId('openDailyBtn')?.click();
+                    break;
+                case 'roaming':
+                    if (Aria.roaming && typeof Aria.roaming.openHub === 'function') {
+                        Aria.roaming.openHub();
+                    } else {
+                        byId('roamingOverlay')?.classList.add('visible');
+                    }
+                    break;
+                case 'rankings':
+                    byId('openRankingsBtn')?.click();
+                    break;
+                case 'recognize':
+                    byId('openAudioRecognizeBtn')?.click();
+                    break;
+                case 'playlists':
+                    byId('openPlaylistsBtn')?.click();
+                    break;
+                case 'favorites':
+                    byId('openFavoritesBtn')?.click();
+                    break;
+                case 'recent':
+                    if (typeof window.openRecent === 'function') window.openRecent();
+                    else byId('recentOverlay')?.classList.add('visible');
+                    break;
+                case 'stats':
+                    byId('openStatsBtn')?.click();
+                    break;
+                case 'search':
+                    if (opts.query) {
+                        const kw = String(opts.query).trim();
+                        if (typeof window.openSearchWithKeyword === 'function') {
+                            window.openSearchWithKeyword(kw);
+                        } else {
+                            byId('openSearchBtn')?.click();
+                            const si = /** @type {HTMLInputElement|null} */ (byId('searchInput'));
+                            if (si) {
+                                si.value = kw;
+                                byId('searchBtn')?.click();
+                            }
+                        }
+                    } else {
+                        byId('openSearchBtn')?.click();
+                    }
+                    break;
+                case 'lyricSearch':
+                    byId('lyricSearchBtn')?.click();
+                    break;
+                case 'artist':
+                    byId('artistOverlay')?.classList.add('visible');
+                    break;
+                case 'settings':
+                    byId('openSettingsBtn')?.click();
+                    break;
+                default:
+                    break;
+            }
+            if (!wasAlreadyVisible || sameOverlaySwap) {
+                replayPageEnter(meta.overlayId, dir);
+            }
+            requestAnimationFrame(() => syncAllSegmentedHosts({ animate: false }));
+            lastScrollTargetOverlayId = meta.overlayId;
+            if (typeof opts.scrollTop === 'number' && opts.scrollTop > 0) {
+                const targetTop = opts.scrollTop;
+                requestAnimationFrame(() => {
+                    const sc = findScrollableInOverlay(meta.overlayId);
+                    if (sc) sc.scrollTop = targetTop;
+                });
+            }
+        } catch (e) {
+            logCatch(TAG, e);
+        } finally {
+            setTimeout(() => { applyingRoute = false; }, 60);
+        }
+    }
+
+    function applyHistorySnap(snap, dirOverride) {
+        if (!snap.inHub || !snap.route) {
+            triggerRouteOverlay('stage', { dir: dirOverride });
+            return;
+        }
+        triggerRouteOverlay(snap.route, {
+            query: snap.current ? snap.current.query : '',
+            scrollTop: snap.current ? snap.current.scrollTop : 0,
+            dir: dirOverride,
+        });
+    }
+
+    function navigateTo(route, opts = {}) {
+        initialRouteRestored = true;
+        closeSearchDrop();
+        closeStageMenu();
+        captureCurrentScroll();
+        const snap = route === 'stage'
+            ? router.toStage(opts)
+            : router.navigate(route, opts);
+        applyHistorySnap(snap, opts.dir);
+        return snap;
+    }
+
+    function goBack() {
+        if (!router.snapshot().canGoBack) return;
+        closeSearchDrop();
+        closeStageMenu();
+        captureCurrentScroll();
+        const wasSub = Boolean(router.snapshot().route && ROUTE_META[router.snapshot().route]?.isSubpage);
+        const snap = router.back();
+        applyHistorySnap(snap, wasSub ? 'back' : undefined);
+    }
+
+    function goForward() {
+        if (!router.snapshot().canGoForward) return;
+        closeSearchDrop();
+        closeStageMenu();
+        captureCurrentScroll();
+        const snap = router.forward();
+        applyHistorySnap(snap);
+    }
+
+    /* ==================== 7. 顶栏唯一全局搜索框（历史 / 热门 / 联想下拉） ==================== */
+    const globalSearchInput = /** @type {HTMLInputElement|null} */ (byId('ariaGlobalSearchInput'));
+    const globalSearchClear = byId('ariaGlobalSearchClear');
+    const globalSearchDrop = byId('ariaGlobalSearchDrop');
+    const globalSearchWrap = byId('ariaGlobalSearchWrap');
+
+    function getActiveSearchSource() {
+        const s = (typeof globalThis !== 'undefined' && globalThis.searchSource) || 'tencent';
+        return (s === 'netease' || s === 'kugou') ? s : 'tencent';
+    }
+
+    function readSearchHistoryList() {
+        try {
+            const raw = JSON.parse(localStorage.getItem(SEARCH_HISTORY_KEY) || '{}');
+            const src = getActiveSearchSource();
+            const merged = [];
+            const seen = new Set();
+            const buckets = [raw[src], ...Object.values(raw)];
+            for (const arr of buckets) {
+                if (!Array.isArray(arr)) continue;
+                for (const kw of arr) {
+                    const w = String(kw || '').trim();
+                    if (!w || seen.has(w)) continue;
+                    seen.add(w);
+                    merged.push(w);
+                    if (merged.length >= 10) return merged;
+                }
+            }
+            return merged;
+        } catch (e) {
+            logCatch(TAG, e);
+            return [];
+        }
+    }
+
+    function removeHistoryKeyword(kw) {
+        try {
+            const raw = JSON.parse(localStorage.getItem(SEARCH_HISTORY_KEY) || '{}');
+            for (const k of Object.keys(raw)) {
+                if (Array.isArray(raw[k])) {
+                    raw[k] = raw[k].filter((x) => x !== kw);
+                }
+            }
+            localStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(raw));
+        } catch (e) { logCatch(TAG, e); }
+    }
+
+    function clearAllHistory() {
+        try {
+            localStorage.setItem(SEARCH_HISTORY_KEY, '{}');
+        } catch (e) { logCatch(TAG, e); }
+    }
+
+    function readCachedHotWords() {
+        const src = getActiveSearchSource();
+        if (cachedHotWords.length && hotFetchedSrc === src) return cachedHotWords;
+        try {
+            const o = JSON.parse(localStorage.getItem(SEARCH_HOT_KEY) || '{}');
+            const entry = o && o[src];
+            if (entry && Array.isArray(entry.words) && entry.words.length) {
+                cachedHotWords = entry.words.slice(0, 10);
+                hotFetchedSrc = src;
+                return cachedHotWords;
+            }
+        } catch (e) { logCatch(TAG, e); }
+        return [];
+    }
+
+    function warmHotWordsIfNeeded() {
+        const src = getActiveSearchSource();
+        if (hotFetchedSrc === src && cachedHotWords.length) return;
+        hotFetchedSrc = src;
+        fetchHotWords(src).then((words) => {
+            if (Array.isArray(words) && words.length) {
+                cachedHotWords = words.slice(0, 10);
+                if (dropOpen && globalSearchInput && !globalSearchInput.value.trim()) {
+                    renderSearchDrop();
+                }
+            }
+        }).catch((e) => logCatch(TAG, e));
+    }
+
+    function syncSearchClearBtn() {
+        const val = globalSearchInput ? globalSearchInput.value : '';
+        if (globalSearchClear) globalSearchClear.hidden = !val;
+        if (globalSearchWrap) globalSearchWrap.classList.toggle('has-value', Boolean(val));
+    }
+
+    function executeGlobalSearch(keyword) {
+        const kw = String(keyword || '').trim();
+        if (globalSearchInput) {
+            globalSearchInput.value = kw;
+            globalSearchInput.blur();
+        }
+        syncSearchClearBtn();
+        closeSearchDrop();
+        if (!kw) {
+            navigateTo('search');
+            return;
+        }
+        navigateTo('search', { query: kw });
+    }
+
+    function positionSearchDrop() {
+        if (!globalSearchDrop || !globalSearchWrap) return;
+        const r = globalSearchWrap.getBoundingClientRect();
+        const width = Math.min(Math.max(Math.round(r.width), 360), window.innerWidth - 24);
+        const left = Math.max(12, Math.min(Math.round(r.left + (r.width - width) / 2), window.innerWidth - width - 12));
+        globalSearchDrop.style.top = `${Math.round(r.bottom + 8)}px`;
+        globalSearchDrop.style.left = `${left}px`;
+        globalSearchDrop.style.width = `${width}px`;
+    }
+
+    function openSearchDrop() {
+        if (!globalSearchDrop || !globalSearchWrap) return;
+        dropOpen = true;
+        dropSelectedIdx = -1;
+        positionSearchDrop();
+        globalSearchWrap.classList.add('is-open');
+        globalSearchDrop.classList.add('visible');
+        warmHotWordsIfNeeded();
+        renderSearchDrop();
+    }
+
+    function closeSearchDrop() {
+        if (!dropOpen) return;
+        dropOpen = false;
+        dropSelectedIdx = -1;
+        globalSearchWrap?.classList.remove('is-open');
+        globalSearchDrop?.classList.remove('visible');
+    }
+
+    /** @param {string[]} [suggestions] */
+    function renderSearchDrop(suggestions) {
+        if (!globalSearchDrop || !globalSearchInput) return;
+        const kw = globalSearchInput.value.trim();
+        currentDropActions = [];
+        let html = '';
+
+        if (kw) {
+            const list = Array.isArray(suggestions) ? suggestions : [];
+            html += `<div class="aria-drop-section-head"><span>${esc(tx('联想词'))}</span></div>`;
+            /* 首项固定为直接搜当前输入词 */
+            const firstIdx = currentDropActions.length;
+            currentDropActions.push({ run: () => executeGlobalSearch(kw) });
+            html += `
+                <button type="button" class="aria-drop-row${dropSelectedIdx === firstIdx ? ' is-selected' : ''}" data-drop-idx="${firstIdx}">
+                    <span class="aria-drop-ico">${ICON_SEARCH}</span>
+                    <span class="aria-drop-text">${esc(tx('搜索'))}「<strong>${esc(kw)}</strong>」</span>
+                    <span class="aria-drop-tag">Enter</span>
+                </button>
+            `;
+            for (const item of list.slice(0, 8)) {
+                if (item.toLowerCase() === kw.toLowerCase()) continue;
+                const idx = currentDropActions.length;
+                currentDropActions.push({ run: () => executeGlobalSearch(item) });
+                html += `
+                    <button type="button" class="aria-drop-row${dropSelectedIdx === idx ? ' is-selected' : ''}" data-drop-idx="${idx}">
+                        <span class="aria-drop-ico">${ICON_SEARCH}</span>
+                        <span class="aria-drop-text">${esc(item)}</span>
+                    </button>
+                `;
+            }
+            /* 本地最近播放即时匹配 */
+            try {
+                const recent = typeof window.getRecentHistory === 'function' ? window.getRecentHistory() : [];
+                const qLow = kw.toLowerCase();
+                const matched = Array.isArray(recent)
+                    ? recent.filter((s) => `${s.title || s.name || ''} ${s.artist || s.singer || ''}`.toLowerCase().includes(qLow)).slice(0, 3)
+                    : [];
+                if (matched.length) {
+                    html += `<div class="aria-drop-section-head"><span>${esc(tx('最近播放'))}</span></div>`;
+                    for (const s of matched) {
+                        const idx = currentDropActions.length;
+                        const sTitle = s.title || s.name || tx('未知歌曲');
+                        const sArtist = s.artist || s.singer || tx('未知歌手');
+                        currentDropActions.push({
+                            run: () => {
+                                closeSearchDrop();
+                                globalSearchInput.blur();
+                                if (typeof window.playTrackObject === 'function') window.playTrackObject(s);
+                                else executeGlobalSearch(sTitle);
+                            },
+                        });
+                        html += `
+                            <button type="button" class="aria-drop-row${dropSelectedIdx === idx ? ' is-selected' : ''}" data-drop-idx="${idx}">
+                                <span class="aria-drop-text">${esc(sTitle)} <span class="aria-drop-sub">— ${esc(sArtist)}</span></span>
+                                <span class="aria-drop-tag">${esc(tx('立即播放'))}</span>
+                            </button>
+                        `;
+                    }
+                }
+            } catch (e) { logCatch(TAG, e); }
+        } else {
+            const history = readSearchHistoryList();
+            if (history.length) {
+                html += `
+                    <div class="aria-drop-section-head">
+                        <span>${esc(tx('历史搜索'))}</span>
+                        <button type="button" class="aria-drop-clear-all" id="ariaDropClearHist">${esc(tx('清空'))}</button>
+                    </div>
+                    <div class="aria-drop-chips">
+                        ${history.map((w) => {
+                            const idx = currentDropActions.length;
+                            currentDropActions.push({ run: () => executeGlobalSearch(w) });
+                            return `<span class="aria-drop-chip${dropSelectedIdx === idx ? ' is-selected' : ''}" data-drop-idx="${idx}" data-kw="${esc(w)}"><span>${esc(w)}</span><button type="button" class="aria-drop-chip-del" data-del-kw="${esc(w)}" aria-label="${esc(tx('删除'))}">${ICON_CLOSE}</button></span>`;
+                        }).join('')}
+                    </div>
+                `;
+            }
+            const hots = readCachedHotWords();
+            if (hots.length) {
+                html += `<div class="aria-drop-section-head"><span>${esc(tx('热门搜索'))}</span></div><div class="aria-drop-hots">`;
+                hots.slice(0, 8).forEach((w, i) => {
+                    const idx = currentDropActions.length;
+                    currentDropActions.push({ run: () => executeGlobalSearch(w) });
+                    html += `
+                        <button type="button" class="aria-drop-hot${dropSelectedIdx === idx ? ' is-selected' : ''}" data-drop-idx="${idx}">
+                            <span class="aria-drop-hot-no">${String(i + 1).padStart(2, '0')}</span>
+                            <span class="aria-drop-hot-txt">${esc(w)}</span>
+                        </button>
+                    `;
+                });
+                html += '</div>';
+            }
+            if (!history.length && !hots.length) {
+                html += `<div class="aria-drop-empty">${esc(tx('输入关键词回车搜索'))}</div>`;
+            }
+        }
+
+        globalSearchDrop.innerHTML = html;
+
+        globalSearchDrop.querySelectorAll('[data-drop-idx]').forEach((el) => {
+            el.addEventListener('mousedown', (e) => {
+                if (/** @type {HTMLElement} */ (e.target).closest?.('[data-del-kw]')) return;
+                e.preventDefault();
+                const idx = Number(el.getAttribute('data-drop-idx'));
+                if (currentDropActions[idx]) currentDropActions[idx].run();
+            });
+        });
+        globalSearchDrop.querySelectorAll('[data-del-kw]').forEach((el) => {
+            el.addEventListener('mousedown', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                const w = el.getAttribute('data-del-kw');
+                if (w) {
+                    removeHistoryKeyword(w);
+                    renderSearchDrop();
+                }
+            });
+        });
+        byId('ariaDropClearHist')?.addEventListener('mousedown', (e) => {
+            e.preventDefault();
+            clearAllHistory();
+            renderSearchDrop();
+        });
+    }
+
+    if (globalSearchInput) {
+        globalSearchInput.addEventListener('focus', () => openSearchDrop());
+        globalSearchInput.addEventListener('input', () => {
+            syncSearchClearBtn();
+            dropSelectedIdx = -1;
+            const kw = globalSearchInput.value.trim();
+            if (isOverlayVisible('searchOverlay')) {
+                const si = /** @type {HTMLInputElement|null} */ (byId('searchInput'));
+                if (si && si.value !== globalSearchInput.value) {
+                    si.value = globalSearchInput.value;
+                    si.dispatchEvent(new Event('input', { bubbles: true }));
+                }
+            }
+            if (!dropOpen) openSearchDrop();
+            else renderSearchDrop();
+            if (suggestTimer) clearTimeout(suggestTimer);
+            const src = getActiveSearchSource();
+            if (!kw || !suggestSupported(src)) return;
+            const seq = ++suggestSeq;
+            suggestTimer = window.setTimeout(() => {
+                fetchSuggestions(src, kw).then((list) => {
+                    if (seq !== suggestSeq || !dropOpen) return;
+                    if (globalSearchInput.value.trim() !== kw) return;
+                    renderSearchDrop(list);
+                }).catch((e) => logCatch(TAG, e));
+            }, 180);
+        });
+        globalSearchInput.addEventListener('keydown', (e) => {
+            const key = (e.key || '').toLowerCase();
+            if (key === 'escape') {
+                e.preventDefault();
+                e.stopPropagation();
+                closeSearchDrop();
+                globalSearchInput.blur();
+            } else if (key === 'arrowdown' && currentDropActions.length) {
+                e.preventDefault();
+                dropSelectedIdx = (dropSelectedIdx + 1) % currentDropActions.length;
+                globalSearchDrop?.querySelectorAll('[data-drop-idx]').forEach((el) => {
+                    el.classList.toggle('is-selected', Number(el.getAttribute('data-drop-idx')) === dropSelectedIdx);
+                });
+            } else if (key === 'arrowup' && currentDropActions.length) {
+                e.preventDefault();
+                dropSelectedIdx = (dropSelectedIdx - 1 + currentDropActions.length) % currentDropActions.length;
+                globalSearchDrop?.querySelectorAll('[data-drop-idx]').forEach((el) => {
+                    el.classList.toggle('is-selected', Number(el.getAttribute('data-drop-idx')) === dropSelectedIdx);
+                });
+            } else if (key === 'enter' && !e.isComposing) {
+                e.preventDefault();
+                if (dropSelectedIdx >= 0 && currentDropActions[dropSelectedIdx]) {
+                    currentDropActions[dropSelectedIdx].run();
+                } else {
+                    executeGlobalSearch(globalSearchInput.value);
+                }
+            }
+        });
+    }
+
+    globalSearchClear?.addEventListener('click', () => {
+        if (!globalSearchInput) return;
+        globalSearchInput.value = '';
+        syncSearchClearBtn();
+        const si = /** @type {HTMLInputElement|null} */ (byId('searchInput'));
+        if (si && si.value) {
+            si.value = '';
+            si.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        globalSearchInput.focus();
+        renderSearchDrop();
+    });
+
+    /* 与原 #searchInput 双向同步（例如点热词榜卡片时把词映回顶栏搜索框） */
+    const legacySearchInput = /** @type {HTMLInputElement|null} */ (byId('searchInput'));
+    if (legacySearchInput && globalSearchInput) {
+        const syncLegacyToGlobal = () => {
+            if (document.activeElement === globalSearchInput) return;
+            if (globalSearchInput.value !== legacySearchInput.value) {
+                globalSearchInput.value = legacySearchInput.value;
+                syncSearchClearBtn();
+            }
+        };
+        legacySearchInput.addEventListener('input', syncLegacyToGlobal);
+        byId('searchOverlay')?.addEventListener('click', () => setTimeout(syncLegacyToGlobal, 40));
+    }
+
+    /* ==================== 8. 同步壳层文案 / 侧栏选中态 / 后退前进 / 记忆位置 ==================== */
+    function syncRailTooltips(inHub) {
+        rail.querySelectorAll('.aria-ws-rail-item').forEach((btn) => {
+            const lbl = btn.querySelector('.aria-ws-rail-lbl');
+            const z = lbl ? lbl.getAttribute('data-ws-zh') : null;
+            if (!lbl || !z) return;
+            const t = tx(z);
+            if (inHub) {
+                /* 侧栏展开后已显示完整文字标签，移除 tooltip 避免悬停黑气泡遮挡文字 */
+                btn.removeAttribute('data-tooltip');
+                btn.removeAttribute('title');
+            } else {
+                btn.setAttribute('data-tooltip', t);
+                btn.setAttribute('title', t);
+            }
+        });
+    }
+
+    function syncShellText() {
+        const backBtn = byId('ariaTbBackBtn');
+        const fwdBtn = byId('ariaTbFwdBtn');
+        if (backBtn) { backBtn.title = tx('后退'); backBtn.setAttribute('aria-label', tx('后退')); }
+        if (fwdBtn) { fwdBtn.title = tx('前进'); fwdBtn.setAttribute('aria-label', tx('前进')); }
+        if (globalSearchInput) {
+            globalSearchInput.placeholder = tx('搜索歌曲、歌手…');
+            globalSearchInput.setAttribute('aria-label', tx('搜索'));
+        }
+        rail.querySelectorAll('.aria-ws-rail-gtitle-txt').forEach((el) => {
+            const z = el.getAttribute('data-ws-gtitle');
+            if (z) el.textContent = tx(z);
+        });
+        rail.querySelectorAll('.aria-ws-rail-item').forEach((btn) => {
+            const lbl = btn.querySelector('.aria-ws-rail-lbl');
+            const z = lbl ? lbl.getAttribute('data-ws-zh') : null;
+            if (lbl && z) lbl.textContent = tx(z);
+        });
+        syncRailTooltips(router.snapshot().inHub || railPeeking);
+        document.querySelectorAll('.aria-ws-injected-title').forEach((el) => {
+            const z = el.getAttribute('data-ws-zh');
+            if (z) el.textContent = tx(z);
+        });
+        const moreBtn = byId('ariaStageMoreBtn');
+        if (moreBtn) {
+            moreBtn.setAttribute('data-tooltip', tx('更多舞台控制'));
+            moreBtn.setAttribute('aria-label', tx('更多舞台控制'));
+        }
+    }
+
+    let railIndicatorInitDone = false;
+
+    /** @param {{ animate?: boolean }} [opts] */
+    function syncRailIndicator(opts = {}) {
+        const scrollEl = byId('ariaWsRailScroll');
+        const indEl = byId('ariaWsRailIndicator');
+        if (!scrollEl || !indEl) return;
+        if (window.innerWidth <= 820) {
+            scrollEl.classList.remove('has-indicator');
+            indEl.classList.remove('is-visible');
+            return;
+        }
+        const activeBtn = /** @type {HTMLElement|null} */ (scrollEl.querySelector('.aria-ws-rail-item[data-ws-route].active'));
+        if (!activeBtn) {
+            scrollEl.classList.remove('has-indicator');
+            indEl.classList.remove('is-visible');
+            return;
+        }
+        const sr = scrollEl.getBoundingClientRect();
+        const br = activeBtn.getBoundingClientRect();
+        if (br.height <= 0) return;
+        const y = Math.round(br.top - sr.top + scrollEl.scrollTop);
+        const h = Math.round(br.height);
+        const animate = opts.animate !== false && railIndicatorInitDone;
+        if (!animate) {
+            indEl.classList.add('is-no-anim');
+            indEl.style.height = `${h}px`;
+            indEl.style.transform = `translate3d(0, ${y}px, 0)`;
+            scrollEl.classList.add('has-indicator');
+            indEl.classList.add('is-visible');
+            void indEl.offsetWidth;
+            indEl.classList.remove('is-no-anim');
+            railIndicatorInitDone = true;
+        } else {
+            scrollEl.classList.add('has-indicator');
+            indEl.style.height = `${h}px`;
+            indEl.style.transform = `translate3d(0, ${y}px, 0)`;
+            indEl.classList.add('is-visible');
+        }
+    }
+
+    const SEG_SPECS = [
+        { hostSel: '#rankingsOverlay .rank-source-toggle', paneId: 'rankList' },
+        { hostSel: '#searchOverlay .source-toggle', paneId: 'searchResults' },
+        { hostSel: '#audioRecognizeOverlay .source-toggle', paneId: '' },
+        { hostSel: '#artistOverlay .artist-tabs', paneId: 'artistList' },
+    ];
+    /** @type {WeakMap<Element, { left: number, top: number, width: number, height: number }>} */
+    const segThumbCache = new WeakMap();
+
+    /** @param {HTMLElement} host @param {{ animate?: boolean, paneId?: string }} [opts] */
+    function syncSegmentedHost(host, opts = {}) {
+        if (!host) return;
+        const activeBtn = /** @type {HTMLElement|null} */ (host.querySelector('.source-btn.active, .artist-tab.active'));
+        let thumb = /** @type {HTMLElement|null} */ (host.querySelector(':scope > .aria-seg-thumb'));
+        let newlyMounted = false;
+        if (!thumb) {
+            thumb = document.createElement('span');
+            thumb.className = 'aria-seg-thumb';
+            thumb.setAttribute('aria-hidden', 'true');
+            host.insertBefore(thumb, host.firstChild);
+            newlyMounted = true;
+        }
+        if (!activeBtn || activeBtn.offsetWidth <= 0) {
+            thumb.classList.remove('is-visible');
+            return;
+        }
+        const nextRect = {
+            left: activeBtn.offsetLeft,
+            top: activeBtn.offsetTop,
+            width: activeBtn.offsetWidth,
+            height: activeBtn.offsetHeight,
+        };
+        const prevRect = segThumbCache.get(host);
+        const tabKey = activeBtn.getAttribute('data-rsrc')
+            || activeBtn.getAttribute('data-daily')
+            || activeBtn.getAttribute('data-source')
+            || activeBtn.getAttribute('data-atab')
+            || (activeBtn.textContent || '').trim();
+        const keyChanged = Boolean(host.dataset.wsSegKey && tabKey && host.dataset.wsSegKey !== tabKey);
+        host.dataset.wsSegKey = tabKey;
+
+        const commitThumb = (r) => {
+            thumb.style.width = `${r.width}px`;
+            thumb.style.height = `${r.height}px`;
+            thumb.style.transform = `translate3d(${r.left}px, ${r.top}px, 0)`;
+        };
+
+        const animate = opts.animate !== false && Boolean(prevRect);
+        if (animate && newlyMounted && prevRect) {
+            thumb.classList.add('is-no-anim');
+            commitThumb(prevRect);
+            host.classList.add('aria-seg-ready');
+            thumb.classList.add('is-visible');
+            void thumb.offsetWidth;
+            thumb.classList.remove('is-no-anim');
+            commitThumb(nextRect);
+        } else if (!animate || !prevRect) {
+            thumb.classList.add('is-no-anim');
+            commitThumb(nextRect);
+            host.classList.add('aria-seg-ready');
+            thumb.classList.add('is-visible');
+            void thumb.offsetWidth;
+            thumb.classList.remove('is-no-anim');
+        } else {
+            host.classList.add('aria-seg-ready');
+            commitThumb(nextRect);
+            thumb.classList.add('is-visible');
+        }
+        segThumbCache.set(host, nextRect);
+        if (keyChanged && opts.paneId) {
+            replayPaneEnter(byId(opts.paneId));
+        }
+    }
+
+    /** @param {{ animate?: boolean }} [opts] */
+    function syncAllSegmentedHosts(opts = {}) {
+        for (const spec of SEG_SPECS) {
+            const host = /** @type {HTMLElement|null} */ (document.querySelector(spec.hostSel));
+            if (host) syncSegmentedHost(host, { animate: opts.animate, paneId: spec.paneId });
+        }
+    }
+
+    function mountSegmentedTabController() {
+        for (const spec of SEG_SPECS) {
+            const host = /** @type {HTMLElement|null} */ (document.querySelector(spec.hostSel));
+            if (!host || host.dataset.wsSegObserved) continue;
+            host.dataset.wsSegObserved = '1';
+            syncSegmentedHost(host, { animate: false });
+            try {
+                const segObs = new MutationObserver((muts) => {
+                    const realChange = muts.some((m) => {
+                        if (m.type === 'attributes') {
+                            const t = /** @type {HTMLElement} */ (m.target);
+                            return Boolean(t && t !== host && !t.classList.contains('aria-seg-thumb'));
+                        }
+                        for (const n of [...m.addedNodes, ...m.removedNodes]) {
+                            const el = /** @type {HTMLElement} */ (n);
+                            if (el && el.nodeType === 1 && !el.classList?.contains('aria-seg-thumb')) return true;
+                        }
+                        return false;
+                    });
+                    if (!realChange) return;
+                    requestAnimationFrame(() => syncSegmentedHost(host, { animate: true, paneId: spec.paneId }));
+                });
+                segObs.observe(host, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+            } catch (e) { logCatch(TAG, e); }
+        }
+    }
+
+    function renderSubbar(snap) {
+        /* 更新顶栏 ← → 按钮可用态 */
+        const backBtn = /** @type {HTMLButtonElement|null} */ (byId('ariaTbBackBtn'));
+        const fwdBtn = /** @type {HTMLButtonElement|null} */ (byId('ariaTbFwdBtn'));
+        if (backBtn) backBtn.disabled = !snap.canGoBack;
+        if (fwdBtn) fwdBtn.disabled = !snap.canGoForward;
+
+        /* 同步左侧常驻导航导轨选中态（永远与当前页面一一对应） */
+        syncRailTooltips(snap.inHub || railPeeking);
+        const activeKey = snap.activeKey || 'stage';
+        rail.querySelectorAll('.aria-ws-rail-item[data-ws-route]').forEach((btn) => {
+            const r = btn.getAttribute('data-ws-route');
+            const active = r === activeKey;
+            btn.classList.toggle('active', active);
+            btn.setAttribute('aria-current', active ? 'page' : 'false');
+        });
+        if (!railIndicatorRaf) {
+            railIndicatorRaf = window.requestAnimationFrame(() => {
+                railIndicatorRaf = 0;
+                syncRailIndicator({ animate: true });
+            });
+        }
+
+        /* 深钻子页（歌手页）在右侧顶部展示面包屑返回条 */
+        const left = byId('ariaWsSubbarLeft');
+        if (!left) return;
+        const curMeta = snap.route ? ROUTE_META[snap.route] : null;
+        const isSub = Boolean(snap.inHub && curMeta && curMeta.isSubpage);
+        document.body.classList.toggle('aria-hub-subpage', isSub);
+        if (!isSub) {
+            left.innerHTML = '';
+            return;
+        }
+        const backLbl = snap.prev ? tx(snap.prev.label) : tx('发现');
+        let pageTitle = tx(curMeta.label);
+        if (snap.route === 'artist') {
+            const artTitle = byId('artistPageTitle');
+            if (artTitle && artTitle.textContent && artTitle.textContent.trim()) {
+                pageTitle = artTitle.textContent.trim();
+            }
+        }
+        left.innerHTML = `
+            <div class="aria-ws-subpage-crumb">
+                <button type="button" class="aria-ws-back-btn" id="ariaWsSubBackBtn">${ICON_BACK}<span>${esc(tx('返回'))}「${esc(backLbl)}」</span></button>
+                <span class="aria-ws-subpage-title">${esc(pageTitle)}</span>
+            </div>
+        `;
+        byId('ariaWsSubBackBtn')?.addEventListener('click', () => goBack());
+    }
+
+    router.subscribe((snap) => {
+        const prevInHub = lastInHub;
+        lastInHub = Boolean(snap.inHub);
+        document.body.classList.toggle('aria-hub-open', snap.inHub);
+        if (snap.inHub) {
+            clearRailClosing();
+            document.body.classList.remove('aria-rail-idle');
+            if (railIdleTimer) clearTimeout(railIdleTimer);
+            if (railPeekTimer) { clearTimeout(railPeekTimer); railPeekTimer = 0; }
+            setRailPeek(false);
+            closeStageMenu();
+        } else {
+            if (railPeekTimer) { clearTimeout(railPeekTimer); railPeekTimer = 0; }
+            if (railHovered) suppressPeekUntilLeave = true;
+            const wasPeeking = railPeeking;
+            setRailPeek(false);
+            if (prevInHub && !wasPeeking && window.innerWidth > 820) {
+                startRailClosing();
+            }
+            wakeStageRail();
+        }
+        renderSubbar(snap);
+
+        /* 记忆「上次关闭时所在位置」 */
+        const persistKey = snap.activeKey || 'stage';
+        if (PERSISTABLE_ROUTES.includes(persistKey)) {
+            try { localStorage.setItem(LAST_ROUTE_KEY, persistKey); } catch (e) { logCatch(TAG, e); }
+        }
+
+        /* 景深休眠：切进发现/曲库玻璃层时暂停底层重型 GPU 视觉循环，回舞台即刻恢复 */
+        try { setStageOccluded(snap.inHub); } catch (e) { logCatch(TAG, e); }
+        if (snap.inHub) {
+            syncBottomBarNowPlaying();
+        }
+    });
+
+    /* ==================== 9. 事件绑定（标题栏 ← → / 左导轨 / 底栏 / 鼠标侧键 / 快捷键） ==================== */
+    byId('ariaTbBackBtn')?.addEventListener('click', () => goBack());
+    byId('ariaTbFwdBtn')?.addEventListener('click', () => goForward());
+
+    rail.querySelectorAll('.aria-ws-rail-item[data-ws-route]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            const r = btn.getAttribute('data-ws-route');
+            if (!r) return;
+            navigateTo(r);
+        });
+        const warmThisRoute = () => {
+            const r = btn.getAttribute('data-ws-route');
+            if (r && r !== 'stage' && r !== 'settings') prewarmRoute(r, { reason: 'hover' });
+        };
+        btn.addEventListener('pointerenter', warmThisRoute, { passive: true });
+        btn.addEventListener('focus', warmThisRoute, { passive: true });
+    });
+
+    scheduleIdleHubPrewarm();
+
+    /* 底栏点击左侧封面/歌名回舞台（唯一除侧栏「正在播放」外的回舞台方式） */
+    byId('ariaWsNowLeft')?.addEventListener('click', (e) => {
+        if (e.target && /** @type {HTMLElement} */ (e.target).closest?.('#ariaWsNowArtist')) return;
+        navigateTo('stage');
+    });
+    byId('ariaWsNowArtist')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const artistName = (byId('ariaWsNowArtist')?.textContent || '').trim();
+        if (!artistName || artistName === '--') return;
+        captureCurrentScroll();
+        if (typeof Aria !== 'undefined' && typeof Aria.openArtist === 'function') {
+            Aria.openArtist(artistName, { source: (window.currentSongData && window.currentSongData.source) || '' });
+        }
+    });
+
+    byId('ariaWsFavBtn')?.addEventListener('click', () => {
+        if (typeof Aria !== 'undefined' && typeof Aria.toggleFavorite === 'function') Aria.toggleFavorite();
+        else byId('favoriteBtn')?.click();
+    });
+    byId('ariaWsPrevBtn')?.addEventListener('click', () => byId('prevBtn')?.click());
+    byId('ariaWsPlayBtn')?.addEventListener('click', () => byId('playBtn')?.click());
+    byId('ariaWsNextBtn')?.addEventListener('click', () => byId('nextBtn')?.click());
+    byId('ariaWsQueueBtn')?.addEventListener('click', () => byId('playlistManagerToggle')?.click());
+    byId('ariaWsStageBtn')?.addEventListener('click', () => navigateTo('stage'));
+    byId('ariaWsVolBtn')?.addEventListener('click', () => {
+        byId('volumeIcon')?.click();
+        setTimeout(syncBottomBarVolume, 20);
+    });
+    byId('ariaWsVolSlider')?.addEventListener('input', (e) => {
+        const val = Math.max(0, Math.min(100, Number(/** @type {HTMLInputElement} */ (e.target).value) || 0));
+        if (audio) {
+            audio.muted = val === 0;
+            audio.volume = val / 100;
+        }
+        const vb = byId('volumeBar');
+        if (vb) vb.style.width = `${val}%`;
+        syncBottomBarVolume();
+    });
+    {
+        const progTrack = byId('ariaWsProgTrack');
+        if (progTrack) {
+            const scrubRow = progTrack.closest('.aria-ws-scrubber-row');
+            let scrubbing = false;
+            const applySeekClientX = (clientX) => {
+                if (!audio || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
+                const rect = progTrack.getBoundingClientRect();
+                const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
+                audio.currentTime = ratio * audio.duration;
+                syncBottomBarProgress();
+            };
+            progTrack.addEventListener('pointerdown', (e) => {
+                if (e.button !== 0) return;
+                scrubbing = true;
+                scrubRow?.classList.add('is-scrubbing');
+                try { progTrack.setPointerCapture(e.pointerId); } catch (_err) { /* ignore */ }
+                applySeekClientX(e.clientX);
+            });
+            progTrack.addEventListener('pointermove', (e) => {
+                if (scrubbing) applySeekClientX(e.clientX);
+            });
+            const endScrub = () => {
+                scrubbing = false;
+                scrubRow?.classList.remove('is-scrubbing');
+            };
+            progTrack.addEventListener('pointerup', endScrub);
+            progTrack.addEventListener('pointercancel', endScrub);
+        }
+    }
+
+    /* 点击外部关闭搜索下拉与「⋯」菜单（绝不误触关闭当前页面！） */
+    document.addEventListener('mousedown', (e) => {
+        const target = /** @type {HTMLElement|null} */ (e.target);
+        if (dropOpen && globalSearchWrap && target && !globalSearchWrap.contains(target) && !(globalSearchDrop && globalSearchDrop.contains(target))) {
+            closeSearchDrop();
+        }
+        if (stageMenuOpen && target && !stageMenu.contains(target) && !target.closest?.('#ariaStageMoreBtn')) {
+            closeStageMenu();
+        }
+    });
+
+    window.addEventListener('resize', () => {
+        if (dropOpen) positionSearchDrop();
+        if (window.innerWidth <= 820 && railPeeking) setRailPeek(false);
+        syncRailIndicator({ animate: false });
+        syncAllSegmentedHosts({ animate: false });
+    }, { passive: true });
+
+    /* 桌面鼠标侧键（后退 / 前进） */
+    window.addEventListener('mouseup', (e) => {
+        if (e.button === 3) { e.preventDefault(); goBack(); }
+        else if (e.button === 4) { e.preventDefault(); goForward(); }
+    });
+
+    const nowCoverEl = /** @type {HTMLImageElement|null} */ (byId('ariaWsNowCover'));
+    if (nowCoverEl) {
+        nowCoverEl.addEventListener('error', () => {
+            if (nowCoverEl.src !== DEFAULT_COVER_SVG) nowCoverEl.src = DEFAULT_COVER_SVG;
+        });
+    }
+
+    /* ==================== 10. 底部迷你条实时同步 ==================== */
+    function readCurrentLyricText() {
+        try {
+            const list = typeof lyrics !== 'undefined' && Array.isArray(lyrics) ? lyrics : [];
+            const idx = typeof activeLineIndex === 'number' ? activeLineIndex : -1;
+            if (idx >= 0 && list[idx]) {
+                const line = list[idx];
+                const txt = (line.text || line.original || '').trim();
+                if (txt) return txt;
+            }
+            if (list.length > 0 && list[0] && (list[0].text || list[0].original)) {
+                return String(list[0].text || list[0].original).trim();
+            }
+        } catch (e) { logCatch(TAG, e); }
+        return tx('纯音乐 / 暂无歌词');
+    }
+
+    function formatBottomTime(sec) {
+        if (!Number.isFinite(sec) || sec < 0) return '00:00';
+        const total = Math.floor(sec);
+        const m = Math.floor(total / 60);
+        const s = total % 60;
+        return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    }
+
+    function syncBottomBarProgress() {
+        const fill = byId('ariaWsProgFill');
+        const curEl = byId('ariaWsTimeCur');
+        const durEl = byId('ariaWsTimeDur');
+        if (!audio) return;
+        const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0;
+        const cur = Number.isFinite(audio.currentTime) && audio.currentTime > 0 ? audio.currentTime : 0;
+        const pct = dur > 0 ? Math.max(0, Math.min(100, (cur / dur) * 100)) : 0;
+        if (fill) fill.style.width = `${pct.toFixed(2)}%`;
+        if (curEl) curEl.textContent = formatBottomTime(cur);
+        if (durEl) durEl.textContent = dur > 0 ? formatBottomTime(dur) : '00:00';
+    }
+
+    function syncBottomBarVolume() {
+        const slider = /** @type {HTMLInputElement|null} */ (byId('ariaWsVolSlider'));
+        const btn = byId('ariaWsVolBtn');
+        const muted = audio ? (audio.muted || audio.volume <= 0.001) : false;
+        const pct = audio ? Math.round((audio.muted ? 0 : audio.volume) * 100) : 80;
+        if (slider) {
+            if (document.activeElement !== slider) slider.value = String(pct);
+            slider.style.setProperty('--vol-pct', `${pct}%`);
+        }
+        if (btn) btn.innerHTML = muted ? ICON_VOL_MUTE : ICON_VOL;
+    }
+
+    function syncBottomBarNowPlaying() {
+        const song = (typeof window !== 'undefined' && window.currentSongData) || null;
+        const titleEl = byId('ariaWsNowTitle');
+        const artistEl = byId('ariaWsNowArtist');
+        const coverEl = /** @type {HTMLImageElement|null} */ (byId('ariaWsNowCover'));
+        const lyricEl = byId('ariaWsNowLyric');
+        const playBtn = byId('ariaWsPlayBtn');
+
+        const title = (song && (song.title || song.name)) || (byId('songTitle')?.textContent || '').trim() || '--';
+        const artist = (song && (song.artist || song.singer)) || (byId('songArtist')?.textContent || '').trim() || '--';
+        const songCoverEl = /** @type {HTMLImageElement|null} */ (byId('songCover'));
+        const domCoverAttr = songCoverEl ? (songCoverEl.getAttribute('src') || '').trim() : '';
+        const coverSrc = (song && song.cover) || domCoverAttr || DEFAULT_COVER_SVG;
+
+        if (titleEl && titleEl.textContent !== title) titleEl.textContent = title;
+        if (artistEl && artistEl.textContent !== artist) artistEl.textContent = artist;
+        if (coverEl && coverEl.src !== coverSrc) coverEl.src = coverSrc;
+
+        const lyricStr = readCurrentLyricText();
+        if (lyricEl && lyricEl.textContent !== lyricStr) lyricEl.textContent = lyricStr;
+
+        const playing = !!(audio && !audio.paused);
+        document.body.classList.toggle('aria-ws-playing', playing);
+        if (playBtn) playBtn.innerHTML = playing ? ICON_PAUSE : ICON_PLAY;
+
+        syncBottomBarProgress();
+        syncBottomBarVolume();
+        if (typeof Aria !== 'undefined' && typeof Aria.updateFavoriteBtn === 'function') {
+            Aria.updateFavoriteBtn();
+        }
+    }
+
+    if (audio) {
+        audio.addEventListener('timeupdate', () => {
+            if (!router.snapshot().inHub) return;
+            syncBottomBarProgress();
+            const lyricEl = byId('ariaWsNowLyric');
+            const lyricStr = readCurrentLyricText();
+            if (lyricEl && lyricEl.textContent !== lyricStr) lyricEl.textContent = lyricStr;
+        });
+        audio.addEventListener('play', syncBottomBarNowPlaying);
+        audio.addEventListener('pause', syncBottomBarNowPlaying);
+        audio.addEventListener('loadedmetadata', syncBottomBarNowPlaying);
+        audio.addEventListener('volumechange', syncBottomBarVolume);
+    }
+
+    try {
+        const metaObs = new MutationObserver(() => {
+            if (router.snapshot().inHub) syncBottomBarNowPlaying();
+        });
+        const st = byId('songTitle');
+        const sa = byId('songArtist');
+        const sc = byId('songCover');
+        if (st) metaObs.observe(st, { childList: true, characterData: true, subtree: true });
+        if (sa) metaObs.observe(sa, { childList: true, characterData: true, subtree: true });
+        if (sc) metaObs.observe(sc, { attributes: true, attributeFilter: ['src'] });
+    } catch (e) { logCatch(TAG, e); }
+
+    /* ==================== 11. 观察 9 大既有内容浮层：任意入口触发均同步进统一历史 ==================== */
+    function hasBlockingModalOpen() {
+        return SUPPRESS_OVERLAY_IDS.some((id) => {
+            const el = byId(id);
+            if (!el) return false;
+            if (id === 'ariaOobeOverlay') return el.style.display !== 'none';
+            if (id === 'welcomeOverlay' || id === 'performanceDialog') {
+                return !el.classList.contains('hidden') && el.style.display !== 'none';
+            }
+            return el.classList.contains('visible');
+        });
+    }
+
+    function syncSuppressedNav() {
+        const blocked = hasBlockingModalOpen();
+        document.body.classList.toggle('aria-ws-nav-suppressed', blocked);
+        if (blocked) {
+            if (railPeekTimer) { clearTimeout(railPeekTimer); railPeekTimer = 0; }
+            setRailPeek(false);
+            clearRailClosing();
+        }
+        if (!blocked && !initialRouteRestored) {
+            setTimeout(restoreLastRouteIfClean, 80);
+        }
+    }
+
+    function handleOverlayClassChange(id) {
+        if (applyingRoute) return;
+        const visible = isOverlayVisible(id);
+        if (visible) {
+            captureCurrentScroll();
+            const route = routeForOverlay(id, { isDaily: detectRankingsIsDaily() });
+            if (!route) return;
+            const dir = resolveNavDirection(lastRenderedRoute, route);
+            lastRenderedRoute = route;
+            applyingRoute = true;
+            try {
+                closeOtherHubOverlays(id, dir);
+                replayPageEnter(id, dir);
+                requestAnimationFrame(() => syncAllSegmentedHosts({ animate: false }));
+                lastScrollTargetOverlayId = id;
+                router.navigate(route);
+            } finally {
+                setTimeout(() => { applyingRoute = false; }, 60);
+            }
+        } else {
+            const anyLeft = HUB_OVERLAY_IDS.some((oid) => isOverlayVisible(oid));
+            if (!anyLeft && router.snapshot().inHub) {
+                lastRenderedRoute = 'stage';
+                router.toStage();
+            }
+        }
+    }
+
+    try {
+        const ovObs = new MutationObserver((muts) => {
+            const touched = new Set();
+            for (const m of muts) {
+                const el = /** @type {HTMLElement} */ (m.target);
+                if (el && el.id) touched.add(el.id);
+            }
+            for (const id of touched) {
+                if (HUB_OVERLAY_IDS.includes(id)) handleOverlayClassChange(id);
+                if (SUPPRESS_OVERLAY_IDS.includes(id)) syncSuppressedNav();
+            }
+        });
+        const attachOverlayObservers = () => {
+            for (const id of [...HUB_OVERLAY_IDS, ...SUPPRESS_OVERLAY_IDS]) {
+                const el = byId(id);
+                if (el && !el.dataset.wsObserved) {
+                    el.dataset.wsObserved = '1';
+                    ovObs.observe(el, { attributes: true, attributeFilter: ['class', 'style'] });
+                }
+            }
+        };
+        attachOverlayObservers();
+        new MutationObserver(() => {
+            attachOverlayObservers();
+            mountSegmentedTabController();
+            syncSuppressedNav();
+        }).observe(document.body, { childList: true });
+        setTimeout(() => { attachOverlayObservers(); mountSegmentedTabController(); syncSuppressedNav(); mountStageOverflowButton(); syncRailIndicator({ animate: false }); }, 600);
+        setTimeout(() => { attachOverlayObservers(); mountSegmentedTabController(); syncSuppressedNav(); mountStageOverflowButton(); syncRailIndicator({ animate: false }); }, 2200);
+
+        const artTitle = byId('artistPageTitle');
+        if (artTitle) {
+            new MutationObserver(() => {
+                const snap = router.snapshot();
+                if (snap.inHub && snap.route === 'artist') renderSubbar(snap);
+            }).observe(artTitle, { childList: true, characterData: true, subtree: true });
+        }
+    } catch (e) { logCatch(TAG, e); }
+
+    /* ==================== 12. 全局快捷键（Ctrl+K 聚焦搜索框 / Alt+←→ 历史 / Esc） ==================== */
+    window.addEventListener('keydown', (e) => {
+        const key = (e.key || '').toLowerCase();
+        if ((e.ctrlKey || e.metaKey) && key === 'k') {
+            e.preventDefault();
+            if (globalSearchInput) {
+                globalSearchInput.focus();
+                globalSearchInput.select();
+                openSearchDrop();
+            }
+            return;
+        }
+        if (e.altKey && !e.ctrlKey && !e.metaKey) {
+            if (key === 'arrowleft') { e.preventDefault(); e.stopImmediatePropagation(); goBack(); return; }
+            if (key === 'arrowright') { e.preventDefault(); e.stopImmediatePropagation(); goForward(); return; }
+            if (key === '1') { e.preventDefault(); navigateTo('stage'); return; }
+            if (key === '2') { e.preventDefault(); navigateTo('daily'); return; }
+            if (key === '3') { e.preventDefault(); navigateTo('playlists'); return; }
+        }
+        if (key === 'escape') {
+            if (stageMenuOpen) {
+                e.preventDefault();
+                e.stopPropagation();
+                closeStageMenu();
+                return;
+            }
+            if (dropOpen) {
+                e.preventDefault();
+                e.stopPropagation();
+                closeSearchDrop();
+                globalSearchInput?.blur();
+                return;
+            }
+            const hasTopModal = overlayDepth() > 0
+                || Boolean(document.querySelector('.aria-dialog-overlay, .aria-modal-backdrop.visible, #viewModeOverlay.visible, #colorPickerOverlay.visible, #eqPanel.visible, #ctxMenu.visible, #aiModelsOverlay.visible, #aiTestResultOverlay.visible, #lyricSourceOverlay.visible, #playSourceOverlay.visible, #lyricDownloadOverlay.visible, #sleepTimerOverlay.visible, #selfhostQrOverlay.visible, #diagnosticsOverlay.visible, #addToPlaylistOverlay.visible, #importPlaylistOverlay.visible, #createPlaylistModalOverlay.visible'));
+            if (router.snapshot().inHub && !hasBlockingModalOpen() && !hasTopModal) {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                navigateTo('stage');
+            }
+        }
+    }, true);
+
+    window.addEventListener('aria:languagechange', () => {
+        syncShellText();
+        renderSubbar(router.snapshot());
+        syncRailIndicator({ animate: false });
+        syncAllSegmentedHosts({ animate: false });
+        if (dropOpen) renderSearchDrop();
+        if (stageMenuOpen) renderStageMenu();
+    });
+
+    /* ==================== 13. 启动恢复上次关闭时所在页面（首跑引导时不打断） ==================== */
+    function restoreLastRouteIfClean() {
+        if (initialRouteRestored) return;
+        try {
+            if (hasBlockingModalOpen()) return;
+            initialRouteRestored = true;
+            const saved = localStorage.getItem(LAST_ROUTE_KEY) || '';
+            if (!saved || saved === 'stage' || !PERSISTABLE_ROUTES.includes(saved)) return;
+            if (HUB_OVERLAY_IDS.some((oid) => isOverlayVisible(oid))) return;
+            const snap = router.navigate(saved, { replace: true });
+            applyHistorySnap(snap);
+        } catch (e) { logCatch(TAG, e); }
+    }
+
+    syncShellText();
+    syncSuppressedNav();
+    syncBottomBarNowPlaying();
+    mountSegmentedTabController();
+    renderSubbar(router.snapshot());
+    requestAnimationFrame(() => {
+        syncRailIndicator({ animate: false });
+        syncAllSegmentedHosts({ animate: false });
+    });
+    wakeStageRail();
+    setTimeout(restoreLastRouteIfClean, 120);
+
+    Aria.openStageMenu = openStageMenu;
+    Aria.closeStageMenu = closeStageMenu;
+
+    Aria.set('workspaceHub', {
+        router,
+        toStage: () => navigateTo('stage'),
+        back: goBack,
+        forward: goForward,
+        focusSearch() {
+            if (globalSearchInput) {
+                globalSearchInput.focus();
+                globalSearchInput.select();
+                openSearchDrop();
+            }
+        },
+        openWorkspace(ws) {
+            const s = router.setWorkspace(ws);
+            applyHistorySnap(s);
+        },
+        openRoute(route, opts) {
+            navigateTo(route, opts);
+        },
+    });
+}
+
+if (typeof document !== 'undefined') {
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', initWorkspaceHub, { once: true });
+    } else {
+        initWorkspaceHub();
+    }
+}
+
+export { initWorkspaceHub };

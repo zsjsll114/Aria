@@ -247,7 +247,7 @@ export class VitrailSdfAtlas {
         ctx.textAlign = 'left';
         ctx.textBaseline = 'alphabetic';
 
-        const isSpace = ch.trim().length === 0;
+        const isSpace = /^[\s\u200B-\u200D\uFEFF\u00AD]*$/.test(ch);
         if (isSpace) {
             const ent = {
                 slot,
@@ -338,11 +338,30 @@ export class VitrailSdfAtlas {
     }
 
     /**
+     * 在每帧构建字形前校验 WebGL2 上下文是否重建或丢失恢复，必要时清槽重烘以免采样失效纹理
+     * @param {WebGL2RenderingContext|null} gl
+     */
+    ensureContext(gl) {
+        if (!gl) return;
+        const lostOrChanged = Boolean(
+            (this.gl && this.gl !== gl)
+            || (this.texture && typeof gl.isTexture === 'function' && !gl.isTexture(this.texture)),
+        );
+        if (lostOrChanged) {
+            this.texture = null;
+            this.gl = gl;
+            this.reset();
+        }
+    }
+
+    /**
      * 将待上传的 SDF 块批量同步到 WebGL2 RGBA8 纹理
      * @param {WebGL2RenderingContext} gl
      */
     syncToGpu(gl) {
+        this.ensureContext(gl);
         this.gl = gl;
+        gl.activeTexture(gl.TEXTURE0);
         if (!this.texture) {
             this.texture = gl.createTexture();
             gl.bindTexture(gl.TEXTURE_2D, this.texture);

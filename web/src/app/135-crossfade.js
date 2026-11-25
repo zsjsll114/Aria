@@ -3,8 +3,7 @@
  * 来源区间: 原第 4695-5021 行 | 单元数: 9
  * 参照源 web/src/app.js 已删除（拆分完成，勿按旧行号定位）；仅改分片
  * ============================================================ */
-import { API_BASE } from '../config/constants.js';
-import { searchKugouSongs } from '../services/musicApi.js';
+import { intervalToSec, rankCrossSourceCandidates, searchCrossSourceCandidates, searchKugouSongs } from '../services/musicApi.js';
 import { volumePercentToGain } from '../utils/volumeCurve.js';
 import { markResolveRetry, platformKeyOf, resolveSourceOf } from '../services/playSource.js'; // 重试期间角标显示「重试中 n/m」+ 音源归一化
 import { audio } from './20-lyrics-render.js';
@@ -15,11 +14,11 @@ import { handleAudioPlayError } from './70-audio-engine.js';
 import { applyPreservesPitch } from './85-rate-download.js';
 import { setBlurBackground, setCoverImage } from './100-cover-background.js';
 import { makeSongKey, setHint, updateFavoriteBtn } from './120-search-results.js';
-import { dayRecommend } from './selfhost-runtime.js';
+import { dayRecommend, selfhostEnabled } from './selfhost-runtime.js';
 import { addToPlaylistOverlay, playlistsOverlay, renderAddToPlaylistList, renderPlaylistsView } from './130-playlists.js';
 import { loadOnlineSong } from './175-track-index-online.js';
 import { getStreamCachedAudioUrl } from './180-boot-config.js';
-import { logInfo, logWarn, logError } from '../services/log.js';
+import { logCatch, logInfo, logWarn, logError } from '../services/log.js';
 import { invalidateResolvedPlayByTrack } from '../core/resolveCache.js';
 import { initFadeController, fadeInVolume, fadeOutVolume } from '../core/fadeController.js';
 import { sleepFadeOwnsVolume, sleepTimerSongChanged } from '../core/sleepTimer.js';
@@ -47,30 +46,42 @@ function applyVolumeOnSongChange() {
    用户已切到 B 且 B 播放数秒后才落地，此时捕获的 retryGen 是 B 的代际，校验
    必然通过 → 重试把 B 顶掉（实测症状：「另一首歌都放出来几秒了又切回去」）。 */
 function handlePlayFailure(songInfo, isFromPlaylist, failGen) {
-            if (!appSettings.playback.retryOnFail) return false;
+            const isRoaming = typeof Aria !== 'undefined' && Aria.roaming && typeof Aria.roaming.isActive === 'function' && Aria.roaming.isActive();
             /* 失败发生时就已经切歌 → 本次失败属于旧歌，不得重试 */
             if (typeof failGen === 'number' && failGen !== playbackGeneration) {
                 logInfo('crossfade', '播放失败回调已过期（用户已切歌），跳过重试');
+                return false;
+            }
+            if (!appSettings.playback.retryOnFail
+                || (isRoaming && songInfo && songInfo._noPlayUrl && !songInfo._fromPreload)) {
+                retryCount = 0;
+                if (isRoaming && typeof Aria.roaming.onTrackPlayFailed === 'function') {
+                    return Boolean(Aria.roaming.onTrackPlayFailed(songInfo, failGen));
+                }
                 return false;
             }
             /* 一旦进入失败分支，立刻使该曲直链缓存失效，避免重试继续拿到坏链 */
             if (songInfo && songInfo.id) {
                 invalidateResolvedPlayByTrack(resolveSourceOf(songInfo, currentSource), songInfo.id, songInfo.url || '');
             }
-            if (retryCount >= appSettings.playback.retryCount) {
+            const maxRetry = isRoaming ? 1 : appSettings.playback.retryCount;
+            if (retryCount >= maxRetry) {
                 retryCount = 0;
+                if (isRoaming && typeof Aria.roaming.onTrackPlayFailed === 'function') {
+                    return Boolean(Aria.roaming.onTrackPlayFailed(songInfo, failGen));
+                }
                 return false;
             }
             retryCount++;
             /* ★ 角标要说「还在重试」而不是「取链失败」：退避是 1s/2s/4s…最长 8s，
                这段窗口里挂"失败"会把用户骗去刷新页面（本轮反馈的第二个症状）。
                调用点在 markResolveFailed 之后——它刚把角标写成失败，这里立刻改回重试态。 */
-            markResolveRetry(retryCount, appSettings.playback.retryCount);
-            /* 指数退避：第1次1秒，第2次2秒，第3次4秒... */
-            const delay = Math.min(1000 * Math.pow(2, retryCount - 1), 8000);
+            markResolveRetry(retryCount, maxRetry);
+            /* 指数退避：第1次1秒，第2次2秒，第3次4秒...（漫游仅做一次快速异源急救） */
+            const delay = isRoaming ? 450 : Math.min(1000 * Math.pow(2, retryCount - 1), 8000);
             /* 捕获当前代际，防止过期重试干扰新歌 */
             const retryGen = playbackGeneration;
-            logInfo('crossfade', `播放失败，${delay}ms后重试 ${retryCount}/${appSettings.playback.retryCount}`);
+            logInfo('crossfade', `播放失败，${delay}ms后重试 ${retryCount}/${maxRetry}`);
             setTimeout(async () => {
                 /* 代际检查：如果在退避等待期间用户切了歌，取消本次重试 */
                 if (retryGen !== playbackGeneration) {
@@ -79,94 +90,67 @@ function handlePlayFailure(songInfo, isFromPlaylist, failGen) {
                 }
                 /* 关键：清除缓存的直链URL，强制重新请求API获取新链接 */
                 const retrySongInfo = { ...songInfo, url: '' };
-                /* 第1次重试：保持原音源，仅重新获取链接
-                   第2次重试起：按用户规定的统一退回链切换备用源——
-                   【当前歌曲源 → QQ → 酷狗 → 网易云 → 酷我】，歌曲源与链尾重合时只保留靠前的 */
-                if (retryCount >= 2 && songInfo.id) {
+                /* 第1次重试：保持原音源，仅重新获取链接；漫游模式下直接切备用源 */
+                const backupTrigger = isRoaming ? 1 : 2;
+                if (retryCount >= backupTrigger && songInfo.id) {
                     const originalSource = resolveSourceOf(songInfo, currentSource);
                     const FALLBACK_TAIL = ['tencent', 'kugou', 'netease', 'kuwo'];
                     const chain = FALLBACK_TAIL.includes(originalSource)
                         ? [originalSource, ...FALLBACK_TAIL.filter(s => s !== originalSource)]
                         : [originalSource, ...FALLBACK_TAIL];
-                    const step = retryCount - 2;
-                    const targetSource = chain[Math.min(step, chain.length - 1)];
-                    if (targetSource && targetSource !== originalSource) {
-                        const sourceNames = { tencent: 'QQ音乐', kuwo: '酷我音乐', kugou: '酷狗', netease: '网易云音乐' };
+                    const step = isRoaming ? retryCount : (retryCount - 2);
+                    const rawDur = intervalToSec(songInfo.interval) || Number(songInfo.duration) || 0;
+                    const expSec = rawDur > 10000 ? Math.round(rawDur / 1000) : rawDur;
+                    const wantTitle = songInfo.song || songInfo.title || songInfo.name || '';
+                    const wantSinger = songInfo.singer || songInfo.artist || '';
+                    const sourceNames = { tencent: 'QQ音乐', kuwo: '酷我音乐', kugou: '酷狗', netease: '网易云音乐' };
+                    for (let ci = Math.min(step, chain.length - 1); ci < chain.length; ci++) {
+                        const targetSource = chain[ci];
+                        if (!targetSource || targetSource === originalSource) continue;
                         const sourceName = sourceNames[targetSource] || targetSource;
-                        logInfo('crossfade', `切换到${sourceName}备用源，搜索: ${songInfo.song} - ${songInfo.singer}`);
+                        logInfo('crossfade', `切换到${sourceName}备用源，搜索: ${wantTitle} - ${wantSinger}`);
                         try {
+                            let matched = [];
                             if (targetSource === 'kuwo') {
-                                /* 酷我：使用 fetchKuwoSearch 搜索同名歌曲 */
                                 const { fetchKuwoSearch } = await import('../services/musicApi.js');
-                                const kwList = await fetchKuwoSearch(`${songInfo.song || ''} ${songInfo.singer || ''}`.trim(), 5, 1);
-                                if (kwList && kwList.length > 0) {
-                                    const kw = (songInfo.song || '').toLowerCase();
-                                    let best = kwList.find(item => (item.song || '').toLowerCase().includes(kw) && (item.singer || '').toLowerCase().includes((songInfo.singer || '').toLowerCase()));
-                                    if (!best) best = kwList.find(item => (item.song || '').toLowerCase().includes(kw));
-                                    if (!best) best = kwList[0];
-                                    if (best && best.id) {
-                                        retrySongInfo.id = String(best.id);
-                                        retrySongInfo.mid = '';
-                                        retrySongInfo.hash = '';
-                                        retrySongInfo.source = 'kuwo';
-                                        retrySongInfo.cover = best.cover || retrySongInfo.cover;
-                                        logInfo('crossfade', `酷我备用源搜索成功: ${best.song} - ${best.singer} (id=${retrySongInfo.id})`);
-                                    }
-                                }
+                                const kwList = await fetchKuwoSearch(`${wantTitle} ${wantSinger}`.trim(), 8, 1);
+                                matched = rankCrossSourceCandidates(kwList, wantTitle, wantSinger, { expSec });
                             } else if (targetSource === 'kugou') {
-                                /* 酷狗：使用专用搜索接口（以 hash 为播放标识） */
-                                const kgRes = await searchKugouSongs(`${songInfo.song || ''} ${songInfo.singer || ''}`.trim());
-                                if (kgRes && kgRes.success && kgRes.list && kgRes.list.length > 0) {
-                                    const kw = (songInfo.song || '').toLowerCase();
-                                    let best = kgRes.list.find(item => (item.song || '').toLowerCase().includes(kw) && (item.singer || '').toLowerCase().includes((songInfo.singer || '').toLowerCase()));
-                                    if (!best) best = kgRes.list.find(item => (item.song || '').toLowerCase().includes(kw));
-                                    if (!best) best = kgRes.list[0];
-                                    if (best && best.hash) {
-                                        retrySongInfo.id = String(best.hash);
-                                        retrySongInfo.mid = '';
-                                        retrySongInfo.hash = String(best.hash);
-                                        retrySongInfo.cover = best.cover || retrySongInfo.cover;
-                                        retrySongInfo.source = 'kugou';
-                                        logInfo('crossfade', `酷狗备用源搜索成功: ${best.song} - ${best.singer} (hash=${retrySongInfo.id})`);
-                                    } else {
-                                        logWarn('crossfade', '酷狗备用源搜索无结果');
-                                    }
-                                } else {
-                                    logWarn('crossfade', '酷狗备用源搜索无结果');
-                                }
+                                const kgRes = await searchKugouSongs(`${wantTitle} ${wantSinger}`.trim());
+                                const kgList = (kgRes && kgRes.success && Array.isArray(kgRes.list)) ? kgRes.list : [];
+                                matched = rankCrossSourceCandidates(kgList, wantTitle, wantSinger, { expSec });
                             } else {
-                                const searchUrl = `${API_BASE}/${targetSource}?word=${encodeURIComponent(songInfo.song + ' ' + songInfo.singer)}&num=5`;
-                                /* 8秒超时：vkeys 挂起时避免重试流程无限等待 */
-                                const bsCtl = new AbortController();
-                                const bsTimer = setTimeout(() => bsCtl.abort(), 8000);
-                                const searchRes = await fetch(searchUrl, { signal: bsCtl.signal }).then(r => r.json()).catch(() => ({}));
-                                clearTimeout(bsTimer);
-                                if (searchRes.code === 200 && searchRes.data) {
-                                    const list = Array.isArray(searchRes.data) ? searchRes.data : [searchRes.data];
-                                    /* 精确匹配优先 */
-                                    let best = list.find(item => {
-                                        const t = (item.song || '').toLowerCase();
-                                        const s = (item.singer || '').toLowerCase();
-                                        return t.includes(songInfo.song.toLowerCase()) && s.includes(songInfo.singer.toLowerCase());
-                                    });
-                                    if (!best) best = list.find(item => (item.song || '').toLowerCase().includes(songInfo.song.toLowerCase()));
-                                    if (!best) best = list[0];
-                                    if (best) {
-                                        retrySongInfo.id = String(best.id || '');
-                                        retrySongInfo.mid = best.mid || '';
-                                        /* 清除可能残留的酷狗 hash，并同步 source 字段
-                                           （loadOnlineSong 依据 source===kugou 走酷狗分支，残留会导致错误路由） */
-                                        retrySongInfo.hash = '';
-                                        retrySongInfo.source = targetSource;
-                                        retrySongInfo.cover = best.cover || retrySongInfo.cover;
-                                        logInfo('crossfade', `备用源搜索成功: ${best.song} - ${best.singer} (id=${retrySongInfo.id}, mid=${retrySongInfo.mid})`);
-                                    } else {
-                                        logWarn('crossfade', '备用源搜索无结果');
-                                    }
-                                }
+                                const list = await searchCrossSourceCandidates(targetSource, `${wantTitle} ${wantSinger}`.trim());
+                                matched = rankCrossSourceCandidates(list, wantTitle, wantSinger, { expSec });
                             }
+                            const best = matched[0];
+                            if (best && (targetSource !== 'kugou' ? (best.id || best.mid) : best.hash)) {
+                                if (targetSource === 'kuwo') {
+                                    retrySongInfo.id = String(best.id);
+                                    retrySongInfo.mid = '';
+                                    retrySongInfo.mediaMid = '';
+                                    retrySongInfo.hash = '';
+                                } else if (targetSource === 'kugou') {
+                                    retrySongInfo.id = String(best.hash);
+                                    retrySongInfo.mid = '';
+                                    retrySongInfo.mediaMid = '';
+                                    retrySongInfo.hash = String(best.hash);
+                                } else {
+                                    retrySongInfo.id = String(best.id || '');
+                                    retrySongInfo.mid = best.mid || '';
+                                    retrySongInfo.mediaMid = best.mediaMid || '';
+                                    retrySongInfo.hash = '';
+                                }
+                                retrySongInfo.source = targetSource;
+                                retrySongInfo.cover = best.cover || retrySongInfo.cover;
+                                if (best.interval != null) retrySongInfo.interval = best.interval;
+                                if (best.duration != null) retrySongInfo.duration = best.duration;
+                                logInfo('crossfade', `${sourceName}备用源精确匹配成功: ${best.song} - ${best.singer} (id=${retrySongInfo.id}, mid=${retrySongInfo.mid})`);
+                                break;
+                            }
+                            logWarn('crossfade', `${sourceName}备用源无精确匹配，跳过不误选`);
                         } catch (searchErr) {
-                            logWarn('crossfade', '备用源搜索失败:', searchErr);
+                            logWarn('crossfade', `${sourceName}备用源搜索失败:`, searchErr);
                         }
                     }
                 }
@@ -360,7 +344,19 @@ function applyTrackMetadataAfterSwap(track, index) {
         currentTrackIndex = index;
         songTitleEl.textContent = track.title || track.song || track.name;
         songArtistEl.textContent = track.artist || track.singer || '未知歌手';
-        currentSongData = { title: track.title || track.song || track.name, artist: track.artist || track.singer || '未知歌手', cover: track.cover || '', source: track.source || 'local', url: track.url };
+        currentSongData = {
+            title: track.title || track.song || track.name,
+            artist: track.artist || track.singer || '未知歌手',
+            album: track.album || track.albumName || track.albumname || '',
+            cover: track.cover || '',
+            source: track.source || 'local',
+            url: track.url,
+            id: track.id,
+            mid: track.mid,
+            hash: track.hash,
+            duration: track.duration,
+            interval: track.interval,
+        };
         if (typeof window.recordRecentPlay === 'function') window.recordRecentPlay(currentSongData);
         currentSongKey = makeSongKey(currentSongData);
         lyricOffset = getLyricOffset(currentSongKey); updateLyricOffsetUI();
@@ -405,8 +401,25 @@ renderAddToPlaylistList();
  * 去重（source:id）+ 150s 防抖，纯静默失败。
  * ============================================================ */
 let _refillDebounceAt = 0;
+function _pickRefillSource() {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem('selfhost_prefs') : null;
+    const prefs = raw ? JSON.parse(raw) : null;
+    const preferred = prefs && typeof prefs.dailySource === 'string' ? prefs.dailySource : '';
+    if (preferred && selfhostEnabled(preferred)) return preferred;
+  } catch (e) { logCatch('crossfade', e); }
+  for (const s of ['netease', 'kugou', 'qq']) {
+    try { if (selfhostEnabled(s)) return s; } catch (e) { logCatch('crossfade', e); }
+  }
+  return '';
+}
+
 async function maybeQueueRefill() {
   try {
+    if (typeof Aria !== 'undefined' && Aria.roaming && typeof Aria.roaming.isActive === 'function' && Aria.roaming.isActive()) {
+      if (typeof Aria.roaming.onQueueWatermark === 'function') Aria.roaming.onQueueWatermark();
+      return;
+    }
     if (!globalThis.__autoRefill) return;
     const pl = globalThis.playlist;
     if (!Array.isArray(pl) || pl.length <= 2) return;
@@ -414,24 +427,30 @@ async function maybeQueueRefill() {
     if (pl.length - idx > 3) return;                       /* 队列还够，不扰民 */
     const now = Date.now();
     if (_refillDebounceAt && now - _refillDebounceAt < 150000) return;
+    const refillSrc = _pickRefillSource();
+    if (!refillSrc) return;
     _refillDebounceAt = now;
-    const res = await dayRecommend();                      /* 按设置里的 dailySource */
+    const res = await dayRecommend(refillSrc);
     const list = (res && res.list) || [];
     if (!list.length) return;
     let added = 0;
     list.forEach(s => {
-      const src = s.source || 'netease';
-      const id = String(s.id != null ? s.id : '');
+      const src = s.source || refillSrc;
+      const id = String(s.id != null ? s.id : (s.hash || s.mid || ''));
       if (!id) return;
       const en = {
-        url: null, title: s.name || s.song || s.title || '', artist: s.singer || '',
+        url: null, title: s.name || s.song || s.title || '', artist: s.singer || s.artist || '',
         cover: s.cover || '', source: src, id
       };
+      if (s.mid) en.mid = String(s.mid);
+      if (s.hash) en.hash = String(s.hash);
+      if (s.interval != null) en.interval = s.interval;
+      if (s.duration != null) en.duration = s.duration;
       const k = `${src}:${id}`;
       if (!pl.some(p => `${(p.source || '')}:${(p.id || '')}` === k)) { pl.push(en); added++; }
     });
     if (added > 0 && typeof setHint === 'function') setHint(`已自动续推 ${added} 首（每日推荐）`);
-  } catch (e) { /* 静默 */ }
+  } catch (e) { logCatch('crossfade', e); }
 }
 Aria.__maybeQueueRefill = maybeQueueRefill;
 

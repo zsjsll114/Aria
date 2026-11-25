@@ -4,6 +4,7 @@
  * 参照源 web/src/app.js 已删除（拆分完成，勿按旧行号定位）；仅改分片
  * ============================================================ */
 import { playModeBtn, playModeIcon } from './30-dom-refs.js';
+import { translatePhrase } from '../core/i18n.js';
 
 /* 播放方式切换图标路径 */
 const playModeIcons = {
@@ -18,7 +19,14 @@ function updatePlayModeIcon() {
             /* ★ 性能（2026-09-23）：同值跳过 innerHTML 重写（setPlayMode 被重复调同值时省一次 DOM 子树替换） */
             const icon = playModeIcons[playMode];
             if (playModeIcon && icon && playModeIcon.innerHTML !== icon) playModeIcon.innerHTML = icon;
-            if (playModeBtn) playModeBtn.title = playModeTitles[playMode];
+            if (playModeBtn) {
+                const rawTitle = playModeTitles[playMode] || '';
+                const localized = translatePhrase(rawTitle);
+                playModeBtn.title = localized;
+                if (playModeBtn.hasAttribute('data-tooltip')) {
+                    playModeBtn.setAttribute('data-tooltip', localized);
+                }
+            }
             /* 底栏播放方式文本/图标同步（220 挂载的事件驱动钩子，替代原 500ms 轮询） */
             if (typeof globalThis.__updateBottomPlayMode === 'function') globalThis.__updateBottomPlayMode();
         }

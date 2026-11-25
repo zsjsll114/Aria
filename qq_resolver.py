@@ -330,10 +330,12 @@ _GUID_HEX = '0123456789abcdef'
 
 def _p_official(mid, prefix, ext, label):
     guid = ''.join(random.choices(_GUID_HEX, k=32))
-    payload = {"req_0": {"module": "vkey.GetVkeyServerBaseCgi", "method": "CgiGetVkey",
-                         "param": {"guid": guid, "songmid": [mid], "songtype": [0],
-                                   "uin": "0", "loginflag": 1, "platform": "20",
-                                   "filename": [f"{prefix}{mid}{mid}{ext}"]}}}
+    param = {"guid": guid, "songmid": [mid], "songtype": [0],
+             "uin": "0", "loginflag": 1, "platform": "20"}
+    if prefix and ext:
+        param["filename"] = [f"{prefix}{mid}{mid}{ext}"]
+    payload = {"req_0": {"module": "vkey.GetVkeyServerBaseCgi" if prefix else "vkey.GetVkeyServer",
+                         "method": "CgiGetVkey", "param": param}}
     body = json.dumps(payload, separators=(',', ':')).encode('utf-8')
     req = urllib.request.Request('https://u.y.qq.com/cgi-bin/musicu.fcg', data=body, headers={
         'Content-Type': 'application/json', 'User-Agent': UA,
@@ -342,7 +344,7 @@ def _p_official(mid, prefix, ext, label):
         j = json.loads(r.read().decode('utf-8'))
     purl = ((((j.get('req_0') or {}).get('data') or {}).get('midurlinfo') or [{}])[0]).get('purl') or ''
     if not purl:
-        raise _HttpError(f'official no purl ({prefix})')
+        raise _HttpError(f'official no purl ({prefix or "auto"})')
     u = purl if purl.startswith('http') else 'https://isure.stream.qqmusic.qq.com/' + purl.lstrip('/')
     return u, label
 
@@ -482,6 +484,7 @@ def _plans_for(mid, quality):
         ('official:F000', lambda: _p_official(mid, *_OFFICIAL_TIERS[0])),
         ('official:M800', lambda: _p_official(mid, *_OFFICIAL_TIERS[1])),
         ('official:M500', lambda: _p_official(mid, *_OFFICIAL_TIERS[2])),
+        ('official:auto', lambda: _p_official(mid, '', '', 'm4a')),
     ])
     race_master = ('race', [
         ('vkeys:q14', lambda: _p_vkeys(mid, 14)),
@@ -511,13 +514,15 @@ def _plans_for(mid, quality):
             race_320,
             ('seq', [('moeyao', lambda: _p_moeyao(mid))]),
             race_flac,
-            ('seq', [('official:M500', lambda: _p_official(mid, *_OFFICIAL_TIERS[2]))]),
+            ('seq', [('official:M500', lambda: _p_official(mid, *_OFFICIAL_TIERS[2])),
+                     ('official:auto', lambda: _p_official(mid, '', '', 'm4a'))]),
         ]
     if q == '128':
         return [
             ('race', [('official:M500', lambda: _p_official(mid, *_OFFICIAL_TIERS[2])),
                       ('vkeys:q9', lambda: _p_vkeys(mid, 9))]),
-            ('seq', [('moeyao', lambda: _p_moeyao(mid))]),
+            ('seq', [('official:auto', lambda: _p_official(mid, '', '', 'm4a')),
+                     ('moeyao', lambda: _p_moeyao(mid))]),
             race_flac,
         ]
     # 未指定/未知音质：保持旧全阶梯

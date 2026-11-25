@@ -13,6 +13,7 @@ import { setHint, getFavorites, makeSongKey, saveFavorites, toggleFavCore } from
 import { loadPlaylistTrack, openAddToPlaylist } from './135-crossfade.js';
 import { buildCollectionQueue, enqueueTrack } from '../core/playlistQueue.js';
 import { logCatch, logInfo, logWarn, logError } from '../services/log.js';
+import { songSourceIconHtml, sourceTabInnerHtml } from '../utils/platformIcons.js';
 
 const $ = (id) => typeof document !== 'undefined' ? document.getElementById(id) : null;
 
@@ -58,7 +59,11 @@ function openSelfFavorites(initialSrc) {
      避免"无选中/全选中且显示的平台与选中不符"的错乱 */
   const tabs = $('selfFavTabs');
   if (tabs) {
-    tabs.innerHTML = '<button class="source-btn" data-fsrc="qq">QQ音乐</button><button class="source-btn" data-fsrc="kugou">酷狗音乐</button><button class="source-btn" data-fsrc="netease">网易云</button>';
+    tabs.innerHTML = [
+      { id: 'qq', label: 'QQ音乐' },
+      { id: 'kugou', label: '酷狗音乐' },
+      { id: 'netease', label: '网易云' },
+    ].map((it) => `<button class="source-btn" data-fsrc="${esc(it.id)}">${sourceTabInnerHtml(it.id, it.label)}</button>`).join('');
   }
   ov.classList.add('visible');
   state.sub = null;
@@ -226,6 +231,7 @@ function renderSongList(songs) {
       const cover = s.cover || '';
       const np = (window.currentSongData && window.currentSongData.id === String(s.id)) ? ' now-playing-active' : '';
       const isFav = favKeys.has(makeSongKey(s));
+      const srcIconHtml = songSourceIconHtml(s, 13, state.src);
       const coverHtml = cover
         ? `<img class="result-cover" src="${esc(cover)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">`
         : `<div class="result-cover" style="display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,0.1);"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="rgba(255,255,255,0.4)" stroke-width="2"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg></div>`;
@@ -234,7 +240,7 @@ function renderSongList(songs) {
         ${coverHtml}
         <div class="result-info">
           <div class="result-title">${esc(name)}</div>
-          <div class="result-artist">${esc(singer)}${s.source ? ' · ' + ({ tencent: 'QQ', kugou: '酷狗', netease: '网易', kuwo: '酷我' }[s.source] || s.source) : ''}</div>
+          <div class="result-artist result-artist-with-src">${srcIconHtml}<span class="result-artist-txt">${esc(singer)}</span></div>
         </div>
         <div class="result-actions">
           <button class="result-action-btn" data-action="playnext-self" data-i="${i}" title="下一首播放">

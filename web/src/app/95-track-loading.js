@@ -155,7 +155,24 @@ function computeStepTrack(delta, opts) {
 }
 
 function _stepTrack(delta, opts) {
-    const next = computeStepTrack(delta, opts || { reason: 'manual' });
+    const o = opts || { reason: 'manual' };
+    try {
+        if (typeof Aria !== 'undefined' && Aria.roaming && typeof Aria.roaming.onBeforeTrackStep === 'function') {
+            Aria.roaming.onBeforeTrackStep(delta, o);
+        }
+        if (typeof Aria !== 'undefined' && Aria.roaming && typeof Aria.roaming.isActive === 'function' && Aria.roaming.isActive()) {
+            if (delta > 0 && (currentTrackIndex >= playlist.length - 1 || playlist.length === 0)) {
+                if (typeof Aria.roaming.advancePastTail === 'function') {
+                    Aria.roaming.advancePastTail();
+                    return true;
+                }
+            }
+            if (delta < 0 && currentTrackIndex <= 0) {
+                return false;
+            }
+        }
+    } catch (e) { logCatch('trackLoading', e); }
+    const next = computeStepTrack(delta, o);
     if (next.kind === 'stop') {
         return false;
     }

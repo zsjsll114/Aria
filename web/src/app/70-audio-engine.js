@@ -389,7 +389,7 @@ function _ensureVolumeTip() {
             _volumeTip.style.cssText = [
                 'position:fixed;z-index:2147483646;pointer-events:none;white-space:nowrap;',
                 'background:rgba(0,0,0,0.86);color:#fff;font-size:11px;font-weight:600;line-height:1;',
-                'font-family:"Segoe UI","Microsoft YaHei","PingFang SC",sans-serif;',
+                'font-family:var(--app-font-family,"Segoe UI","Microsoft YaHei","PingFang SC",sans-serif);',
                 'padding:6px 10px;border-radius:6px;box-shadow:0 4px 14px rgba(0,0,0,0.35);',
                 'border:1px solid rgba(255,255,255,0.10);opacity:0;visibility:hidden;',
                 'transition:opacity 0.15s ease,visibility 0.15s ease;transform:translate(-50%,-100%);'

@@ -18,6 +18,104 @@
         }
       } catch (e) { /* 非桌面环境忽略 */ }
     </script>
+    <!-- ★ MS Store 式全窗启动屏关键样式（内联于所有外链 CSS 之前）：
+         无论冷启动从 dist-stub/splash.html 导航切入，还是 F5/Ctrl+R 刷新页面，
+         首字节解析即铺满原窗口尺寸，零白屏、零闪烁、与桌面端标题栏无缝衔接。 -->
+    <style id="aria-splash-style">
+      html.aria-desktop { border-radius: 12px; overflow: hidden; background: #0e1017; }
+      html#ariaRoot.aria-desktop #appTitlebar { display: flex !important; }
+      .aria-splash-screen {
+        position: fixed;
+        inset: 0;
+        z-index: 99990;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 18px;
+        background:
+          radial-gradient(62% 54% at 50% 46%, rgba(104, 199, 159, 0.09) 0%, rgba(92, 194, 214, 0.04) 38%, transparent 72%),
+          #0e1017;
+        opacity: 1;
+        transform: scale(1);
+        transition: opacity 0.28s cubic-bezier(0.22, 1, 0.36, 1), transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+        user-select: none;
+        -webkit-user-select: none;
+      }
+      html.aria-desktop .aria-splash-screen {
+        border-radius: 12px;
+        box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+      }
+      .aria-splash-screen.is-leaving {
+        opacity: 0;
+        transform: scale(1.018);
+        pointer-events: none;
+      }
+      .aria-splash-logo-wrap {
+        position: relative;
+        width: 96px;
+        height: 96px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .aria-splash-logo-glow {
+        position: absolute;
+        inset: -26px;
+        border-radius: 50%;
+        background: radial-gradient(circle, rgba(104, 199, 159, 0.24) 0%, rgba(92, 194, 214, 0.1) 46%, transparent 72%);
+        filter: blur(16px);
+        pointer-events: none;
+      }
+      .aria-splash-logo {
+        position: relative;
+        width: 88px;
+        height: 88px;
+        object-fit: contain;
+        filter: drop-shadow(0 12px 26px rgba(0, 0, 0, 0.45));
+        z-index: 1;
+        pointer-events: none;
+        -webkit-user-drag: none;
+      }
+      .aria-splash-brand {
+        font-family: "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif;
+        font-size: 26px;
+        font-weight: 700;
+        letter-spacing: 0.12em;
+        text-indent: 0.12em;
+        color: rgba(244, 248, 246, 0.94);
+        line-height: 1.15;
+        margin-bottom: 10px;
+      }
+      .aria-splash-ring {
+        width: 30px;
+        height: 30px;
+        animation: ariaSplashRotate 1.8s linear infinite;
+      }
+      .aria-splash-ring circle {
+        fill: none;
+        stroke: #68C79F;
+        stroke-width: 2.6;
+        stroke-linecap: round;
+        stroke-dasharray: 1, 150;
+        stroke-dashoffset: 0;
+        animation: ariaSplashDash 1.45s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+      }
+      @keyframes ariaSplashRotate {
+        100% { transform: rotate(360deg); }
+      }
+      @keyframes ariaSplashDash {
+        0%   { stroke-dasharray: 1, 150; stroke-dashoffset: 0; }
+        50%  { stroke-dasharray: 64, 150; stroke-dashoffset: -18; }
+        100% { stroke-dasharray: 64, 150; stroke-dashoffset: -75; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .aria-splash-screen { transition: opacity 0.15s linear; transform: none; }
+        .aria-splash-screen.is-leaving { transform: none; }
+        .aria-splash-ring, .aria-splash-ring circle { animation: none; }
+        .aria-splash-ring circle { stroke-dasharray: 48, 150; }
+      }
+    </style>
     <!-- 专业 NLP 歌词分词引擎: segmentit (中文) + kuromoji.js (日文)
          ★ 延迟 + 按语种分档注入：原先是两条无条件 <script async>，一旦 window.kuromoji
            就位，WordSegmenter 的模块级单例就会在启动瞬间拉起 17MB 日文词典——播中文歌
@@ -104,6 +202,8 @@
     <!-- 297 歌手页：从歌曲卡片的歌手名点进来的全屏页 -->
     <link rel="stylesheet" href="src/styles/artist.css">
     <link rel="stylesheet" href="src/styles/settings.css">
+    <link rel="stylesheet" href="src/styles/workspace-hub.css">
+    <link rel="stylesheet" href="src/styles/roaming.css">
     <style>
     /* ★ 流光隧道修复：PV区域覆盖标题栏（栅格密度由 JS 按色块概率控制） */
     .tunnel-view-container {
@@ -156,6 +256,17 @@
                 </svg>
             </button>
         </div>
+    </div>
+    <!-- MS Store 式全窗启动屏（首帧即现，刷新页面与冷启动无缝一致；bootApp 落地后平滑淡出并自删） -->
+    <div class="aria-splash-screen" id="ariaSplashScreen" role="status" aria-label="Loading Aria">
+        <div class="aria-splash-logo-wrap">
+            <div class="aria-splash-logo-glow"></div>
+            <img class="aria-splash-logo" src="/icons/icon.png?v=aria1" alt="Aria" draggable="false">
+        </div>
+        <div class="aria-splash-brand">Aria</div>
+        <svg class="aria-splash-ring" viewBox="0 0 32 32" aria-hidden="true">
+            <circle cx="16" cy="16" r="12"></circle>
+        </svg>
     </div>
     <!-- 启动公告（解决浏览器自动播放策略） -->
     <div class="welcome-overlay" id="welcomeOverlay" onclick="this.classList.add('hidden');setTimeout(()=>{try{this.remove()}catch(e){}},400)">
@@ -268,11 +379,17 @@
                             <path d="M18.14 20.68c.365 0 .672-.107 1.038-.323l8.508-4.997c.623-.365.938-.814.938-1.37 0-.564-.307-.988-.938-1.361l-8.508-4.997c-.366-.216-.68-.324-1.046-.324-.73 0-1.337.556-1.337 1.569v4.773c-.108-.399-.406-.73-.904-1.021L7.382 7.632c-.357-.216-.672-.324-1.037-.324-.73 0-1.345.556-1.345 1.569v10.235c0 1.013.614 1.569 1.345 1.569.365 0 .68-.108 1.037-.324l8.509-4.997c.49-.29.796-.631.904-1.038v4.79c0 1.013.615 1.569 1.345 1.569z" fill-rule="nonzero"></path>
                         </svg>
                     </button>
-                    <button class="control-button" title="更多" id="moreBtn" aria-label="更多选项">
-                        <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" stroke="none">
-                            <circle cx="5" cy="12" r="2"></circle>
-                            <circle cx="12" cy="12" r="2"></circle>
-                            <circle cx="19" cy="12" r="2"></circle>
+                    <button class="control-button" title="均衡器" id="coverEqBtn" data-tooltip="均衡器" aria-label="均衡器">
+                        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <line x1="4" y1="21" x2="4" y2="14"></line>
+                            <line x1="4" y1="10" x2="4" y2="3"></line>
+                            <line x1="12" y1="21" x2="12" y2="12"></line>
+                            <line x1="12" y1="8" x2="12" y2="3"></line>
+                            <line x1="20" y1="21" x2="20" y2="16"></line>
+                            <line x1="20" y1="12" x2="20" y2="3"></line>
+                            <line x1="1" y1="14" x2="7" y2="14"></line>
+                            <line x1="9" y1="8" x2="15" y2="8"></line>
+                            <line x1="17" y1="16" x2="23" y2="16"></line>
                         </svg>
                     </button>
                 </div>
@@ -394,27 +511,6 @@
         <div class="lyrics-area-wrapper">
             <div class="lyrics-container" id="lyricsContainer">
                 <div class="scroll-container" id="lyricsScroll">
-                </div>
-                <div class="lyrics-empty-state" id="lyricsEmptyState" hidden>
-                    <div class="les-card">
-                        <div class="les-emblem" aria-hidden="true">
-                            <svg viewBox="0 0 48 48" width="38" height="38" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-                                <circle cx="24" cy="24" r="19" stroke-opacity="0.28"/>
-                                <circle cx="24" cy="24" r="11" stroke-opacity="0.16"/>
-                                <path d="M21 30.5V16.8L32 14.2v13"/>
-                                <circle cx="18.3" cy="30.5" r="2.8" fill="currentColor" stroke="none"/>
-                                <circle cx="29.3" cy="27.2" r="2.8" fill="currentColor" stroke="none"/>
-                            </svg>
-                        </div>
-                        <div class="les-title" id="lesTitle">开启你的音乐旅程</div>
-                        <div class="les-desc" id="lesDesc">搜索想听的歌曲，或探索每日推荐与精选歌单</div>
-                        <div class="les-actions" id="lesActions">
-                            <button type="button" class="les-btn les-btn-primary" id="lesSearchBtn">搜索歌曲</button>
-                            <button type="button" class="les-btn" id="lesDailyBtn">每日推荐</button>
-                            <button type="button" class="les-btn" id="lesPlaylistsBtn">我的歌单</button>
-                            <button type="button" class="les-btn les-btn-primary" id="lesModeBtn" hidden>切换视觉模式</button>
-                        </div>
-                    </div>
                 </div>
             </div>
         </div>
@@ -543,49 +639,12 @@
                     </div>
                 </div>
 
-                <!-- 更多菜单按钮 -->
-                <div class="more-menu-wrapper">
-                    <button class="bottom-btn" id="bottomMoreBtn" aria-label="更多选项">
-                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-                            <line x1="3" y1="6" x2="21" y2="6"></line>
-                            <line x1="3" y1="12" x2="21" y2="12"></line>
-                            <line x1="3" y1="18" x2="21" y2="18"></line>
-                        </svg>
-                    </button>
-                    <div class="more-submenu" id="moreSubmenu">
-                        <div class="more-item" id="moreEqItem">
-                            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="7" width="20" height="14" rx="2" ry="2"></rect><path d="M16 3v4M8 3v4M2 11h20"></path></svg>
-                            <span>均衡器</span>
-                            <span class="eq-status" id="moreEqStatus">无损</span>
-                        </div>
-                        <div class="more-item" id="moreDownloadItem">
-                            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
-                            <span>下载</span>
-                        </div>
-                        <!-- 歌词海报（需求 2）：★ 这个静态菜单才是「歌词/PV/隧道」等模式的唯一入口
-                             —— 那些模式下 .player-controls-wrapper 整列隐藏，#moreBtn 根本够不着。 -->
-                        <div class="more-item" id="moreLyricPosterItem">
-                            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"></rect><circle cx="8.5" cy="8.5" r="1.5"></circle><polyline points="21 15 16 10 5 21"></polyline></svg>
-                            <span>歌词海报</span>
-                        </div>
-                        <div class="more-item" id="moreLyricSourceItem">
-                            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 1l4 4-4 4"></path><path d="M3 11V9a4 4 0 0 1 4-4h14"></path><path d="M7 23l-4-4 4-4"></path><path d="M21 13v2a4 4 0 0 1-4 4H3"></path></svg>
-                            <span>切换歌词来源</span>
-                        </div>
-                        <div class="more-item" id="morePlaySourceItem">
-                            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M12 2v4M12 18v4M2 12h4M18 12h4"></path><path d="M4.9 4.9l2.8 2.8M16.3 16.3l2.8 2.8M19.1 4.9l-2.8 2.8M7.7 16.3l-2.8 2.8"></path></svg>
-                            <span>取链详情</span>
-                        </div>
-                        <div class="more-item" id="moreDiagnosticsItem">
-                            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2 6 4-14 2 8h6"></path></svg>
-                            <span id="moreDiagnosticsLabel">应用诊断</span>
-                        </div>
-                        <div class="more-item" id="moreSettingsItem">
-                            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
-                            <span>设置</span>
-                        </div>
-                    </div>
-                </div>
+                <!-- 收藏 -->
+                <button class="bottom-btn bottom-btn-small bottom-favorite-btn" id="bottomFavoriteBtn" data-tooltip="收藏" aria-label="收藏">
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>
+                    </svg>
+                </button>
             </div>
             </div>
             </div>
@@ -614,7 +673,7 @@
                 </button>
             </div>
             <div class="view-mode-cards">
-                <div class="view-mode-card" data-mode="cover" onclick="(function(){var c=document.getElementById('lyricStyleControls');if(!c)return;c.querySelectorAll('.appearance-mode-btn').forEach(function(b){b.classList.toggle('active',b.dataset.mode==='cover')});c.querySelectorAll('[data-mode-section]').forEach(function(s){if(s.dataset.modeSection==='cover'){s.classList.add('active');s.style.setProperty('display','block','important');}else{s.classList.remove('active');s.style.setProperty('display','none','important');}});var pc=document.querySelector('.player-container');if(pc){pc.classList.remove('view-letterpress','view-tategaki','view-flyin','view-wordcloud','view-pv','view-tunnel','view-dimension');pc.classList.add('view-cover');}if(window.switchAppearanceMode)window.switchAppearanceMode('cover');})();">
+                <div class="view-mode-card" data-mode="cover" onclick="(function(){var c=document.getElementById('lyricStyleControls');if(!c)return;c.querySelectorAll('.appearance-mode-btn').forEach(function(b){b.classList.toggle('active',b.dataset.mode==='cover')});c.querySelectorAll('[data-mode-section]').forEach(function(s){if(s.dataset.modeSection==='cover'){s.classList.add('active');s.style.setProperty('display','block','important');}else{s.classList.remove('active');s.style.setProperty('display','none','important');}});if(window.switchAppearanceMode)window.switchAppearanceMode('cover');})();">
                     <div class="view-mode-preview view-mode-preview-cover">
                         <div class="view-mode-mock-cover">
                             <div class="view-mode-mock-disc"></div>
@@ -1093,7 +1152,6 @@
                     <span>识曲</span>
                 </button>
             </div>
-            <div class="status-hint" id="searchHint"></div>
             <div class="search-history" id="searchHistory" style="display:none;"></div>
             <div class="search-results" id="searchResults"></div>
         </div>
@@ -1552,7 +1610,7 @@
             </div>
             <div class="hsv-hex-row">
                 <div class="hsv-preview" id="hsvPreview"></div>
-                <input type="text" class="color-picker-hex" id="colorPickerHex" value="#E8BE6A" maxlength="7" placeholder="#FFFFFF">
+                <input type="text" class="color-picker-hex" id="colorPickerHex" value="#68C79F" maxlength="7" placeholder="#FFFFFF">
             </div>
             <div class="color-picker-actions">
                 <button type="button" class="setting-btn" id="colorPickerCancelBtn">取消</button>
@@ -1709,16 +1767,20 @@
     <!-- 重构入口：分片版（原单文件 ./src/app.js 已删除，勿恢复） -->
     <script type="module" src="./src/app/index.js"></script>
     <script>
-        /* ★ 启动信标：页面真实可用后通知 Rust 端，供导航重试判定与「显示窗口」时机。
-           ★ 必须等到**首帧绘制完成**再上报：窗口在收到信标后才 show()，若在
-             DOMContentLoaded（仅 DOM 就绪、背景层还没画）就上报，窗口会先露出
-             透明/未绘制的底（桌面端表现为整屏透出墙纸色，像一层黄幕），再闪成深色。
-             两层 rAF = 至少一帧真实绘制；800ms 兜底防止 rAF 被节流时永不显示。 */
+        /* ★ 启动信标 + 全窗启动屏退场控制：
+           1) DOMContentLoaded 立即向 Rust 上报 page_loaded，确认主窗口导航成功（不触发无谓重试）；
+           2) #ariaSplashScreen 保持显示直到 180-boot-config.js 跑完 applyAllSettings() + initPlayer()
+              调用 __notifyAriaBootReady() 并经两层 rAF 绘制完成后平滑淡出并移除节点；
+           3) 1600ms 硬超时兜底，确保任何模块异常都不会让启动屏卡死。 */
         (function () {
-            var sent = false;
-            var notify = function () {
-                if (sent) return;
-                sent = true;
+            var pageSent = false;
+            var dismissed = false;
+            var domReady = document.readyState !== 'loading';
+            var bootReady = false;
+
+            var notifyPageLoaded = function () {
+                if (pageSent) return;
+                pageSent = true;
                 try {
                     var t = window.__TAURI__;
                     if (t && t.core && typeof t.core.invoke === 'function') {
@@ -1726,15 +1788,40 @@
                     }
                 } catch (e) {}
             };
-            var afterPaint = function () {
-                requestAnimationFrame(function () { requestAnimationFrame(notify); });
+
+            var dismissSplash = function () {
+                if (dismissed) return;
+                dismissed = true;
+                var el = document.getElementById('ariaSplashScreen');
+                if (!el) return;
+                el.classList.add('is-leaving');
+                setTimeout(function () {
+                    try { el.remove(); } catch (e) {}
+                }, 300);
             };
-            if (document.readyState === 'loading') {
-                document.addEventListener('DOMContentLoaded', afterPaint);
+
+            var tryDismiss = function () {
+                if (dismissed || !domReady || !bootReady) return;
+                requestAnimationFrame(function () { requestAnimationFrame(dismissSplash); });
+            };
+
+            window.__notifyAriaBootReady = function () {
+                bootReady = true;
+                tryDismiss();
+            };
+
+            if (!domReady) {
+                document.addEventListener('DOMContentLoaded', function () {
+                    domReady = true;
+                    notifyPageLoaded();
+                    tryDismiss();
+                });
             } else {
-                afterPaint();
+                notifyPageLoaded();
+                tryDismiss();
             }
-            setTimeout(notify, 800); /* 兜底：rAF 被节流/暂停时也保证信标最终发出 */
+            setTimeout(notifyPageLoaded, 800);
+            setTimeout(dismissSplash, 1600);
         })();
     </script>
 </body>

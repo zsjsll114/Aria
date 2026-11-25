@@ -737,7 +737,7 @@ playlistsListEl?.addEventListener('click', async (e) => {
                     /* 从当前播放队列选歌 */
                     currentTrackIndex = idx;
                     await loadPlaylistTrack(idx);
-                    closePlaylists();
+                    if (!document.body.classList.contains('aria-hub-open')) closePlaylists();
                 } else if (currentPlaylistId) {
                     const playlists = getPlaylists();
                     const pl = playlists.find(p => p.id === currentPlaylistId);
@@ -748,7 +748,7 @@ playlistsListEl?.addEventListener('click', async (e) => {
                         playlist = q.playlist;
                         currentTrackIndex = q.currentTrackIndex;
                         await loadPlaylistTrack(currentTrackIndex);
-                        closePlaylists();
+                        if (!document.body.classList.contains('aria-hub-open')) closePlaylists();
                     }
                 }
                 return;

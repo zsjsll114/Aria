@@ -30,43 +30,108 @@ export function isVitrailInterludeText(text = '') {
 }
 
 /**
+ * 在整首歌范围内推断行时间戳单位缩放因子（1 = 已是毫秒，1000 = 秒）。
+ * ★ 修复逐行 `> 1000` 误判：真实歌曲中 `00:00.20`..`00:01.00` 的毫秒首句会被逐行猜成 200~1000 秒，
+ *   导致 `findActiveVitrailShot` 整首歌锁死在 `isPreIntro` 帧、完全不显示歌词。
+ */
+export function detectVitrailLineTimeScale(lines = []) {
+    if (!Array.isArray(lines) || lines.length === 0) return 1000;
+    for (const l of lines) {
+        if (!l || typeof l !== 'object') continue;
+        const t = Number(l.start ?? l.time ?? 0) || 0;
+        const e = Number(l.end ?? 0) || 0;
+        if (t > 1000 || e > 1000) return 1;
+        if (e > t && (e - t) > 120) return 1;
+        if (l.wordTiming === 'synthesized') return 1;
+        if (Array.isArray(l.words)) {
+            for (const w of l.words) {
+                if (!w) continue;
+                const ws = Number(w.start ?? w.startTime ?? 0) || 0;
+                const we = Number(w.end ?? w.endTime ?? 0) || 0;
+                if (we > ws && (we - ws) > 20) return 1;
+            }
+        }
+    }
+    return 1000;
+}
+
+function toMsFromLineRaw(raw, scale) {
+    const v = Number(raw);
+    if (!Number.isFinite(v) || v <= 0) return 0;
+    return Math.round(v * scale);
+}
+
+/**
  * 将单行歌词标准化为逐字时间数组 { char, start, end, wordIndex }（单位 ms）
  */
-export function normalizeVitrailLineGraphemes(line, nextLineTimeSec = 0) {
-    const rawTime = Number(line?.time ?? line?.start ?? 0) || 0;
-    const lineStartMs = Math.max(0, Math.round(rawTime > 1000 ? rawTime : rawTime * 1000));
+export function normalizeVitrailLineGraphemes(line, nextLineTimeSec = 0, explicitLineScale = 0) {
+    const rawTime = Number(line?.start ?? line?.time ?? 0) || 0;
     const rawNext = Number(nextLineTimeSec) || 0;
-    const nextMs = rawNext > 1000 ? rawNext : rawNext * 1000;
-    const rawEndMs = nextMs > lineStartMs ? Math.round(nextMs) : lineStartMs + 3600;
-    const lineEndMs = Math.max(lineStartMs + 420, rawEndMs);
+    const rawExplicitEnd = line?.end != null ? Number(line.end) : NaN;
+    const rawDuration = Number(line?.duration) || 0;
+    const lineScale = explicitLineScale > 0
+        ? explicitLineScale
+        : ((rawTime > 1000 || rawNext > 1000 || (Number.isFinite(rawExplicitEnd) && rawExplicitEnd > 1000)
+            || (Number.isFinite(rawExplicitEnd) && rawExplicitEnd - rawTime > 120)
+            || (rawNext - rawTime > 120)
+            || rawDuration > 120)
+            ? 1
+            : 1000);
+
+    const lineStartMs = Math.max(0, toMsFromLineRaw(rawTime, lineScale));
+    const nextMs = toMsFromLineRaw(rawNext, lineScale);
+    const explicitEndMs = Number.isFinite(rawExplicitEnd) && rawExplicitEnd > 0
+        ? toMsFromLineRaw(rawExplicitEnd, lineScale)
+        : (rawDuration > 0
+            ? lineStartMs + Math.round(rawDuration * (rawDuration > 60 || lineScale === 1 ? 1 : 1000))
+            : 0);
+
+    const fallbackEndMs = explicitEndMs > lineStartMs
+        ? (nextMs > lineStartMs ? Math.min(nextMs, explicitEndMs) : explicitEndMs)
+        : (nextMs > lineStartMs ? nextMs : lineStartMs + 3600);
+    const lineEndMs = Math.max(lineStartMs + 420, fallbackEndMs);
     const text = String(line?.original ?? line?.text ?? '').trim();
 
     if (Array.isArray(line?.words) && line.words.length > 0) {
+        // 统一按整行判断 words 单位，兼顾「line=秒 + words=毫秒」与「整首毫秒含 <600ms 首字」
+        let wordsInMs = lineScale === 1;
+        if (!wordsInMs) {
+            for (const w of line.words) {
+                if (!w) continue;
+                const ws = typeof w.start === 'number' ? w.start : (typeof w.startTime === 'number' ? w.startTime : 0);
+                const we = typeof w.end === 'number' ? w.end : (typeof w.endTime === 'number' ? w.endTime : 0);
+                if (ws > 600 || we > 600 || (we > ws && (we - ws) > 20)) {
+                    wordsInMs = true;
+                    break;
+                }
+            }
+        }
+        const wordScale = wordsInMs ? 1 : 1000;
+
         const out = [];
         let cursor = 0;
         for (let i = 0; i < line.words.length; i++) {
             const w = line.words[i];
             const wText = String(w?.word ?? w?.text ?? '');
             if (!wText) continue;
+            const hasWStart = typeof w.start === 'number' || typeof w.startTime === 'number';
             const rawWStart = typeof w.start === 'number'
                 ? w.start
-                : (typeof w.startTime === 'number' ? w.startTime : lineStartMs / 1000);
-            const start = Math.round(
-                rawWStart < 600 && lineStartMs > 1000
-                    ? rawWStart * 1000
-                    : (rawWStart < 600 ? rawWStart * 1000 : rawWStart),
-            );
+                : (typeof w.startTime === 'number' ? w.startTime : 0);
+            const start = hasWStart
+                ? Math.max(0, Math.round(rawWStart * wordScale))
+                : lineStartMs;
             const rawWEnd = typeof w.end === 'number'
                 ? w.end
                 : (typeof w.endTime === 'number' ? w.endTime : 0);
             const dur = Math.round(
                 typeof w.duration === 'number'
-                    ? (w.duration < 30 ? w.duration * 1000 : w.duration)
+                    ? (w.duration < 30 && wordScale === 1000 ? w.duration * 1000 : w.duration)
                     : 260,
             );
             const end = Math.max(
                 start + 80,
-                rawWEnd > 0 ? Math.round(rawWEnd < 600 ? rawWEnd * 1000 : rawWEnd) : start + dur,
+                rawWEnd > 0 ? Math.round(rawWEnd * wordScale) : start + dur,
             );
 
             // 若整行原文在当前词前带空白，且 wText 与上个字未携带空白，精确按原文补回词间空格
@@ -423,18 +488,42 @@ export function compileVitrailProgram({
     }
 
     const baseSeed = songProfile?.seed || hashVitrailString(songData?.title || 'vitrail');
+    const lineScale = detectVitrailLineTimeScale(valid);
+
+    if (valid.length > 0) {
+        const firstText = String(valid[0]?.original ?? valid[0]?.text ?? '').trim();
+        const firstStartMs = toMsFromLineRaw(valid[0]?.start ?? valid[0]?.time ?? 0, lineScale);
+        if (firstText && !isVitrailInterludeText(firstText) && firstStartMs > INTERLUDE_GAP_MS) {
+            shots.push({
+                index: 0,
+                kind: 'interlude',
+                lineIndex: -1,
+                startSec: 0,
+                endSec: firstStartMs / 1000,
+                text: songData?.title ? `${songData.title}` : 'Intro',
+                subLabel: 'SANCTUARY PRELUDE · 前奏巡礼',
+                translation: '',
+                romaji: '',
+                movement: 'horizon',
+                isChorus: false,
+                songSeed: baseSeed,
+                seed: (baseSeed + 313) >>> 0,
+                graphemes: [],
+                lineGraphemes: [],
+                lineGraphemeOffset: 0,
+            });
+        }
+    }
 
     for (let i = 0; i < valid.length; i++) {
         const line = valid[i];
         const nextLine = valid[i + 1];
-        const nextTimeSec = nextLine ? (nextLine.time ?? nextLine.start ?? 0) : 0;
+        const nextTimeSec = nextLine ? (nextLine.start ?? nextLine.time ?? 0) : 0;
         const text = String(line?.original ?? line?.text ?? '').trim();
 
         if (!text || isVitrailInterludeText(text)) {
-            const rawStart = Number(line?.time ?? line?.start ?? 0) || 0;
-            const startMs = Math.max(0, Math.round(rawStart > 1000 ? rawStart : rawStart * 1000));
-            const rawNext = Number(nextTimeSec) || 0;
-            const nextMs = rawNext > 1000 ? rawNext : rawNext * 1000;
+            const startMs = Math.max(0, toMsFromLineRaw(line?.start ?? line?.time ?? 0, lineScale));
+            const nextMs = toMsFromLineRaw(nextTimeSec, lineScale);
             const endMs = nextMs > startMs ? nextMs : startMs + 5000;
             shots.push({
                 index: shots.length,
@@ -457,11 +546,10 @@ export function compileVitrailProgram({
             continue;
         }
 
-        const lineGraphemes = normalizeVitrailLineGraphemes(line, nextTimeSec);
+        const lineGraphemes = normalizeVitrailLineGraphemes(line, nextTimeSec, lineScale);
         const lineStartMs = lineGraphemes[0]?.start ?? 0;
         const rawEndMs = lineGraphemes[lineGraphemes.length - 1]?.end ?? (lineStartMs + 3200);
-        const rawNext = Number(nextTimeSec) || 0;
-        const nextMs = rawNext > 1000 ? rawNext : rawNext * 1000;
+        const nextMs = toMsFromLineRaw(nextTimeSec, lineScale);
         const isChorus = Boolean(line?.isChorus || line?.chorus || (textFreq.get(text.toLowerCase()) || 0) >= 2);
         chorusFlags.push(isChorus);
 
@@ -475,19 +563,28 @@ export function compileVitrailProgram({
             const ch = chunks[c];
             const exactOffset = lineGraphemes.indexOf(ch[0]);
             const chStart = ch[0]?.start ?? lineStartMs;
+            const rawTailEnd = ch[ch.length - 1]?.end ?? rawEndMs;
+            const hasInterludeGap = nextMs > lineStartMs && (nextMs - rawTailEnd) >= INTERLUDE_GAP_MS;
             const chEnd = c < chunks.length - 1
                 ? (chunks[c + 1][0]?.start ?? ch[ch.length - 1].end)
-                : Math.max(ch[ch.length - 1]?.end ?? rawEndMs, nextMs > lineStartMs && (nextMs - (ch[ch.length - 1]?.end ?? rawEndMs)) < INTERLUDE_GAP_MS ? nextMs : (ch[ch.length - 1]?.end ?? rawEndMs) + 300);
+                : Math.max(
+                    rawTailEnd,
+                    nextMs > lineStartMs
+                        ? (hasInterludeGap ? Math.min(nextMs - 200, rawTailEnd + 300) : nextMs)
+                        : rawTailEnd + 300,
+                );
 
             const shotIndex = shots.length;
+            const prevStartSec = shotIndex > 0 ? shots[shotIndex - 1].startSec : 0;
+            const startSec = Math.max(prevStartSec, chStart / 1000);
             shots.push({
                 index: shotIndex,
                 kind: 'lyric',
                 lineIndex: i,
                 chunkIndex: c,
                 totalChunks: chunks.length,
-                startSec: chStart / 1000,
-                endSec: Math.max(chStart / 1000 + 0.35, chEnd / 1000),
+                startSec,
+                endSec: Math.max(startSec + 0.35, chEnd / 1000),
                 text: ch.map((g) => g.char).join(''),
                 translation: String(line?.translation || '').trim(),
                 romaji: String(line?.romaji || '').trim(),
@@ -501,9 +598,9 @@ export function compileVitrailProgram({
             });
         }
 
-        // 若与下一句间隔超过 4.5s，自动插入静谧建筑间奏镜头
+        // 若与下一句间隔超过 4.5s，自动插入静谧建筑间奏镜头（消除 +300ms 收尾造成的 4.5~4.8s 盲区）
         const tailEndMs = shots[shots.length - 1].endSec * 1000;
-        if (nextMs > tailEndMs + INTERLUDE_GAP_MS) {
+        if (nextMs > tailEndMs + INTERLUDE_GAP_MS || (tailEndMs < nextMs && (nextMs - rawEndMs) >= INTERLUDE_GAP_MS && (nextMs - tailEndMs) >= 1200)) {
             shots.push({
                 index: shots.length,
                 kind: 'interlude',

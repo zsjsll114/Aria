@@ -109,6 +109,7 @@ export function normalizeQueueTrack(raw, fallbackSource = '') {
         mvHash: raw.mvHash || '',
     };
 
+    if (raw.mediaMid || raw.strMediaMid) track.mediaMid = String(raw.mediaMid || raw.strMediaMid);
     if (raw.interval != null) track.interval = raw.interval;
     if (raw.duration != null) track.duration = raw.duration;
     if (raw.dt != null) track.dt = raw.dt;

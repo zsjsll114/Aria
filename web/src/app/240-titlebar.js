@@ -199,7 +199,7 @@ import { pickInk, relativeLuminance } from '../utils/colorUtils.js'; // 感知�
        会吞掉后续 dblclick 事件，不能依赖 dblclick 监听。 */
     tb.addEventListener('mousedown', (e) => {
       if (e.button !== 0) return;
-      if (e.target.closest && e.target.closest('.tb-btn')) return; // 按钮区不参与拖动
+      if (e.target.closest && e.target.closest('.tb-btn, .aria-tb-nodrag, input, button')) return; // 按钮、输入框与导航控件不参与拖动
       try {
         if (e.detail >= 2) {
           appWindow.toggleMaximize();

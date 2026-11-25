@@ -88,6 +88,12 @@ html#ariaRoot body.perf-minimal .player-container.view-vitrail .bottom-control-b
     height: 100%;
     display: block;
     pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.24s var(--e-enter-soft);
+}
+
+.vis-vitrail-canvas.is-ready {
+    opacity: 1;
 }
 
 .vis-vitrail-subtitles {

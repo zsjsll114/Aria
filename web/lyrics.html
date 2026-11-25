@@ -102,8 +102,8 @@
     position: absolute;
     left: 0; top: 0.75em; /* 补回上移的 0.75em：与底层描边字逐像素重合 */
     width: 100%;
-    color: var(--dtk-hl, #E8BE6A);
-    text-shadow: 0 0 10px var(--dtk-hl-glow, rgba(232, 190, 106, .35));
+    color: var(--dtk-hl, #68C79F);
+    text-shadow: 0 0 10px var(--dtk-hl-glow, rgba(104, 199, 159, .35));
     -webkit-text-stroke: 0;
   }
 
@@ -178,8 +178,8 @@
   /* P1：fallback 一律对齐主题色。--dtk-hl 由 tokens.css 保证已定义，
      这里的字面量只在 tokens.css 加载失败时生效，不应再是青/黄另一套色系
      （原先 #tLock.on 是青底金字，正是「桌面歌词与主窗两套色」的分裂点之一）。 */
-  #tLock.on { color: var(--dtk-hl, #E8BE6A); background: color-mix(in srgb, var(--dtk-hl, #E8BE6A) 20%, transparent); }
-  #tEmc.on { color: var(--dtk-hl, #E8BE6A); background: color-mix(in srgb, var(--dtk-hl, #E8BE6A) 22%, transparent); }
+  #tLock.on { color: var(--dtk-hl, #68C79F); background: color-mix(in srgb, var(--dtk-hl, #68C79F) 20%, transparent); }
+  #tEmc.on { color: var(--dtk-hl, #68C79F); background: color-mix(in srgb, var(--dtk-hl, #68C79F) 22%, transparent); }
 
   #hint {
     position: absolute;
@@ -411,7 +411,10 @@
        每 120ms 跑一次，原先总是用 payload 的主界面实测样式覆盖设置值，
        设置只在启动瞬间生效、第一次推送即被冲掉 */
     const ff = window.__dtkUserFf || s.lyricFontFamily || s.fontFamily;
-    if (ff) { try { document.body.style.fontFamily = ff; } catch (_) {} }
+    if (ff) {
+      try { document.body.style.fontFamily = ff; } catch (_) {}
+      loadDtkCustomFont(ff);
+    }
     /* ★ 字号跟随：主界面原文行字号 → --fs-main（歌词/翻译/标题全部随之缩放）
        双保险钳制 14~72px，防止异常大字号（如词云排版）把桌面歌词放大
        ★ 用户显式设置优先：设置里选过字号（__dtkUserFs）时跟随字段不再覆盖 */
@@ -533,7 +536,12 @@
     if (typeof BroadcastChannel !== 'undefined') {
       var dtkBc = new BroadcastChannel('aria_dtk_sync');
       dtkBc.onmessage = function (ev) {
-        if (ev && typeof ev.data === 'string') handlePayloadJson(ev.data);
+        if (!ev) return;
+        if (ev.data === '__dtk_settings__' || (ev.data && ev.data.__dtkSettingsSync)) {
+          applyDtkSettings();
+          return;
+        }
+        if (typeof ev.data === 'string') handlePayloadJson(ev.data);
       };
     }
   } catch (_) {}
@@ -604,42 +612,107 @@
   var DTK_SYS_FAMILIES = ['noto serif sc', 'simsun', 'songti sc', 'kaiti', 'stkaiti',
     'kaiti sc', 'simhei', 'microsoft yahei', 'pingfang sc', 'fangsong', 'stfangsong',
     'consolas', 'jetbrains mono', 'courier new', 'sans-serif', 'serif', 'monospace'];
-  window.__dtkLoadedFf = null;
-  function loadDtkCustomFont() {
-    var ff = null;
-    try { ff = localStorage.getItem('aria_dtk_fontfamily'); } catch (_) { return; }
+  window.__dtkLoadedFamilies = window.__dtkLoadedFamilies || {};
+  window.__dtkLoadingFamilies = window.__dtkLoadingFamilies || {};
+  function dtkDiskKey(name) {
+    var h = 2166136261;
+    var s = String(name || '');
+    for (var i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return 'custom_disk_' + (h >>> 0).toString(36);
+  }
+  function loadDtkUrlFont(familyName, fontUrl, isVf) {
+    var key = familyName.toLowerCase();
+    if (window.__dtkLoadedFamilies[key] || window.__dtkLoadingFamilies[key]) return;
+    window.__dtkLoadingFamilies[key] = true;
+    try {
+      var face = isVf
+        ? new FontFace(familyName, 'url("' + fontUrl + '")', { weight: '100 900' })
+        : new FontFace(familyName, 'url("' + fontUrl + '")');
+      face.load().then(function (f) {
+        document.fonts.add(f);
+        window.__dtkLoadedFamilies[key] = true;
+        delete window.__dtkLoadingFamilies[key];
+        try { if (window.__lastSt) renderState(window.__lastSt); } catch (_) {}
+        requestAnimationFrame(function () { requestAnimationFrame(autoResize); });
+      }).catch(function () { delete window.__dtkLoadingFamilies[key]; });
+    } catch (_) { delete window.__dtkLoadingFamilies[key]; }
+  }
+  function loadDtkCustomFont(overrideFf) {
+    var ff = overrideFf || null;
+    var userFf = null;
+    var fontUrl = null;
+    var fontVf = false;
+    try {
+      userFf = localStorage.getItem('aria_dtk_fontfamily');
+      if (!ff) ff = userFf;
+      if (ff === userFf) {
+        fontUrl = localStorage.getItem('aria_dtk_fonturl');
+        fontVf = localStorage.getItem('aria_dtk_fontvf') === '1';
+      }
+    } catch (_) { return; }
     if (!ff || ff === 'default') return;
-    var first = String(ff).split(',')[0].replace(/['"]/g, '').trim().toLowerCase();
+    var firstRaw = String(ff).split(',')[0].replace(/['"]/g, '').trim();
+    var first = firstRaw.toLowerCase();
     if (!first || DTK_SYS_FAMILIES.indexOf(first) >= 0) return;
-    if (window.__dtkLoadedFf === first) return; /* 已注入，防重复 */
-    var req = indexedDB.open('lyrics_player_fonts', 1);
-    req.onsuccess = function (e) {
-      var db = e.target.result;
-      try {
-        var getAll = db.transaction(['fonts'], 'readonly').objectStore('fonts').getAll();
-        getAll.onsuccess = function () {
-          var recs = getAll.result || [];
-          for (var i = 0; i < recs.length; i++) {
-            var rec = recs[i];
-            if (rec && rec.family && String(rec.family).toLowerCase() === first && rec.buffer) {
-              window.__dtkLoadedFf = first;
-              try {
-                var isVf = /(^|[-_.\s])vf([-_.\s]|$)|variable/i.test(
-                  (rec.label || '') + ' ' + (rec.family || '') + ' ' + (rec.fileName || ''));
-                var face = isVf
-                  ? new FontFace(rec.family, rec.buffer, { weight: '100 900' })
-                  : new FontFace(rec.family, rec.buffer);
-                face.load().then(function (f) {
-                  document.fonts.add(f);
-                  try { if (window.__lastSt) renderState(window.__lastSt); } catch (_) {}
-                }).catch(function () { window.__dtkLoadedFf = null; });
-              } catch (_) { window.__dtkLoadedFf = null; }
-              break;
+    if (window.__dtkLoadedFamilies[first] || window.__dtkLoadingFamilies[first]) return;
+
+    /* 1) 若主界面直传了磁盘字体 URL（/src/font/...），直接 URL 注册并加载 */
+    if (fontUrl) {
+      loadDtkUrlFont(firstRaw, fontUrl, fontVf || /(^|[-_.\s])vf([-_.\s]|$)|variable/i.test(firstRaw + ' ' + fontUrl));
+      return;
+    }
+
+    /* 2) 回退查同源 IndexedDB（用户上传或 Jizura 字体包） */
+    try {
+      var req = indexedDB.open('lyrics_player_fonts', 1);
+      req.onsuccess = function (e) {
+        var db = e.target.result;
+        try {
+          var getAll = db.transaction(['fonts'], 'readonly').objectStore('fonts').getAll();
+          getAll.onsuccess = function () {
+            var recs = getAll.result || [];
+            for (var i = 0; i < recs.length; i++) {
+              var rec = recs[i];
+              if (rec && rec.family && String(rec.family).toLowerCase() === first && rec.buffer) {
+                window.__dtkLoadingFamilies[first] = true;
+                try {
+                  var isVf = /(^|[-_.\s])vf([-_.\s]|$)|variable/i.test(
+                    (rec.label || '') + ' ' + (rec.family || '') + ' ' + (rec.fileName || ''));
+                  var face = isVf
+                    ? new FontFace(rec.family, rec.buffer, { weight: '100 900' })
+                    : new FontFace(rec.family, rec.buffer);
+                  face.load().then(function (f) {
+                    document.fonts.add(f);
+                    window.__dtkLoadedFamilies[first] = true;
+                    delete window.__dtkLoadingFamilies[first];
+                    try { if (window.__lastSt) renderState(window.__lastSt); } catch (_) {}
+                  }).catch(function () { delete window.__dtkLoadingFamilies[first]; });
+                } catch (_) { delete window.__dtkLoadingFamilies[first]; }
+                return;
+              }
             }
-          }
-        };
-      } catch (_) {}
-    };
+            /* 3) IDB 里磁盘字体 buffer 为 null 时，查 /api/font/list 解析 URL（如「默认（跟随全局字体）」） */
+            fetch('/api/font/list').then(function (r) { return r.ok ? r.json() : []; }).then(function (list) {
+              var arr = Array.isArray(list) ? list : (list && list.fonts) || [];
+              for (var j = 0; j < arr.length; j++) {
+                var bf = arr[j];
+                var fn = (bf && (bf.fileName || bf.name)) || '';
+                var bn = ((bf && bf.name) || fn).replace(/\.[^.]+$/, '');
+                var computedFam = ('CustomFont_' + dtkDiskKey(fn || bn)).toLowerCase();
+                if (bf && bf.url && (computedFam === first || bn.toLowerCase() === first)) {
+                  var isVfUrl = /(^|[-_.\s])vf([-_.\s]|$)|variable/i.test(bn + ' ' + fn + ' ' + bf.url);
+                  loadDtkUrlFont(firstRaw, bf.url, isVfUrl);
+                  return;
+                }
+              }
+            }).catch(function () {});
+          };
+        } catch (_) {}
+      };
+    } catch (_) {}
   }
   function applyDtkSettings() {
     try {
@@ -652,11 +725,13 @@
       window.__dtkUserFf = (ff && ff !== 'default') ? ff : null;
       if (window.__dtkUserFf) {
         document.documentElement.style.setProperty('--dtk-font', window.__dtkUserFf);
+        document.body.style.fontFamily = window.__dtkUserFf;
       } else {
         document.documentElement.style.removeProperty('--dtk-font');
+        document.body.style.fontFamily = (window.__lastSt && (window.__lastSt.lyricFontFamily || window.__lastSt.fontFamily)) || '';
       }
-      /* 自定义字体注入（family 未注册时从 IndexedDB 自举） */
-      loadDtkCustomFont();
+      /* 自定义字体注入（优先 aria_dtk_fonturl / IDB / 后端字体表） */
+      loadDtkCustomFont(window.__dtkUserFf);
       if (localStorage.getItem('aria_dtk_emwords') === '0') {
         window.__emcOn = false;
         applyEmcUI();
@@ -675,7 +750,7 @@
   }
   applyDtkSettings();
   window.addEventListener('storage', function (e) {
-    if (e.key === 'aria_dtk_fontsize' || e.key === 'aria_dtk_fontfamily' || e.key === 'aria_dtk_emwords') {
+    if (e.key === 'aria_dtk_fontsize' || e.key === 'aria_dtk_fontfamily' || e.key === 'aria_dtk_fonturl' || e.key === 'aria_dtk_fontvf' || e.key === 'aria_dtk_emwords') {
       applyDtkSettings();
     }
   });

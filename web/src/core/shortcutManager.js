@@ -117,11 +117,11 @@ export function handleShortcutKeys(event, ctx) {
         event.preventDefault();
         playBtn.click();
     } else if (key === sc.prev) {
-        if (inInput || event.ctrlKey) return true;
+        if (inInput || event.ctrlKey || event.altKey || event.metaKey) return true;
         event.preventDefault();
         prevBtn.click();
     } else if (key === sc.next) {
-        if (inInput || event.ctrlKey) return true;
+        if (inInput || event.ctrlKey || event.altKey || event.metaKey) return true;
         event.preventDefault();
         nextBtn.click();
     } else if (key === sc.volumeUp) {
@@ -150,7 +150,8 @@ export function handleShortcutKeys(event, ctx) {
     } else if (key === sc.more) {
         if (inInput) return true;
         event.preventDefault();
-        moreBtn.click();
+        const targetMore = (typeof document !== 'undefined' && document.getElementById('ariaStageMoreBtn')) || moreBtn;
+        targetMore?.click();
     } else {
         return false;
     }

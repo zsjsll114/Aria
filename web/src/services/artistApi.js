@@ -31,6 +31,7 @@
  * ============================================================ */
 import { logCatch, logWarn } from './log.js';
 import { selfhostKeyOf } from './playSource.js';
+import { cleanKugouSongMeta } from '../utils/formatters.js';
 
 const SH_TIMEOUT = 8000;
 const enc = encodeURIComponent;
@@ -379,18 +380,27 @@ export async function fetchArtist(artist, opts = {}) {
                 d.album_count ? `${d.album_count} 张专辑` : '',
                 d.audio_count ? `${d.audio_count} 首歌` : '',
             ].filter(Boolean).join(' · ');
-        result.songs = /** @type {any[]} */ (((audJ || {}).data) || []).map(s => ({
-            id: s.hash || s.hash_320 || '',
-            mid: s.hash || s.hash_320 || '',
-            song: s.audio_name || '',
-            singer: s.author_name || result.name,
-            /* 酷狗 audios 不带歌手对象（作者就是本人），留空而不是塞假 ID */
-            artists: [],
-            album: s.album_name || '',
-            cover: kgUrl((s.trans_param || {}).union_cover, 400),
-            interval: toSec(s.timelength),
-            source: 'kugou',
-        })).filter(s => s.id);
+        result.songs = /** @type {any[]} */ (((audJ || {}).data) || []).map(s => {
+            const cleanKg = cleanKugouSongMeta({
+                song: s.ori_audio_name || s.audio_name || '',
+                oriSongName: s.ori_audio_name || '',
+                suffix: s.suffix_audio_name || '',
+                fileName: s.filename || s.audio_name || '',
+                singer: s.author_name || result.name,
+            });
+            return {
+                id: s.hash || s.hash_320 || '',
+                mid: s.hash || s.hash_320 || '',
+                song: cleanKg.song,
+                singer: cleanKg.singer || result.name,
+                /* 酷狗 audios 不带歌手对象（作者就是本人），留空而不是塞假 ID */
+                artists: [],
+                album: s.album_name || '',
+                cover: kgUrl((s.trans_param || {}).union_cover, 400),
+                interval: toSec(s.timelength),
+                source: 'kugou',
+            };
+        }).filter(s => s.id);
         result.albums = /** @type {any[]} */ (((albJ || {}).data) || []).map(al => ({
             id: String(al.album_id || ''),
             name: al.album_name || '',

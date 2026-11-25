@@ -245,8 +245,6 @@ function updateSearchView() {
     }
     Aria.__clearSongView?.(searchResultsEl);
     if (searchResultsEl) searchResultsEl.innerHTML = '';
-    const hintEl = document.getElementById('searchHint');
-    if (hintEl) { hintEl.textContent = ''; hintEl.style.opacity = '0'; }
     if (word) {
         scheduleSuggest(word, searchSource);
     } else {
