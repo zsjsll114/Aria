@@ -1,0 +1,765 @@
+/* ============================================================
+ * sumi.css — 「浮墨 · Sumi」宋画留白山水 × 点字刻宋诗行 × 石刻朱砂白文印
+ *
+ * 完整东方书画动效链：
+ *   1. 离场「散墨归岚」(.sumi-poem-leaving)：旧句轻柔飘散化岚，不硬切；
+ *   2. 进场「落纸成形」(.sumi-unit 错峰落笔 + .sumi-foot-rule 自绘墨线 + 译文轻浮)；
+ *   3. 逐字「笔锋润墨」(--ink-p 60fps 柔边渐染：竖排自上而下，横排自左向右，微颤润纸)；
+ *   4. 落款「吟罢钤印」(.sumi-seal-stamp 手按石印沉落 + .is-cadence 句末微温)。
+ * ============================================================ */
+
+/* 随仓追踪字体「点字刻宋」（极具雕版刀味与书刻笔锋，非呆板印刷宋体或黑体） */
+@font-face {
+    font-family: "AriaSumiKeSong";
+    src: url("../font/814e0f2142689b2212de0cf8a2c4f571.ttf") format("truetype");
+    font-weight: 100 900;
+    font-style: normal;
+    font-display: swap;
+}
+
+.player-container.view-sumi,
+.preview-player.view-sumi {
+    position: relative;
+    overflow: hidden;
+    padding: 0 !important;
+    width: 100%;
+    height: 100%;
+    flex-direction: column;
+    background: #10141c !important;
+}
+
+.player-container.view-sumi.sumi-light-paper,
+.preview-player.view-sumi.sumi-light-paper {
+    background: #f3eee3 !important;
+}
+
+.player-container.view-sumi .player-controls-wrapper,
+.player-container.view-sumi .lyrics-area-wrapper,
+.preview-player.view-sumi .cover-area,
+.preview-player.view-sumi .preview-cover-area,
+.preview-player.view-sumi .lyrics-container,
+.preview-player.view-sumi .preview-lyrics-container,
+.preview-player.view-sumi .scroll-container,
+.preview-player.view-sumi .preview-lyrics-scroll,
+.preview-player.view-sumi .preview-wireframes {
+    display: none !important;
+}
+
+body:not(.mv-bg-on) .player-container.view-sumi .blur-background,
+body:not(.mv-bg-on) .player-container.view-sumi .color-overlay {
+    display: none !important;
+}
+
+.player-container.view-sumi .top-action-buttons {
+    display: flex !important;
+    position: absolute !important;
+    top: calc(var(--titlebar-top-offset, 0px) + clamp(10px, 2vh, 30px)) !important;
+    right: clamp(10px, 2vw, 30px) !important;
+    z-index: 100 !important;
+    pointer-events: auto !important;
+}
+
+.player-container.view-sumi .bottom-control-bar {
+    display: flex !important;
+    position: absolute !important;
+    bottom: 20px !important;
+    left: 50% !important;
+    transform: translateX(-50%) !important;
+    z-index: 90 !important;
+    margin: 0 !important;
+    background: rgba(16, 18, 26, 0.52) !important;
+    backdrop-filter: blur(24px) saturate(165%) !important;
+    -webkit-backdrop-filter: blur(24px) saturate(165%) !important;
+    border: 1px solid rgba(255, 255, 255, 0.14) !important;
+    border-radius: 24px !important;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.30) !important;
+    pointer-events: auto !important;
+}
+
+.player-container.view-sumi .flyin-translation-area {
+    display: none !important;
+}
+
+html#ariaRoot.is-software-renderer .player-container.view-sumi .bottom-control-bar,
+html#ariaRoot body.perf-low .player-container.view-sumi .bottom-control-bar,
+html#ariaRoot body.perf-minimal .player-container.view-sumi .bottom-control-bar {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    background: rgba(18, 19, 24, 0.92) !important;
+}
+
+html#ariaRoot.is-software-renderer .sumi-seal-stone,
+html#ariaRoot body.perf-low .sumi-seal-stone,
+html#ariaRoot body.perf-minimal .sumi-seal-stone,
+html#ariaRoot.is-software-renderer .sumi-seal-svg,
+html#ariaRoot body.perf-low .sumi-seal-svg,
+html#ariaRoot body.perf-minimal .sumi-seal-svg,
+html#ariaRoot.is-software-renderer .sumi-unit,
+html#ariaRoot body.perf-low .sumi-unit,
+html#ariaRoot body.perf-minimal .sumi-unit {
+    filter: none !important;
+}
+
+.visualizer-stage-sumi,
+.sumi-stage {
+    position: absolute !important;
+    inset: 0 !important;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    z-index: 10;
+    pointer-events: none;
+    user-select: none;
+    font-family: var(--sumi-font-override, "AriaSumiKeSong", "STSong", "STKaiti", "Songti SC", "Noto Serif SC", Georgia, serif) !important;
+    --sumi-lit: #141519;
+    --sumi-unlit: rgba(22, 24, 30, 0.40);
+    --sumi-sub: rgba(26, 28, 34, 0.66);
+    --sumi-emotion: #9e2b22;
+    --sumi-seal: #b63025;
+    --sumi-seal-ink: #f4eee2;
+    --sumi-paper-glow: rgba(243, 238, 227, 0.88);
+    --sumi-scale: 1;
+    --sumi-len-scale: 1;
+}
+
+/* 抵御 base.css 全局 * { font-weight: 800 } 劫持，确保点字刻宋与书卷斜体衬线呈现原生刀锋字重 */
+.sumi-stage .sumi-line,
+.sumi-stage .sumi-ghost-line,
+.sumi-stage .sumi-clause,
+.sumi-stage .sumi-unit,
+.sumi-stage .sumi-trans,
+.sumi-stage .sumi-romaji {
+    font-family: var(--sumi-font-override, "AriaSumiKeSong", "STSong", "STKaiti", "Songti SC", "Noto Serif SC", Georgia, serif) !important;
+    font-weight: 400 !important;
+}
+
+.sumi-canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+}
+
+.sumi-svg-defs {
+    position: absolute;
+    width: 0;
+    height: 0;
+    overflow: hidden;
+    pointer-events: none;
+}
+
+/* 离场残影层：位于画布之上、主诗行之下，承接「散墨归岚」柔和化雾过渡 */
+.sumi-ghost-layer {
+    position: absolute;
+    inset: 0;
+    z-index: 11;
+    pointer-events: none;
+    overflow: hidden;
+}
+
+.sumi-poem-leaving {
+    position: absolute;
+    display: flex;
+    pointer-events: none;
+}
+
+.sumi-poem-leaving.is-leave-vert {
+    flex-direction: row-reverse;
+    align-items: flex-end;
+    gap: clamp(22px, 2.9vw, 40px);
+    animation: sumiMistLeaveVert 0.74s var(--e-exit) forwards;
+}
+
+.sumi-poem-leaving.is-leave-horiz {
+    flex-direction: column;
+    align-items: flex-start;
+    animation: sumiMistLeaveHoriz 0.72s var(--e-exit) forwards;
+}
+
+/* 残影里的字不再重新播放入场动画 */
+.sumi-poem-leaving .sumi-unit,
+.sumi-poem-leaving .sumi-poem-sub,
+.sumi-poem-leaving .sumi-foot-rule,
+.sumi-poem-leaving .sumi-judou,
+.sumi-poem-leaving .sumi-ghost-seal {
+    animation: none !important;
+}
+
+/* ============================================================
+ * 非对称宋画留白构图：
+ *   右天远日/孤月 + 右下远峰 → 诗行舒展落于左中黄金留白区，
+ *   下方 34% 山水与镜面江水保持 100% 纯净，零文字截断水岸。
+ * ============================================================ */
+.sumi-scroll-frame {
+    position: absolute;
+    inset: 9% 8% 29% 8%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 12;
+}
+
+.sumi-stage.is-vertical .sumi-scroll-frame {
+    inset: 10% 8% 28% 8%;
+    padding-right: clamp(10%, 19vw, 24%);
+}
+
+.sumi-stage.is-horizontal .sumi-scroll-frame {
+    inset: 10% 10% 34% clamp(9%, 13vw, 17%);
+    justify-content: flex-start;
+}
+
+.preview-player .sumi-stage.is-vertical .sumi-scroll-frame,
+.preview-player .sumi-stage.is-horizontal .sumi-scroll-frame {
+    inset: 8% 8% 26% 8%;
+    padding-right: 0;
+    justify-content: center;
+}
+
+.sumi-scroll-body {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    max-width: 100%;
+    max-height: 100%;
+}
+
+.sumi-poem {
+    position: relative;
+    display: flex;
+}
+
+/* ---------- A. 竖排中文立轴（单列 / 错落双阙 + 款尾直落白文印） ---------- */
+.sumi-poem.is-vertical-poem {
+    flex-direction: row-reverse;
+    align-items: flex-end;
+    gap: clamp(22px, 2.9vw, 40px);
+}
+
+.sumi-v-pillar {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+}
+
+.sumi-stage.is-vertical .sumi-line.is-active,
+.sumi-stage.is-vertical .sumi-ghost-line {
+    writing-mode: vertical-rl;
+    text-orientation: upright;
+    font-size: calc(clamp(36px, 3.85vw, 52px) * var(--sumi-len-scale, 1) * var(--sumi-scale, 1));
+    letter-spacing: 0.16em;
+    line-height: 1.3;
+    color: var(--sumi-unlit);
+}
+
+/* 长句自动拆成传统「低一格」错落无框双阙（上阙在右起笔高，下阙在左低一格并直落朱印） */
+.sumi-stage.is-vertical .sumi-line.is-active.is-couplet,
+.sumi-stage.is-vertical .sumi-ghost-line.is-couplet {
+    writing-mode: horizontal-tb;
+    display: flex;
+    flex-direction: row-reverse;
+    align-items: flex-start;
+    gap: clamp(24px, 3.0vw, 44px);
+    font-size: calc(clamp(32px, 3.35vw, 45px) * var(--sumi-len-scale, 1) * var(--sumi-scale, 1));
+}
+
+.sumi-stage.is-vertical .sumi-clause {
+    writing-mode: vertical-rl;
+    text-orientation: upright;
+    letter-spacing: 0.16em;
+    line-height: 1.32;
+}
+
+.sumi-stage.is-vertical .sumi-clause-tail {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 13px;
+    margin-top: 1.35em;
+}
+
+/* 传统极小朱笔空心句读（随上阙收笔轻点） */
+.sumi-judou {
+    display: inline-block;
+    width: 6.5px;
+    height: 6.5px;
+    border-radius: 50%;
+    border: 1.5px solid var(--sumi-seal);
+    opacity: 0.78;
+    margin-top: 8px;
+    transform: translateX(6px);
+    vertical-align: middle;
+    animation: sumiJudouDot 0.48s var(--e-enter-soft) 0.28s backwards;
+}
+
+/* 竖排译文：作为极静谧的展览旁注轻倚诗行左下侧空白天空，绝不触山触水 */
+.sumi-poem-sub.is-vert-sub {
+    max-width: clamp(170px, 18.5vw, 235px);
+    text-align: right;
+    padding: 2px 16px 2px 0;
+    margin-bottom: 56px;
+    border-right: 1px solid color-mix(in srgb, var(--sumi-lit) 22%, transparent);
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    animation: sumiSubGlideVert 0.68s var(--e-enter-soft) 0.24s backwards;
+}
+
+/* ---------- B. 横排中文手卷（左岸大方刻宋 + 句尾基线白文印 + 紧随译文） ---------- */
+.sumi-poem.is-horiz-poem {
+    flex-direction: column;
+    align-items: flex-start;
+    max-width: min(62vw, 780px);
+}
+
+.preview-player .sumi-poem.is-horiz-poem {
+    align-items: center;
+    max-width: 90%;
+}
+
+.sumi-horiz-head {
+    display: flex;
+    flex-direction: row;
+    align-items: flex-end;
+    gap: 18px;
+}
+
+.sumi-stage.is-horizontal .sumi-line.is-active,
+.sumi-stage.is-horizontal .sumi-ghost-line {
+    font-size: calc(clamp(38px, 4.45vw, 62px) * var(--sumi-len-scale, 1) * var(--sumi-scale, 1));
+    letter-spacing: 0.14em;
+    line-height: 1.30;
+    text-align: left;
+    color: var(--sumi-unlit);
+}
+
+.sumi-horiz-sub-wrap {
+    margin-top: 22px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 12px;
+}
+
+/* 自绘墨线：如一笔轻横自左而右铺开 */
+.sumi-foot-rule {
+    display: block;
+    width: 38px;
+    height: 1px;
+    background: var(--sumi-lit);
+    opacity: 0.28;
+    transform-origin: left center;
+    animation: sumiRuleDraw 0.62s var(--e-enter-soft) 0.18s backwards;
+}
+
+/* ---------- C. 英文/拉丁诗篇（优雅斜体书卷衬线 + 左下石印配中文译文） ---------- */
+.sumi-poem.is-latin-poem {
+    max-width: min(58vw, 720px);
+}
+
+.sumi-stage.is-horizontal .sumi-line.is-active.is-latin-line,
+.sumi-stage.is-horizontal .sumi-ghost-line.is-latin-line {
+    font-family: var(--sumi-font-override, "Cormorant Garamond", "Bell MT", "Calisto MT", "Georgia", "Constantia", "AriaSumiKeSong", serif) !important;
+    font-style: italic !important;
+    font-weight: 400 !important;
+    font-size: calc(clamp(36px, 4.05vw, 56px) * var(--sumi-len-scale, 1) * var(--sumi-scale, 1));
+    letter-spacing: 0.012em;
+    word-spacing: 0.03em;
+    line-height: 1.24;
+    text-align: left;
+    text-wrap: balance;
+    white-space: normal;
+    font-feature-settings: "liga" 1, "kern" 1;
+}
+
+.sumi-stage.is-horizontal .sumi-line.is-active.is-latin-line .sumi-unit,
+.sumi-stage.is-horizontal .sumi-ghost-line.is-latin-line .sumi-unit {
+    font-family: inherit !important;
+    font-style: italic !important;
+    /* 给斜体右倾笔锋留出极小缓冲，避免 background-clip: text 裁掉 f/d/t 尾挑 */
+    padding: 0 0.08em;
+    margin: 0 -0.08em;
+}
+
+.sumi-latin-foot {
+    margin-top: 22px;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 14px;
+}
+
+.sumi-poem-sub.is-latin-sub,
+.sumi-poem-sub.is-horiz-sub {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    text-align: left;
+    animation: sumiSubGlideHoriz 0.66s var(--e-enter-soft) 0.24s backwards;
+}
+
+/* ---------- 译文与罗马音精排版 ---------- */
+.sumi-romaji {
+    font-size: 12.5px;
+    letter-spacing: 0.08em;
+    color: var(--sumi-sub);
+    opacity: 0.72;
+    text-shadow: 0 0 12px var(--sumi-paper-glow);
+}
+
+.sumi-trans {
+    color: var(--sumi-lit);
+    opacity: 0.66;
+    line-height: 1.55;
+    text-shadow: 0 0 14px var(--sumi-paper-glow);
+}
+
+.sumi-trans.is-latin-trans {
+    font-family: "Calisto MT", "Bell MT", "Georgia", "Constantia", serif !important;
+    font-style: italic !important;
+    font-size: clamp(14.5px, 1.35vw, 17px);
+    letter-spacing: 0.025em;
+}
+
+.sumi-trans.is-cjk-trans {
+    font-family: "AriaSumiKeSong", "STKaiti", "Songti SC", serif !important;
+    font-style: normal !important;
+    font-size: clamp(15px, 1.45vw, 18.5px);
+    letter-spacing: 0.16em;
+    opacity: 0.76;
+}
+
+/* ============================================================
+ * 逐字/逐词笔锋润墨（--ink-p 60fps 柔边渐染 + 错峰落纸成形）
+ *   竖排 180deg 自上而下如悬腕落墨；横排 90deg 自左向右如行笔展卷。
+ * ============================================================ */
+.sumi-space {
+    display: inline;
+    white-space: normal;
+}
+
+.sumi-stage.is-vertical .sumi-space {
+    display: inline-block;
+    height: 0.34em;
+}
+
+.sumi-stage.is-vertical .sumi-unit.is-latin-word {
+    text-orientation: mixed;
+    letter-spacing: 0.03em;
+}
+
+.sumi-unit {
+    --unit-ink: var(--sumi-lit);
+    display: inline-block;
+    white-space: pre-wrap;
+    color: transparent;
+    -webkit-text-fill-color: transparent;
+    background-image: linear-gradient(
+        90deg,
+        var(--unit-ink) 0%,
+        var(--unit-ink) calc(var(--ink-p, -16%) - 14%),
+        var(--sumi-unlit) calc(var(--ink-p, -16%) + 14%),
+        var(--sumi-unlit) 100%
+    );
+    -webkit-background-clip: text;
+    background-clip: text;
+    transition: transform 0.46s var(--e-enter-soft), filter 0.48s var(--e-enter-soft);
+    animation: sumiUnitEnterHoriz 0.58s var(--e-enter-soft) calc(var(--col-delay, 0ms) + var(--u-i, 0) * 32ms) backwards;
+}
+
+.sumi-stage.is-vertical .sumi-unit {
+    background-image: linear-gradient(
+        180deg,
+        var(--unit-ink) 0%,
+        var(--unit-ink) calc(var(--ink-p, -16%) - 14%),
+        var(--sumi-unlit) calc(var(--ink-p, -16%) + 14%),
+        var(--sumi-unlit) 100%
+    );
+    animation-name: sumiUnitEnterVert;
+}
+
+.sumi-unit.is-emotion {
+    --unit-ink: var(--sumi-emotion);
+}
+
+/* 润墨瞬间：笔锋微抬呼吸 + 随笔画轮廓轻晕 */
+.sumi-unit.is-inking {
+    transform: translateY(-1.5px) scale(1.018);
+    filter: drop-shadow(0 0 8px color-mix(in srgb, var(--unit-ink) 24%, transparent));
+}
+
+.sumi-unit.is-lit {
+    --ink-p: 116%;
+    transform: none;
+    filter: drop-shadow(0 1px 4px color-mix(in srgb, var(--unit-ink) 10%, transparent));
+}
+
+.sumi-unit.is-emotion.is-inking,
+.sumi-unit.is-emotion.is-lit {
+    filter: drop-shadow(0 0 var(--emotion-glow, 10px) color-mix(in srgb, var(--sumi-emotion) 34%, transparent));
+}
+
+/* ---------- 唯一一枚金石朱砂白文印（SVG 残边石刻 + 手按沉落 + 句末微温） ---------- */
+.sumi-seal-stamp,
+.sumi-ghost-seal {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    opacity: 0.88;
+    transform: rotate(-1.8deg);
+}
+
+.sumi-seal-stamp.is-vert-seal .sumi-seal-svg,
+.sumi-ghost-seal.is-vert-seal .sumi-seal-svg {
+    width: 26px;
+    height: 42px;
+}
+
+.sumi-seal-stamp.is-horiz-seal,
+.sumi-ghost-seal.is-horiz-seal {
+    margin-bottom: 6px;
+}
+
+.sumi-seal-stamp.is-horiz-seal .sumi-seal-svg,
+.sumi-ghost-seal.is-horiz-seal .sumi-seal-svg {
+    width: 23px;
+    height: 37px;
+}
+
+.sumi-seal-stamp.is-latin-seal .sumi-seal-svg,
+.sumi-ghost-seal.is-latin-seal .sumi-seal-svg {
+    width: 21px;
+    height: 34px;
+}
+
+.sumi-seal-svg {
+    display: block;
+    overflow: visible;
+    filter: drop-shadow(0 1px 3px color-mix(in srgb, var(--sumi-seal) 22%, transparent));
+    transition: filter 0.6s var(--e-enter-soft);
+}
+
+.sumi-seal-char {
+    fill: var(--sumi-seal-ink);
+    font-family: "AriaSumiKeSong", "STXinwei", "STLiti", "STKaiti", "KaiTi", serif !important;
+    font-size: 15px;
+    font-weight: 400 !important;
+    font-style: normal !important;
+}
+
+/* 吟罢钤印：待诗行落纸后延迟 0.34s 手按沉落 */
+.sumi-seal-stamp.is-stamped {
+    animation: sumiSealPress 0.58s var(--e-enter-soft) 0.34s backwards;
+}
+
+/* 句末余韵：行尾收束时印泥微温一息 */
+.sumi-seal-stamp.is-cadence .sumi-seal-svg {
+    filter: drop-shadow(0 0 11px color-mix(in srgb, var(--sumi-seal) 52%, transparent));
+}
+
+.sumi-stage.is-seal-hidden .sumi-seal-stamp,
+.sumi-stage.is-seal-hidden .sumi-ghost-seal {
+    display: none;
+}
+
+/* ============================================================
+ * 关键帧（克制、有机、有纸墨分量，零机械弹跳）
+ * ============================================================ */
+@keyframes sumiUnitEnterVert {
+    from {
+        opacity: 0;
+        filter: blur(4px);
+        transform: translateY(-10px) scale(0.965);
+    }
+    to {
+        opacity: 1;
+        filter: blur(0);
+        transform: translateY(0) scale(1);
+    }
+}
+
+@keyframes sumiUnitEnterHoriz {
+    from {
+        opacity: 0;
+        filter: blur(4px);
+        transform: translateY(11px);
+    }
+    to {
+        opacity: 1;
+        filter: blur(0);
+        transform: translateY(0);
+    }
+}
+
+@keyframes sumiMistLeaveVert {
+    0% {
+        opacity: 0.92;
+        filter: blur(0);
+        transform: translate3d(0, 0, 0);
+    }
+    100% {
+        opacity: 0;
+        filter: blur(9px);
+        transform: translate3d(-22px, -8px, 0);
+    }
+}
+
+@keyframes sumiMistLeaveHoriz {
+    0% {
+        opacity: 0.92;
+        filter: blur(0);
+        transform: translate3d(0, 0, 0);
+    }
+    100% {
+        opacity: 0;
+        filter: blur(8px);
+        transform: translate3d(0, -18px, 0);
+    }
+}
+
+@keyframes sumiRuleDraw {
+    from {
+        opacity: 0;
+        transform: scaleX(0);
+    }
+    to {
+        opacity: 0.28;
+        transform: scaleX(1);
+    }
+}
+
+@keyframes sumiSubGlideVert {
+    from {
+        opacity: 0;
+        transform: translateX(12px);
+    }
+    to {
+        opacity: 1;
+        transform: translateX(0);
+    }
+}
+
+@keyframes sumiSubGlideHoriz {
+    from {
+        opacity: 0;
+        transform: translateY(8px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+@keyframes sumiJudouDot {
+    from {
+        opacity: 0;
+        transform: translateX(6px) scale(0.4);
+    }
+    to {
+        opacity: 0.78;
+        transform: translateX(6px) scale(1);
+    }
+}
+
+@keyframes sumiSealPress {
+    0% {
+        opacity: 0;
+        filter: blur(1.5px);
+        transform: translateY(-9px) scale(1.20) rotate(-4.5deg);
+    }
+    66% {
+        opacity: 0.95;
+        filter: blur(0);
+        transform: translateY(1px) scale(0.97) rotate(-1.4deg);
+    }
+    100% {
+        opacity: 0.88;
+        filter: blur(0);
+        transform: translateY(0) scale(1) rotate(-1.8deg);
+    }
+}
+
+/* 无障碍：系统减弱动态效果时取消位移动画与模糊 */
+@media (prefers-reduced-motion: reduce) {
+    .sumi-unit,
+    .sumi-foot-rule,
+    .sumi-poem-sub,
+    .sumi-judou,
+    .sumi-seal-stamp,
+    .sumi-poem-leaving {
+        animation: none !important;
+        transition: opacity 0.15s linear !important;
+    }
+}
+
+/* 样式切换卡片缩略预览 */
+.view-mode-preview-sumi {
+    position: relative;
+    overflow: hidden;
+    background: radial-gradient(circle at 46% 42%, #f6f0e4 0%, #e4dac7 100%) !important;
+}
+
+.vm-sumi-wash {
+    position: absolute;
+    inset: -10%;
+    background:
+        radial-gradient(circle at 34% 48%, rgba(42, 64, 68, 0.26) 0%, transparent 48%),
+        radial-gradient(circle at 70% 56%, rgba(162, 122, 42, 0.20) 0%, transparent 45%);
+}
+
+.vm-sumi-mount {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 36%;
+    background: linear-gradient(180deg, rgba(44, 58, 66, 0) 0%, rgba(44, 58, 66, 0.28) 100%);
+    clip-path: polygon(0 100%, 0 58%, 24% 22%, 48% 54%, 74% 16%, 100% 48%, 100% 100%);
+}
+
+.vm-sumi-cols {
+    position: relative;
+    z-index: 2;
+    height: 100%;
+    display: flex;
+    flex-direction: row-reverse;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    font-family: "AriaSumiKeSong", "STSong", "STKaiti", serif;
+}
+
+.vm-sumi-col-main {
+    writing-mode: vertical-rl;
+    font-size: 16px;
+    font-weight: 400;
+    letter-spacing: 0.20em;
+    color: #16181c;
+    padding: 4px 6px;
+}
+
+.vm-sumi-col-dim {
+    writing-mode: vertical-rl;
+    font-size: 11px;
+    letter-spacing: 0.18em;
+    color: rgba(22, 24, 28, 0.38);
+}
+
+.vm-sumi-seal {
+    position: absolute;
+    right: 14px;
+    bottom: 12px;
+    z-index: 3;
+    writing-mode: vertical-rl;
+    font-size: 9px;
+    font-weight: 700;
+    line-height: 1;
+    padding: 3px 2px;
+    background: #b63025;
+    color: #f4eee2;
+    border-radius: 2px;
+    transform: rotate(-2deg);
+}

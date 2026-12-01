@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-desktop-widget-set-top"
+description = "Enables the desktop_widget_set_top command without any pre-configured scope."
+commands.allow = ["desktop_widget_set_top"]
+
+[[permission]]
+identifier = "deny-desktop-widget-set-top"
+description = "Denies the desktop_widget_set_top command without any pre-configured scope."
+commands.deny = ["desktop_widget_set_top"]

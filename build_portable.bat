@@ -129,11 +129,11 @@ rem   so the default package carries only git-tracked fonts and the rest goes to
 rem   dist\AriaFonts-Extra.zip (README explains how to restore). --with-local-fonts = FAT.
 if defined WITH_LOCAL_FONTS (
     echo       fonts: FAT mode ^(all of web\src\font into the main package^)
-    robocopy "%ROOT%web" "%OUT%\web" /E /XF _shot_*.png /NFL /NDL /NJH /NJS /NP >nul
+    robocopy "%ROOT%web" "%OUT%\web" /E /XF _shot_*.png _promo_* *.flac /NFL /NDL /NJH /NJS /NP >nul
     if errorlevel 8 (echo [ERROR] web copy failed & goto fail)
     goto fonts_done
 )
-robocopy "%ROOT%web" "%OUT%\web" /E /XD "%ROOT%web\src\font" /XF _shot_*.png /NFL /NDL /NJH /NJS /NP >nul
+robocopy "%ROOT%web" "%OUT%\web" /E /XD "%ROOT%web\src\font" /XF _shot_*.png _promo_* *.flac /NFL /NDL /NJH /NJS /NP >nul
 if errorlevel 8 (echo [ERROR] web copy failed & goto fail)
 
 set "GIT_EXE="
@@ -188,9 +188,17 @@ if not defined NODE_SRC for /f "delims=" %%i in ('where node 2^>nul') do if not 
 if not defined NODE_SRC (echo [ERROR] no node.exe source - place one at dist_runtime\node.exe & goto fail)
 copy /y "%NODE_SRC%" "%OUT%\runtime\node.exe" >nul
 
-rem --- shazam sidecar + vendor loopback guard ---
+rem --- shazam sidecar + vendor loopback guard + local AI audio worker ---
 copy /y "%ROOT%scripts\shazam-server.mjs" "%OUT%\scripts\shazam-server.mjs" >nul
 if exist "%ROOT%scripts\vendor-loopback-guard.cjs" copy /y "%ROOT%scripts\vendor-loopback-guard.cjs" "%OUT%\scripts\vendor-loopback-guard.cjs" >nul
+if exist "%ROOT%scripts\ai_audio_worker.py" copy /y "%ROOT%scripts\ai_audio_worker.py" "%OUT%\scripts\ai_audio_worker.py" >nul
+if exist "%ROOT%scripts\export_mini_bs_roformer_onnx.py" copy /y "%ROOT%scripts\export_mini_bs_roformer_onnx.py" "%OUT%\scripts\export_mini_bs_roformer_onnx.py" >nul
+if exist "%ROOT%scripts\setup-ai-audio.bat" copy /y "%ROOT%scripts\setup-ai-audio.bat" "%OUT%\scripts\setup-ai-audio.bat" >nul
+if exist "%ROOT%mods" (
+    robocopy "%ROOT%mods" "%OUT%\mods" /E /XD .git /XF *.map /NFL /NDL /NJH /NJS /NP >nul
+    if errorlevel 8 (echo [ERROR] mods copy failed & goto fail)
+    echo       mods: bundled built-in appearance mods
+)
 robocopy "%ROOT%node_modules\shazamio-core" "%OUT%\node_modules\shazamio-core" /E /NFL /NDL /NJH /NJS /NP >nul
 if errorlevel 8 (echo [ERROR] shazamio-core copy failed & goto fail)
 robocopy "%ROOT%node_modules\@ffmpeg-installer" "%OUT%\node_modules\@ffmpeg-installer" /E /NFL /NDL /NJH /NJS /NP >nul
@@ -212,11 +220,11 @@ rem --- self-host vendors (exclude VCS/docs/tests) ---
 rem   /XF drops only *.md / *.map (10.6MB across the three node_modules; Node never reads
 rem   them). *.d.ts stays on purpose: the QQ vendor runs .ts through tsx at runtime and
 rem   3.4MB is not worth risking type resolution. LICENSE files are always kept.
-robocopy "%ROOT%_eval\qq-music-api-node" "%OUT%\_eval\qq-music-api-node" /E /XD .git .github docs tests coverage /XF *.md *.map /NFL /NDL /NJH /NJS /NP >nul
+robocopy "%ROOT%_eval\qq-music-api-node" "%OUT%\_eval\qq-music-api-node" /E /XD .git .github docs tests test __tests__ coverage /XF *.md *.map /NFL /NDL /NJH /NJS /NP >nul
 if errorlevel 8 (echo [ERROR] qq vendor copy failed & goto fail)
-robocopy "%ROOT%_eval\KuGouMusicApi" "%OUT%\_eval\KuGouMusicApi" /E /XD .git .github docs examples /XF *.md *.map /NFL /NDL /NJH /NJS /NP >nul
+robocopy "%ROOT%_eval\KuGouMusicApi" "%OUT%\_eval\KuGouMusicApi" /E /XD .git .github docs examples test tests __tests__ /XF *.md *.map /NFL /NDL /NJH /NJS /NP >nul
 if errorlevel 8 (echo [ERROR] kugou vendor copy failed & goto fail)
-robocopy "%ROOT%_eval\NeteaseCloudMusicApi" "%OUT%\_eval\NeteaseCloudMusicApi" /E /XD .git .github docs example /XF *.md *.map /NFL /NDL /NJH /NJS /NP >nul
+robocopy "%ROOT%_eval\NeteaseCloudMusicApi" "%OUT%\_eval\NeteaseCloudMusicApi" /E /XD .git .github docs example module_example static test tests __tests__ /XF *.md *.map /NFL /NDL /NJH /NJS /NP >nul
 if errorlevel 8 (echo [ERROR] netease vendor copy failed & goto fail)
 
 rem --- icons + launchers + readme ---
@@ -232,10 +240,14 @@ rem ================= 4. vendor integrity spot-check =================
 echo [4/6] Spot-checking key files...
 for %%F in (
   "%OUT%\web\index.html"
+  "%OUT%\web\widget.html"
   "%OUT%\web\remote.html"
   "%OUT%\web\src\font\LXGWNeoXiHei.ttf"
+  "%OUT%\mods\google-material-ui\theme.css"
+  "%OUT%\mods\ios26-liquid-glass\theme.css"
   "%OUT%\runtime\node.exe"
   "%OUT%\scripts\shazam-server.mjs"
+  "%OUT%\scripts\ai_audio_worker.py"
   "%OUT%\node_modules\shazamio-core\package.json"
   "%OUT%\node_modules\@ffmpeg-installer\win32-x64\ffmpeg.exe"
   "%OUT%\_eval\qq-music-api-node\src\app.ts"

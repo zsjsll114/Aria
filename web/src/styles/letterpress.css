@@ -415,6 +415,7 @@
     display: grid;
     grid-auto-rows: var(--lp-case-cell, 40px);
     overflow: hidden;
+    contain: strict;
     pointer-events: none;
     z-index: 0;
     /* 四周亮、中间被纸遮——再加一圈暗角，避免字盘抢眼 */

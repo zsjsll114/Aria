@@ -33,7 +33,8 @@ const _DATA = {
         "wordcloud",
         "tunnel",
         "dimension",
-        "prism"
+        "prism",
+        "abyss"
       ]
     },
     {
@@ -43,7 +44,8 @@ const _DATA = {
       "modes": [
         "pv",
         "astrolabe",
-        "focalcut"
+        "focalcut",
+        "automaton"
       ]
     },
     {
@@ -54,7 +56,9 @@ const _DATA = {
         "letterpress",
         "jizura",
         "vitrail",
-        "tempera"
+        "tempera",
+        "sumi",
+        "hakoniwa"
       ]
     }
   ],
@@ -170,6 +174,38 @@ const _DATA = {
       "family": "editorial",
       "desc": "蛋彩构图块与撞色丝网印刷动效",
       "descEn": "Tempera geometry blocks & glyph motion"
+    },
+    {
+      "id": "sumi",
+      "label": "浮墨 · Sumi",
+      "labelEn": "Sumi Ink Scroll",
+      "family": "editorial",
+      "desc": "实时生宣水墨渗染流体 × 竖排诗卷与金缮朱印",
+      "descEn": "Real-time Xuan ink fluid calligraphy & gold leaf"
+    },
+    {
+      "id": "abyss",
+      "label": "星渊 · Abyss",
+      "labelEn": "Abyss Cosmos",
+      "family": "spatial",
+      "desc": "引力透镜黑洞视界 / 荧光深海 / 3D 体积极光",
+      "descEn": "Raymarched event horizon, pelagic & polar aurora"
+    },
+    {
+      "id": "automaton",
+      "label": "机械诗 · Automaton",
+      "labelEn": "Horology Split-Flap",
+      "family": "kinetic",
+      "desc": "真齿比瑞士陀飞轮齿轮 × 3D 机械翻页字牌剧场",
+      "descEn": "Meshing Swiss horology gears & 3D split-flap deck"
+    },
+    {
+      "id": "hakoniwa",
+      "label": "箱庭 · Hakoniwa",
+      "labelEn": "Hakoniwa Diorama",
+      "family": "editorial",
+      "desc": "晴日花房 / 雨夜旧站 / 午夜月台 / 街角杂货四套 3D 精工微缩手办世界",
+      "descEn": "Four detailed 3D procedural diorama worlds with diegetic signs"
     }
   ],
   "TIER_META": {
@@ -3950,6 +3986,411 @@ const _DATA = {
             }
           ],
           "desc": "支持 .ttf .otf .woff .woff2"
+        }
+      ]
+    },
+    "sumi": {
+      "core": [
+        {
+          "label": "宣纸墨色",
+          "controls": [
+            {
+              "kind": "dropdown",
+              "var": "sumiPalette",
+              "cls": "setting-dropdown",
+              "triggerText": "智能匹配",
+              "options": [
+                { "value": "auto", "text": "智能匹配", "selected": true },
+                { "value": "xuan", "text": "生宣松烟" },
+                { "value": "celadon", "text": "青绿千里" },
+                { "value": "moonink", "text": "月夜泼墨" },
+                { "value": "cinnabar", "text": "朱砂丹青" },
+                { "value": "snowpine", "text": "雪松留白" }
+              ]
+            }
+          ]
+        },
+        {
+          "label": "卷轴排式",
+          "controls": [
+            {
+              "kind": "segment",
+              "cls": "setting-btn-group",
+              "buttons": [
+                { "text": "自动", "var": "sumiLayout", "val": "auto", "active": true },
+                { "text": "竖排古卷", "var": "sumiLayout", "val": "vertical" },
+                { "text": "横排长卷", "var": "sumiLayout", "val": "horizontal" }
+              ]
+            }
+          ]
+        },
+        {
+          "label": "字体大小",
+          "controls": [
+            { "kind": "slider", "var": "fontSize", "min": "0.7", "max": "1.6", "step": "0.05", "value": "1.0" }
+          ],
+          "valSpan": { "var": "fontSize", "text": "1.00x" }
+        },
+        {
+          "label": "生宣晕墨",
+          "controls": [
+            { "kind": "slider", "var": "sumiBleed", "min": "0.15", "max": "1.4", "step": "0.05", "value": "0.75" }
+          ],
+          "valSpan": { "var": "sumiBleed", "text": "0.75" }
+        },
+        {
+          "label": "洒金浮尘",
+          "controls": [
+            { "kind": "slider", "var": "sumiGold", "min": "0", "max": "1.4", "step": "0.05", "value": "0.72" }
+          ],
+          "valSpan": { "var": "sumiGold", "text": "0.72" }
+        },
+        {
+          "label": "情感词发光强度",
+          "controls": [
+            { "kind": "slider", "var": "emotionGlow", "min": "0", "max": "30", "step": "1", "value": "10" }
+          ],
+          "valSpan": { "var": "emotionGlow", "text": "10px" }
+        }
+      ],
+      "advanced": [
+        {
+          "label": "远山雾岚",
+          "controls": [{ "kind": "toggle", "var": "sumiLandscape", "active": true }]
+        },
+        {
+          "label": "落款朱印",
+          "controls": [{ "kind": "toggle", "var": "sumiSeal", "active": true }]
+        },
+        {
+          "label": "显示翻译",
+          "controls": [{ "kind": "toggle", "var": "showTranslation", "active": true }]
+        },
+        {
+          "label": "显示罗马音",
+          "controls": [{ "kind": "toggle", "var": "showRomaji", "active": true }]
+        }
+      ],
+      "override": [
+        {
+          "label": "字体",
+          "controls": [
+            {
+              "kind": "dropdown",
+              "var": "fontFamily",
+              "cls": "setting-dropdown appearance-font-dropdown",
+              "triggerText": "",
+              "options": [
+                { "value": "inherit", "text": "系统默认", "selected": true },
+                { "value": "'Noto Serif SC', serif", "text": "思源宋体" },
+                { "value": "'Noto Sans SC', sans-serif", "text": "思源黑体" },
+                { "value": "'Microsoft YaHei', sans-serif", "text": "微软雅黑" },
+                { "value": "'PingFang SC', sans-serif", "text": "苹方" }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "abyss": {
+      "core": [
+        {
+          "label": "光学星渊世界",
+          "controls": [
+            {
+              "kind": "dropdown",
+              "var": "abyssWorld",
+              "cls": "setting-dropdown",
+              "triggerText": "智能匹配",
+              "options": [
+                { "value": "auto", "text": "智能匹配", "selected": true },
+                { "value": "horizon", "text": "黑洞视界" },
+                { "value": "pelagic", "text": "沧溟深渊" },
+                { "value": "aurora", "text": "极幕磁层" },
+                { "value": "nebula", "text": "创生星云" }
+              ]
+            }
+          ]
+        },
+        {
+          "label": "字体大小",
+          "controls": [
+            { "kind": "slider", "var": "fontSize", "min": "0.7", "max": "1.6", "step": "0.05", "value": "1.0" }
+          ],
+          "valSpan": { "var": "fontSize", "text": "1.00x" }
+        },
+        {
+          "label": "辉光强度",
+          "controls": [
+            { "kind": "slider", "var": "abyssIntensity", "min": "0.4", "max": "1.5", "step": "0.05", "value": "1.0" }
+          ],
+          "valSpan": { "var": "abyssIntensity", "text": "1.00x" }
+        },
+        {
+          "label": "声波脉动",
+          "controls": [
+            { "kind": "slider", "var": "abyssReactive", "min": "0", "max": "1.6", "step": "0.05", "value": "1.0" }
+          ],
+          "valSpan": { "var": "abyssReactive", "text": "1.00x" }
+        },
+        {
+          "label": "情感词发光强度",
+          "controls": [
+            { "kind": "slider", "var": "emotionGlow", "min": "0", "max": "30", "step": "1", "value": "12" }
+          ],
+          "valSpan": { "var": "emotionGlow", "text": "12px" }
+        }
+      ],
+      "advanced": [
+        {
+          "label": "光学景深虚化",
+          "controls": [{ "kind": "toggle", "var": "abyssDof", "active": true }]
+        },
+        {
+          "label": "星尘与荧光微粒",
+          "controls": [{ "kind": "toggle", "var": "abyssParticles", "active": true }]
+        },
+        {
+          "label": "显示翻译",
+          "controls": [{ "kind": "toggle", "var": "showTranslation", "active": true }]
+        },
+        {
+          "label": "显示罗马音",
+          "controls": [{ "kind": "toggle", "var": "showRomaji", "active": true }]
+        }
+      ],
+      "override": [
+        {
+          "label": "字体",
+          "controls": [
+            {
+              "kind": "dropdown",
+              "var": "fontFamily",
+              "cls": "setting-dropdown appearance-font-dropdown",
+              "triggerText": "",
+              "options": [
+                { "value": "inherit", "text": "系统默认", "selected": true },
+                { "value": "'Noto Sans SC', sans-serif", "text": "思源黑体" },
+                { "value": "'Noto Serif SC', serif", "text": "思源宋体" },
+                { "value": "'Microsoft YaHei', sans-serif", "text": "微软雅黑" },
+                { "value": "'PingFang SC', sans-serif", "text": "苹方" }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "automaton": {
+      "core": [
+        {
+          "label": "机芯涂装",
+          "controls": [
+            {
+              "kind": "dropdown",
+              "var": "automatonTheme",
+              "cls": "setting-dropdown",
+              "triggerText": "智能匹配",
+              "options": [
+                { "value": "auto", "text": "智能匹配", "selected": true },
+                { "value": "solari", "text": "车站暗金" },
+                { "value": "tourbillon", "text": "陀飞轮曜银" },
+                { "value": "nixie", "text": "辉光管" },
+                { "value": "bauhaus", "text": "包豪斯白瓷" }
+              ]
+            }
+          ]
+        },
+        {
+          "label": "字体大小",
+          "controls": [
+            { "kind": "slider", "var": "fontSize", "min": "0.7", "max": "1.5", "step": "0.05", "value": "1.0" }
+          ],
+          "valSpan": { "var": "fontSize", "text": "1.00x" }
+        },
+        {
+          "label": "翻页速率",
+          "controls": [
+            { "kind": "slider", "var": "automatonFlapSpeed", "min": "0.5", "max": "1.8", "step": "0.1", "value": "1.0" }
+          ],
+          "valSpan": { "var": "automatonFlapSpeed", "text": "1.0x" }
+        },
+        {
+          "label": "齿轮精密程度",
+          "controls": [
+            { "kind": "slider", "var": "automatonGears", "min": "0", "max": "1.4", "step": "0.1", "value": "1.0" }
+          ],
+          "valSpan": { "var": "automatonGears", "text": "1.0x" }
+        },
+        {
+          "label": "情感词发光强度",
+          "controls": [
+            { "kind": "slider", "var": "emotionGlow", "min": "0", "max": "30", "step": "1", "value": "10" }
+          ],
+          "valSpan": { "var": "emotionGlow", "text": "10px" }
+        }
+      ],
+      "advanced": [
+        {
+          "label": "光学游标框",
+          "controls": [{ "kind": "toggle", "var": "automatonLens", "active": true }]
+        },
+        {
+          "label": "机芯计时遥测",
+          "controls": [{ "kind": "toggle", "var": "automatonTelemetry", "active": true }]
+        },
+        {
+          "label": "显示翻译",
+          "controls": [{ "kind": "toggle", "var": "showTranslation", "active": true }]
+        },
+        {
+          "label": "显示罗马音",
+          "controls": [{ "kind": "toggle", "var": "showRomaji", "active": true }]
+        }
+      ],
+      "override": [
+        {
+          "label": "字体",
+          "controls": [
+            {
+              "kind": "dropdown",
+              "var": "fontFamily",
+              "cls": "setting-dropdown appearance-font-dropdown",
+              "triggerText": "",
+              "options": [
+                { "value": "inherit", "text": "系统默认", "selected": true },
+                { "value": "'Noto Sans SC', sans-serif", "text": "思源黑体" },
+                { "value": "'Noto Serif SC', serif", "text": "思源宋体" },
+                { "value": "monospace", "text": "等宽字体" }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "hakoniwa": {
+      "core": [
+        {
+          "label": "场景世界",
+          "controls": [
+            {
+              "kind": "dropdown",
+              "var": "hakoniwaScene",
+              "cls": "setting-dropdown",
+              "triggerText": "智能匹配",
+              "options": [
+                { "value": "auto", "text": "智能匹配", "selected": true },
+                { "value": "greenhouse", "text": "晴日花房" },
+                { "value": "nightstop", "text": "雨夜旧站" },
+                { "value": "subway", "text": "午夜月台" },
+                { "value": "corner", "text": "街角杂货" }
+              ]
+            }
+          ]
+        },
+        {
+          "label": "运镜模式",
+          "controls": [
+            {
+              "kind": "dropdown",
+              "var": "hakoniwaCamera",
+              "cls": "setting-dropdown",
+              "triggerText": "随乐叙事",
+              "options": [
+                { "value": "narrative", "text": "随乐叙事", "selected": true },
+                { "value": "orbit", "text": "经典环绕" },
+                { "value": "static", "text": "固定手办视角" }
+              ]
+            }
+          ]
+        },
+        {
+          "label": "描边与画风强度",
+          "controls": [
+            {
+              "kind": "segment",
+              "cls": "setting-btn-group",
+              "buttons": [
+                { "text": "自动", "var": "hakoniwaStyle", "val": "auto", "active": true },
+                { "text": "钢笔描边", "var": "hakoniwaStyle", "val": "ink" },
+                { "text": "纯净 PBR", "var": "hakoniwaStyle", "val": "pbr" }
+              ]
+            }
+          ]
+        },
+        {
+          "label": "歌词位置",
+          "controls": [
+            {
+              "kind": "segment",
+              "cls": "setting-btn-group",
+              "buttons": [
+                { "text": "左上留白", "var": "hakoniwaLyricPos", "val": "top-left", "active": true },
+                { "text": "上方居中", "var": "hakoniwaLyricPos", "val": "top-center" },
+                { "text": "极简字幕", "var": "hakoniwaLyricPos", "val": "minimal" }
+              ]
+            }
+          ]
+        },
+        {
+          "label": "字体大小",
+          "controls": [
+            { "kind": "slider", "var": "fontSize", "min": "0.7", "max": "1.5", "step": "0.05", "value": "1.0" }
+          ],
+          "valSpan": { "var": "fontSize", "text": "1.00x" }
+        }
+      ],
+      "advanced": [
+        {
+          "label": "场景活体密度",
+          "controls": [
+            {
+              "kind": "segment",
+              "cls": "setting-btn-group",
+              "buttons": [
+                { "text": "标准", "var": "hakoniwaDensity", "val": "standard" },
+                { "text": "极致全道具", "var": "hakoniwaDensity", "val": "ultra", "active": true }
+              ]
+            }
+          ]
+        },
+        {
+          "label": "招牌联动歌名",
+          "controls": [{ "kind": "toggle", "var": "hakoniwaDiegetic", "active": true }]
+        },
+        {
+          "label": "情感词发光强度",
+          "controls": [
+            { "kind": "slider", "var": "emotionGlow", "min": "0", "max": "30", "step": "1", "value": "10" }
+          ],
+          "valSpan": { "var": "emotionGlow", "text": "10px" }
+        },
+        {
+          "label": "显示翻译",
+          "controls": [{ "kind": "toggle", "var": "showTranslation", "active": true }]
+        },
+        {
+          "label": "显示罗马音",
+          "controls": [{ "kind": "toggle", "var": "showRomaji", "active": true }]
+        }
+      ],
+      "override": [
+        {
+          "label": "字体",
+          "controls": [
+            {
+              "kind": "dropdown",
+              "var": "fontFamily",
+              "cls": "setting-dropdown appearance-font-dropdown",
+              "triggerText": "",
+              "options": [
+                { "value": "inherit", "text": "系统默认", "selected": true },
+                { "value": "'Noto Serif SC', serif", "text": "思源宋体" },
+                { "value": "'Noto Sans SC', sans-serif", "text": "思源黑体" },
+                { "value": "'Microsoft YaHei', sans-serif", "text": "微软雅黑" },
+                { "value": "'PingFang SC', sans-serif", "text": "苹方" }
+              ]
+            }
+          ]
         }
       ]
     }

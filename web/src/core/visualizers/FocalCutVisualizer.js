@@ -41,6 +41,9 @@ export class FocalCutVisualizer extends VisualizerBase {
     this.coverColors = { primaryHex: '#E8BE6A', secondaryHex: '#68AEE8' };
     this._unitRefs = [];
     this._lineRefs = [];
+    this._emoGroups = [];
+    this._vw = 0;
+    this._vh = 0;
     this._lastTransKey = '';
     this._lastTcBucket = -1;
     this._lastLensText = '';
@@ -126,6 +129,13 @@ export class FocalCutVisualizer extends VisualizerBase {
     }
     this._refreshCoverColors();
     this._applyTheme('dark');
+    this._vw = this.viewContainer.clientWidth || 1280;
+    this._vh = this.viewContainer.clientHeight || 720;
+  }
+
+  onResize(w, h) {
+    if (w > 0) this._vw = w;
+    if (h > 0) this._vh = h;
   }
 
   _syncBackdropAlpha() {
@@ -202,7 +212,17 @@ export class FocalCutVisualizer extends VisualizerBase {
 
   setPerfConfig(cfg = {}) {
     const v = cfg.vfx || {};
-    this._perfLow = (v.renderScale && v.renderScale < 0.75) || (cfg.dimension && cfg.dimension.fps && cfg.dimension.fps <= 24);
+    const isSw = Boolean(
+      (typeof window !== 'undefined' && window.__isSoftwareRenderer)
+      || (typeof document !== 'undefined' && document.documentElement && document.documentElement.classList.contains('is-software-renderer'))
+    );
+    const bodyLow = typeof document !== 'undefined' && document.body
+      && (document.body.classList.contains('perf-low') || document.body.classList.contains('perf-minimal'));
+    this._perfLow = Boolean(
+      isSw || bodyLow
+      || (v.renderScale !== undefined && v.renderScale <= 0.75)
+      || (cfg.dimension && cfg.dimension.shadowEnabled === false)
+    );
     if (this.viewContainer) {
       this.viewContainer.classList.toggle('fc-perf-lite', !!this._perfLow);
     }
@@ -233,8 +253,11 @@ export class FocalCutVisualizer extends VisualizerBase {
   _triggerShutter() {
     if (!this._shutter || this._perfLow) return;
     this._shutter.classList.remove('is-sweeping');
-    void this._shutter.offsetWidth;
-    this._shutter.classList.add('is-sweeping');
+    requestAnimationFrame(() => {
+      if (this._shutter && this._shutter.isConnected) {
+        this._shutter.classList.add('is-sweeping');
+      }
+    });
   }
 
   /* 渲染整面电影展墙到主/副两个世界画布，建立毫秒同频字元索引 */
@@ -248,6 +271,7 @@ export class FocalCutVisualizer extends VisualizerBase {
     this.activeWallId = wall.id;
     this._unitRefs = [];
     this._lineRefs = [];
+    this._emoGroups = [];
 
     if (this._watermarkGlyphEl) {
       this._watermarkGlyphEl.textContent = wall.watermarkGlyph || '';
@@ -315,19 +339,34 @@ export class FocalCutVisualizer extends VisualizerBase {
       subUnits.set(el.dataset.u, el);
     }
 
+    const emoGroupMap = new Map();
     for (const ln of wall.lines) {
       const mLine = this._mainWorld.querySelector(`.fc-line[data-line="${ln.lineIndex}"]`);
       const sLine = this._subWorld.querySelector(`.fc-line[data-line="${ln.lineIndex}"]`);
-      this._lineRefs.push({ lineIndex: ln.lineIndex, start: ln.start, end: ln.end, mLine, sLine });
+      this._lineRefs.push({ lineIndex: ln.lineIndex, start: ln.start, end: ln.end, mLine, sLine, lastCur: null, lastPast: null });
       for (const u of ln.units) {
         if (u.isSpace) continue;
         const key = `${ln.lineIndex}_${u.ui}`;
         const mEl = mainUnits.get(key);
         const sEl = subUnits.get(key);
         if (mEl) {
+          let emoGroup = null;
+          if (u.isEmotion) {
+            const mWrap = mEl.parentElement && mEl.parentElement.classList.contains('fc-emo-word') ? mEl.parentElement : null;
+            const sWrap = sEl && sEl.parentElement && sEl.parentElement.classList.contains('fc-emo-word') ? sEl.parentElement : null;
+            if (mWrap) {
+              emoGroup = emoGroupMap.get(mWrap);
+              if (!emoGroup) {
+                emoGroup = { mWrap, sWrap, activeCount: 0, pastCount: 0, lastHasActive: false, lastHasPast: false };
+                emoGroupMap.set(mWrap, emoGroup);
+                this._emoGroups.push(emoGroup);
+              }
+            }
+          }
           this._unitRefs.push({
             mEl,
             sEl,
+            emoGroup,
             lineIndex: ln.lineIndex,
             start: u.start,
             end: u.end,
@@ -378,20 +417,25 @@ export class FocalCutVisualizer extends VisualizerBase {
       if (!activeUnit) activeUnit = activeLine.units.find(u => !u.isSpace) || activeLine.units[0];
     }
 
-    /* 1. 连续时间轴三态推进（主/副视口毫秒锁相） */
+    /* 1. 连续时间轴三态推进（主/副视口毫秒锁相 + 状态差量零无效写入） */
     for (const lr of this._lineRefs) {
       const isCur = lr.lineIndex === lineIdx;
-      const isPast = timeMs > lr.end;
-      if (lr.mLine) {
-        lr.mLine.classList.toggle('is-current', isCur);
-        lr.mLine.classList.toggle('is-past-line', !isCur && isPast);
-      }
-      if (lr.sLine) {
-        lr.sLine.classList.toggle('is-current', isCur);
-        lr.sLine.classList.toggle('is-past-line', !isCur && isPast);
+      const isPast = !isCur && timeMs > lr.end;
+      if (isCur !== lr.lastCur || isPast !== lr.lastPast) {
+        lr.lastCur = isCur;
+        lr.lastPast = isPast;
+        if (lr.mLine) {
+          lr.mLine.classList.toggle('is-current', isCur);
+          lr.mLine.classList.toggle('is-past-line', isPast);
+        }
+        if (lr.sLine) {
+          lr.sLine.classList.toggle('is-current', isCur);
+          lr.sLine.classList.toggle('is-past-line', isPast);
+        }
       }
     }
 
+    let emoDirty = false;
     for (const ref of this._unitRefs) {
       let state = 'unlit';
       let pct = 0;
@@ -403,6 +447,7 @@ export class FocalCutVisualizer extends VisualizerBase {
         pct = Math.round(clamp((timeMs - ref.start) / Math.max(1, ref.end - ref.start), 0, 1) * 100);
       }
       if (state !== ref.lastState) {
+        const prev = ref.lastState;
         ref.lastState = state;
         const setCls = (el) => {
           if (!el) return;
@@ -412,18 +457,53 @@ export class FocalCutVisualizer extends VisualizerBase {
         };
         setCls(ref.mEl);
         setCls(ref.sEl);
+        if (ref.emoGroup) {
+          if (prev === 'active') ref.emoGroup.activeCount--;
+          else if (prev === 'past') ref.emoGroup.pastCount--;
+          if (state === 'active') ref.emoGroup.activeCount++;
+          else if (state === 'past') ref.emoGroup.pastCount++;
+          emoDirty = true;
+        }
       }
       if (pct !== ref.lastPct) {
         ref.lastPct = pct;
         const pStr = `${pct}%`;
-        if (ref.mEl) ref.mEl.style.setProperty('--fc-p', pStr);
-        if (ref.sEl) ref.sEl.style.setProperty('--fc-p', pStr);
+        const rStr = pct >= 100 ? '-0.36em' : (pct <= 0 ? '100%' : `${100 - pct}%`);
+        if (ref.mEl) {
+          ref.mEl.style.setProperty('--fc-p', pStr);
+          ref.mEl.style.setProperty('--fc-r', rStr);
+        }
+        if (ref.sEl) {
+          ref.sEl.style.setProperty('--fc-p', pStr);
+          ref.sEl.style.setProperty('--fc-r', rStr);
+        }
+      }
+    }
+    if (emoDirty && this._emoGroups && this._emoGroups.length > 0) {
+      for (let i = 0; i < this._emoGroups.length; i++) {
+        const g = this._emoGroups[i];
+        const hasA = g.activeCount > 0;
+        const hasP = g.pastCount > 0;
+        if (hasA !== g.lastHasActive) {
+          g.lastHasActive = hasA;
+          if (g.mWrap) g.mWrap.classList.toggle('has-active', hasA);
+          if (g.sWrap) g.sWrap.classList.toggle('has-active', hasA);
+        }
+        if (hasP !== g.lastHasPast) {
+          g.lastHasPast = hasP;
+          if (g.mWrap) g.mWrap.classList.toggle('has-past', hasP);
+          if (g.sWrap) g.sWrap.classList.toggle('has-past', hasP);
+        }
       }
     }
 
-    /* 2. 电影云台平滑推进 */
-    const vw = this.viewContainer.clientWidth || 1280;
-    const vh = this.viewContainer.clientHeight || 720;
+    /* 2. 电影云台平滑推进（使用缓存尺寸，彻底杜绝写后读 Layout Thrashing） */
+    if (!this._vw || !this._vh) {
+      this._vw = this.viewContainer.clientWidth || 1280;
+      this._vh = this.viewContainer.clientHeight || 720;
+    }
+    const vw = this._vw;
+    const vh = this._vh;
     const nowPerf = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const camState = this.director.step({
       wall,

@@ -71,6 +71,11 @@ export function resolveVitrailFont(ff) {
     return sanitizeCssFontFamily(key, BUILTIN_FONT_MAP.default);
 }
 
+/* ★ 2026-11-29 模块级纯 CPU 建筑几何 LRU 缓存（上限 2 套，仅 ~2MB TypedArray，零显存占用）：
+   关闭 WebGL 休眠池后，再次切回琉璃龛可直接复用顶点数据，消除 ~900ms 同步 CPU 网格生成卡顿 */
+const SHARED_VITRAIL_BUNDLE_CACHE = new Map();
+const MAX_SHARED_VITRAIL_BUNDLES = 2;
+
 export class VitrailVisualizer extends VisualizerBase {
     constructor(container, options = {}) {
         super(container, options);
@@ -134,6 +139,9 @@ export class VitrailVisualizer extends VisualizerBase {
         this._onPointerMove = null;
         this._onPointerLeave = null;
         this._onFontsDone = null;
+        this._onVisibilityChange = null;
+        /** @type {MutationObserver|null} */ this._hubMo = null;
+        this._occluded = false;
 
         this._freqBuf = new Uint8Array(64);
         this._audio = { bass: 0, mid: 0, treble: 0, energy: 0 };
@@ -278,6 +286,33 @@ export class VitrailVisualizer extends VisualizerBase {
             document.fonts.addEventListener('loadingdone', this._onFontsDone);
         }
 
+        if (typeof document !== 'undefined' && !isPreview) {
+            const syncOcclusion = () => {
+                if (this._destroyed) return;
+                const occ = Boolean(document.hidden || (document.body && document.body.classList.contains('aria-hub-open')));
+                if (occ === this._occluded) return;
+                this._occluded = occ;
+                if (occ) {
+                    if (this._raf) {
+                        cancelAnimationFrame(this._raf);
+                        this._raf = 0;
+                    }
+                } else if (this.isRunning && !this._raf) {
+                    this._lastFramePerf = 0;
+                    this._lastCamPerf = 0;
+                    this._cameraSnapPending = true;
+                    this._pumpLoop();
+                }
+            };
+            this._onVisibilityChange = syncOcclusion;
+            document.addEventListener('visibilitychange', syncOcclusion);
+            if (typeof MutationObserver !== 'undefined' && document.body) {
+                this._hubMo = new MutationObserver(syncOcclusion);
+                this._hubMo.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+            }
+            this._occluded = Boolean(document.hidden || (document.body && document.body.classList.contains('aria-hub-open')));
+        }
+
         this.handleResize();
     }
 
@@ -355,6 +390,19 @@ export class VitrailVisualizer extends VisualizerBase {
         }
     }
 
+    _pumpLoop() {
+        if (!this.isRunning || this._destroyed || this._raf || this._occluded) return;
+        const loop = (now) => {
+            this._raf = 0;
+            if (!this.isRunning || this._destroyed || this._occluded) return;
+            this._renderCurrentFrame(now);
+            if (this.isRunning && !this._destroyed && !this._occluded) {
+                this._raf = requestAnimationFrame(loop);
+            }
+        };
+        this._raf = requestAnimationFrame(loop);
+    }
+
     start() {
         if (this.isRunning) return;
         if (this._manualRaf) {
@@ -365,12 +413,10 @@ export class VitrailVisualizer extends VisualizerBase {
         this._lastFramePerf = 0;
         this._lastRawPerf = 0;
         this._cameraSnapPending = true;
-        const loop = (now) => {
-            if (!this.isRunning || this._destroyed) return;
-            this._renderCurrentFrame(now);
-            this._raf = requestAnimationFrame(loop);
-        };
-        this._raf = requestAnimationFrame(loop);
+        if (!this._isPreviewStage() && typeof document !== 'undefined') {
+            this._occluded = Boolean(document.hidden || (document.body && document.body.classList.contains('aria-hub-open')));
+        }
+        this._pumpLoop();
     }
 
     stop() {
@@ -512,7 +558,19 @@ export class VitrailVisualizer extends VisualizerBase {
         if (this._sceneBundleCache.has(key)) {
             return this._sceneBundleCache.get(key);
         }
+        if (SHARED_VITRAIL_BUNDLE_CACHE.has(key)) {
+            const cached = SHARED_VITRAIL_BUNDLE_CACHE.get(key);
+            SHARED_VITRAIL_BUNDLE_CACHE.delete(key);
+            SHARED_VITRAIL_BUNDLE_CACHE.set(key, cached);
+            this._sceneBundleCache.set(key, cached);
+            return cached;
+        }
         const bundle = composeVitrailArchitecture(key);
+        SHARED_VITRAIL_BUNDLE_CACHE.set(key, bundle);
+        if (SHARED_VITRAIL_BUNDLE_CACHE.size > MAX_SHARED_VITRAIL_BUNDLES) {
+            const oldestKey = SHARED_VITRAIL_BUNDLE_CACHE.keys().next().value;
+            if (oldestKey !== undefined) SHARED_VITRAIL_BUNDLE_CACHE.delete(oldestKey);
+        }
         this._sceneBundleCache.set(key, bundle);
         return bundle;
     }
@@ -1383,6 +1441,14 @@ export class VitrailVisualizer extends VisualizerBase {
         if (this._onFontsDone && typeof document !== 'undefined' && document.fonts && typeof document.fonts.removeEventListener === 'function') {
             document.fonts.removeEventListener('loadingdone', this._onFontsDone);
             this._onFontsDone = null;
+        }
+        if (this._onVisibilityChange && typeof document !== 'undefined') {
+            document.removeEventListener('visibilitychange', this._onVisibilityChange);
+            this._onVisibilityChange = null;
+        }
+        if (this._hubMo) {
+            this._hubMo.disconnect();
+            this._hubMo = null;
         }
         if (this.container) {
             if (this._onPointerMove) this.container.removeEventListener('pointermove', this._onPointerMove);

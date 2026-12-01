@@ -45,14 +45,31 @@ export class WordSegmenter {
       ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
       : null;
 
-    /* ★ 不在构造期**同步**探测/初始化分词库：本模块是 `export const wordSegmenter = new WordSegmenter()`
-       的模块级单例，只要 PV 引擎被 import，构造函数就会在启动瞬间跑 _initSync()，
-       进而拉起 kuromoji 的 17MB 日文词典（实测启动期 121 个 JS 请求 / 6.5MB JS）。
-       真正需要分词时 _segmentChinese / initAsync 都会重试 _initSync()，未就绪期间走
-       Intl.Segmenter 兜底，所以延迟到首次使用不改变任何输出路径。
-       注意：坑在于「同步调用 _initSync()」本身，不是「构造函数里不能出现任何语句」——
-       所以这里挂的是只登记监听、不当即干活的空闲预热（见 _scheduleIdleWarmup）。 */
-    this._scheduleIdleWarmup();
+    /* ★ 2026-11-29 内存与首屏 1% low 优化：不再在模块构造期无条件预热 3.7MB/18MB 堆词典的
+       segmentit（经典封面/歌词/常规听歌全程不消费分词，无条件预热会制造 ~18MB 常驻内存与启动后
+       1.5s 时的主线程 290~2000ms 长帧尖峰）。改为：仅当真正调用分词，或用户打开视觉模式选择器
+       (#viewModeOverlay) 准备切换至 PV/词云时才触发 _scheduleIdleWarmup() 提前构建词典。 */
+    this._bindLazyWarmupTrigger();
+  }
+
+  _bindLazyWarmupTrigger() {
+    if (typeof document === 'undefined' || typeof MutationObserver !== 'function') return;
+    const attach = () => {
+      const ov = document.getElementById('viewModeOverlay');
+      if (!ov) return;
+      const mo = new MutationObserver(() => {
+        if (ov.classList.contains('visible')) {
+          mo.disconnect();
+          this._scheduleIdleWarmup();
+        }
+      });
+      mo.observe(ov, { attributes: true, attributeFilter: ['class'] });
+    };
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', attach, { once: true });
+    } else {
+      attach();
+    }
   }
 
   /**

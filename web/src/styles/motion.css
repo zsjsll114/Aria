@@ -72,7 +72,25 @@
    根因：Chromium/WebView2 中任何 opacity < 1 的父元素都会建立 Backdrop Root，
    导致进场 340ms 与退场 160ms 期间所有子元素（含 ::before 与毛玻璃面板）完全无法模糊下方背景，
    改由兄弟 ::before 与面板各自过渡后，从第 1 帧起即呈现真实毛玻璃。 */
-html#ariaRoot .search-overlay,
+/* Hub 主分页浮层：隐藏态用 contain: layout style paint 隔离重绘与样式失效，同时保留
+   LayoutObject 树不被销毁，确保首次与多次切换任意标签页均 0ms 布局重建。 */
+html#ariaRoot .search-overlay {
+    display: flex;
+    opacity: 1;
+    visibility: hidden;
+    contain: layout style paint;
+    transition: visibility 0s linear var(--d-fast);
+}
+
+html#ariaRoot .search-overlay.visible {
+    opacity: 1;
+    visibility: visible;
+    contain: layout style;
+    transition: visibility 0s linear 0s;
+}
+
+/* 低频/重型浮层（设置中心 4000+ DOM / 14 视觉模式选择器 / 调色板 / 歌词源 / AI 模型）：
+   关闭态启用 content-visibility: hidden 跳过子树布局与绘制，大幅压低启动与舞台常驻内存。 */
 html#ariaRoot .settings-overlay,
 html#ariaRoot .color-picker-overlay,
 html#ariaRoot .lyric-source-overlay,
@@ -81,10 +99,12 @@ html#ariaRoot .ai-models-overlay {
     display: flex;
     opacity: 1;
     visibility: hidden;
-    transition: visibility 0s linear var(--d-fast);
+    content-visibility: hidden;
+    contain: layout style;
+    transition: visibility 0s linear var(--d-fast),
+                content-visibility 0s linear var(--d-fast) allow-discrete;
 }
 
-html#ariaRoot .search-overlay.visible,
 html#ariaRoot .settings-overlay.visible,
 html#ariaRoot .color-picker-overlay.visible,
 html#ariaRoot .lyric-source-overlay.visible,
@@ -92,7 +112,9 @@ html#ariaRoot .view-mode-overlay.visible,
 html#ariaRoot .ai-models-overlay.visible {
     opacity: 1;
     visibility: visible;
-    transition: visibility 0s linear 0s;
+    content-visibility: visible;
+    transition: visibility 0s linear 0s,
+                content-visibility 0s linear 0s allow-discrete;
 }
 
 html#ariaRoot .search-overlay::before,
@@ -136,6 +158,20 @@ html#ariaRoot .view-mode-overlay:not(.visible) *,
 html#ariaRoot .ai-models-overlay:not(.visible),
 html#ariaRoot .ai-models-overlay:not(.visible) * {
     pointer-events: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+}
+
+/* ★ 关闭态浮层遮罩层免分配全屏 backdrop-filter 纹理（大幅削减冷启动 GPU 进程常驻内存） */
+html#ariaRoot .search-overlay:not(.visible)::before,
+html#ariaRoot .settings-overlay:not(.visible)::before,
+html#ariaRoot .color-picker-overlay:not(.visible)::before,
+html#ariaRoot .lyric-source-overlay:not(.visible)::before,
+html#ariaRoot .view-mode-overlay:not(.visible)::before,
+html#ariaRoot .ai-models-overlay:not(.visible)::before,
+html#ariaRoot .global-floating-toast:not(.visible) {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
 }
 
 /* 面板：退场走 transition（近、快、ease-in），覆盖 .search-overlay 全部子面板（含睡眠定时器/视觉配方/识曲等） */

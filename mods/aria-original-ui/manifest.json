@@ -1,0 +1,16 @@
+{
+  "ariaMod": 1,
+  "id": "aria-original-ui",
+  "name": "Aria 原生液态玻璃 · Original UI",
+  "version": "1.0.0",
+  "author": "Aria Official",
+  "kind": "appearance",
+  "tier": "L2",
+  "nativeBaseline": true,
+  "description": "一键切换回 Aria 原始默认液态毛玻璃外观与窗口样式：完全清除自定义外观 CSS 与窗口参数覆盖，同时保留已启用的社区歌词样式。",
+  "tags": ["原生默认", "液态毛玻璃", "一键恢复", "官方基线"],
+  "previewGradient": "linear-gradient(135deg, #11131b 0%, #1d2638 52%, #68c79f 100%)",
+  "tokens": {},
+  "window": {},
+  "styles": []
+}

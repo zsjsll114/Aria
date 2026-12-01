@@ -397,12 +397,45 @@ globalThis.Aria.__fetchHotBoardQueue = async function (cap = 30) {
    ★ 顺序：QQ 优先 → 酷狗 → 网易云（聚合与日推 tab 都读这个数组）。 */
 const dailySrcOrder = ['qq', 'kugou', 'netease'];
 const DAILY_SRC_LABEL = { netease: '网易云音乐', qq: 'QQ音乐', kugou: '酷狗音乐' };
-let dailyState = { src: 'netease', loading: false, cache: {} };
+const DAILY_CACHE_TTL_MS = 300000;
+let dailyState = { src: 'netease', loading: false, cache: {}, cacheAt: {}, inFlight: {} };
+let lastDailyRenderSig = '';
 
-function renderDailyTracks(list) {
+function dailyListSignature(src, list) {
+    if (!Array.isArray(list) || !list.length) return '';
+    const head = list[0] || {};
+    const tail = list[list.length - 1] || {};
+    return `daily|${src}|${list.length}|${head.id || head.mid || head.hash || head.name || ''}|${tail.id || tail.mid || tail.hash || ''}|${Aria.__songView || ''}`;
+}
+
+function fetchDailySourceDedup(src) {
+    if (dailyState.inFlight[src]) return dailyState.inFlight[src];
+    const p = dayRecommend(src)
+        .then((res) => {
+            if (res && res.ok && Array.isArray(res.list) && res.list.length) {
+                dailyState.cache[src] = res.list;
+                dailyState.cacheAt[src] = Date.now();
+            }
+            return res;
+        })
+        .finally(() => {
+            if (dailyState.inFlight[src] === p) delete dailyState.inFlight[src];
+        });
+    dailyState.inFlight[src] = p;
+    return p;
+}
+
+function renderDailyTracks(list, srcOverride) {
     if (!Array.isArray(list) || !list.length) return;
+    const src = srcOverride || dailyState.src;
+    const listEl = $('rankList');
+    const sig = dailyListSignature(src, list);
     if ($('rankNavCount')) $('rankNavCount').textContent = `${list.length} 首`;
+    if (listEl && sig && lastDailyRenderSig === sig && listEl.querySelector('.result-item')) {
+        return;
+    }
     renderSongs(list.map(toPlayItem));
+    lastDailyRenderSig = sig;
 }
 
 async function openDailyRecommend(overSrc) {
@@ -447,7 +480,6 @@ async function openDailyRecommend(overSrc) {
         }
     }
     if ($('rankNavTitle')) $('rankNavTitle').textContent = '每日推荐';
-    if ($('rankNavCount')) $('rankNavCount').textContent = '';
     loadDailyList($('rankList'));
 }
 
@@ -461,35 +493,54 @@ function songSkeletonFor(el, n) {
 
 async function loadDailyList(listEl) {
     if (!listEl) return;
-    const lbl = DAILY_SRC_LABEL[dailyState.src] || (typeof dailyState.src === 'string' ? dailyState.src : '') || '';
-    dailyState.loading = true;
-    resetRankScroll();
-    /* ★ 命中缓存先秒开渲染，再后台静默刷新 */
-    const cached = dailyState.cache[dailyState.src];
-    if (Array.isArray(cached) && cached.length) {
-        renderDailyTracks(cached);
+    const src = dailyState.src;
+    const lbl = DAILY_SRC_LABEL[src] || (typeof src === 'string' ? src : '') || '';
+    const cached = dailyState.cache[src];
+    const cachedAt = dailyState.cacheAt[src] || 0;
+    const hasCached = Array.isArray(cached) && cached.length > 0;
+    const isFresh = hasCached && (Date.now() - cachedAt) < DAILY_CACHE_TTL_MS;
+
+    if (hasCached) {
+        const sig = dailyListSignature(src, cached);
+        const alreadyRendered = lastDailyRenderSig === sig && Boolean(listEl.querySelector('.result-item'));
+        if (!alreadyRendered) {
+            resetRankScroll();
+            renderDailyTracks(cached, src);
+        } else if ($('rankNavCount')) {
+            $('rankNavCount').textContent = `${cached.length} 首`;
+        }
+        if (isFresh) return;
     } else {
+        resetRankScroll();
+        lastDailyRenderSig = '';
+        lastRankRenderSig = '';
         songSkeletonFor(listEl, 6);
     }
-    const res = await dayRecommend(dailyState.src);
+
+    dailyState.loading = true;
+    const res = await fetchDailySourceDedup(src);
     dailyState.loading = false;
-    if (!res.ok) {
-        if (!Array.isArray(cached) || !cached.length) {
+    if (dailyState.src !== src || rankState.view !== 'daily') return;
+    if (!res || !res.ok) {
+        if (!hasCached) {
             const how = `请到「设置 → 自建服务」启用「${lbl}」`;
             Aria.__clearSongView?.(listEl, false);
-            listEl.innerHTML = `<div class="rank-error">${esc(res.err || '获取失败')}<br><span style="font-size:11px;opacity:.7">${esc(how)}</span></div>`;
+            lastDailyRenderSig = '';
+            lastRankRenderSig = '';
+            listEl.innerHTML = `<div class="rank-error">${esc((res && res.err) || '获取失败')}<br><span style="font-size:11px;opacity:.7">${esc(how)}</span></div>`;
         }
         return;
     }
     if (!res.list || !res.list.length) {
-        if (!Array.isArray(cached) || !cached.length) {
+        if (!hasCached) {
             Aria.__clearSongView?.(listEl, false);
-            listEl.innerHTML = `<div class="rank-error">「${lbl}」今日暂无推荐歌曲${dailyState.src === 'qq' ? '<br><span style="font-size:11px;opacity:.7">QQ 日推可能需要登录，可切到网易云音乐/酷狗</span>' : ''}</div>`;
+            lastDailyRenderSig = '';
+            lastRankRenderSig = '';
+            listEl.innerHTML = `<div class="rank-error">「${lbl}」今日暂无推荐歌曲${src === 'qq' ? '<br><span style="font-size:11px;opacity:.7">QQ 日推可能需要登录，可切到网易云音乐/酷狗</span>' : ''}</div>`;
         }
         return;
     }
-    dailyState.cache[dailyState.src] = res.list;
-    renderDailyTracks(res.list);
+    renderDailyTracks(res.list, src);
 }
 
 function setRankNav(show, title, count) {
@@ -506,7 +557,8 @@ function setRankNav(show, title, count) {
 function resetRankScroll() {
     const listEl = $('rankList');
     if (!listEl) return;
-    if (listEl.scrollTop !== 0) listEl.scrollTop = 0;
+    /* ★ 禁止在 DOM 写入后同步读取 scrollTop（会触发整页强制回流），直接写入并在 rAF 兜底归零 */
+    listEl.scrollTop = 0;
     requestAnimationFrame(() => { try { listEl.scrollTop = 0; } catch (e) { /* ignore */ } });
 }
 
@@ -515,55 +567,66 @@ function resetRankScroll() {
 const RANK_CACHE_TTL_MS = 180000;
 const rankBoardCache = {};
 const rankBoardCacheAt = {};
+const rankBoardInFlight = {};
+let lastRankRenderSig = '';
 let rankSeq = 0;
 
-async function fetchRankBoardsForSource(src) {
-    let boards = [];
-    if (src === 'qq') {
-        const j = await fetchJson('/api/rank/qq', 35000);
-        const groups = (j && j.code === 0 && j.data && Array.isArray(j.data.group)) ? j.data.group : null;
-        if (!groups) throw new Error('QQ 榜单接口不可用');
-        groups.forEach(g => (g.toplist || []).forEach((t, ti) => {
-            boards.push({
-                key: t.topId,
-                name: t.title || `榜 ${t.topId}`,
-                cover: (t.song && t.song[0] && t.song[0].cover) || t.cover || '',
-                listen: t.listen || 0,
-                songs: t.song || [],
-                _full: false,
-                hue: (g.groupId + ti) % 10
+async function fetchRankBoardsForSource(src, opts = {}) {
+    if (rankBoardInFlight[src]) return rankBoardInFlight[src];
+    const job = (async () => {
+        let boards = [];
+        if (src === 'qq') {
+            const j = await fetchJson('/api/rank/qq', 35000);
+            const groups = (j && j.code === 0 && j.data && Array.isArray(j.data.group)) ? j.data.group : null;
+            if (!groups) throw new Error('QQ 榜单接口不可用');
+            groups.forEach(g => (g.toplist || []).forEach((t, ti) => {
+                boards.push({
+                    key: t.topId,
+                    name: t.title || `榜 ${t.topId}`,
+                    cover: (t.song && t.song[0] && t.song[0].cover) || t.cover || '',
+                    listen: t.listen || 0,
+                    songs: t.song || [],
+                    _full: false,
+                    hue: (g.groupId + ti) % 10
+                });
+            }));
+            if (!boards.length) throw new Error('QQ 榜单为空');
+        } else if (src === 'kugou') {
+            const obj = await fetchJson('/api/rank/kugou', 40000);
+            const info = (obj && obj.data && Array.isArray(obj.data.info)) ? obj.data.info : [];
+            if (!info.length) throw new Error('酷狗榜单为空');
+            info.forEach((it, i) => {
+                const c = it.album_img_9 || it.banner_9 || it.img_9 || '';
+                boards.push({
+                    key: it.rankid,
+                    name: it.rankname || '榜单',
+                    cover: c ? String(c).replace('{size}', '400') : '',
+                    songs: (it.songinfo || []).map(s => normalizeRankSong(s, 'kugou')),
+                    playTimes: it.play_times || 0,
+                    total: 0,
+                    _full: false,
+                    hue: i % 10
+                });
             });
-        }));
-        if (!boards.length) throw new Error('QQ 榜单为空');
-    } else if (src === 'kugou') {
-        const obj = await fetchJson('/api/rank/kugou', 40000);
-        const info = (obj && obj.data && Array.isArray(obj.data.info)) ? obj.data.info : [];
-        if (!info.length) throw new Error('酷狗榜单为空');
-        info.forEach((it, i) => {
-            const c = it.album_img_9 || it.banner_9 || it.img_9 || '';
-            boards.push({
-                key: it.rankid,
-                name: it.rankname || '榜单',
-                cover: c ? String(c).replace('{size}', '400') : '',
-                songs: (it.songinfo || []).map(s => normalizeRankSong(s, 'kugou')),
-                playTimes: it.play_times || 0,
-                total: 0,
-                _full: false,
-                hue: i % 10
-            });
-        });
-    } else {
-        const j = await fetchJson('/api/rank/ncm', 35000);
-        const raw = (j && j.code === 0 && Array.isArray(j.data)) ? j.data
-            : ((j && j.code === 0 && j.data && Array.isArray(j.data.data)) ? j.data.data : null);
-        const data = raw || [];
-        if (!data || !data.length) throw new Error('网易云榜单接口不可用');
-        data.forEach((it, i) => boards.push({ key: String(it.id), name: it.name || `榜 ${it.id}`, cover: it.cover || '', songs: null, _full: false, hue: i % 10, meta: it }));
+        } else {
+            const j = await fetchJson('/api/rank/ncm', 35000);
+            const raw = (j && j.code === 0 && Array.isArray(j.data)) ? j.data
+                : ((j && j.code === 0 && j.data && Array.isArray(j.data.data)) ? j.data.data : null);
+            const data = raw || [];
+            if (!data || !data.length) throw new Error('网易云榜单接口不可用');
+            data.forEach((it, i) => boards.push({ key: String(it.id), name: it.name || `榜 ${it.id}`, cover: it.cover || '', songs: null, _full: false, hue: i % 10, meta: it }));
+        }
+        rankBoardCache[src] = boards;
+        rankBoardCacheAt[src] = Date.now();
+        preloadImages(collectCoverUrls(boards, 24), { limit: 24, priority: Boolean(opts && opts.priority) });
+        return boards;
+    })();
+    rankBoardInFlight[src] = job;
+    try {
+        return await job;
+    } finally {
+        if (rankBoardInFlight[src] === job) delete rankBoardInFlight[src];
     }
-    rankBoardCache[src] = boards;
-    rankBoardCacheAt[src] = Date.now();
-    preloadImages(collectCoverUrls(boards, 24), { limit: 24 });
-    return boards;
 }
 
 async function loadRankSource(src, force) {
@@ -588,16 +651,19 @@ async function loadRankSource(src, force) {
         return;
     }
 
+    lastRankRenderSig = '';
+    lastDailyRenderSig = '';
     Aria.skeleton.load(listEl, 'cards', 12);
 
     try {
-        const boards = await fetchRankBoardsForSource(src);
+        const boards = await fetchRankBoardsForSource(src, { priority: true });
         if (my !== rankSeq) return;
         rankState.boards = boards;
         renderBoards(false);
     } catch (err) {
         if (my !== rankSeq) return;
         Aria.__clearSongView?.(listEl, false);
+        lastRankRenderSig = '';
         listEl.innerHTML = `<div class="rank-error">${esc((err && err.message) || '加载失败')}<br><button class="rank-retry" onclick="Aria.__rankRetry&&Aria.__rankRetry()">重试</button></div>`;
     }
 }
@@ -609,6 +675,14 @@ function renderBoards(preserveScroll) {
     $('rankChips').hidden = true;
     const listEl = $('rankList');
     if (!listEl) return;
+    const firstB = rankState.boards[0] || {};
+    const lastB = rankState.boards[rankState.boards.length - 1] || {};
+    const boardSig = `boards|${rankState.src}|${rankState.boards.length}|${firstB.key || ''}|${firstB.total || 0}|${lastB.key || ''}`;
+    if (lastRankRenderSig === boardSig && listEl.querySelector('.rank-board-grid')) {
+        if (!preserveScroll) resetRankScroll();
+        return;
+    }
+    lastDailyRenderSig = '';
     /* ★ 静默刷新(preserveScroll)：保持用户当前滚动位置，后台换列表不打扰浏览；
        主动操作（切源/打开/返回）才回顶 */
     const savedTop = preserveScroll ? listEl.scrollTop : 0;
@@ -631,7 +705,7 @@ function renderBoards(preserveScroll) {
     listEl.innerHTML = `<div class="rank-board-grid">${rankState.boards.map((b, i) => `
         <div class="rank-board-card" data-i="${i}" title="${esc(b.name)}">
             ${b.cover
-                ? `<img class="rank-board-bg" src="${esc(b.cover)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">`
+                ? `<img class="rank-board-bg" src="${esc(b.cover)}" alt="" loading="lazy" decoding="async" onerror="this.style.visibility='hidden'">`
                 : `<span class="rank-board-ph" style="background:linear-gradient(150deg,${pal[b.hue % pal.length]},${pal[(b.hue + 4) % pal.length]});"></span>`}
             <div class="rank-board-meta">
                 <div class="rank-board-name">${esc(b.name)}</div>
@@ -639,6 +713,7 @@ function renderBoards(preserveScroll) {
             </div>
             <span class="rank-card-src">${({ qq: 'QQ', kugou: '酷狗', netease: '网易' })[rankState.src] || ''}</span>
         </div>`).join('')}</div>`;
+    lastRankRenderSig = boardSig;
     Aria.__bindCardsCarouselBar(listEl);
     listEl.querySelectorAll('.rank-board-card').forEach(card => {
         card.onclick = () => openBoard(Number(card.dataset.i));
@@ -703,6 +778,8 @@ async function openBoard(idx) {
 /* ③ 普通歌单样式的歌曲列表（result-item 行式，从上到下） */
 function renderSongs(songs) {
     const listEl = $('rankList');
+    lastRankRenderSig = '';
+    lastDailyRenderSig = '';
     resetRankScroll();
     if (!Array.isArray(songs) || !songs.length) {
         Aria.__clearSongView?.(listEl, false);
@@ -730,7 +807,7 @@ function renderSongs(songs) {
         const np = (window.currentSongData && window.currentSongData.id === String(s.id)) ? ' now-playing-active' : '';
         const isFav = favKeys.has(makeSongKey(s));
         const coverHtml = cover
-            ? `<img class="result-cover" src="${esc(cover)}" alt="" loading="eager" onerror="this.style.visibility='hidden'">`
+            ? `<img class="result-cover" src="${esc(cover)}" alt="" loading="lazy" decoding="async" onerror="this.style.visibility='hidden'">`
             : `<div class="result-cover" style="display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,0.1);"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="rgba(255,255,255,0.4)" stroke-width="2"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg></div>`;
         return `<div class="result-item${np}" data-i="${i}">
             <span class="rank-sno">${i + 1}</span>
@@ -999,12 +1076,23 @@ function renderRecentWidget() {
     if (el) el.textContent = recent.length ? `${recent.length} 首 · 点击查看` : '暂无播放记录';
 }
 
+let lastRecentRenderSig = '';
+
 function openRecent() {
     const ov = $('recentOverlay');
     if (!ov) return;
     ov.classList.add('visible');
     const list = getRecentHistory();
     const listEl = $('recentList');
+    if (!listEl) return;
+    const head = list[0] || {};
+    const recentSig = list.length
+        ? `list|${list.length}|${head.at || 0}|${head.id || head.mid || head.hash || head.title || ''}|${Aria.__songView || ''}`
+        : 'empty';
+    if (lastRecentRenderSig === recentSig && listEl.children.length > 0) {
+        return;
+    }
+    lastRecentRenderSig = recentSig;
     if (!list.length) {
         Aria.__clearSongView?.(listEl, false);
         listEl.innerHTML = `
@@ -1041,7 +1129,7 @@ function openRecent() {
             const timeStr = it.at ? esc(new Date(it.at).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })) : '';
             return `
                 <div class="result-item" data-i="${i}">
-                    ${it.cover ? `<img class="result-cover" src="${esc(it.cover)}" alt="" loading="eager" onerror="this.style.visibility='hidden'">` : `<div class="result-cover" style="display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,0.1);"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="rgba(255,255,255,0.4)" stroke-width="2"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg></div>`}
+                    ${it.cover ? `<img class="result-cover" src="${esc(it.cover)}" alt="" loading="lazy" decoding="async" onerror="this.style.visibility='hidden'">` : `<div class="result-cover" style="display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,0.1);"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="rgba(255,255,255,0.4)" stroke-width="2"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg></div>`}
                     <div class="result-info">
                         <div class="result-title">${esc(it.title)}</div>
                         <div class="result-artist">${esc(it.artist)}</div>
@@ -1130,11 +1218,12 @@ function openRecent() {
 }
 function closeRecent() { $('recentOverlay')?.classList.remove('visible'); }
 
-registerRoutePrewarmer('recent', async () => {
-    await preloadImages(collectCoverUrls(getRecentHistory(), 24), { limit: 24 });
+registerRoutePrewarmer('recent', async (opts) => {
+    await preloadImages(collectCoverUrls(getRecentHistory(), 24), { limit: 24, priority: Boolean(opts && opts.priority) });
 });
 
-registerRoutePrewarmer('daily', async () => {
+registerRoutePrewarmer('daily', async (opts) => {
+    const priority = Boolean(opts && opts.priority);
     const enabledSrcs = dailySrcOrder.filter((s) => {
         try { return !!(typeof selfhostEnabled === 'function' && selfhostEnabled(s)); } catch { return false; }
     });
@@ -1142,32 +1231,33 @@ registerRoutePrewarmer('daily', async () => {
     const urls = [];
     await Promise.all(srcs.map(async (src) => {
         const cached = dailyState.cache[src];
-        if (Array.isArray(cached) && cached.length) {
+        const cachedAt = dailyState.cacheAt[src] || 0;
+        if (Array.isArray(cached) && cached.length && (Date.now() - cachedAt) < DAILY_CACHE_TTL_MS) {
             urls.push(...collectCoverUrls(cached, 14));
             return;
         }
         try {
-            const res = await dayRecommend(src);
+            const res = await fetchDailySourceDedup(src);
             if (res && res.ok && Array.isArray(res.list) && res.list.length) {
-                dailyState.cache[src] = res.list;
                 urls.push(...collectCoverUrls(res.list, 14));
             }
         } catch (e) { logCatch('rankings', e); }
     }));
-    await preloadImages(urls, { limit: 24 });
+    await preloadImages(urls, { limit: 24, priority });
 });
 
-registerRoutePrewarmer('rankings', async () => {
+registerRoutePrewarmer('rankings', async (opts) => {
+    const priority = Boolean(opts && opts.priority);
     const ordered = orderedRankSources();
     const src = ordered[0] || rankState.src || 'qq';
     const cached = rankBoardCache[src];
     const cachedAt = rankBoardCacheAt[src] || 0;
     if (Array.isArray(cached) && cached.length && (Date.now() - cachedAt < RANK_CACHE_TTL_MS)) {
-        await preloadImages(collectCoverUrls(cached, 24), { limit: 24 });
+        await preloadImages(collectCoverUrls(cached, 24), { limit: 24, priority });
         return;
     }
     try {
-        await fetchRankBoardsForSource(src);
+        await fetchRankBoardsForSource(src, { priority });
     } catch (e) { logCatch('rankings', e); }
 });
 

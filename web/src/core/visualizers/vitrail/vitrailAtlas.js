@@ -343,10 +343,12 @@ export class VitrailSdfAtlas {
      */
     ensureContext(gl) {
         if (!gl) return;
-        const lostOrChanged = Boolean(
-            (this.gl && this.gl !== gl)
-            || (this.texture && typeof gl.isTexture === 'function' && !gl.isTexture(this.texture)),
-        );
+        /* ★ 2026-11-29 消除每帧同步 GPU IPC 阻塞：gl.isTexture() 会强制主线程等待 GPU 进程回包（实测每 500ms 吃掉 126 采样），
+           仅在上下文引用变更或显式标记脏态时校验，稳态每帧 O(1) 引用比对零 IPC 停顿 */
+        const contextChanged = Boolean(this.gl && this.gl !== gl);
+        const lostOrChanged = contextChanged
+            || (this._verifyTextureNext && this.texture && typeof gl.isTexture === 'function' && !gl.isTexture(this.texture));
+        this._verifyTextureNext = false;
         if (lostOrChanged) {
             this.texture = null;
             this.gl = gl;

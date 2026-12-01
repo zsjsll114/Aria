@@ -1,0 +1,145 @@
+{
+  "ariaMod": 1,
+  "id": "google-material-ui",
+  "name": "Material 3 Expressive · 灵动表现力重构",
+  "version": "4.0.0",
+  "author": "Aria Official",
+  "kind": "appearance",
+  "tier": "L2+",
+  "description": "深度重构为 Android 16 Material 3 Expressive 官方设计语言：真实 CSS linear() 弹簧物理过冲动效、播放时流动的正弦波形进度条（Wavy Scrubber）、35 形状库 MaterialShapes（12 瓣花边饼干 / 四叶草封面与变形加载器）、联动按钮组弹性推挤、Vibrant 鲜活悬浮工具栏、高表现力 Emphasized 粗体排版与 HCT 鲜活三色动态取色。",
+  "tags": ["Material 3 Expressive", "M3E", "弹簧物理", "波形进度条", "MaterialShapes", "动态三色", "Android 16"],
+  "previewGradient": "linear-gradient(135deg, #1b1128 0%, #5b33a8 36%, #e463a2 70%, #ffd58a 100%)",
+  "tokens": {
+    "--aria-accent": "#d8baff",
+    "--aria-accent-rgb": "216, 186, 255",
+    "--aria-danger": "#ffb4ab",
+    "--aria-danger-rgb": "255, 180, 171",
+    "--aria-success": "#7ce49d",
+    "--aria-warning": "#ffb870",
+    "--aria-text-1": "#ede5f5",
+    "--aria-text-2": "#cfc5db",
+    "--aria-text-3": "#998fa6",
+    "--aria-glass-bg": "#2b2435",
+    "--aria-glass-border": "#4d4359",
+    "--aria-glass-blur": "0px",
+    "--aria-glass-saturate": "100%",
+    "--aria-glass-shadow": "0 8px 20px 4px rgba(0, 0, 0, 0.20), 0 2px 6px rgba(0, 0, 0, 0.32)",
+    "--aria-radius-sm": "10px",
+    "--aria-radius-md": "16px",
+    "--aria-radius-xl": "32px",
+    "--aria-radius-lg": "28px",
+    "--aria-radius-full": "9999px",
+    "--aria-focus-ring": "2px solid #d8baff",
+    "--aria-focus-offset": "2px"
+  },
+  "window": {
+    "titlebarHeight": 54,
+    "windowRadius": 24,
+    "chromePreset": "material3",
+    "controlsPosition": "right",
+    "windowBorder": "#4d4359"
+  },
+  "layout": {
+    "railMode": "m3-drawer",
+    "bottomBarStyle": "floating-pill",
+    "stageLayout": "m3-split",
+    "headerStyle": "m3-appbar",
+    "density": "comfortable",
+    "dynamicColor": true
+  },
+  "settingsSchema": [
+    {
+      "key": "scheme",
+      "label": "M3E 表现力配色与封面动态取色",
+      "type": "select",
+      "default": "dynamic-dark",
+      "options": [
+        { "value": "dynamic-dark", "label": "Material You Expressive 动态深色" },
+        { "value": "dynamic-light", "label": "Material You Expressive 动态浅色" },
+        { "value": "expressive-berry-dark", "label": "Android 16 莓果薰衣草 · 深色" },
+        { "value": "expressive-berry-light", "label": "Android 16 莓果晨雾 · 浅色" },
+        { "value": "expressive-citrus-dark", "label": "M3E 柑橘青柠森林 · 深色" },
+        { "value": "expressive-citrus-light", "label": "M3E 柑橘青柠森林 · 浅色" },
+        { "value": "m3-baseline-dark", "label": "M3E 经典紫罗兰 · 深色" },
+        { "value": "m3-baseline-light", "label": "M3E 经典紫罗兰 · 浅色" },
+        { "value": "dark", "label": "Pixel Blue 鲜活蓝调 · 深色" },
+        { "value": "light", "label": "Pixel Blue 鲜活瓷白 · 浅色" }
+      ]
+    },
+    {
+      "key": "motionScheme",
+      "label": "动效物理方案（MotionScheme）",
+      "type": "select",
+      "default": "expressive",
+      "options": [
+        { "value": "expressive", "label": "Expressive 弹簧物理（过冲回弹）" },
+        { "value": "standard", "label": "Standard 标准克制动效" }
+      ]
+    },
+    {
+      "key": "artworkShape",
+      "label": "舞台封面形状（MaterialShapes）",
+      "type": "select",
+      "default": "cookie-12",
+      "options": [
+        { "value": "cookie-12", "label": "12 瓣花边饼干 Cookie（招牌）" },
+        { "value": "clover", "label": "四叶草 Clover 有机轮廓" },
+        { "value": "squircle", "label": "28px 大圆角方圆（无裁切）" }
+      ]
+    },
+    {
+      "key": "toolbarStyle",
+      "label": "悬浮工具栏色彩风格",
+      "type": "select",
+      "default": "vibrant",
+      "options": [
+        { "value": "vibrant", "label": "Vibrant 鲜活容器配色（M3E）" },
+        { "value": "standard", "label": "Standard 中性色阶表面" }
+      ]
+    },
+    {
+      "key": "railLayout",
+      "label": "导航栏布局",
+      "type": "select",
+      "default": "m3-drawer",
+      "options": [
+        { "value": "m3-drawer", "label": "M3E 展开抽屉（248px · 弹簧药丸）" },
+        { "value": "m3-rail", "label": "M3E 精简导轨（88px · 56×32 胶囊）" }
+      ]
+    },
+    {
+      "key": "bottomDock",
+      "label": "底部播控布局",
+      "type": "select",
+      "default": "floating-pill",
+      "options": [
+        { "value": "floating-pill", "label": "M3E 悬浮媒体工具栏" },
+        { "value": "docked", "label": "M3E 贴底通栏" }
+      ]
+    },
+    {
+      "key": "stageCard",
+      "label": "播放舞台排版",
+      "type": "select",
+      "default": "m3-split",
+      "options": [
+        { "value": "m3-split", "label": "M3E 表现力双栏媒体卡片舞台" },
+        { "value": "minimal", "label": "M3E 极简无框舞台" }
+      ]
+    },
+    {
+      "key": "wavyProgress",
+      "label": "M3E 波形灵动进度条（播放态正弦波）",
+      "type": "toggle",
+      "default": true
+    },
+    {
+      "key": "ripple",
+      "label": "水波纹与联动按钮组弹簧推挤",
+      "type": "toggle",
+      "default": true
+    }
+  ],
+  "styles": ["theme.css"],
+  "script": "mod.js"
+}

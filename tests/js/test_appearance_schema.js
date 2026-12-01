@@ -23,12 +23,14 @@ import { setLanguage, translatePhrase } from '../../web/src/core/i18n.js';
 
 const REPO = path.resolve(import.meta.dirname, '../..');
 
-test('AS1 视觉工坊定义 4 家族、14 模式、3 分层，ID 唯一且全数入图', () => {
+test('AS1 视觉工坊定义 4 家族、完整模式清单、3 分层，ID 唯一且全数入图', () => {
   assert.deepEqual(
     APPEARANCE_FAMILIES.map((f) => f.id),
     ['classic', 'spatial', 'kinetic', 'editorial'],
   );
-  assert.equal(APPEARANCE_MODES.length, 14);
+  const familyModes = APPEARANCE_FAMILIES.flatMap((f) => f.modes);
+  assert.equal(APPEARANCE_MODES.length, familyModes.length);
+  assert.ok(APPEARANCE_MODES.length >= 18);
   assert.deepEqual(Object.keys(APPEARANCE_TIER_META), ['core', 'advanced', 'override']);
 
   const famIds = new Set(APPEARANCE_FAMILIES.map((f) => f.id));

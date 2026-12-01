@@ -39,6 +39,62 @@ export function ensureDropdownDocClose() {
     });
 }
 
+/** @type {WeakSet<Element>} */
+const _menuDelegated = new WeakSet();
+
+/**
+ * 按需将延迟挂载的下拉选项渲染到 `.setting-dropdown-menu`（仅首次展开或选项更新且处于展开态时构建 DOM，
+ * 并在 menu 上仅挂 1 个事件委托监听，避免启动期在关闭态的字体下拉里预建数千个 DOM 节点与闭包）。
+ * @param {HTMLElement} dd
+ */
+function hydrateDropdownMenu(dd) {
+    const lazy = /** @type {any} */ (dd).__ariaLazy;
+    if (!lazy || lazy.hydrated) return;
+    const { trigger, menu, options, valStr, opts } = lazy;
+    lazy.hydrated = true;
+
+    menu.textContent = '';
+    const frag = document.createDocumentFragment();
+    for (let i = 0; i < options.length; i++) {
+        const opt = options[i];
+        const optVal = String(opt.value);
+        const isSel = optVal === valStr;
+        const item = document.createElement('div');
+        item.className = 'setting-dropdown-item' + (isSel ? ' selected' : '');
+        item.textContent = opt.label;
+        item.dataset.value = optVal;
+        item.dataset.optIdx = String(i);
+        if (typeof opts.decorateItem === 'function') {
+            try { opts.decorateItem(opt, item); } catch (e) { logCatch(TAG, e); }
+        }
+        frag.appendChild(item);
+    }
+    menu.appendChild(frag);
+
+    if (!_menuDelegated.has(menu)) {
+        _menuDelegated.add(menu);
+        menu.addEventListener('click', (/** @type {MouseEvent} */ e) => {
+            const target = /** @type {HTMLElement|null} */ (e.target instanceof Element ? e.target.closest('.setting-dropdown-item') : null);
+            if (!target || !menu.contains(target)) return;
+            e.stopPropagation();
+            const cur = /** @type {any} */ (dd).__ariaLazy;
+            if (!cur) return;
+            const idx = Number(target.dataset.optIdx);
+            const opt = (Number.isInteger(idx) && cur.options[idx]) ? cur.options[idx] : cur.options.find((/** @type {any} */ o) => String(o.value) === String(target.dataset.value));
+            if (!opt) return;
+            cur.valStr = String(opt.value);
+            menu.querySelectorAll('.setting-dropdown-item.selected').forEach((/** @type {Element} */ n) => n.classList.remove('selected'));
+            target.classList.add('selected');
+            renderDropdownTrigger(trigger, opt, cur.opts.placeholder, cur.opts.decorateTrigger);
+            dd.classList.remove('open');
+            trigger.setAttribute('aria-expanded', 'false');
+            if (typeof cur.opts.onSelect === 'function') {
+                cur.opts.onSelect(opt, { dd, trigger, menu, item: target });
+            }
+        });
+    }
+}
+
 /**
  * 幂等绑定下拉触发器的开合事件（标记 `_ariaToggleBound` 防止重复正反抵消）。
  * @param {HTMLElement} dd
@@ -55,6 +111,7 @@ export function bindDropdownToggle(dd, trigger) {
         const toggleOpen = (/** @type {Event} */ e) => {
             e.stopPropagation();
             const willOpen = !dd.classList.contains('open');
+            if (willOpen) hydrateDropdownMenu(dd);
             closeAllDropdowns(dd);
             dd.classList.toggle('open', willOpen);
             trigger.setAttribute('aria-expanded', String(willOpen));
@@ -133,34 +190,30 @@ export function mountDropdown(dd, options, currentVal, opts = {}) {
         /** @type {any} */ (dd).__ariaDecorateTrigger = opts.decorateTrigger;
     }
 
-    menu.textContent = '';
     /** @type {{value:string, label:string, [k:string]:any}|null} */
     let matchedOpt = null;
-    options.forEach((opt) => {
-        const optVal = String(opt.value);
-        const isSel = optVal === valStr;
-        if (isSel) matchedOpt = opt;
-
-        const item = document.createElement('div');
-        item.className = 'setting-dropdown-item' + (isSel ? ' selected' : '');
-        item.textContent = opt.label;
-        item.dataset.value = optVal;
-        if (typeof opts.decorateItem === 'function') {
-            try { opts.decorateItem(opt, item); } catch (e) { logCatch(TAG, e); }
+    for (let i = 0; i < options.length; i++) {
+        const curOpt = options[i];
+        if (curOpt && String(curOpt.value) === valStr) {
+            matchedOpt = curOpt;
+            break;
         }
-        item.addEventListener('click', (e) => {
-            e.stopPropagation();
-            menu.querySelectorAll('.setting-dropdown-item').forEach((n) => n.classList.remove('selected'));
-            item.classList.add('selected');
-            renderDropdownTrigger(trigger, opt, opts.placeholder, opts.decorateTrigger);
-            dd.classList.remove('open');
-            trigger.setAttribute('aria-expanded', 'false');
-            if (typeof opts.onSelect === 'function') {
-                opts.onSelect(opt, { dd, trigger, menu, item });
-            }
-        });
-        menu.appendChild(item);
-    });
+    }
+
+    /** @type {any} */ (dd).__ariaLazy = {
+        trigger,
+        menu,
+        options,
+        valStr,
+        opts,
+        hydrated: false,
+    };
+
+    if (dd.classList.contains('open')) {
+        hydrateDropdownMenu(dd);
+    } else if (menu.childNodes.length > 0) {
+        menu.textContent = '';
+    }
 
     const activeOpt = matchedOpt || (fallbackFirst ? (options[0] || null) : null);
     renderDropdownTrigger(trigger, activeOpt, opts.placeholder, opts.decorateTrigger);
@@ -178,17 +231,32 @@ export function mountDropdown(dd, options, currentVal, opts = {}) {
 export function syncDropdownSelection(dd, currentVal, options = null, opts = {}) {
     if (!dd) return false;
     const trigger = /** @type {HTMLElement|null} */ (dd.querySelector('.setting-dropdown-trigger'));
-    const items = /** @type {HTMLElement[]} */ (Array.from(dd.querySelectorAll('.setting-dropdown-item')));
     const valStr = currentVal == null ? '' : String(currentVal);
     /** @type {((opt:any, trigger:HTMLElement)=>void)|undefined} */
     const decorateTrigger = typeof opts.decorateTrigger === 'function'
         ? opts.decorateTrigger
         : /** @type {any} */ (dd).__ariaDecorateTrigger;
 
+    const lazy = /** @type {any} */ (dd).__ariaLazy;
+    if (lazy && !lazy.hydrated) {
+        lazy.valStr = valStr;
+        const srcOpts = Array.isArray(options) && options.length ? options : lazy.options;
+        if (Array.isArray(srcOpts) && trigger) {
+            const hitOpt = srcOpts.find((o) => String(o.value) === valStr) || (opts.fallbackFirst ? (srcOpts[0] || null) : null);
+            if (hitOpt) {
+                renderDropdownTrigger(trigger, hitOpt, lazy.opts?.placeholder || '', decorateTrigger);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    const items = /** @type {HTMLElement[]} */ (Array.from(dd.querySelectorAll('.setting-dropdown-item')));
     let hitItem = items.find((i) => String(i.dataset.value) === valStr) || null;
     if (!hitItem && opts.fallbackFirst && items.length > 0) hitItem = items[0] || null;
 
     if (items.length > 0) {
+        if (lazy) lazy.valStr = hitItem ? String(hitItem.dataset.value || '') : valStr;
         items.forEach((i) => i.classList.toggle('selected', i === hitItem));
         if (trigger && hitItem) {
             const optObj = Array.isArray(options)

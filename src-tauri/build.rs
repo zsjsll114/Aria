@@ -17,6 +17,14 @@ fn main() {
             "desktop_lyrics_click_through",
             "desktop_lyrics_start_drag",
             "desktop_lyrics_resize",
+            "desktop_widget_open",
+            "desktop_widget_close",
+            "desktop_widget_set_top",
+            "desktop_widget_click_through",
+            "desktop_widget_resize",
+            "desktop_widget_focus_main",
+            "reset_mic_permission",
+            "open_mic_settings",
             /* 原生音频引擎（Phase 2b）。★ 这个清单必须与 lib.rs 的
                generate_handler! 严格一致 —— 漏一个不会编译失败，而是
                运行期 invoke 报 "not allowed"，只有真机点到那个功能才会发现。 */

@@ -30,7 +30,7 @@
  *   ③ 暂停时目标能量直接给 0（不会挂着最后一次的高值让封面一直涨着）。
  * ============================================================ */
 import { createEnergyMotion, lowEnergyFromFreqData } from '../core/energyMotion.js';
-import { getActiveAudio } from '../core/dualDeck.js';
+import { getActiveAudio, registerAudioListener } from '../core/dualDeck.js';
 import { logCatch } from '../services/log.js';
 
 const TAG = 'energyMotion';
@@ -111,16 +111,12 @@ function injectStyle() {
     if (typeof document === 'undefined' || document.getElementById(STYLE_ID)) return;
     const style = document.createElement('style');
     style.id = STYLE_ID;
-    /* 只在 html#ariaRoot.is-energy-motion 下生效 —— 这个类由本分片按"开关 + 性能门"加，
-       所以低配/减少动效设备上连规则匹配都进不去，不存在"忘了降级"的口子。
-       放大倍率走 --aria-energy-scale（1.00~1.02），光晕强度走 --aria-energy（0~1）。 */
+    /* 只在 html#ariaRoot.is-energy-motion 下生效 —— 纯 GPU 合成 scale 微呼吸，
+       不再每 33ms 写 filter: drop-shadow(...) 迫使 360px 封面层整层重光栅化。 */
     style.textContent = `
 html#ariaRoot.is-energy-motion .player-container .cover-area .song-cover,
 html#ariaRoot.is-energy-motion .player-container .bottom-song-cover {
     scale: var(--aria-energy-scale, 1);
-}
-html#ariaRoot.is-energy-motion .player-container .cover-area {
-    filter: drop-shadow(0 0 calc(2px + 14px * var(--aria-energy, 0)) rgba(var(--aria-accent-rgb), calc(0.06 + 0.22 * var(--aria-energy, 0))));
 }
 `;
     (document.head || document.documentElement).appendChild(style);
@@ -186,11 +182,31 @@ function readRaw() {
     }
 }
 
+function shouldRunLoop() {
+    if (typeof document === 'undefined' || typeof requestAnimationFrame !== 'function') return false;
+    if (document.hidden) return false;
+    if (document.body && document.body.classList.contains('aria-hub-open')) return false;
+    if (!isEnabled()) return false;
+    if (_pushed !== null && _pushed !== undefined) return true;
+    try {
+        const a = getActiveAudio();
+        if (a && a.paused && _doneLevel <= 0 && (_doneScale <= 1 || _doneScale < 0)) return false;
+    } catch (e) { logCatch(TAG, e); }
+    return true;
+}
+
 function frame(now) {
-    _raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(frame) : 0;
-    /* ★ 性能（2026-11-19）：30Hz 更新足够驱动 ≤2% 封面微呼吸，且严禁每帧写 :root CSS 变量
-       触发全文档 2000+ 节点样式重算（此前是所有歌词模式概率性卡顿的头号元凶）。 */
-    if (now - _lastWriteAt < 33) return;
+    _raf = 0;
+    /* ★ 性能（2026-11-27）：事件驱动启停——窗口隐藏、浏览页遮挡舞台或暂停回落至 0 后彻底停掉 rAF，
+       0 次/秒空转唤醒；播放恢复或回到舞台由 play / visibilitychange / MutationObserver 自动秒醒。 */
+    if (typeof document !== 'undefined' && (document.hidden || (document.body && document.body.classList.contains('aria-hub-open')))) {
+        return;
+    }
+    const writeInterval = (typeof document !== 'undefined' && document.body && document.body.classList.contains('perf-medium')) ? 50 : 33;
+    if (now - _lastWriteAt < writeInterval) {
+        _raf = requestAnimationFrame(frame);
+        return;
+    }
     _lastWriteAt = now;
     try {
         const on = isEnabled() && !refreshGate(now);
@@ -202,11 +218,17 @@ function frame(now) {
             return;
         }
         const raw = readRaw();
-        /* 没有来源就当作安静：包络自然回落到 0，而不是冻在最后的值上 */
+        /* 静音/暂停且已回落到 0 时彻底停止循环（下次 play / pushEnergy 自动唤醒） */
+        if ((raw === null || raw === 0) && _doneLevel === 0 && _doneScale === 1) {
+            return;
+        }
         const st = motion.update(raw === null ? 0 : raw, now);
         writeVars(st.level, st.scale, target);
     } catch (e) {
         logCatch(TAG, e);
+    }
+    if (shouldRunLoop()) {
+        _raf = requestAnimationFrame(frame);
     }
 }
 
@@ -217,12 +239,20 @@ function pushEnergy(level) {
     const n = Number(level);
     if (!Number.isFinite(n)) return;
     _pushed = n < 0 ? 0 : (n > 1 ? 1 : n);
+    resumeEnergyMotion();
 }
 
 /** 手动开关（暂无设置项；供控制台/探针与将来接 UI 用） */
 function setEnabled(on) {
     _manualOff = (on === false);
-    if (_manualOff) { motion.reset(); writeVars(0, 1, null); setClass(false); }
+    if (_manualOff) {
+        pauseEnergyMotion();
+        motion.reset();
+        writeVars(0, 1, null);
+        setClass(false);
+    } else if (shouldRunLoop()) {
+        resumeEnergyMotion();
+    }
 }
 
 function getState() {
@@ -246,13 +276,27 @@ function pauseEnergyMotion() {
 
 function resumeEnergyMotion() {
     if (_raf || typeof requestAnimationFrame !== 'function' || typeof document === 'undefined') return;
+    if (!shouldRunLoop()) return;
     _raf = requestAnimationFrame(frame);
 }
 
 if (typeof document !== 'undefined') {
     injectStyle();
-    /* 首帧起循环。rAF 在后台标签页会被浏览器自动降频/暂停，不需要额外处理。 */
-    if (typeof requestAnimationFrame === 'function') {
+    try {
+        registerAudioListener('play', () => resumeEnergyMotion());
+    } catch (e) { logCatch(TAG, e); }
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) pauseEnergyMotion();
+        else resumeEnergyMotion();
+    });
+    if (typeof MutationObserver !== 'undefined' && document.body) {
+        const hubMo = new MutationObserver(() => {
+            if (document.body.classList.contains('aria-hub-open')) pauseEnergyMotion();
+            else resumeEnergyMotion();
+        });
+        hubMo.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+    }
+    if (shouldRunLoop()) {
         _raf = requestAnimationFrame(frame);
     }
 }

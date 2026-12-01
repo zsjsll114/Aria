@@ -78,7 +78,20 @@
             animation: bgSway 16s ease-in-out infinite;
             z-index: -1;
         }
-        .welcome-overlay.hidden { opacity: 0; pointer-events: none; }
+        .welcome-overlay.hidden {
+            opacity: 0;
+            pointer-events: none;
+            backdrop-filter: none;
+            -webkit-backdrop-filter: none;
+        }
+        .welcome-overlay.hidden .welcome-bg {
+            display: none;
+            animation: none;
+            filter: none;
+        }
+        .welcome-overlay.hidden::before {
+            animation-play-state: paused;
+        }
         .welcome-card {
             text-align: center;
             color: #fff;
@@ -161,6 +174,7 @@
             opacity: 0 !important;
             visibility: hidden !important;
             animation-play-state: paused !important;
+            filter: none !important;
         }
 
         /* ========== MV 动态背景（搜索结果里点 MV 卡片 → 铺满整窗循环播放） ==========
@@ -180,16 +194,27 @@
             background: transparent;
             z-index: -2;
             opacity: 0;
+            visibility: hidden;
             pointer-events: none;
-            transition: opacity 0.7s var(--e-exit, ease);
+            transition: opacity 0.7s var(--e-exit, ease), visibility 0s linear 0.7s;
             transform: scale(1.06);
             filter: blur(8px) brightness(0.55);
         }
         .mv-background.visible {
             opacity: 1;
+            visibility: visible;
+            transition: opacity 0.7s var(--e-enter-soft, ease), visibility 0s linear 0s;
         }
-        /* MV 已铺满时，模糊背景层的摇摆动画白烧 GPU —— 直接停掉 */
-        body.mv-bg-on .blur-background {
+        /* ★ 未开启 MV 时彻底摘除两块 112% 屏幕尺寸的空闲滤镜/画布 GPU 表面 */
+        body:not(.mv-bg-on) .mv-background:not(.visible) {
+            filter: none !important;
+        }
+        body:not(.mv-bg-on) #mvBgCanvas {
+            display: none;
+        }
+        /* MV 已铺满或浏览页覆盖舞台时，模糊背景层的摇摆动画白烧 GPU —— 直接停掉 */
+        body.mv-bg-on .blur-background,
+        body.aria-hub-open .blur-background {
             animation-play-state: paused;
         }
 
@@ -552,6 +577,7 @@
             border-radius: 3px;
             position: relative;
             overflow: hidden;
+            contain: layout style;
             cursor: pointer;
             transition: height 0.3s var(--e-enter-soft);
         }
@@ -591,6 +617,7 @@
             color: rgba(255, 255, 255, 0.6);
             margin-top: 8px;
             font-feature-settings: "tnum";
+            contain: layout style;
             -webkit-user-select: none;
             -moz-user-select: none;
             -ms-user-select: none;
@@ -616,11 +643,16 @@
             display: flex;
             align-items: center;
             justify-content: center;
+            flex: 0 0 auto;
+            flex-shrink: 0;
+            aspect-ratio: 1 / 1;
+            box-sizing: border-box;
             opacity: 0.8;
             transition: var(--t-slow);
             position: relative;
             border-radius: 50%;
             width: 44px;
+            min-width: 44px;
             height: 44px;
         }
 
@@ -925,6 +957,7 @@
             overflow: clip;
             overflow-clip-margin: 90px;
             position: relative;
+            contain: layout style;
             background: transparent;
             -webkit-user-select: none;
             -moz-user-select: none;
@@ -1106,6 +1139,7 @@
             filter: blur(5px);
             width: 100%;
             box-sizing: border-box;
+            contain: layout style;
             text-align: left;
             border-radius: 12px;
             -webkit-user-select: none;
@@ -1121,7 +1155,13 @@
                （原此处还有一条 `.view-lyrics .line{transform-origin:center center}`
                把歌词模式**强制**成居中原点，是"歌词模式左对齐也不齐"的直接原因，已删。） */
             transform-origin: var(--aria-lyric-origin, left center);
+        }
+        .line:not(.line-placeholder) {
             will-change: transform, opacity;
+        }
+        .line.line-placeholder {
+            content-visibility: hidden;
+            will-change: auto;
         }
 
         /* 默认（封面）与歌词全屏模式：歌词视口上下边缘自然渐变羽化 */
@@ -1309,11 +1349,12 @@
                改为上 0.7em / 下 0.5em（下伸实测最坏 15px → 0.157em，留足余量）。
                外扩只放大透明区域，字形落点不变，故不会与相邻行互相污染。 */
             top: -0.7em;
-            left: 0;
+            left: -0.18em;
             height: calc(100% + 1.2em);
-            width: 100%;
+            width: calc(100% + 0.54em);
             box-sizing: border-box;
-            padding: 0.7em 0 0.5em;
+            /* 上下外扩防 y/p/j/q/g 裁切，左右外扩防 f/j 斜体与粗体右侧探出笔画少高亮 */
+            padding: 0.7em 0.36em 0.5em 0.18em;
             color: white;
             overflow: hidden;
             white-space: nowrap;
@@ -1334,15 +1375,18 @@
             -webkit-mask-image: linear-gradient(to right, #000 calc(var(--reveal) - 14px), transparent var(--reveal));
             mask-image: linear-gradient(to right, #000 calc(var(--reveal) - 14px), transparent var(--reveal));
         }
+        /* ★ 性能：非当前行 .word-highlight 恒为 --reveal:0%（完全透明），隐藏之可将同屏活体 mask-image 层从 270+ 削减至 ~10 层 */
+        .line:not(.active) .word-highlight {
+            display: none;
+        }
         /* ★ RTL 高亮：前沿在左侧，文字右对齐
            ★ 移除 mask 渐变，改用 clip-path 硬边缘裁切：避免渐变过渡区 word-highlight(白) 与 textEl(暗)
              双层文字同时可见，在阿拉伯语连写处产生"重叠变深"的视觉瑕疵；
              盒子恒定宽后用 inset 镜像裁切代替 width 动画（无重排） */
         .word-highlight.rtl-highlight {
             text-align: right;
-            /* 上下负 inset 外扩（与上方 mask 修法同源，数值同步为 0.7em/0.5em）：
-               clip-path 的 inset 正值内缩会裁掉字形上伸/下伸，负值把裁剪区外扩 */
-            clip-path: inset(-0.7em 0 -0.5em 100%);
+            /* 上下左右负 inset 外扩（与上方 mask 修法同源）：防 f/y/p/j/q 探出笔画被裁 */
+            clip-path: inset(-0.7em -0.36em -0.5em 100%);
             -webkit-mask-image: none;
             mask-image: none;
         }
@@ -1416,6 +1460,11 @@
             background: rgba(8, 10, 18, 0.36);
             backdrop-filter: saturate(165%) blur(14px);
             -webkit-backdrop-filter: saturate(165%) blur(14px);
+        }
+
+        .search-overlay:not(.visible)::before {
+            backdrop-filter: none;
+            -webkit-backdrop-filter: none;
         }
 
         .search-modal {
@@ -1727,13 +1776,19 @@
 
 .player-container.view-cover:not(.preview-player) .control-button {
     width: 40px;
+    min-width: 40px;
     height: 40px;
+    flex: 0 0 auto;
+    aspect-ratio: 1 / 1;
     color: rgba(255, 255, 255, 0.84);
 }
 
 .player-container.view-cover:not(.preview-player) .play-button {
     width: 48px;
+    min-width: 48px;
     height: 48px;
+    flex: 0 0 auto;
+    aspect-ratio: 1 / 1;
     background: #fff;
     color: #16181f;
     opacity: 1;

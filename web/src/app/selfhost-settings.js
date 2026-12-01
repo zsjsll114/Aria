@@ -11,6 +11,7 @@
  * ============================================================ */
 const PLATFORMS = ['kugou', 'qq', 'netease'];
 import { getSelfhostOptions, invalidateSelfhostCaches, kugouTodayStr, saveSelfhostOption, startSelfhostService, updateSelfHostBadge } from './selfhost-runtime.js';
+import { togglePlatformSource } from '../services/extraSourcesApi.js';
 import { mountDropdown } from '../ui/settingsPrimitives.js';
 import { esc } from '../utils/formatters.js';
 import { logCatch } from '../services/log.js';
@@ -84,6 +85,13 @@ let _selfhostRenderId = 0;
 export function initSelfhostSection() {
   const host = document.getElementById('selfhostContainer');
   if (!host) return;
+  /* 统一由 326-sources-manager.js 在上方 11 平台矩阵中承载核心三平台的展开配置与登录；
+     不再在下方重复渲染旧版三平台分栏，避免网易云/QQ/酷狗与其他音源割裂在两个位置。 */
+  if (document.getElementById('ariaSourcesManagerRoot')) {
+    host.innerHTML = '';
+    try { updateSelfHostBadge(); } catch (e) { logCatch('selfhostSettings', e); }
+    return;
+  }
   host.innerHTML = '';
   const prefs = loadPrefs();
   const myId = ++_selfhostRenderId;
@@ -237,9 +245,10 @@ function renderTabBody(bodyWrap, name, status) {
   }
 }
 
-function buildPlatformPanel(name, st, prefs) {
+function buildPlatformPanel(name, st, prefs, opts = {}) {
+  const embedded = Boolean(opts && opts.embedded);
   const g = document.createElement('div');
-  g.className = 'settings-group';
+  g.className = embedded ? 'settings-group sm-core-group' : 'settings-group';
 
   const enabled = !!(prefs.enabled && prefs.enabled[name]);
   const alive = !!(st && st.alive);
@@ -248,18 +257,30 @@ function buildPlatformPanel(name, st, prefs) {
   const loggedIn = !!(st && st.loggedIn);
   const port = (st && st.port) || PLATFORM_PORTS[name] || '';
 
-  // 标题行：图标 + 名称 + 端口 + 存活状态 + 启动/重启 + 启用开关
+  const refreshAfterAction = () => {
+    invalidateSelfhostCaches();
+    initSelfhostSection();
+    try {
+      if (typeof window !== 'undefined' && window.Aria && window.Aria.sourcesManager && typeof window.Aria.sourcesManager.refresh === 'function') {
+        window.Aria.sourcesManager.refresh();
+      }
+    } catch (e) { logCatch('selfhostSettings', e); }
+  };
+
+  // 标题行：图标 + 名称 + 端口 + 存活状态 + 启动/重启 + 启用开关（嵌入模式隐藏重复名称与开关，仅保留服务运行态与启动/重启）
   const head = document.createElement('div');
   head.style.cssText = 'display:flex;align-items:center;gap:8px;margin-bottom:6px;flex-wrap:wrap;';
-  const icon = document.createElement('span');
-  icon.innerHTML = platformIconImg(name, 18);
-  icon.style.cssText = 'opacity:.95;flex:0 0 auto;display:inline-flex;';
-  head.appendChild(icon);
-  const nameEl = document.createElement('span');
-  nameEl.className = 'setting-label';
-  nameEl.style.cssText = 'font-weight:600;font-size:13px;margin:0;';
-  nameEl.textContent = PLATFORM_LABEL[name];
-  head.appendChild(nameEl);
+  if (!embedded) {
+    const icon = document.createElement('span');
+    icon.innerHTML = platformIconImg(name, 18);
+    icon.style.cssText = 'opacity:.95;flex:0 0 auto;display:inline-flex;';
+    head.appendChild(icon);
+    const nameEl = document.createElement('span');
+    nameEl.className = 'setting-label';
+    nameEl.style.cssText = 'font-weight:600;font-size:13px;margin:0;';
+    nameEl.textContent = PLATFORM_LABEL[name];
+    head.appendChild(nameEl);
+  }
   if (port) {
     const portEl = document.createElement('span');
     portEl.className = 'setting-desc';
@@ -297,29 +318,31 @@ function buildPlatformPanel(name, st, prefs) {
       svcBtn.disabled = true;
       svcBtn.textContent = alive ? '重启中…' : '启动中…';
       await startSelfhostService(name, alive);
-      invalidateSelfhostCaches();
-      initSelfhostSection();
+      refreshAfterAction();
     });
     head.appendChild(svcBtn);
   }
 
-  const tog = document.createElement('button');
-  tog.className = 'setting-toggle' + (enabled ? ' on' : '');
-  tog.title = {
-    qq: '启用 QQ 自建：日推/收藏 + 取播放链接都走本机（关掉则取链接退回在线源池）',
-    netease: '启用网易云自建：日推/收藏/歌单走本机（取播放链接只要求本地服务在线，不受此开关影响）',
-    kugou: '启用酷狗自建：日推/收藏/签到走本机（酷狗暂无自建取播放链接，播放仍走公网源）',
-  }[name] || '启用该平台自建';
-  tog.addEventListener('click', () => {
-    const v = !tog.classList.contains('on');
-    tog.classList.toggle('on', v);
-    prefs.enabled = prefs.enabled || {}; prefs.enabled[name] = v; savePrefs(prefs);
-    invalidateSelfhostCaches();
-  });
-  head.appendChild(tog);
+  if (!embedded) {
+    const tog = document.createElement('button');
+    tog.className = 'setting-toggle' + (enabled ? ' on' : '');
+    tog.title = {
+      qq: '启用 QQ 自建：日推/收藏 + 取播放链接都走本机（关掉则取链接退回在线源池）',
+      netease: '启用网易云自建：日推/收藏/歌单走本机（取播放链接只要求本地服务在线，不受此开关影响）',
+      kugou: '启用酷狗自建：日推/收藏/签到走本机（酷狗暂无自建取播放链接，播放仍走公网源）',
+    }[name] || '启用该平台自建';
+    tog.addEventListener('click', () => {
+      const v = !tog.classList.contains('on');
+      tog.classList.toggle('on', v);
+      prefs.enabled = prefs.enabled || {}; prefs.enabled[name] = v; savePrefs(prefs);
+      invalidateSelfhostCaches();
+      togglePlatformSource(name, v).catch((e) => logCatch('selfhostSettings', e));
+    });
+    head.appendChild(tog);
+  }
   g.appendChild(head);
 
-  if (PLATFORM_CAPS[name]) {
+  if (!embedded && PLATFORM_CAPS[name]) {
     const capsEl = document.createElement('div');
     capsEl.className = 'setting-desc';
     capsEl.style.cssText = 'margin:0 0 8px;font-size:11px;opacity:.7;';
@@ -380,8 +403,8 @@ function buildPlatformPanel(name, st, prefs) {
   btn.addEventListener('click', () => {
     if (loggedIn) {
       shFetch(`/api/selfhost/${name}/logout`, { method: 'POST' })
-        .then(() => { invalidateSelfhostCaches(); initSelfhostSection(); })
-        .catch(() => { invalidateSelfhostCaches(); initSelfhostSection(); });
+        .then(() => { refreshAfterAction(); })
+        .catch(() => { refreshAfterAction(); });
     } else {
       openLoginModal(name, 'qr');
     }
@@ -425,8 +448,7 @@ function buildPlatformPanel(name, st, prefs) {
       setTimeout(() => ckSave.textContent = '保存', 1500);
       if (r && r.ok) {
         enablePlatform(name);
-        invalidateSelfhostCaches();
-        initSelfhostSection();
+        refreshAfterAction();
       }
     } catch (e) { logCatch('selfhostSettings', e); ckSave.disabled = false; ckSave.textContent = '✗ 失败'; }
   });
@@ -1311,6 +1333,45 @@ function buildUpstreamOptionsSection(name, st, hasSource) {
   }
 
   return details;
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('aria-sources-changed', (ev) => {
+    try {
+      const list = ev && ev.detail && Array.isArray(ev.detail.platforms) ? ev.detail.platforms : [];
+      if (!list.length) return;
+      const p = loadPrefs();
+      p.enabled = p.enabled || {};
+      let changed = false;
+      for (const name of PLATFORMS) {
+        const hit = list.find((it) => it && it.id === name);
+        if (hit && Boolean(p.enabled[name]) !== Boolean(hit.enabled)) {
+          p.enabled[name] = Boolean(hit.enabled);
+          changed = true;
+        }
+      }
+      if (changed) savePrefs(p);
+    } catch (e) { logCatch('selfhostSettings', e); }
+  });
+}
+
+/* 供 326-sources-manager.js 统一展开核心三平台（网易云/QQ/酷狗）的登录、Cookie、签到与上游参数 */
+export function mountCorePlatformDetail(container, name) {
+  if (!container || !PLATFORMS.includes(name)) return;
+  container.dataset.corePlat = name;
+  container.innerHTML = '';
+  container.appendChild(buildPlatformPanel(name, null, loadPrefs(), { embedded: true }));
+  getStatus().then((s) => {
+    if (container.dataset.corePlat !== name || !container.isConnected) return;
+    container.innerHTML = '';
+    container.appendChild(buildPlatformPanel(name, s ? s[name] : null, loadPrefs(), { embedded: true }));
+    try {
+      const api = globalThis.AriaI18n;
+      if (api && typeof api.applyLanguageToUiRoots === 'function') {
+        api.applyLanguageToUiRoots('#ariaSourcesManagerRoot');
+      }
+    } catch (e) { logCatch('selfhostSettings', e); }
+  }).catch((e) => logCatch('selfhostSettings', e));
 }
 
 /* 供设置面板显式初始化 */

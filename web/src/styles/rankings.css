@@ -51,8 +51,11 @@
     overflow: hidden;
     cursor: pointer;
     background: rgba(255, 255, 255, 0.08);
-    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
-    transition: transform 0.16s ease, box-shadow 0.16s ease;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.24);
+    contain: layout style paint;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 140px;
+    transition: transform var(--d-fast) var(--e-enter-soft);
 }
 .rank-card:hover { transform: translateY(-2px); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4); }
 .rank-card.np { box-shadow: 0 0 0 2px var(--aria-accent), 0 8px 24px rgba(0, 0, 0, 0.4); }

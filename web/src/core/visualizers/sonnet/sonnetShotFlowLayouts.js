@@ -10,9 +10,12 @@
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 
 // Word-to-word gap (flowGap) and line/column gap (stackGap) shared by all branches.
-export const resolveSonnetFlowGaps = (baseFontSize) => {
-    const flowGap = clamp(baseFontSize * 0.35, 16, 40);
-    return { flowGap, stackGap: Math.max(24, flowGap * 1.35) };
+// Non-CJK (Latin/English) words use tighter natural word spacing so sentences read cohesively.
+export const resolveSonnetFlowGaps = (baseFontSize, isLatin = false) => {
+    const flowGap = isLatin
+        ? clamp(baseFontSize * 0.22, 9, 22)
+        : clamp(baseFontSize * 0.35, 16, 40);
+    return { flowGap, stackGap: Math.max(isLatin ? 18 : 24, flowGap * 1.35) };
 };
 
 // Runs a placement pass at shrinking global scales until every measured box sits

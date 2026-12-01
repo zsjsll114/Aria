@@ -209,12 +209,32 @@ export class VisualizerBase {
   onResize(width, height) {}
 
   /**
-   * 销毁与资源释放
+   * 销毁与资源释放（含强制回收所有子 Canvas 与 WebGL 上下文，避免 ANGLE D3D11 GPU 进程残留数百 MB 显存/内存）
    */
   destroy() {
     this.stop();
-    if (this.viewContainer && this.viewContainer.parentNode) {
-      this.viewContainer.parentNode.removeChild(this.viewContainer);
+    if (this.viewContainer) {
+      try {
+        const canvases = typeof this.viewContainer.querySelectorAll === 'function'
+          ? this.viewContainer.querySelectorAll('canvas')
+          : [];
+        for (let i = 0; i < canvases.length; i++) {
+          const c = canvases[i];
+          if (!c) continue;
+          try {
+            const gl = c.getContext && (c.getContext('webgl2') || c.getContext('webgl'));
+            if (gl && typeof gl.getExtension === 'function') {
+              const ext = gl.getExtension('WEBGL_lose_context');
+              if (ext && typeof ext.loseContext === 'function') ext.loseContext();
+            }
+          } catch (_e) { /* 非 WebGL 画布忽略 */ }
+          c.width = 0;
+          c.height = 0;
+        }
+      } catch (_e) { /* 兜底忽略 */ }
+      if (this.viewContainer.parentNode) {
+        this.viewContainer.parentNode.removeChild(this.viewContainer);
+      }
     }
     this.viewContainer = null;
     this.lines = [];

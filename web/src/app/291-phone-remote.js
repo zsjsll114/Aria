@@ -56,13 +56,20 @@ function durMs() {
    所以这里再挡一层——手机页拿到的是 <img src>，不能让 javascript: 之类的东西过去。
    另外本地曲库的封面是相对路径（/local_music/…），手机页的 origin 与本机文件路径
    不同源，必须在这里补成绝对地址，否则手机上封面永远是占位符。 */
+const _coverUrlCache = new Map();
 function coverUrl(raw) {
+    if (typeof raw !== 'string' || !raw) return '';
+    if (_coverUrlCache.has(raw)) return _coverUrlCache.get(raw);
     const u = typeof sanitizeImageUrl === 'function' ? sanitizeImageUrl(raw || '') : (raw || '');
     if (typeof u !== 'string' || !u) return '';
-    let abs;
-    try { abs = new URL(u, location.href).href; }
-    catch (e) { logCatch('phoneRemote', e); return ''; }
-    return /^https?:\/\//i.test(abs) ? abs : '';
+    let abs = '';
+    try {
+        const parsed = new URL(u, location.href).href;
+        if (/^https?:\/\//i.test(parsed)) abs = parsed;
+    } catch (e) { logCatch('phoneRemote', e); }
+    if (_coverUrlCache.size >= 512) _coverUrlCache.clear();
+    _coverUrlCache.set(raw, abs);
+    return abs;
 }
 
 /* 主题色（手机页强调色跟随主窗）。与桌面歌词同样按 TTL 缓存：
@@ -96,17 +103,29 @@ function queueView() {
 
 /* 歌词：整首压缩行表（手机本地定位当前行，行切换因此零延迟、不必等本端推送）
    + 仅当前行的逐字数组（横屏第二屏的卡拉OK 填充要逐字，与桌面歌词同一做法） */
+let _cachedLyrRef = null;
+let _cachedLyrLen = -1;
+let _cachedLyrOff = NaN;
+let _cachedLyrLines = [];
+
 function lyricView() {
     const lyr = Array.isArray(state.lyrics) ? state.lyrics : [];
     const off = (typeof globalThis.lyricOffset === 'number') ? globalThis.lyricOffset : 0;
-    const lines = [];
-    for (let i = 0; i < lyr.length && i < LYRIC_CAP; i++) {
-        const ln = lyr[i] || {};
-        const txt = String(ln.original || ln.text || '').trim();
-        if (!txt) continue;
-        /* 行起始时间统一叠加歌词偏移：手机本地定位当前行时，全曲必须同一个时间基准，
-           否则 ls/ln 与 lyr[] 两套数会在「设过偏移的歌」上算出不同的活动行 */
-        lines.push({ t: Math.round((typeof ln.start === 'number' ? ln.start : 0) + off), x: txt });
+    let lines = _cachedLyrLines;
+    if (lyr !== _cachedLyrRef || lyr.length !== _cachedLyrLen || off !== _cachedLyrOff) {
+        lines = [];
+        for (let i = 0; i < lyr.length && i < LYRIC_CAP; i++) {
+            const ln = lyr[i] || {};
+            const txt = String(ln.original || ln.text || '').trim();
+            if (!txt) continue;
+            /* 行起始时间统一叠加歌词偏移：手机本地定位当前行时，全曲必须同一个时间基准，
+               否则 ls/ln 与 lyr[] 两套数会在「设过偏移的歌」上算出不同的活动行 */
+            lines.push({ t: Math.round((typeof ln.start === 'number' ? ln.start : 0) + off), x: txt });
+        }
+        _cachedLyrRef = lyr;
+        _cachedLyrLen = lyr.length;
+        _cachedLyrOff = off;
+        _cachedLyrLines = lines;
     }
     const idx = typeof state.activeLineIndex === 'number' ? state.activeLineIndex : -1;
     const cur = lyr[idx] || null;
@@ -170,12 +189,24 @@ let _disabled = false;
 let _pushFail = 0;
 let _cmdFail = 0;
 let _lastTitle = '';
+let _lastPushedSig = '';
+let _lastPushAt = 0;
 let _pushTimer = null;
 
-async function push() {
+async function push(force = false) {
     if (_disabled || !audio) return;
     try {
+        const now = Date.now();
+        const isPausedIdle = audio.paused && !state.isBuffering;
+        if (!force && isPausedIdle && _lastPushedSig && (now - _lastPushAt) < 8000) {
+            return;
+        }
         const payload = buildPayload();
+        if (!force && isPausedIdle && payload.sig === _lastPushedSig && (now - _lastPushAt) < 8000) {
+            return;
+        }
+        _lastPushedSig = payload.sig;
+        _lastPushAt = now;
         const res = await fetch(`${BUS}/state`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -311,12 +342,23 @@ async function cmdLoop() {
    手机上「暂停」要立刻变灰，靠 2s 心跳会有明显延迟 */
 if (audio) {
     ['play', 'pause', 'seeked', 'ended', 'loadedmetadata', 'durationchange'].forEach(ev => {
-        registerAudioListener(ev, () => { push(); });
+        registerAudioListener(ev, () => { push(true); });
     });
 }
 
-_pushTimer = setInterval(push, PUSH_HEARTBEAT_MS);
-push();
+let _idleBeatCount = 0;
+_pushTimer = setInterval(() => {
+    _idleBeatCount++;
+    /* 长时间运行清理 Blink ResourceTiming 缓冲，防止长时间挂载后内存与 DevTools/性能采样膨胀 */
+    if (_idleBeatCount % 30 === 0 && typeof performance !== 'undefined' && typeof performance.clearResourceTimings === 'function') {
+        try { performance.clearResourceTimings(); } catch (_e) { /* ignore */ }
+    }
+    /* 暂停且无状态变化时降频为每 14s 保活，避免后台常驻高频 fetch/JSON 分配 */
+    const isPaused = Boolean(!audio || audio.paused);
+    if (isPaused && _idleBeatCount % 7 !== 0) return;
+    push(false);
+}, PUSH_HEARTBEAT_MS);
+push(true);
 cmdLoop();
 logInfo('phoneRemote', '遥控器总线已接线（/api/remote）');
 

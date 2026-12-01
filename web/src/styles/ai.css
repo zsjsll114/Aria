@@ -135,12 +135,12 @@
         .ai-theme-flyin .line.active .word.active .word-highlight.done {
             opacity: 0.85;
         }
-        .ai-theme-flyin .line.active .word.active:has(.word-highlight.done) {
+        .ai-theme-flyin .line.active .word.active.word-done {
             filter: drop-shadow(0 0 4px rgba(var(--aria-accent-rgb), 0.2));
         }
 
         /* 纯文本歌词行（无逐字数据）：整行飞入 */
-        .ai-theme-flyin .line.active .lrc-original:not(:has(.words-container)) {
+        .ai-theme-flyin .line.active .lrc-original.no-words {
             animation: ai-flyin-line 0.5s var(--e-enter-soft) forwards;
         }
         @keyframes ai-flyin-line {
@@ -213,7 +213,11 @@
             border-top-color: var(--aria-accent);
             border-radius: 50%;
             animation: ai-spin 0.7s linear infinite;
+            animation-play-state: paused;
             flex-shrink: 0;
+        }
+        .ai-status-panel.visible .ai-status-spinner:not(.done):not(.error) {
+            animation-play-state: running;
         }
         .ai-status-spinner.done {
             animation: none;

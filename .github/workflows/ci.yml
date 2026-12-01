@@ -118,6 +118,8 @@ jobs:
           python -m unittest tests.python.test_kugou_cellphone
           python -m unittest tests.python.test_verify_login
           python -m unittest tests.python.test_selfhost_lifecycle
+          python -m unittest tests.python.test_extra_sources
+          python -m unittest tests.python.test_mods_manager
           python -m unittest tests.python.test_agg_and_qq_resolver
 
       - name: Run PV regression tests

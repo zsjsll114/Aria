@@ -47,7 +47,7 @@ export const SETTINGS_NAV = [
   { group: '服务与数据', groupEn: 'Services & Data', items: [
     {
       tab: 'selfhost', label: '自建服务', labelEn: 'Self-Hosted',
-      keywords: '自建 qq 网易 酷狗 cookie 扫码 短信',
+      keywords: '自建 音源 平台 qq 网易 酷狗 波点 汽水 飞牛 洛雪 spotify apple youtube navidrome cookie 扫码 短信',
     },
     {
       tab: 'ai', label: 'AI 分析', labelEn: 'AI Analysis',
@@ -180,18 +180,77 @@ export function refreshSectionAnchors() {
   const navEl = document.getElementById('settingsTabs');
   const bodyEl = document.getElementById('settingsBody');
   if (!navEl || !bodyEl) return 0;
-  navEl.querySelectorAll('.settings-nav-anchors').forEach((r) => r.remove());
+
+  /** @param {Element} wrap */
+  const collapseWrap = (wrap) => {
+    if (!wrap || !(wrap instanceof HTMLElement) || wrap.dataset.closing === '1') return;
+    wrap.dataset.closing = '1';
+    wrap.classList.remove('is-open');
+    let removed = false;
+    const done = () => {
+      if (removed) return;
+      removed = true;
+      wrap.remove();
+    };
+    wrap.addEventListener('transitionend', (/** @type {TransitionEvent} */ ev) => {
+      if (ev.target === wrap && ev.propertyName === 'grid-template-rows') done();
+    });
+    setTimeout(done, 340);
+  };
+
+  /* 清理遗留无包装旧节点 */
+  navEl.querySelectorAll('.settings-nav-anchors').forEach((r) => {
+    if (!r.parentElement || !r.parentElement.classList.contains('settings-nav-anchors-wrap')) {
+      r.remove();
+    }
+  });
+
   const sec = bodyEl.querySelector('.settings-section.active');
-  if (!sec) return 0;
+  if (!sec) {
+    navEl.querySelectorAll('.settings-nav-anchors-wrap').forEach(collapseWrap);
+    return 0;
+  }
   /* 外观页是二级分栏（模式按钮 + [data-mode-section]）：锚点取**当前可见**的模式区块，
      而不是整节 22 组 —— 否则侧栏会被别的模式的组标题灌满。 */
   const scope = sec.querySelector('[data-mode-section].active') || sec;
   const groups = [...scope.querySelectorAll('.settings-group')]
     .map((g) => ({ group: g, title: g.querySelector('.settings-group-title') }))
     .filter((x) => x.title && x.title.textContent.trim());
-  if (groups.length < 2) return 0;
-  const activeBtn = navEl.querySelector('.settings-tab.active');
-  if (!activeBtn) return 0;
+  if (groups.length < 2) {
+    navEl.querySelectorAll('.settings-nav-anchors-wrap').forEach(collapseWrap);
+    return 0;
+  }
+  const activeBtn = /** @type {HTMLElement|null} */ (navEl.querySelector('.settings-tab.active'));
+  if (!activeBtn) {
+    navEl.querySelectorAll('.settings-nav-anchors-wrap').forEach(collapseWrap);
+    return 0;
+  }
+
+  const anchorSig = `${activeBtn.dataset.tab || ''}|${groups.map((x) => {
+    const tl = x.title?.querySelector(':scope > span:first-child');
+    return (((tl ? tl.textContent : x.title?.textContent)) || '').trim();
+  }).join('\u0001')}`;
+
+  /* 若当前激活项紧邻已有同签名且未关闭的展开容器，原地保持展开不闪烁 */
+  const nextSib = activeBtn.nextElementSibling;
+  if (
+    nextSib instanceof HTMLElement
+    && nextSib.classList.contains('settings-nav-anchors-wrap')
+    && nextSib.dataset.closing !== '1'
+    && nextSib.dataset.anchorSig === anchorSig
+  ) {
+    navEl.querySelectorAll('.settings-nav-anchors-wrap').forEach((w) => {
+      if (w !== nextSib) collapseWrap(w);
+    });
+    nextSib.classList.add('is-open');
+    return groups.length;
+  }
+
+  navEl.querySelectorAll('.settings-nav-anchors-wrap').forEach(collapseWrap);
+
+  const wrap = document.createElement('div');
+  wrap.className = 'settings-nav-anchors-wrap';
+  wrap.dataset.anchorSig = anchorSig;
 
   const row = document.createElement('div');
   row.className = 'settings-nav-anchors';
@@ -219,7 +278,17 @@ export function refreshSectionAnchors() {
     });
     row.appendChild(chip);
   });
-  activeBtn.after(row);
+  wrap.appendChild(row);
+  activeBtn.after(wrap);
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(() => {
+      if (wrap.dataset.closing !== '1') {
+        wrap.classList.add('is-open');
+      }
+    });
+  } else {
+    wrap.classList.add('is-open');
+  }
 
   /* 滚动跟随：绑在**真正的滚动容器**上（见上一条注释：外观页不是 #settingsBody 在滚）。
      每个容器只挂一次（标记挂在元素上，不随刷新堆积）。 */
@@ -240,7 +309,7 @@ export function refreshSectionAnchors() {
       pend = true;
       requestAnimationFrame(() => {
         pend = false;
-        const r = navEl.querySelector('.settings-nav-anchors');
+        const r = navEl.querySelector('.settings-nav-anchors-wrap:not([data-closing="1"]) .settings-nav-anchors');
         if (!r) return;
         const chips = [...r.querySelectorAll('.settings-nav-anchor')];
         if (!chips.length) return;

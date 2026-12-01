@@ -201,8 +201,10 @@
                         opacity var(--d-fast) var(--e-enter-soft);
         }
 
-        /* 底部进度条区域 */
+        /* 底部进度条区域（独立 z-index: 1 层叠上下文，防止 .chorus-marker / .bottom-progress-bar 盖住下方弹出的音量条与倍速菜单） */
         .bottom-progress-area {
+            position: relative;
+            z-index: 1;
             display: flex;
             align-items: center;
             gap: 10px;
@@ -218,6 +220,7 @@
             background: rgba(255, 255, 255, 0.16);
             border-radius: 999px;
             position: relative;
+            contain: layout style;
             cursor: pointer;
             transition: height var(--d-fast) var(--e-enter-soft),
                         background var(--d-fast) var(--e-enter-soft);
@@ -276,6 +279,7 @@
             flex-shrink: 0;
             padding-right: 0;
             margin-right: 0;
+            contain: layout style;
             opacity: 1;
             transition: max-width var(--d-layer) var(--e-enter-soft),
                         opacity var(--d-fast) var(--e-enter-soft) 90ms;
@@ -299,8 +303,10 @@
             color: rgba(255, 255, 255, 0.48);
         }
 
-        /* 底部控制行非线性折叠容器（CSS Grid 1fr <-> 0fr） */
+        /* 底部控制行非线性折叠容器（CSS Grid 1fr <-> 0fr；z-index: 20 确保音量/倍速/更多浮层稳居进度条与高潮标记之上） */
         .bottom-controls-collapse {
+            position: relative;
+            z-index: 20;
             display: grid;
             grid-template-rows: 1fr;
             grid-template-columns: minmax(0, 1fr);
@@ -312,6 +318,8 @@
 
         /* 控制按钮行 */
         .bottom-controls-row {
+            position: relative;
+            z-index: 20;
             display: flex;
             align-items: center;
             justify-content: center;
@@ -375,9 +383,13 @@
             display: flex;
             align-items: center;
             justify-content: center;
+            flex: 0 0 auto;
             flex-shrink: 0;
             width: 48px;
+            min-width: 48px;
             height: 48px;
+            aspect-ratio: 1 / 1;
+            box-sizing: border-box;
             background: #fff;
             border: none;
             border-radius: 50%;
@@ -451,7 +463,11 @@
 
         .bottom-collapse-btn {
             width: 30px;
+            min-width: 30px;
             height: 30px;
+            flex: 0 0 auto;
+            aspect-ratio: 1 / 1;
+            box-sizing: border-box;
             padding: 0;
             border-radius: 10px;
             border: 1px solid rgba(255, 255, 255, 0.1);

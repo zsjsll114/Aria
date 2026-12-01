@@ -266,7 +266,7 @@ describe('UX 关键接线防回归断言', () => {
         assert.match(baseCss.match(/^[ \t]*\.empty-hint\s*\{[^}]+\}/m)?.[0] || '', glassRe);
         assert.match(appCss.match(/^\.ws-header::before\s*\{[^}]+\}/m)?.[0] || '', frostedGlassRe);
         assert.match(appCss.match(/^\.ws-mode-popover\s*\{[^}]+\}/m)?.[0] || '', frostedGlassRe);
-        assert.match(modCss.match(/^[ \t]*\.settings-group::before\s*\{[^}]+\}/m)?.[0] || '', frostedGlassRe);
+        assert.match(modCss.match(/^[ \t]*\.settings-group::before\s*\{[^}]+\}/m)?.[0] || '', /rgba\(1[48],\s*1[6-9]|2[01],\s*(?:22|30),\s*0\.(?:4[246]|56)\)|rgba\(18,\s*21,\s*30,\s*0\.56\)/);
         assert.match(modCss.match(/^[ \t]*\.setting-dropdown-menu\s*\{[^}]+\}/m)?.[0] || '', frostedGlassRe);
         assert.match(modCss.match(/^[ \t]*\.settings-group\s+\.setting-dropdown-menu\s*\{[^}]+\}/m)?.[0] || '', /rgba\(14,\s*16,\s*22,\s*0\.46\)/);
         assert.match(playerCss.match(/^[ \t]*\.bottom-control-bar\s*\{[^}]+\}/m)?.[0] || '', frostedGlassRe);
@@ -281,7 +281,7 @@ describe('UX 关键接线防回归断言', () => {
         assert.match(modCss.match(/^[ \t]*\.lyric-source-hint\s*\{[^}]+\}/m)?.[0] || '', glassRe);
         assert.match(modCss.match(/^[ \t]*\.ps-hint\s*\{[^}]+\}/m)?.[0] || '', glassRe);
         assert.match(modCss.match(/^[ \t]*\.lyric-download-format-section\s*\{[^}]+\}/m)?.[0] || '', glassRe);
-        assert.match(modCss.match(/^[ \t]*\.rec-status-bar\s*\{[^}]+\}/m)?.[0] || '', glassRe);
+        assert.match(modCss.match(/^[ \t]*\.rec-status-bar\s*\{[^}]+\}/m)?.[0] || '', /var\(--rec-surface-hi\)|rgba\(14,\s*16,\s*22,\s*0\.44\)/);
         assert.match(diagCss.match(/^html#ariaRoot \.diag-section\s*\{[^}]+\}/m)?.[0] || '', glassRe);
         assert.match(diagCss.match(/^html#ariaRoot \.diag-hint\s*\{[^}]+\}/m)?.[0] || '', glassRe);
         assert.match(posterCss.match(/^\.lp-section\s*\{[^}]+\}/m)?.[0] || '', glassRe);
@@ -341,7 +341,7 @@ describe('UX 关键接线防回归断言', () => {
 
         const fcCss = readWeb('styles/focalcut.css');
         assert.doesNotMatch(fcCss, /-webkit-text-stroke/, '不得使用锯齿描边 -webkit-text-stroke');
-        assert.match(fcCss, /clip-path:\s*inset\(0\s+calc\(100%\s*-\s*var\(--fc-p/);
+        assert.match(fcCss, /clip-path:\s*inset\([^)]*calc\(100%\s*-\s*var\(--fc-p/);
         assert.match(fcCss, /\.fc-anamorphic-slit/);
         assert.match(fcCss, /\.fc-stage\.is-split\s+\.fc-subtitles/);
         assert.match(fcCss, /html#ariaRoot\.is-software-renderer/);

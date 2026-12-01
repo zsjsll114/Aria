@@ -350,7 +350,7 @@ export const buildTemperaScene = (
     // per paragraph scene and never touched again during playback.
     const paperWash = new Graphics()
         .rect(0, 0, width, height)
-        .fill({ color: pixi.Color.shared.setValue(palette.paper).toNumber(), alpha: 0.35 });
+        .fill({ color: pixi.Color.shared.setValue(palette.paper).toNumber(), alpha: 0.88 });
     paperWash.visible = tuning.showBlocks;
     container.addChild(paperWash);
     if (tuning.showBlocks) {

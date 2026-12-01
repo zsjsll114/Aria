@@ -969,6 +969,29 @@ async function renderHubBody() {
 
     const heroCoverFront = (cur && cur.cover) || fallbackCovers[0] || '';
     const heroCoverBack = fallbackCovers.find((u) => u && u !== heroCoverFront) || '';
+
+    /* ★ 2026-11-29 漫游页渲染签名去重：热切标签页时状态未变则跳过整页 innerHTML 重建与全量重排 */
+    const upHead = upNextRows[0]?.track || {};
+    const hubSig = [
+        roamState.active ? 1 : 0,
+        roamState.channelId,
+        curTitle,
+        curArtist,
+        heroCoverFront,
+        heroCoverBack,
+        upNextRows.length,
+        upHead.id || upHead.mid || upHead.hash || upHead.title || upHead.song || '',
+        stats.completions,
+        stats.likes,
+        likedArtists.join(','),
+        livePlatCount,
+        document.documentElement?.lang || '',
+    ].join('|');
+    if (body._roamHubSig === hubSig && body.children.length > 0) {
+        return;
+    }
+    body._roamHubSig = hubSig;
+
     const heroArtHtml = `
       <div class="roam-hero-art">
         ${heroCoverBack ? `<div class="roam-hero-art-back"><img src="${esc(heroCoverBack)}" alt="" loading="eager"></div>` : ''}

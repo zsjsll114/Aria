@@ -28,7 +28,7 @@ import {
     routeForOverlay,
 } from '../core/workspaceRouter.js';
 import { fetchHotWords, fetchSuggestions, suggestSupported } from '../services/searchSuggest.js';
-import { prewarmRoute, scheduleIdleHubPrewarm } from '../services/hubPreloader.js';
+import { prewarmAdjacentRoutes, prewarmRoute, scheduleIdleHubPrewarm } from '../services/hubPreloader.js';
 import { logCatch } from '../services/log.js';
 import { overlayDepth } from '../ui/overlay.js';
 import { esc } from '../utils/formatters.js';
@@ -54,8 +54,8 @@ const ICON_FWD = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" st
 const ICON_SEARCH = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7.5"/><line x1="20" y1="20" x2="16.5" y2="16.5"/></svg>';
 const ICON_CLOSE = '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>';
 const ICON_MORE = '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>';
-const ICON_PLAY = '<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" style="transform:translateX(1px)" aria-hidden="true"><path d="M7.5 4.8c0-.95 1.03-1.54 1.85-1.06l10.6 6.2a1.22 1.22 0 0 1 0 2.12l-10.6 6.2c-.82.48-1.85-.11-1.85-1.06V4.8z"/></svg>';
-const ICON_PAUSE = '<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true"><rect x="6" y="4.5" width="4" height="15" rx="1.5"/><rect x="14" y="4.5" width="4" height="15" rx="1.5"/></svg>';
+const ICON_PLAY = '<svg viewBox="0 0 32 28" width="22" height="20" fill="currentColor" aria-hidden="true"><path d="M10.345 23.287c.415 0 .763-.15 1.22-.407l12.742-7.404c.838-.481 1.178-.855 1.178-1.46 0-.599-.34-.972-1.178-1.462L11.565 5.158c-.457-.265-.805-.407-1.22-.407-.789 0-1.345.606-1.345 1.57V21.71c0 .971.556 1.577 1.345 1.577z" fill-rule="nonzero"/></svg>';
+const ICON_PAUSE = '<svg viewBox="0 0 32 28" width="22" height="20" fill="currentColor" aria-hidden="true"><path d="M13.293 22.772c.955 0 1.436-.481 1.436-1.436V6.677c0-.98-.481-1.427-1.436-1.427h-2.457c-.954 0-1.436.473-1.436 1.427v14.66c-.008.954.473 1.435 1.436 1.435h2.457zm7.87 0c.954 0 1.427-.481 1.427-1.436V6.677c0-.98-.473-1.427-1.428-1.427h-2.465c-.955 0-1.428.473-1.428 1.427v14.66c0 .954.473 1.435 1.428 1.435h2.465z" fill-rule="nonzero"/></svg>';
 const ICON_PREV = '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><rect x="5" y="5.2" width="2.1" height="13.6" rx="1"/><path d="M18.6 5.65c0-.88-.96-1.42-1.72-.97l-8.1 4.82a1.12 1.12 0 0 0 0 1.94l8.1 4.82c.76.45 1.72-.09 1.72-.97V5.65z"/></svg>';
 const ICON_NEXT = '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><rect x="16.9" y="5.2" width="2.1" height="13.6" rx="1"/><path d="M5.4 5.65c0-.88.96-1.42 1.72-.97l8.1 4.82a1.12 1.12 0 0 1 0 1.94l-8.1 4.82c-.76.45-1.72-.09-1.72-.97V5.65z"/></svg>';
 const ICON_VOL = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>';
@@ -68,8 +68,10 @@ const ICON_LYRIC_WAVE = '<svg viewBox="0 0 12 12" width="11" height="11" fill="c
 
 const NAV_ICONS = Object.freeze({
     daily: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>',
+    hotPlaylists: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7.5" height="7.5" rx="1.8"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.8"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.8"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.8"/></svg>',
     roaming: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="2.2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.48"/><path d="M7.76 16.24a6 6 0 0 1 0-8.48"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/><path d="M4.93 19.07a10 10 0 0 1 0-14.14"/></svg>',
     rankings: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 20V10"/><path d="M12 20V4"/><path d="M6 20v-6"/></svg>',
+    mods: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2 3 7l9 5 9-5-9-5Z"/><path d="m3 12 9 5 9-5"/><path d="m3 17 9 5 9-5"/></svg>',
     lyricSearch: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="13" y2="12"/><line x1="4" y1="18" x2="11" y2="18"/><circle cx="17.5" cy="15.5" r="3"/><line x1="20.5" y1="18.5" x2="22" y2="20"/></svg>',
     recognize: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>',
     playlists: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="6" x2="15" y2="6"/><line x1="4" y1="12" x2="15" y2="12"/><line x1="4" y1="18" x2="11" y2="18"/><polygon points="17 13 22 16 17 19" fill="currentColor" stroke="none"/></svg>',
@@ -224,7 +226,7 @@ function initWorkspaceHub() {
             <div class="aria-ws-center-deck">
                 <div class="aria-ws-ctrl-row">
                     <button type="button" class="aria-ws-ctrl-btn" id="ariaWsPrevBtn" title="${esc(tx('上一曲'))}" aria-label="${esc(tx('上一曲'))}">${ICON_PREV}</button>
-                    <button type="button" class="aria-ws-ctrl-btn is-play" id="ariaWsPlayBtn" title="${esc(tx('播放/暂停'))}" aria-label="${esc(tx('播放/暂停'))}">${ICON_PLAY}</button>
+                    <button type="button" class="aria-ws-ctrl-btn is-play" id="ariaWsPlayBtn" title="${esc(tx('播放/暂停'))}" aria-label="${esc(tx('播放/暂停'))}"><span class="aria-ws-play-ico" id="ariaWsPlayIcon">${ICON_PLAY}</span></button>
                     <button type="button" class="aria-ws-ctrl-btn" id="ariaWsNextBtn" title="${esc(tx('下一曲'))}" aria-label="${esc(tx('下一曲'))}">${ICON_NEXT}</button>
                 </div>
                 <div class="aria-ws-scrubber-row">
@@ -305,6 +307,18 @@ function initWorkspaceHub() {
             onClick: () => {
                 const st = window.Aria && Aria.stageTools;
                 if (st && typeof st.openEqPanel === 'function') st.openEqPanel();
+            },
+        },
+        {
+            key: 'stem-studio',
+            label: '音轨混音与 3D 舞台',
+            isAvailable: () => Boolean(window.Aria && typeof Aria.openStemMixer === 'function'),
+            isActive: () => {
+                try { return Boolean(Aria.getStemMixerState && Aria.getStemMixerState().active); }
+                catch (e) { logCatch(TAG, e); return false; }
+            },
+            onClick: () => {
+                try { if (Aria.openStemMixer) Aria.openStemMixer(); } catch (e) { logCatch(TAG, e); }
             },
         },
         {
@@ -411,13 +425,29 @@ function initWorkspaceHub() {
                 try { Aria.roaming && Aria.roaming.startFromCurrent(); } catch (e) { logCatch(TAG, e); }
             },
         },
+        { id: 'desktopWidgetsBtn', label: '桌面小组件', activeCls: ['active-dl'] },
         { id: 'npQuickToggle', label: '本机 Now Playing 接管', activeCls: ['on', 'active'] },
         { id: 'sleepTimerBtn', label: '睡眠定时器', activeCls: ['active', 'has-timer'] },
         { id: 'readabilityBtn', label: '护眼高可读', activeCls: ['active', 'on'] },
         { id: 'zenModeBtn', label: '专注模式', activeCls: ['active', 'on'] },
         { divider: true },
+        {
+            key: 'customize-toolbar',
+            label: '自定义右上角栏',
+            onClick: () => {
+                if (window.Aria && Aria.__toolbar && typeof Aria.__toolbar.openSettings === 'function') {
+                    Aria.__toolbar.openSettings();
+                }
+            },
+        },
         { id: 'openSettingsBtn', label: '设置', activeCls: [] },
     ];
+
+    /* 左侧常驻导轨或「⋯」内置项已有一级入口的按钮，收进「⋯」时不再重复刷屏 */
+    const RAIL_COVERED_TB_IDS = new Set([
+        'openSearchBtn', 'lyricSearchBtn', 'openDailyBtn', 'openRankingsBtn',
+        'openStatsBtn', 'openFavoritesBtn', 'openPlaylistsBtn', 'bilingualCycleBtn',
+    ]);
 
     function renderStageMenu() {
         const tbApi = window.Aria && Aria.__toolbar;
@@ -459,8 +489,10 @@ function initWorkspaceHub() {
             }
             const btn = item.id ? byId(item.id) : null;
             if (!btn) return '';
-            if (item.id && tbOverflowMap.has(item.id)) return '';
             if (item.id) emittedIds.add(item.id);
+            /* 用户已经把该按钮显式摆在右上角工具栏时，不再在「⋯」里重复显示 */
+            const isHiddenOnBar = btn.classList.contains('tb-ctl-hidden') || tbOverflowMap.has(item.id);
+            if (!isHiddenOnBar) return '';
             const isOn = Boolean(item.activeCls && item.activeCls.some((c) => btn.classList.contains(c)));
             return `
                 <button type="button" class="aria-stage-menu-item${isOn ? ' is-on' : ''}" data-stage-target="${esc(item.id || '')}" role="menuitem">
@@ -470,7 +502,7 @@ function initWorkspaceHub() {
             `;
         }).join('');
 
-        const extraOverflow = tbOverflow.filter((it) => !emittedIds.has(it.id));
+        const extraOverflow = tbOverflow.filter((it) => !emittedIds.has(it.id) && !RAIL_COVERED_TB_IDS.has(it.id));
         const extraHtml = extraOverflow.length
             ? `<div class="aria-stage-menu-sep tb-overflow-sep" role="separator"></div>` + extraOverflow.map((ctrl) => `
                 <button type="button" class="aria-stage-menu-item tb-overflow-item${ctrl.on ? ' is-on' : ''}" data-toolbar-id="${esc(ctrl.id)}" data-on="${ctrl.on ? '1' : '0'}"${ctrl.tip && ctrl.tip !== ctrl.label ? ` data-tooltip="${esc(ctrl.tip)}"` : ''} role="menuitem">
@@ -578,7 +610,7 @@ function initWorkspaceHub() {
     /* ==================== 5. 舞台细图标侧栏静置淡出 + 悬停平滑展开抽屉 ==================== */
     function hideGlobalTooltip() {
         const tip = byId('aria-tip');
-        if (tip) {
+        if (tip && (tip.classList.contains('visible') || tip.style.display !== 'none')) {
             tip.classList.remove('visible');
             tip.style.display = 'none';
         }
@@ -603,11 +635,20 @@ function initWorkspaceHub() {
         }, 295);
     }
 
-    const STAGE_BACKDROP_MODAL_SEL = '#viewModeOverlay.visible, #lyricSourceOverlay.visible, #playSourceOverlay.visible, #diagnosticsOverlay.visible, #lyricDownloadOverlay.visible, #colorPickerOverlay.visible, #aiModelsOverlay.visible, #aiTestResultOverlay.visible, #sleepTimerOverlay.visible, #addToPlaylistOverlay.visible, #importPlaylistOverlay.visible, #createPlaylistModalOverlay.visible, #selfFavOverlay.visible, .aria-dialog-overlay, .aria-modal-backdrop.visible';
+    const STAGE_BACKDROP_MODAL_SEL = '#viewModeOverlay.visible, #lyricSourceOverlay.visible, #playSourceOverlay.visible, #diagnosticsOverlay.visible, #lyricDownloadOverlay.visible, #colorPickerOverlay.visible, #aiModelsOverlay.visible, #aiTestResultOverlay.visible, #sleepTimerOverlay.visible, #addToPlaylistOverlay.visible, #importPlaylistOverlay.visible, #createPlaylistModalOverlay.visible, #selfFavOverlay.visible, #desktopWidgetsOverlay.visible, .aria-dialog-overlay, .aria-modal-backdrop.visible';
+
+    function isCompactRailMode() {
+        const modRail = document.documentElement.getAttribute('data-aria-mod-rail') || '';
+        return modRail === 'm3-rail' || modRail === 'floating-rail';
+    }
 
     function setRailPeek(on) {
-        const next = Boolean(on && !router.snapshot().inHub && window.innerWidth > 820);
-        if (railPeeking === next) return;
+        const compactLocked = isCompactRailMode();
+        const next = Boolean(on && !compactLocked && !router.snapshot().inHub && window.innerWidth > 820);
+        if (railPeeking === next) {
+            if (compactLocked) syncRailTooltips(true);
+            return;
+        }
         const wasPeeking = railPeeking;
         railPeeking = next;
         if (next) {
@@ -619,18 +660,49 @@ function initWorkspaceHub() {
         } else {
             rail.classList.remove('aria-rail-peek');
             titlebar?.classList.remove('aria-rail-peek');
-            if (wasPeeking && !router.snapshot().inHub) startRailClosing();
+            if (wasPeeking && !router.snapshot().inHub && !compactLocked) startRailClosing();
             else rail.classList.remove('has-modal-backdrop');
         }
-        syncRailTooltips(router.snapshot().inHub || next);
+        syncRailTooltips(router.snapshot().inHub || next || compactLocked);
+    }
+
+    if (typeof MutationObserver === 'function') {
+        const railAttrObs = new MutationObserver(() => {
+            if (isCompactRailMode()) {
+                clearRailClosing();
+                setRailPeek(false);
+                syncRailTooltips(true);
+            } else {
+                syncRailTooltips(router.snapshot().inHub || railPeeking, true);
+            }
+        });
+        railAttrObs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-aria-mod-rail'] });
+    }
+
+    let railIsIdle = false;
+    let railLastWakeAt = 0;
+
+    function clearRailIdle() {
+        if (railIsIdle) {
+            railIsIdle = false;
+            document.body.classList.remove('aria-rail-idle');
+        }
     }
 
     function wakeStageRail() {
-        document.body.classList.remove('aria-rail-idle');
+        clearRailIdle();
+        if (router.snapshot().inHub || railHovered) {
+            if (railIdleTimer) { clearTimeout(railIdleTimer); railIdleTimer = 0; }
+            return;
+        }
+        const now = performance.now();
+        if (railIdleTimer && (now - railLastWakeAt) < 250) return;
+        railLastWakeAt = now;
         if (railIdleTimer) clearTimeout(railIdleTimer);
-        if (router.snapshot().inHub || railHovered) return;
         railIdleTimer = window.setTimeout(() => {
+            railIdleTimer = 0;
             if (!router.snapshot().inHub && !railHovered && !dropOpen && !stageMenuOpen) {
+                railIsIdle = true;
                 document.body.classList.add('aria-rail-idle');
             }
         }, 3500);
@@ -638,22 +710,27 @@ function initWorkspaceHub() {
 
     rail.addEventListener('mouseenter', () => {
         railHovered = true;
-        document.body.classList.remove('aria-rail-idle');
-        if (railIdleTimer) clearTimeout(railIdleTimer);
+        clearRailIdle();
+        if (railIdleTimer) { clearTimeout(railIdleTimer); railIdleTimer = 0; }
         if (railPeekTimer) clearTimeout(railPeekTimer);
+        if (isCompactRailMode()) {
+            syncRailTooltips(true);
+            hideGlobalTooltip();
+            return;
+        }
         if (!router.snapshot().inHub && !suppressPeekUntilLeave && window.innerWidth > 820) {
             /* 悬停即准备展开显示完整文字，提前清掉黑气泡避免遮住相邻条目 */
             syncRailTooltips(true);
             hideGlobalTooltip();
             railPeekTimer = window.setTimeout(() => {
-                if (railHovered && !router.snapshot().inHub && !suppressPeekUntilLeave) {
+                if (railHovered && !isCompactRailMode() && !router.snapshot().inHub && !suppressPeekUntilLeave) {
                     setRailPeek(true);
                 }
             }, 65);
         }
     });
     rail.addEventListener('mouseover', () => {
-        if (railPeeking || router.snapshot().inHub || (railHovered && !suppressPeekUntilLeave && window.innerWidth > 820)) {
+        if (isCompactRailMode() || railPeeking || router.snapshot().inHub || (railHovered && !suppressPeekUntilLeave && window.innerWidth > 820)) {
             hideGlobalTooltip();
         }
     }, true);
@@ -662,16 +739,16 @@ function initWorkspaceHub() {
         suppressPeekUntilLeave = false;
         if (railPeekTimer) { clearTimeout(railPeekTimer); railPeekTimer = 0; }
         setRailPeek(false);
-        syncRailTooltips(router.snapshot().inHub);
+        syncRailTooltips(router.snapshot().inHub || isCompactRailMode());
         wakeStageRail();
     });
     document.addEventListener('mousemove', (e) => {
         if (!router.snapshot().inHub) {
             /* 收起过渡期间（wing 区域 pointer-events: none 让位弹窗点击），若指针回到 56px 导轨则立即响应再展开 */
-            if (railCloseTimer && !suppressPeekUntilLeave && window.innerWidth > 820 && e.clientX <= 56 && e.clientY >= 48) {
+            if (!isCompactRailMode() && railCloseTimer && !suppressPeekUntilLeave && window.innerWidth > 820 && e.clientX <= 56 && e.clientY >= 48) {
                 railHovered = true;
-                document.body.classList.remove('aria-rail-idle');
-                if (railIdleTimer) clearTimeout(railIdleTimer);
+                clearRailIdle();
+                if (railIdleTimer) { clearTimeout(railIdleTimer); railIdleTimer = 0; }
                 clearRailClosing();
                 setRailPeek(true);
                 return;
@@ -695,7 +772,7 @@ function initWorkspaceHub() {
     function findScrollableInOverlay(overlayId) {
         const root = byId(overlayId);
         if (!root) return null;
-        return root.querySelector('.search-results, .favorites-list, .playlists-body, .artist-body, .stats-body, .rank-content, .rank-list, .ls-results, .roam-body, .settings-body')
+        return root.querySelector('.search-results, .favorites-list, .playlists-body, .artist-body, .stats-body, .rank-content, .rank-list, .ls-results, .roam-body, .hp-body, .mm-body, .settings-body')
             || root.querySelector('.search-modal, .artist-modal, .settings-panel');
     }
 
@@ -705,8 +782,60 @@ function initWorkspaceHub() {
         if (sc) router.saveScrollTop(sc.scrollTop || 0);
     }
 
-    const ROUTE_ORDER = ['stage', 'daily', 'roaming', 'rankings', 'search', 'lyricSearch', 'recognize', 'playlists', 'favorites', 'recent', 'stats', 'settings'];
+    const ROUTE_ORDER = ['stage', 'daily', 'hotPlaylists', 'roaming', 'rankings', 'mods', 'search', 'lyricSearch', 'recognize', 'playlists', 'favorites', 'recent', 'stats', 'settings'];
     let lastRenderedRoute = 'stage';
+
+    /* ★ 4 槽温热标签页 LRU：最近访问过的 Hub 浮层挂 data-ws-warm="1"，保持 LayoutObject 树
+       不被 content-visibility:hidden 销毁，多标签往返切换 0ms 布局重建；回到舞台 5s 后冷却释放 */
+    const MAX_WARM_OVERLAYS = 4;
+    /** @type {string[]} */
+    const warmOverlayLru = [];
+    let warmCoolTimer = 0;
+
+    function cancelCoolWarmOverlays() {
+        if (warmCoolTimer) {
+            clearTimeout(warmCoolTimer);
+            warmCoolTimer = 0;
+        }
+    }
+
+    /** @param {string|null|undefined} overlayId */
+    function markOverlayWarm(overlayId) {
+        if (!overlayId) return;
+        cancelCoolWarmOverlays();
+        const el = byId(overlayId);
+        if (el) el.setAttribute('data-ws-warm', '1');
+        const idx = warmOverlayLru.indexOf(overlayId);
+        if (idx >= 0) warmOverlayLru.splice(idx, 1);
+        warmOverlayLru.push(overlayId);
+        while (warmOverlayLru.length > MAX_WARM_OVERLAYS) {
+            const evictIdx = warmOverlayLru.findIndex((id) => {
+                if (id === overlayId) return false;
+                const cand = byId(id);
+                return !cand || !cand.classList.contains('visible');
+            });
+            if (evictIdx < 0) break;
+            const [evictId] = warmOverlayLru.splice(evictIdx, 1);
+            const evictEl = byId(evictId);
+            if (evictEl && !evictEl.classList.contains('visible')) {
+                evictEl.removeAttribute('data-ws-warm');
+            }
+        }
+    }
+
+    function scheduleCoolWarmOverlays() {
+        cancelCoolWarmOverlays();
+        warmCoolTimer = window.setTimeout(() => {
+            warmCoolTimer = 0;
+            if (router.snapshot().inHub) return;
+            for (const id of warmOverlayLru.splice(0)) {
+                const el = byId(id);
+                if (el && !el.classList.contains('visible')) {
+                    el.removeAttribute('data-ws-warm');
+                }
+            }
+        }, 5000);
+    }
 
     /** @param {string} fromRoute @param {string} toRoute */
     function resolveNavDirection(fromRoute, toRoute) {
@@ -718,24 +847,34 @@ function initWorkspaceHub() {
         return iTo > iFrom ? 'down' : 'up';
     }
 
-    /** @param {HTMLElement|null} el @param {string} dir */
-    function replayPageEnter(overlayId, dir) {
+    /** @param {string} overlayId @param {string} dir @param {boolean} [forceReflow] */
+    function replayPageEnter(overlayId, dir, forceReflow = false) {
         const root = byId(overlayId);
         if (!root) return;
         const pane = /** @type {HTMLElement|null} */ (root.querySelector(':scope > .search-modal, :scope > .artist-modal, :scope > .audio-recognize-modal, :scope > .settings-panel'));
         if (!pane) return;
         pane.classList.remove('aria-ws-page-enter');
         pane.setAttribute('data-ws-in-dir', dir || 'down');
-        void pane.offsetWidth;
-        pane.classList.add('aria-ws-page-enter');
+        /* 零同步 offsetWidth 强排：同浮层内切子页用双 rAF 重启动画，首次进场单 rAF */
+        const commit = () => {
+            if (root.classList.contains('visible')) {
+                pane.classList.add('aria-ws-page-enter');
+            }
+        };
+        if (forceReflow) {
+            window.requestAnimationFrame(() => window.requestAnimationFrame(commit));
+        } else {
+            window.requestAnimationFrame(commit);
+        }
     }
 
     /** @param {HTMLElement|null} pane */
     function replayPaneEnter(pane) {
         if (!pane) return;
         pane.classList.remove('aria-ws-pane-enter');
-        void pane.offsetWidth;
-        pane.classList.add('aria-ws-pane-enter');
+        window.requestAnimationFrame(() => {
+            if (pane.isConnected) pane.classList.add('aria-ws-pane-enter');
+        });
     }
 
     /** 关闭除 keepId 之外的所有工作区内容浮层（保留 160ms 退场交叉过渡） */
@@ -771,6 +910,7 @@ function initWorkspaceHub() {
             try {
                 closeOtherHubOverlays(null, dir);
                 lastScrollTargetOverlayId = null;
+                scheduleCoolWarmOverlays();
             } finally {
                 setTimeout(() => { applyingRoute = false; }, 60);
             }
@@ -778,6 +918,9 @@ function initWorkspaceHub() {
         }
         const meta = ROUTE_META[route];
         if (!meta) return;
+        const prevMeta = prevRoute && prevRoute !== 'stage' ? ROUTE_META[prevRoute] : null;
+        if (prevMeta && prevMeta.overlayId) markOverlayWarm(prevMeta.overlayId);
+        markOverlayWarm(meta.overlayId);
         const wasAlreadyVisible = isOverlayVisible(meta.overlayId);
         const sameOverlaySwap = wasAlreadyVisible && prevRoute !== route;
         applyingRoute = true;
@@ -786,6 +929,13 @@ function initWorkspaceHub() {
             switch (route) {
                 case 'daily':
                     byId('openDailyBtn')?.click();
+                    break;
+                case 'hotPlaylists':
+                    if (Aria.hotPlaylists && typeof Aria.hotPlaylists.openHub === 'function') {
+                        Aria.hotPlaylists.openHub();
+                    } else {
+                        byId('hotPlaylistsOverlay')?.classList.add('visible');
+                    }
                     break;
                 case 'roaming':
                     if (Aria.roaming && typeof Aria.roaming.openHub === 'function') {
@@ -796,6 +946,13 @@ function initWorkspaceHub() {
                     break;
                 case 'rankings':
                     byId('openRankingsBtn')?.click();
+                    break;
+                case 'mods':
+                    if (Aria.mods && typeof Aria.mods.openHub === 'function') {
+                        Aria.mods.openHub();
+                    } else {
+                        byId('modMarketplaceOverlay')?.classList.add('visible');
+                    }
                     break;
                 case 'recognize':
                     byId('openAudioRecognizeBtn')?.click();
@@ -816,7 +973,9 @@ function initWorkspaceHub() {
                 case 'search':
                     if (opts.query) {
                         const kw = String(opts.query).trim();
-                        if (typeof window.openSearchWithKeyword === 'function') {
+                        if (typeof Aria !== 'undefined' && typeof Aria.__openSearchWithKeyword === 'function') {
+                            Aria.__openSearchWithKeyword(kw);
+                        } else if (typeof window.openSearchWithKeyword === 'function') {
                             window.openSearchWithKeyword(kw);
                         } else {
                             byId('openSearchBtn')?.click();
@@ -843,9 +1002,9 @@ function initWorkspaceHub() {
                     break;
             }
             if (!wasAlreadyVisible || sameOverlaySwap) {
-                replayPageEnter(meta.overlayId, dir);
+                replayPageEnter(meta.overlayId, dir, sameOverlaySwap);
             }
-            requestAnimationFrame(() => syncAllSegmentedHosts({ animate: false }));
+            requestAnimationFrame(() => syncSegmentedHostsInOverlay(meta.overlayId, { animate: false }));
             lastScrollTargetOverlayId = meta.overlayId;
             if (typeof opts.scrollTop === 'number' && opts.scrollTop > 0) {
                 const targetTop = opts.scrollTop;
@@ -854,6 +1013,7 @@ function initWorkspaceHub() {
                     if (sc) sc.scrollTop = targetTop;
                 });
             }
+            prewarmAdjacentRoutes(route);
         } catch (e) {
             logCatch(TAG, e);
         } finally {
@@ -1029,6 +1189,12 @@ function initWorkspaceHub() {
     }
 
     function closeSearchDrop() {
+        /* ★ 无论是否已打开，关闭时一律取消待发联想定时器并递增序号，避免搜索结果页异步延迟弹回联想词 */
+        suggestSeq++;
+        if (suggestTimer) {
+            clearTimeout(suggestTimer);
+            suggestTimer = 0;
+        }
         if (!dropOpen) return;
         dropOpen = false;
         dropSelectedIdx = -1;
@@ -1163,15 +1329,26 @@ function initWorkspaceHub() {
     }
 
     if (globalSearchInput) {
-        globalSearchInput.addEventListener('focus', () => openSearchDrop());
+        globalSearchInput.addEventListener('focus', () => {
+            /* ★ 搜索结果页已有当前词的展示结果时，单纯聚焦顶栏不再弹出遮挡结果的联想词下拉（开始改字时才出现） */
+            const srEl = byId('searchResults');
+            const si = /** @type {HTMLInputElement|null} */ (byId('searchInput'));
+            const kw = globalSearchInput.value.trim();
+            if (isOverlayVisible('searchOverlay') && srEl && srEl.children.length > 0 && kw && si && si.value.trim() === kw) {
+                return;
+            }
+            openSearchDrop();
+        });
         globalSearchInput.addEventListener('input', () => {
             syncSearchClearBtn();
             dropSelectedIdx = -1;
             const kw = globalSearchInput.value.trim();
-            if (isOverlayVisible('searchOverlay')) {
+            /* ★ 不再往隐藏的旧 #searchInput 派发 input 事件（此前会导致搜索结果页被清空并同时弹出双份联想词面板）；
+               仅在用户完全清空顶栏且正处于搜索页时同步清空以回到历史/热词态 */
+            if (isOverlayVisible('searchOverlay') && !kw) {
                 const si = /** @type {HTMLInputElement|null} */ (byId('searchInput'));
-                if (si && si.value !== globalSearchInput.value) {
-                    si.value = globalSearchInput.value;
+                if (si && si.value !== '') {
+                    si.value = '';
                     si.dispatchEvent(new Event('input', { bubbles: true }));
                 }
             }
@@ -1247,19 +1424,25 @@ function initWorkspaceHub() {
     }
 
     /* ==================== 8. 同步壳层文案 / 侧栏选中态 / 后退前进 / 记忆位置 ==================== */
-    function syncRailTooltips(inHub) {
+    /** @type {boolean|null} */
+    let lastRailTooltipsSuppressed = null;
+
+    function syncRailTooltips(inHub, force = false) {
+        const suppressed = Boolean(inHub);
+        if (!force && lastRailTooltipsSuppressed === suppressed) return;
+        lastRailTooltipsSuppressed = suppressed;
         rail.querySelectorAll('.aria-ws-rail-item').forEach((btn) => {
             const lbl = btn.querySelector('.aria-ws-rail-lbl');
             const z = lbl ? lbl.getAttribute('data-ws-zh') : null;
             if (!lbl || !z) return;
-            const t = tx(z);
-            if (inHub) {
+            if (suppressed) {
                 /* 侧栏展开后已显示完整文字标签，移除 tooltip 避免悬停黑气泡遮挡文字 */
-                btn.removeAttribute('data-tooltip');
-                btn.removeAttribute('title');
+                if (btn.hasAttribute('data-tooltip')) btn.removeAttribute('data-tooltip');
+                if (btn.hasAttribute('title')) btn.removeAttribute('title');
             } else {
-                btn.setAttribute('data-tooltip', t);
-                btn.setAttribute('title', t);
+                const t = tx(z);
+                if (btn.getAttribute('data-tooltip') !== t) btn.setAttribute('data-tooltip', t);
+                if (btn.getAttribute('title') !== t) btn.setAttribute('title', t);
             }
         });
     }
@@ -1282,7 +1465,7 @@ function initWorkspaceHub() {
             const z = lbl ? lbl.getAttribute('data-ws-zh') : null;
             if (lbl && z) lbl.textContent = tx(z);
         });
-        syncRailTooltips(router.snapshot().inHub || railPeeking);
+        syncRailTooltips(router.snapshot().inHub || railPeeking, true);
         document.querySelectorAll('.aria-ws-injected-title').forEach((el) => {
             const z = el.getAttribute('data-ws-zh');
             if (z) el.textContent = tx(z);
@@ -1295,21 +1478,30 @@ function initWorkspaceHub() {
     }
 
     let railIndicatorInitDone = false;
+    let railIndLastY = -1;
+    let railIndLastH = -1;
+    let railIndLastVis = false;
+    let railIndRafId = 0;
 
-    /** @param {{ animate?: boolean }} [opts] */
-    function syncRailIndicator(opts = {}) {
+    function _applyRailIndicatorNow(animateOpt) {
         const scrollEl = byId('ariaWsRailScroll');
         const indEl = byId('ariaWsRailIndicator');
         if (!scrollEl || !indEl) return;
         if (window.innerWidth <= 820) {
-            scrollEl.classList.remove('has-indicator');
-            indEl.classList.remove('is-visible');
+            if (railIndLastVis) {
+                railIndLastVis = false;
+                scrollEl.classList.remove('has-indicator');
+                indEl.classList.remove('is-visible');
+            }
             return;
         }
         const activeBtn = /** @type {HTMLElement|null} */ (scrollEl.querySelector('.aria-ws-rail-item[data-ws-route].active'));
         if (!activeBtn) {
-            scrollEl.classList.remove('has-indicator');
-            indEl.classList.remove('is-visible');
+            if (railIndLastVis) {
+                railIndLastVis = false;
+                scrollEl.classList.remove('has-indicator');
+                indEl.classList.remove('is-visible');
+            }
             return;
         }
         const sr = scrollEl.getBoundingClientRect();
@@ -1317,15 +1509,18 @@ function initWorkspaceHub() {
         if (br.height <= 0) return;
         const y = Math.round(br.top - sr.top + scrollEl.scrollTop);
         const h = Math.round(br.height);
-        const animate = opts.animate !== false && railIndicatorInitDone;
+        if (railIndLastVis && railIndLastY === y && railIndLastH === h) return;
+        railIndLastY = y;
+        railIndLastH = h;
+        railIndLastVis = true;
+        const animate = animateOpt !== false && railIndicatorInitDone;
         if (!animate) {
             indEl.classList.add('is-no-anim');
             indEl.style.height = `${h}px`;
             indEl.style.transform = `translate3d(0, ${y}px, 0)`;
             scrollEl.classList.add('has-indicator');
             indEl.classList.add('is-visible');
-            void indEl.offsetWidth;
-            indEl.classList.remove('is-no-anim');
+            window.requestAnimationFrame(() => indEl.classList.remove('is-no-anim'));
             railIndicatorInitDone = true;
         } else {
             scrollEl.classList.add('has-indicator');
@@ -1335,8 +1530,21 @@ function initWorkspaceHub() {
         }
     }
 
+    /** @param {{ animate?: boolean }} [opts] */
+    function syncRailIndicator(opts = {}) {
+        /* ★ 合并至下一帧 rAF 测量导轨激活条：消灭每次切标签页点击事件内的同步强制回流 */
+        const wantAnim = opts.animate !== false;
+        if (railIndRafId) window.cancelAnimationFrame(railIndRafId);
+        railIndRafId = window.requestAnimationFrame(() => {
+            railIndRafId = 0;
+            _applyRailIndicatorNow(wantAnim);
+        });
+    }
+
     const SEG_SPECS = [
         { hostSel: '#rankingsOverlay .rank-source-toggle', paneId: 'rankList' },
+        { hostSel: '#hotPlaylistsOverlay .hp-source-toggle', paneId: 'hpBody' },
+        { hostSel: '#modMarketplaceOverlay .mm-tab-toggle', paneId: 'mmBody' },
         { hostSel: '#searchOverlay .source-toggle', paneId: 'searchResults' },
         { hostSel: '#audioRecognizeOverlay .source-toggle', paneId: '' },
         { hostSel: '#artistOverlay .artist-tabs', paneId: 'artistList' },
@@ -1370,11 +1578,18 @@ function initWorkspaceHub() {
         const prevRect = segThumbCache.get(host);
         const tabKey = activeBtn.getAttribute('data-rsrc')
             || activeBtn.getAttribute('data-daily')
+            || activeBtn.getAttribute('data-hpsrc')
             || activeBtn.getAttribute('data-source')
             || activeBtn.getAttribute('data-atab')
             || (activeBtn.textContent || '').trim();
         const keyChanged = Boolean(host.dataset.wsSegKey && tabKey && host.dataset.wsSegKey !== tabKey);
         host.dataset.wsSegKey = tabKey;
+
+        if (!newlyMounted && !keyChanged && prevRect && thumb.classList.contains('is-visible')
+            && prevRect.left === nextRect.left && prevRect.top === nextRect.top
+            && prevRect.width === nextRect.width && prevRect.height === nextRect.height) {
+            return;
+        }
 
         const commitThumb = (r) => {
             thumb.style.width = `${r.width}px`;
@@ -1388,16 +1603,16 @@ function initWorkspaceHub() {
             commitThumb(prevRect);
             host.classList.add('aria-seg-ready');
             thumb.classList.add('is-visible');
-            void thumb.offsetWidth;
-            thumb.classList.remove('is-no-anim');
-            commitThumb(nextRect);
+            window.requestAnimationFrame(() => {
+                thumb.classList.remove('is-no-anim');
+                commitThumb(nextRect);
+            });
         } else if (!animate || !prevRect) {
             thumb.classList.add('is-no-anim');
             commitThumb(nextRect);
             host.classList.add('aria-seg-ready');
             thumb.classList.add('is-visible');
-            void thumb.offsetWidth;
-            thumb.classList.remove('is-no-anim');
+            window.requestAnimationFrame(() => thumb.classList.remove('is-no-anim'));
         } else {
             host.classList.add('aria-seg-ready');
             commitThumb(nextRect);
@@ -1406,6 +1621,16 @@ function initWorkspaceHub() {
         segThumbCache.set(host, nextRect);
         if (keyChanged && opts.paneId) {
             replayPaneEnter(byId(opts.paneId));
+        }
+    }
+
+    /** @param {string} overlayId @param {{ animate?: boolean }} [opts] */
+    function syncSegmentedHostsInOverlay(overlayId, opts = {}) {
+        const prefix = overlayId ? `#${overlayId} ` : '';
+        for (const spec of SEG_SPECS) {
+            if (prefix && !spec.hostSel.startsWith(prefix)) continue;
+            const host = /** @type {HTMLElement|null} */ (document.querySelector(spec.hostSel));
+            if (host) syncSegmentedHost(host, { animate: opts.animate, paneId: spec.paneId });
         }
     }
 
@@ -1540,12 +1765,18 @@ function initWorkspaceHub() {
             if (!r) return;
             navigateTo(r);
         });
-        const warmThisRoute = () => {
+        const warmThisRoute = (reason) => {
             const r = btn.getAttribute('data-ws-route');
-            if (r && r !== 'stage' && r !== 'settings') prewarmRoute(r, { reason: 'hover' });
+            if (!r || r === 'stage') return;
+            if (reason === 'pointerdown') {
+                const m = ROUTE_META[r];
+                if (m && m.overlayId) markOverlayWarm(m.overlayId);
+            }
+            if (r !== 'settings') prewarmRoute(r, { reason, priority: true });
         };
-        btn.addEventListener('pointerenter', warmThisRoute, { passive: true });
-        btn.addEventListener('focus', warmThisRoute, { passive: true });
+        btn.addEventListener('pointerdown', () => warmThisRoute('pointerdown'), { passive: true });
+        btn.addEventListener('pointerenter', () => warmThisRoute('hover'), { passive: true });
+        btn.addEventListener('focus', () => warmThisRoute('hover'), { passive: true });
     });
 
     scheduleIdleHubPrewarm();
@@ -1580,12 +1811,16 @@ function initWorkspaceHub() {
     });
     byId('ariaWsVolSlider')?.addEventListener('input', (e) => {
         const val = Math.max(0, Math.min(100, Number(/** @type {HTMLInputElement} */ (e.target).value) || 0));
-        if (audio) {
-            audio.muted = val === 0;
-            audio.volume = val / 100;
+        if (typeof globalThis.updateVolume === 'function') {
+            globalThis.updateVolume(val);
+        } else {
+            if (audio) {
+                audio.muted = val === 0;
+                audio.volume = val / 100;
+            }
+            const vb = byId('volumeBar');
+            if (vb) vb.style.width = `${val}%`;
         }
-        const vb = byId('volumeBar');
-        if (vb) vb.style.width = `${val}%`;
         syncBottomBarVolume();
     });
     {
@@ -1593,29 +1828,42 @@ function initWorkspaceHub() {
         if (progTrack) {
             const scrubRow = progTrack.closest('.aria-ws-scrubber-row');
             let scrubbing = false;
-            const applySeekClientX = (clientX) => {
+            let pendingSeekSec = null;
+            const previewSeekClientX = (clientX) => {
                 if (!audio || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
                 const rect = progTrack.getBoundingClientRect();
                 const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
-                audio.currentTime = ratio * audio.duration;
-                syncBottomBarProgress();
+                pendingSeekSec = ratio * audio.duration;
+                const fill = byId('ariaWsProgFill');
+                const curEl = byId('ariaWsTimeCur');
+                if (fill) fill.style.width = `${(ratio * 100).toFixed(2)}%`;
+                if (curEl) curEl.textContent = formatBottomTime(pendingSeekSec);
             };
             progTrack.addEventListener('pointerdown', (e) => {
                 if (e.button !== 0) return;
                 scrubbing = true;
+                Aria.__draggingProgress = true;
                 scrubRow?.classList.add('is-scrubbing');
                 try { progTrack.setPointerCapture(e.pointerId); } catch (_err) { /* ignore */ }
-                applySeekClientX(e.clientX);
+                previewSeekClientX(e.clientX);
             });
             progTrack.addEventListener('pointermove', (e) => {
-                if (scrubbing) applySeekClientX(e.clientX);
+                if (scrubbing) previewSeekClientX(e.clientX);
             });
-            const endScrub = () => {
+            const endScrub = (commit) => {
+                if (!scrubbing) return;
                 scrubbing = false;
+                Aria.__draggingProgress = false;
                 scrubRow?.classList.remove('is-scrubbing');
+                const target = pendingSeekSec;
+                pendingSeekSec = null;
+                if (commit && target !== null && audio && Number.isFinite(audio.duration) && audio.duration > 0) {
+                    audio.currentTime = Math.max(0, Math.min(audio.duration, target));
+                }
+                syncBottomBarProgress();
             };
-            progTrack.addEventListener('pointerup', endScrub);
-            progTrack.addEventListener('pointercancel', endScrub);
+            progTrack.addEventListener('pointerup', () => endScrub(true));
+            progTrack.addEventListener('pointercancel', () => endScrub(false));
         }
     }
 
@@ -1676,6 +1924,7 @@ function initWorkspaceHub() {
     }
 
     function syncBottomBarProgress() {
+        if (Aria.__draggingProgress) return;
         const fill = byId('ariaWsProgFill');
         const curEl = byId('ariaWsTimeCur');
         const durEl = byId('ariaWsTimeDur');
@@ -1691,14 +1940,18 @@ function initWorkspaceHub() {
     function syncBottomBarVolume() {
         const slider = /** @type {HTMLInputElement|null} */ (byId('ariaWsVolSlider'));
         const btn = byId('ariaWsVolBtn');
-        const muted = audio ? (audio.muted || audio.volume <= 0.001) : false;
-        const pct = audio ? Math.round((audio.muted ? 0 : audio.volume) * 100) : 80;
+        const globalVol = (typeof volume === 'number' && Number.isFinite(volume))
+            ? Math.max(0, Math.min(100, Math.round(volume)))
+            : (audio ? Math.round((audio.muted ? 0 : audio.volume) * 100) : 80);
+        const muted = audio ? (audio.muted || globalVol <= 0) : (globalVol <= 0);
+        const pct = muted ? 0 : globalVol;
         if (slider) {
             if (document.activeElement !== slider) slider.value = String(pct);
             slider.style.setProperty('--vol-pct', `${pct}%`);
         }
         if (btn) btn.innerHTML = muted ? ICON_VOL_MUTE : ICON_VOL;
     }
+    Aria.__syncBottomBarVolume = syncBottomBarVolume;
 
     function syncBottomBarNowPlaying() {
         const song = (typeof window !== 'undefined' && window.currentSongData) || null;
@@ -1723,7 +1976,12 @@ function initWorkspaceHub() {
 
         const playing = !!(audio && !audio.paused);
         document.body.classList.toggle('aria-ws-playing', playing);
-        if (playBtn) playBtn.innerHTML = playing ? ICON_PAUSE : ICON_PLAY;
+        if (playBtn && playBtn.dataset.playing !== String(playing)) {
+            playBtn.dataset.playing = String(playing);
+            const iconSlot = byId('ariaWsPlayIcon');
+            if (iconSlot) iconSlot.innerHTML = playing ? ICON_PAUSE : ICON_PLAY;
+            else playBtn.innerHTML = playing ? ICON_PAUSE : ICON_PLAY;
+        }
 
         syncBottomBarProgress();
         syncBottomBarVolume();
@@ -1834,10 +2092,33 @@ function initWorkspaceHub() {
             }
         };
         attachOverlayObservers();
-        new MutationObserver(() => {
-            attachOverlayObservers();
-            mountSegmentedTabController();
-            syncSuppressedNav();
+        const trackedBodyIds = new Set([...HUB_OVERLAY_IDS, ...SUPPRESS_OVERLAY_IDS]);
+        let bodyMutRaf = 0;
+        new MutationObserver((muts) => {
+            let relevant = false;
+            for (const m of muts) {
+                for (const node of m.addedNodes) {
+                    if (node instanceof HTMLElement && (trackedBodyIds.has(node.id) || node.classList.contains('aria-dialog-overlay') || node.classList.contains('search-overlay'))) {
+                        relevant = true;
+                        break;
+                    }
+                }
+                if (relevant) break;
+                for (const node of m.removedNodes) {
+                    if (node instanceof HTMLElement && (trackedBodyIds.has(node.id) || node.classList.contains('aria-dialog-overlay'))) {
+                        relevant = true;
+                        break;
+                    }
+                }
+                if (relevant) break;
+            }
+            if (!relevant || bodyMutRaf) return;
+            bodyMutRaf = window.requestAnimationFrame(() => {
+                bodyMutRaf = 0;
+                attachOverlayObservers();
+                mountSegmentedTabController();
+                syncSuppressedNav();
+            });
         }).observe(document.body, { childList: true });
         setTimeout(() => { attachOverlayObservers(); mountSegmentedTabController(); syncSuppressedNav(); mountStageOverflowButton(); syncRailIndicator({ animate: false }); }, 600);
         setTimeout(() => { attachOverlayObservers(); mountSegmentedTabController(); syncSuppressedNav(); mountStageOverflowButton(); syncRailIndicator({ animate: false }); }, 2200);
@@ -1885,7 +2166,7 @@ function initWorkspaceHub() {
                 return;
             }
             const hasTopModal = overlayDepth() > 0
-                || Boolean(document.querySelector('.aria-dialog-overlay, .aria-modal-backdrop.visible, #viewModeOverlay.visible, #colorPickerOverlay.visible, #eqPanel.visible, #ctxMenu.visible, #aiModelsOverlay.visible, #aiTestResultOverlay.visible, #lyricSourceOverlay.visible, #playSourceOverlay.visible, #lyricDownloadOverlay.visible, #sleepTimerOverlay.visible, #selfhostQrOverlay.visible, #diagnosticsOverlay.visible, #addToPlaylistOverlay.visible, #importPlaylistOverlay.visible, #createPlaylistModalOverlay.visible'));
+                || Boolean(document.querySelector('.aria-dialog-overlay, .aria-modal-backdrop.visible, #viewModeOverlay.visible, #colorPickerOverlay.visible, #eqPanel.visible, #ctxMenu.visible, #aiModelsOverlay.visible, #aiTestResultOverlay.visible, #lyricSourceOverlay.visible, #playSourceOverlay.visible, #lyricDownloadOverlay.visible, #sleepTimerOverlay.visible, #selfhostQrOverlay.visible, #diagnosticsOverlay.visible, #addToPlaylistOverlay.visible, #importPlaylistOverlay.visible, #createPlaylistModalOverlay.visible, #desktopWidgetsOverlay.visible'));
             if (router.snapshot().inHub && !hasBlockingModalOpen() && !hasTopModal) {
                 e.preventDefault();
                 e.stopImmediatePropagation();

@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "registryName": "Aria 官方精选模组目录",
+  "updatedAt": "2026-11-27",
+  "description": "宁精勿滥 · 仅收录高工艺完成度的旗舰外观重构与原生还原模组；社区作者可通过 GitHub Releases 免费托管自建目录并在市场中添加订阅。",
+  "mods": [
+    {
+      "id": "google-material-ui",
+      "name": "Material 3 Expressive · 灵动表现力重构",
+      "version": "4.0.0",
+      "author": "Aria Official",
+      "kind": "appearance",
+      "tier": "L2+",
+      "description": "深度重构为 Android 16 Material 3 Expressive 官方设计语言：真实弹簧物理过冲动效、播放时流动的正弦波形进度条（Wavy Scrubber）、MaterialShapes 12 瓣花边饼干与变形加载器、联动按钮组弹性推挤、Vibrant 鲜活悬浮工具栏、Emphasized 粗体排版与 HCT 鲜活三色动态取色。",
+      "tags": ["Material 3 Expressive", "M3E", "弹簧物理", "波形进度条", "MaterialShapes", "动态三色"],
+      "previewGradient": "linear-gradient(135deg, #1b1128 0%, #5b33a8 36%, #e463a2 70%, #ffd58a 100%)",
+      "bundled": true
+    },
+    {
+      "id": "ios26-liquid-glass",
+      "name": "iOS 26 Liquid Glass · WebGL2 物理折射与光学镜面",
+      "version": "5.0.0",
+      "author": "Aria Official · WebGL2 Liquid Glass",
+      "kind": "appearance",
+      "tier": "L2+",
+      "description": "深度对标 Apple iOS 26 / macOS 26 Tahoe 官方液态玻璃美学：基于 WebGL2 解析法线 SDF 渲染 6–13px 晶透微倒角折射、双角棚拍菲涅尔镜面边线、指针流光高光与柔和棱镜色散，零文字遮挡、零灰雾脏边；搭配深/浅/封面流光三态通透毛玻璃与全站视觉工坊/设置页高对比适配。",
+      "tags": ["iOS 26", "macOS 26", "Liquid Glass", "WebGL2折射", "菲涅尔镜面", "60fps"],
+      "previewGradient": "linear-gradient(135deg, #0b1020 0%, #2563eb 36%, #fa2d48 72%, #f4f7ff 100%)",
+      "bundled": true
+    },
+    {
+      "id": "aria-original-ui",
+      "name": "Aria 原生外观 · 液态毛玻璃",
+      "version": "1.0.0",
+      "author": "Aria Official",
+      "kind": "appearance",
+      "tier": "L2",
+      "nativeBaseline": true,
+      "description": "Aria 原始默认液态毛玻璃桌面壳与经典配色；启用此项将一键还原所有外观与布局覆盖，同时完整保留你开启的歌词视觉模组。",
+      "tags": ["原生", "默认外观", "一键还原", "液态玻璃"],
+      "previewGradient": "linear-gradient(135deg, #0c101b 0%, #1b2a4a 48%, #7093e6 100%)",
+      "bundled": true
+    }
+  ]
+}

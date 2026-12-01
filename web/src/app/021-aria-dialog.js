@@ -148,8 +148,11 @@ import { openOverlay, closeOverlay } from '../ui/overlay.js';
 
   /* 挂到浮层契约上：ESC / 点遮罩 / 焦点陷阱与归还 / dialog 语义 / 层级全由
      ui/overlay.js 负责；settle 是唯一结算点（Promise 的 resolve 挂在它上面）。 */
+  let activeDialogCount = 0;
   function present(opts, bodyNodes, settle) {
     const { overlay, shell, actions } = mount(opts, bodyNodes);
+    activeDialogCount++;
+    if (document.body) document.body.classList.add('aria-dialog-open');
     openOverlay(overlay, {
       shell: '.aria-dialog',
       labelledBy: opts.title ? '.aria-dialog-title' : null,
@@ -158,7 +161,13 @@ import { openOverlay, closeOverlay } from '../ui/overlay.js';
       backdropClose: opts.backdropClose !== false,
       cancelResult: opts.cancelResult === undefined ? null : opts.cancelResult,
       selectOnFocus: opts.selectOnFocus === true,
-      onClose: settle,
+      onClose: (res) => {
+        activeDialogCount = Math.max(0, activeDialogCount - 1);
+        if (activeDialogCount === 0 && document.body) {
+          document.body.classList.remove('aria-dialog-open');
+        }
+        if (typeof settle === 'function') settle(res);
+      },
     });
     return { overlay, shell, actions };
   }

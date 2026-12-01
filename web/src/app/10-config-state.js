@@ -364,6 +364,12 @@ const DROPDOWN_OPTIONS = {
         { value: '320', label: '高品质 320kbps' },
         { value: 'flac', label: '无损 FLAC' },
         { value: 'high', label: '超高解析 / 母带' }
+    ],
+    extraPlaybackQuality: [
+        { value: 'standard', label: '标准 128kbps（省流）' },
+        { value: 'high', label: '高品质 320kbps' },
+        { value: 'lossless', label: '无损 / 原流 FLAC' },
+        { value: 'hires', label: '超高解析 Hi-Res' }
     ]
 };
 

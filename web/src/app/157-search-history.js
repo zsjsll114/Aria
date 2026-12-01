@@ -66,6 +66,9 @@ function currentWord() {
 function panelAlive() {
     return Boolean(searchHistoryEl && searchOverlay && searchOverlay.classList.contains('visible'));
 }
+function hasVisibleResults() {
+    return Boolean(searchResultsEl && searchResultsEl.children.length > 0);
+}
 
 /* ---------- 渲染 ---------- */
 
@@ -107,7 +110,7 @@ function highlightHtml(text, word) {
 
 /** 联想词面板：竖排列表 + 放大镜 + 命中高亮。 */
 function renderSuggest(word, list) {
-    if (!panelAlive()) return;
+    if (!panelAlive() || hasVisibleResults()) return;
     _suggestActiveIdx = -1;
     let html = labelHtml(isEn() ? 'Suggestions' : '联想词', '');
     html += list.map(kw => `<div class="suggest-item" data-kw="${escapeHtml(kw)}">`
@@ -149,6 +152,12 @@ function renderIdle() {
 
 function hideSearchHistory() {
     _suggestActiveIdx = -1;
+    /* ★ 关键修复：隐藏联想词时同步作废防抖定时器和在飞请求，杜绝搜索结果出来后延迟弹出联想词 */
+    _suggestSeq++;
+    if (_suggestTimer) {
+        clearTimeout(_suggestTimer);
+        _suggestTimer = 0;
+    }
     if (searchHistoryEl) searchHistoryEl.style.display = 'none';
 }
 

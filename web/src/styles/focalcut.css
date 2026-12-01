@@ -531,6 +531,7 @@ body:not(.mv-bg-on) .player-container.view-focalcut .color-overlay {
 .fc-unit {
     display: inline-block;
     position: relative;
+    overflow: visible;
     white-space: pre;
     transform-origin: center 72%;
     transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
@@ -538,16 +539,17 @@ body:not(.mv-bg-on) .player-container.view-focalcut .color-overlay {
 
 .fc-char {
     color: var(--fc-unlit);
+    overflow: visible;
 }
 
-/* 顶层高光字形：通过 clip-path 实现像素锐利的左→右光学扫过 */
+/* 顶层高光字形：负值上下左右外扩裁切盒，确保 y/p/j/q/g 下伸、f/j 上伸与斜体探出笔画 100% 完整高亮 */
 .fc-char::after {
     content: attr(data-text);
     position: absolute;
     left: 0;
     top: 0;
     color: var(--fc-lit);
-    clip-path: inset(0 calc(100% - var(--fc-p, 0%)) 0 0);
+    clip-path: inset(-0.48em var(--fc-r, calc(100% - var(--fc-p, 0%))) -0.48em -0.26em);
     pointer-events: none;
 }
 
@@ -581,9 +583,9 @@ body:not(.mv-bg-on) .player-container.view-focalcut .color-overlay {
     opacity: 0.85;
 }
 
-/* 已唱过字符：在当前行内保持 100% 实心高对比，切行后随行淡退 */
+/* 已唱过字符：在当前行内保持 100% 实心高对比，负值外扩保证 y/p/j/q/f 全笔画高亮 */
 .fc-char.is-past::after {
-    clip-path: inset(0 0 0 0);
+    clip-path: inset(-0.48em -0.36em -0.48em -0.26em);
 }
 
 .fc-line:not(.is-current) .fc-char.is-past::after {
@@ -615,13 +617,13 @@ body:not(.mv-bg-on) .player-container.view-focalcut .color-overlay {
     transition: transform 0.36s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.28s ease;
 }
 
-.fc-line.is-current .fc-emo-word:has(.is-active),
-.fc-line.is-current .fc-emo-word:has(.is-past) {
+.fc-line.is-current .fc-emo-word.has-active,
+.fc-line.is-current .fc-emo-word.has-past {
     background: color-mix(in srgb, var(--fc-accent) 13%, transparent);
 }
 
-.fc-line.is-current .fc-emo-word:has(.is-active)::after,
-.fc-line.is-current .fc-emo-word:has(.is-past)::after {
+.fc-line.is-current .fc-emo-word.has-active::after,
+.fc-line.is-current .fc-emo-word.has-past::after {
     transform: scaleX(1);
     opacity: 0.96;
     box-shadow: 0 0 14px color-mix(in srgb, var(--fc-accent) 70%, transparent);

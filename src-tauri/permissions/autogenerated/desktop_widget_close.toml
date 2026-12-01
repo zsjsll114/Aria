@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-desktop-widget-close"
+description = "Enables the desktop_widget_close command without any pre-configured scope."
+commands.allow = ["desktop_widget_close"]
+
+[[permission]]
+identifier = "deny-desktop-widget-close"
+description = "Denies the desktop_widget_close command without any pre-configured scope."
+commands.deny = ["desktop_widget_close"]

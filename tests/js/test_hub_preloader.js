@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 
 import {
     collectCoverUrls,
+    isPriorityWarmReason,
     normalizePreloadImageUrl,
     preloadImages,
     prewarmRoute,
@@ -63,4 +64,25 @@ test('registerRoutePrewarmer / prewarmRoute 支持在飞去重与冷却时间控
 
 test('preloadImages 在无 DOM 环境中可安全短路返回', async () => {
     await preloadImages(['https://example.com/1.jpg', 'https://example.com/2.jpg']);
+});
+
+test('isPriorityWarmReason 与 prewarmRoute 优先级透传', async () => {
+    assert.equal(isPriorityWarmReason('hover'), true);
+    assert.equal(isPriorityWarmReason('pointerdown'), true);
+    assert.equal(isPriorityWarmReason('open'), true);
+    assert.equal(isPriorityWarmReason('adjacent'), true);
+    assert.equal(isPriorityWarmReason('idle'), false);
+
+    const seen = [];
+    registerRoutePrewarmer('__test_prio__', async (opts) => {
+        seen.push(opts);
+    });
+    await prewarmRoute('__test_prio__', { force: true, reason: 'hover' });
+    await prewarmRoute('__test_prio__', { force: true, reason: 'idle' });
+    await prewarmRoute('__test_prio__', { force: true, reason: 'adjacent', priority: false });
+    assert.deepEqual(seen, [
+        { reason: 'hover', priority: true },
+        { reason: 'idle', priority: false },
+        { reason: 'adjacent', priority: false },
+    ]);
 });

@@ -21,15 +21,8 @@ html#ariaRoot .tb-ctl-hidden {
     display: none !important;
 }
 
-/* 工作区精简舞台工具栏启用时，右上角固定保留 桌面歌词 / 切换样式 / ⋯ 三键；
-   原 14 键自定义工具栏设置组不再适用，直接隐藏避免误导（classic 模式保留） */
-html#ariaRoot body.aria-ws-slim-tb #toolbarSettingsGroup {
-    display: none !important;
-}
-html#ariaRoot body.aria-ws-slim-tb .top-action-buttons > #desktopLyricsBtn.tb-ctl-hidden,
-html#ariaRoot body.aria-ws-slim-tb .top-action-buttons > #openViewModeBtn.tb-ctl-hidden {
-    display: flex !important;
-}
+/* 工作区精简舞台工具栏启用时，由 292-toolbar.js 按 stageToolbar 偏好动态接管显隐与排序，
+   设置页 #toolbarSettingsGroup 保持可见以便用户自由增删右上角按钮。 */
 
 /* ---------- ② 设置页：界面控件 ---------- */
 html#ariaRoot #toolbarCtlRows {

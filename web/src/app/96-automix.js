@@ -29,6 +29,15 @@ import { logInfo, logCatch } from '../services/log.js';
 
 const AUTOMIX_CREDIT_RE = /(作词|作曲|词曲|编曲|填词|谱曲|制作|监制|统筹|出品|发行|版权|录音|混音|母带|和声|配唱|纯音乐|Lyricist|Composer|Arrang|Producer|Mixing|Mastering|Recording|Engineer)/i;
 const _loopBufCache = new Map();
+let _loopBufEvictTimer = 0;
+
+function _scheduleLoopBufEvict(delayMs = 20000) {
+    if (_loopBufEvictTimer) clearTimeout(_loopBufEvictTimer);
+    _loopBufEvictTimer = setTimeout(() => {
+        _loopBufEvictTimer = 0;
+        _loopBufCache.clear();
+    }, delayMs);
+}
 
 function _extractTrackVocals(track) {
     try {
@@ -81,6 +90,7 @@ async function _decodeLoopBuffer(url) {
             _loopBufCache.delete(firstKey);
         }
         _loopBufCache.set(url, buf);
+        _scheduleLoopBufEvict(25000);
         return buf;
     } catch (e) {
         logCatch('automix', e);

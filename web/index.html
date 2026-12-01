@@ -6,23 +6,38 @@
     <meta name="referrer" content="no-referrer">
     <title>Aria</title>
     <script>
-      /* ★ Tauri 桌面端尽早打标（必须在 head 里、首帧之前）：
-         标题栏默认被 `body:not(.aria-desktop) #appTitlebar{display:none}` 隐藏，
-         原先要等 ESM 链走到 240-titlebar.js 才加 aria-desktop ——
-         窗口已显示而标题栏还没出现，三大金刚键滞后弹出。
-         withGlobalTauri:true 时 __TAURI__ 在页面脚本之前注入，head 里即可判定；
-         浏览器环境不满足条件 → 标题栏按 CSS 默认保持隐藏。 */
+      /* ★ Tauri 桌面端尽早打标 + 社区外观模组启动屏同步着色（首字节解析前生效，零闪烁）：
+         · Tauri 桌面端由 __TAURI__ 即刻标出 aria-desktop，确保标题栏三大金刚键零滞后；
+         · 同步读取 modRuntime 写入的 aria_mod_splash_v1 快照，使启动屏背景/字色/强调色/光晕
+           立即跟随当前启用的社区外观模组（如 Material 3 浅色/深色/动态取色、iOS 26 液态玻璃）。 */
       try {
+        var rootEl = document.documentElement;
         if (window.__TAURI__ && window.__TAURI__.core) {
-          document.documentElement.classList.add('aria-desktop');
+          rootEl.classList.add('aria-desktop');
         }
-      } catch (e) { /* 非桌面环境忽略 */ }
+        var rawSplash = localStorage.getItem('aria_mod_splash_v1');
+        if (rawSplash) {
+          var sp = JSON.parse(rawSplash);
+          if (sp && typeof sp === 'object' && sp.modId) {
+            rootEl.setAttribute('data-aria-splash-mod', String(sp.modId));
+            rootEl.setAttribute('data-aria-splash-mode', sp.mode === 'light' ? 'light' : 'dark');
+            if (sp.bg) rootEl.style.setProperty('--splash-bg', String(sp.bg));
+            if (sp.fg) rootEl.style.setProperty('--splash-fg', String(sp.fg));
+            if (sp.muted) rootEl.style.setProperty('--splash-muted', String(sp.muted));
+            if (sp.accent) rootEl.style.setProperty('--splash-accent', String(sp.accent));
+            if (sp.glow) rootEl.style.setProperty('--splash-glow', String(sp.glow));
+            if (sp.border) rootEl.style.setProperty('--splash-border', String(sp.border));
+            if (sp.surface) rootEl.style.setProperty('--splash-surface', String(sp.surface));
+            if (sp.font) rootEl.style.setProperty('--splash-font', String(sp.font));
+          }
+        }
+      } catch (e) { /* 非桌面环境或隐私模式忽略 */ }
     </script>
     <!-- ★ MS Store 式全窗启动屏关键样式（内联于所有外链 CSS 之前）：
          无论冷启动从 dist-stub/splash.html 导航切入，还是 F5/Ctrl+R 刷新页面，
-         首字节解析即铺满原窗口尺寸，零白屏、零闪烁、与桌面端标题栏无缝衔接。 -->
+         首字节解析即铺满原窗口尺寸，零白屏、零闪烁、自动跟随当前社区外观模组。 -->
     <style id="aria-splash-style">
-      html.aria-desktop { border-radius: 12px; overflow: hidden; background: #0e1017; }
+      html.aria-desktop { border-radius: 12px; overflow: hidden; background: var(--splash-bg, #0e1017); }
       html#ariaRoot.aria-desktop #appTitlebar { display: flex !important; }
       .aria-splash-screen {
         position: fixed;
@@ -33,9 +48,11 @@
         align-items: center;
         justify-content: center;
         gap: 18px;
-        background:
+        background: var(
+          --splash-bg,
           radial-gradient(62% 54% at 50% 46%, rgba(104, 199, 159, 0.09) 0%, rgba(92, 194, 214, 0.04) 38%, transparent 72%),
-          #0e1017;
+          #0e1017
+        );
         opacity: 1;
         transform: scale(1);
         transition: opacity 0.28s cubic-bezier(0.22, 1, 0.36, 1), transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
@@ -44,7 +61,7 @@
       }
       html.aria-desktop .aria-splash-screen {
         border-radius: 12px;
-        box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+        box-shadow: inset 0 0 0 1px var(--splash-border, rgba(255, 255, 255, 0.06));
       }
       .aria-splash-screen.is-leaving {
         opacity: 0;
@@ -63,7 +80,7 @@
         position: absolute;
         inset: -26px;
         border-radius: 50%;
-        background: radial-gradient(circle, rgba(104, 199, 159, 0.24) 0%, rgba(92, 194, 214, 0.1) 46%, transparent 72%);
+        background: var(--splash-glow, radial-gradient(circle, rgba(104, 199, 159, 0.24) 0%, rgba(92, 194, 214, 0.1) 46%, transparent 72%));
         filter: blur(16px);
         pointer-events: none;
       }
@@ -77,15 +94,60 @@
         pointer-events: none;
         -webkit-user-drag: none;
       }
+      html[data-aria-splash-mode="light"] .aria-splash-logo {
+        filter: drop-shadow(0 8px 18px rgba(0, 0, 0, 0.14));
+      }
+      html[data-aria-splash-mod="google-material-ui"] .aria-splash-logo-wrap {
+        width: 112px;
+        height: 112px;
+        border-radius: 0;
+        background: var(--splash-surface, #321e54);
+        box-shadow: none;
+        -webkit-mask-image: url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMDAgMTAwIj48cGF0aCBkPSJNIDk3LjggNTAuMCBDIDk3LjggNTIuOCA5My40IDU1LjIgOTAuMiA1Ny4xIEMgODcuMCA1OC45IDg2LjUgNjAuOCA4OC4zIDY0LjAgQyA5MC4yIDY3LjEgOTIuOCA3MS41IDkxLjQgNzMuOSBDIDkwLjAgNzYuMyA4NC45IDc2LjIgODEuMiA3Ni4yIEMgNzcuNiA3Ni4yIDc2LjIgNzcuNiA3Ni4yIDgxLjIgQyA3Ni4yIDg0LjkgNzYuMyA5MC4wIDczLjkgOTEuNCBDIDcxLjUgOTIuOCA2Ny4xIDkwLjIgNjQuMCA4OC4zIEMgNjAuOCA4Ni41IDU4LjkgODcuMCA1Ny4xIDkwLjIgQyA1NS4yIDkzLjQgNTIuOCA5Ny44IDUwLjAgOTcuOCBDIDQ3LjIgOTcuOCA0NC44IDkzLjQgNDIuOSA5MC4yIEMgNDEuMSA4Ny4wIDM5LjIgODYuNSAzNi4wIDg4LjMgQyAzMi45IDkwLjIgMjguNSA5Mi44IDI2LjEgOTEuNCBDIDIzLjcgOTAuMCAyMy44IDg0LjkgMjMuOCA4MS4yIEMgMjMuOCA3Ny42IDIyLjQgNzYuMiAxOC44IDc2LjIgQyAxNS4xIDc2LjIgMTAuMCA3Ni4zIDguNiA3My45IEMgNy4yIDcxLjUgOS44IDY3LjEgMTEuNyA2NC4wIEMgMTMuNSA2MC44IDEzLjAgNTguOSA5LjggNTcuMSBDIDYuNiA1NS4yIDIuMiA1Mi44IDIuMiA1MC4wIEMgMi4yIDQ3LjIgNi42IDQ0LjggOS44IDQyLjkgQyAxMy4wIDQxLjEgMTMuNSAzOS4yIDExLjcgMzYuMCBDIDkuOCAzMi45IDcuMiAyOC41IDguNiAyNi4xIEMgMTAuMCAyMy43IDE1LjEgMjMuOCAxOC44IDIzLjggQyAyMi40IDIzLjggMjMuOCAyMi40IDIzLjggMTguOCBDIDIzLjggMTUuMSAyMy43IDEwLjAgMjYuMSA4LjYgQyAyOC41IDcuMiAzMi45IDkuOCAzNi4wIDExLjcgQyAzOS4yIDEzLjUgNDEuMSAxMy4wIDQyLjkgOS44IEMgNDQuOCA2LjYgNDcuMiAyLjIgNTAuMCAyLjIgQyA1Mi44IDIuMiA1NS4yIDYuNiA1Ny4xIDkuOCBDIDU4LjkgMTMuMCA2MC44IDEzLjUgNjQuMCAxMS43IEMgNjcuMSA5LjggNzEuNSA3LjIgNzMuOSA4LjYgQyA3Ni4zIDEwLjAgNzYuMiAxNS4xIDc2LjIgMTguOCBDIDc2LjIgMjIuNCA3Ny42IDIzLjggODEuMiAyMy44IEMgODQuOSAyMy44IDkwLjAgMjMuNyA5MS40IDI2LjEgQyA5Mi44IDI4LjUgOTAuMiAzMi45IDg4LjMgMzYuMCBDIDg2LjUgMzkuMiA4Ny4wIDQxLjEgOTAuMiA0Mi45IEMgOTMuNCA0NC44IDk3LjggNDcuMiA5Ny44IDUwLjAgWiIgZmlsbD0iYmxhY2siLz48L3N2Zz4=");
+        mask-image: url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMDAgMTAwIj48cGF0aCBkPSJNIDk3LjggNTAuMCBDIDk3LjggNTIuOCA5My40IDU1LjIgOTAuMiA1Ny4xIEMgODcuMCA1OC45IDg2LjUgNjAuOCA4OC4zIDY0LjAgQyA5MC4yIDY3LjEgOTIuOCA3MS41IDkxLjQgNzMuOSBDIDkwLjAgNzYuMyA4NC45IDc2LjIgODEuMiA3Ni4yIEMgNzcuNiA3Ni4yIDc2LjIgNzcuNiA3Ni4yIDgxLjIgQyA3Ni4yIDg0LjkgNzYuMyA5MC4wIDczLjkgOTEuNCBDIDcxLjUgOTIuOCA2Ny4xIDkwLjIgNjQuMCA4OC4zIEMgNjAuOCA4Ni41IDU4LjkgODcuMCA1Ny4xIDkwLjIgQyA1NS4yIDkzLjQgNTIuOCA5Ny44IDUwLjAgOTcuOCBDIDQ3LjIgOTcuOCA0NC44IDkzLjQgNDIuOSA5MC4yIEMgNDEuMSA4Ny4wIDM5LjIgODYuNSAzNi4wIDg4LjMgQyAzMi45IDkwLjIgMjguNSA5Mi44IDI2LjEgOTEuNCBDIDIzLjcgOTAuMCAyMy44IDg0LjkgMjMuOCA4MS4yIEMgMjMuOCA3Ny42IDIyLjQgNzYuMiAxOC44IDc2LjIgQyAxNS4xIDc2LjIgMTAuMCA3Ni4zIDguNiA3My45IEMgNy4yIDcxLjUgOS44IDY3LjEgMTEuNyA2NC4wIEMgMTMuNSA2MC44IDEzLjAgNTguOSA5LjggNTcuMSBDIDYuNiA1NS4yIDIuMiA1Mi44IDIuMiA1MC4wIEMgMi4yIDQ3LjIgNi42IDQ0LjggOS44IDQyLjkgQyAxMy4wIDQxLjEgMTMuNSAzOS4yIDExLjcgMzYuMCBDIDkuOCAzMi45IDcuMiAyOC41IDguNiAyNi4xIEMgMTAuMCAyMy43IDE1LjEgMjMuOCAxOC44IDIzLjggQyAyMi40IDIzLjggMjMuOCAyMi40IDIzLjggMTguOCBDIDIzLjggMTUuMSAyMy43IDEwLjAgMjYuMSA4LjYgQyAyOC41IDcuMiAzMi45IDkuOCAzNi4wIDExLjcgQyAzOS4yIDEzLjUgNDEuMSAxMy4wIDQyLjkgOS44IEMgNDQuOCA2LjYgNDcuMiAyLjIgNTAuMCAyLjIgQyA1Mi44IDIuMiA1NS4yIDYuNiA1Ny4xIDkuOCBDIDU4LjkgMTMuMCA2MC44IDEzLjUgNjQuMCAxMS43IEMgNjcuMSA5LjggNzEuNSA3LjIgNzMuOSA4LjYgQyA3Ni4zIDEwLjAgNzYuMiAxNS4xIDc2LjIgMTguOCBDIDc2LjIgMjIuNCA3Ny42IDIzLjggODEuMiAyMy44IEMgODQuOSAyMy44IDkwLjAgMjMuNyA5MS40IDI2LjEgQyA5Mi44IDI4LjUgOTAuMiAzMi45IDg4LjMgMzYuMCBDIDg2LjUgMzkuMiA4Ny4wIDQxLjEgOTAuMiA0Mi45IEMgOTMuNCA0NC44IDk3LjggNDcuMiA5Ny44IDUwLjAgWiIgZmlsbD0iYmxhY2siLz48L3N2Zz4=");
+        -webkit-mask-size: 100% 100%;
+        mask-size: 100% 100%;
+      }
+      html[data-aria-splash-mod="google-material-ui"] .aria-splash-logo {
+        width: 72px;
+        height: 72px;
+        filter: none;
+      }
+      html[data-aria-splash-mod="google-material-ui"] .aria-splash-logo-glow {
+        opacity: 0.55;
+      }
+      html[data-aria-splash-mod="ios26-liquid-glass"] .aria-splash-logo-wrap {
+        width: 112px;
+        height: 112px;
+        border-radius: 30px;
+        background:
+          linear-gradient(148deg, rgba(255, 255, 255, 0.28) 0%, rgba(255, 255, 255, 0.04) 44%, rgba(255, 255, 255, 0.12) 100%),
+          var(--splash-surface, rgba(255, 255, 255, 0.10));
+        border: 1px solid var(--splash-border, rgba(255, 255, 255, 0.28));
+        box-shadow:
+          inset 0 1.2px 0 rgba(255, 255, 255, 0.56),
+          inset 0 -1px 0 rgba(255, 255, 255, 0.12),
+          0 20px 44px rgba(0, 0, 0, 0.30);
+      }
+      html[data-aria-splash-mod="ios26-liquid-glass"] .aria-splash-logo {
+        width: 74px;
+        height: 74px;
+      }
       .aria-splash-brand {
-        font-family: "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif;
+        font-family: var(--splash-font, "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif);
         font-size: 26px;
         font-weight: 700;
         letter-spacing: 0.12em;
         text-indent: 0.12em;
-        color: rgba(244, 248, 246, 0.94);
+        color: var(--splash-fg, rgba(244, 248, 246, 0.94));
         line-height: 1.15;
         margin-bottom: 10px;
+      }
+      html[data-aria-splash-mod="google-material-ui"] .aria-splash-brand {
+        font-size: 30px;
+        font-weight: 800;
+        letter-spacing: -0.025em;
+        text-indent: 0;
       }
       .aria-splash-ring {
         width: 30px;
@@ -94,12 +156,43 @@
       }
       .aria-splash-ring circle {
         fill: none;
-        stroke: #68C79F;
+        stroke: var(--splash-accent, #68C79F);
         stroke-width: 2.6;
         stroke-linecap: round;
         stroke-dasharray: 1, 150;
         stroke-dashoffset: 0;
         animation: ariaSplashDash 1.45s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+      }
+      .aria-splash-m3e-loader {
+        display: none;
+        width: 48px;
+        height: 48px;
+        border-radius: 50%;
+        background: var(--splash-surface, #321e54);
+        align-items: center;
+        justify-content: center;
+      }
+      .aria-splash-m3e-loader svg {
+        width: 30px;
+        height: 30px;
+        animation: ariaSplashRotate 3.4s linear infinite;
+      }
+      .aria-splash-m3e-loader path {
+        fill: var(--splash-accent, #e4b7ff);
+        animation: ariaM3eMorph 3.4s cubic-bezier(0.34, 1.38, 0.64, 1) infinite;
+      }
+      html[data-aria-splash-mod="google-material-ui"] .aria-splash-ring {
+        display: none;
+      }
+      html[data-aria-splash-mod="google-material-ui"] .aria-splash-m3e-loader {
+        display: flex;
+      }
+      @keyframes ariaM3eMorph {
+        0%, 100% { d: path("M 36.97 20.00 C 36.97 22.22 30.06 22.70 29.54 23.95 C 29.02 25.20 33.57 30.43 32.00 32.00 C 30.43 33.57 25.20 29.02 23.95 29.54 C 22.70 30.06 22.22 36.97 20.00 36.97 C 17.78 36.97 17.30 30.06 16.05 29.54 C 14.80 29.02 9.57 33.57 8.00 32.00 C 6.43 30.43 10.98 25.20 10.46 23.95 C 9.94 22.70 3.03 22.22 3.03 20.00 C 3.03 17.78 9.94 17.30 10.46 16.05 C 10.98 14.80 6.43 9.57 8.00 8.00 C 9.57 6.43 14.80 10.98 16.05 10.46 C 17.30 9.94 17.78 3.03 20.00 3.03 C 22.22 3.03 22.70 9.94 23.95 10.46 C 25.20 10.98 30.43 6.43 32.00 8.00 C 33.57 9.57 29.02 14.80 29.54 16.05 C 30.06 17.30 36.97 17.78 36.97 20.00 Z"); }
+        20%      { d: path("M 28.23 20.00 C 28.23 21.08 30.16 22.42 31.64 24.82 C 33.13 27.22 33.57 30.43 32.00 32.00 C 30.43 33.57 27.22 33.13 24.82 31.64 C 22.42 30.16 21.08 28.23 20.00 28.23 C 18.92 28.23 17.58 30.16 15.18 31.64 C 12.78 33.13 9.57 33.57 8.00 32.00 C 6.43 30.43 6.87 27.22 8.36 24.82 C 9.84 22.42 11.78 21.08 11.78 20.00 C 11.78 18.92 9.84 17.58 8.36 15.18 C 6.87 12.78 6.43 9.57 8.00 8.00 C 9.57 6.43 12.78 6.87 15.18 8.36 C 17.58 9.84 18.92 11.78 20.00 11.78 C 21.08 11.78 22.42 9.84 24.82 8.36 C 27.22 6.87 30.43 6.43 32.00 8.00 C 33.57 9.57 33.13 12.78 31.64 15.18 C 30.16 17.58 28.23 18.92 28.23 20.00 Z"); }
+        40%      { d: path("M 36.80 20.00 C 36.80 22.20 33.14 23.74 31.11 24.60 C 29.07 25.46 29.64 27.05 29.90 29.90 C 30.16 32.75 28.64 35.40 26.12 34.76 C 23.59 34.13 21.47 31.20 20.00 31.20 C 18.53 31.20 16.41 34.13 13.88 34.76 C 11.36 35.40 9.84 32.75 10.10 29.90 C 10.36 27.05 10.93 25.46 8.89 24.60 C 6.86 23.74 3.20 22.20 3.20 20.00 C 3.20 17.80 6.86 16.26 8.89 15.40 C 10.93 14.54 10.36 12.95 10.10 10.10 C 9.84 7.25 11.36 4.60 13.88 5.24 C 16.41 5.87 18.53 8.80 20.00 8.80 C 21.47 8.80 23.59 5.87 26.12 5.24 C 28.64 4.60 30.16 7.25 29.90 10.10 C 29.64 12.95 29.07 14.54 31.11 15.40 C 33.14 16.26 36.80 17.80 36.80 20.00 Z"); }
+        60%      { d: path("M 36.97 20.00 C 36.97 22.22 36.23 24.43 34.97 26.20 C 33.71 27.98 31.96 29.30 30.15 30.15 C 28.33 30.99 26.48 31.37 24.78 31.54 C 23.08 31.72 21.53 31.72 20.00 31.72 C 18.47 31.72 16.92 31.72 15.22 31.54 C 13.52 31.37 11.67 30.99 9.85 30.15 C 8.04 29.30 6.29 27.98 5.03 26.20 C 3.77 24.43 3.03 22.22 3.03 20.00 C 3.03 17.78 3.77 15.57 5.03 13.80 C 6.29 12.02 8.04 10.70 9.85 9.85 C 11.67 9.01 13.52 8.63 15.22 8.46 C 16.92 8.28 18.47 8.28 20.00 8.28 C 21.53 8.28 23.08 8.28 24.78 8.46 C 26.48 8.63 28.33 9.01 30.15 9.85 C 31.96 10.70 33.71 12.02 34.97 13.80 C 36.23 15.57 36.97 17.78 36.97 20.00 Z"); }
+        80%      { d: path("M 35.05 20.00 C 35.05 21.97 35.10 23.96 34.94 26.19 C 34.78 28.41 34.31 31.00 32.66 32.66 C 31.00 34.31 28.41 34.78 26.19 34.94 C 23.96 35.10 21.97 35.05 20.00 35.05 C 18.03 35.05 16.04 35.10 13.81 34.94 C 11.59 34.78 9.00 34.31 7.34 32.66 C 5.69 31.00 5.22 28.41 5.06 26.19 C 4.90 23.96 4.95 21.97 4.95 20.00 C 4.95 18.03 4.90 16.04 5.06 13.81 C 5.22 11.59 5.69 9.00 7.34 7.34 C 9.00 5.69 11.59 5.22 13.81 5.06 C 16.04 4.90 18.03 4.95 20.00 4.95 C 21.97 4.95 23.96 4.90 26.19 5.06 C 28.41 5.22 31.00 5.69 32.66 7.34 C 34.31 9.00 34.78 11.59 34.94 13.81 C 35.10 16.04 35.05 18.03 35.05 20.00 Z"); }
       }
       @keyframes ariaSplashRotate {
         100% { transform: rotate(360deg); }
@@ -112,7 +205,8 @@
       @media (prefers-reduced-motion: reduce) {
         .aria-splash-screen { transition: opacity 0.15s linear; transform: none; }
         .aria-splash-screen.is-leaving { transform: none; }
-        .aria-splash-ring, .aria-splash-ring circle { animation: none; }
+        .aria-splash-ring, .aria-splash-ring circle,
+        .aria-splash-m3e-loader svg, .aria-splash-m3e-loader path { animation: none; }
         .aria-splash-ring circle { stroke-dasharray: 48, 150; }
       }
     </style>
@@ -144,14 +238,9 @@
         s.src = SEG_LIB_BY_SCOPE[key];
         document.head.appendChild(s);
       }
-      /* 空闲预热只热中文那一档；不支持 requestIdleCallback 时用短延时兜底 */
-      function warm() {
-        if ('requestIdleCallback' in window) requestIdleCallback(function () { inject('zh'); }, { timeout: 5000 });
-        else setTimeout(function () { inject('zh'); }, 1500);
-      }
-      if (document.readyState === 'complete') warm();
-      else window.addEventListener('load', warm, { once: true });
-      /* 供 JS 侧按需提前触发（'zh' | 'ja'），不等空闲也不等 load */
+      /* ★ 2026-11-29 内存与 1% low 优化：中文 segmentit (3.7MB / ~18MB V8 堆词典) 与日文 kuromoji
+         统一改为按需加载——仅在真正进入需要分词的视觉模式（PV/词云/诗镜/凝彩）或打开视觉模式选择器时
+         由 WordSegmenter.__ensureSegLibs('zh'|'ja') 触发，经典封面/歌词模式启动零 2s 卡顿、立省 ~18MB 内存。 */
       window.__ensureSegLibs = inject;
     })();
     </script>
@@ -178,6 +267,10 @@
     <link rel="stylesheet" href="src/styles/astrolabe.css?v=astrolabe_1">
     <link rel="stylesheet" href="src/styles/vitrail.css?v=vitrail_1">
     <link rel="stylesheet" href="src/styles/focalcut.css?v=focalcut_1">
+    <link rel="stylesheet" href="src/styles/sumi.css?v=sumi_1">
+    <link rel="stylesheet" href="src/styles/abyss.css?v=abyss_1">
+    <link rel="stylesheet" href="src/styles/automaton.css?v=automaton_1">
+    <link rel="stylesheet" href="src/styles/hakoniwa.css?v=hakoniwa_1">
 
     <link rel="stylesheet" href="src/styles/visualizers.css">
     <link rel="stylesheet" href="src/styles/appearance.css">
@@ -204,6 +297,9 @@
     <link rel="stylesheet" href="src/styles/settings.css">
     <link rel="stylesheet" href="src/styles/workspace-hub.css">
     <link rel="stylesheet" href="src/styles/roaming.css">
+    <link rel="stylesheet" href="src/styles/hot-playlists.css">
+    <link rel="stylesheet" href="src/styles/sources-manager.css">
+    <link rel="stylesheet" href="src/styles/mod-marketplace.css">
     <style>
     /* ★ 流光隧道修复：PV区域覆盖标题栏（栅格密度由 JS 按色块概率控制） */
     .tunnel-view-container {
@@ -267,6 +363,11 @@
         <svg class="aria-splash-ring" viewBox="0 0 32 32" aria-hidden="true">
             <circle cx="16" cy="16" r="12"></circle>
         </svg>
+        <div class="aria-splash-m3e-loader" aria-hidden="true">
+            <svg viewBox="0 0 40 40">
+                <path d="M 36.97 20.00 C 36.97 22.22 30.06 22.70 29.54 23.95 C 29.02 25.20 33.57 30.43 32.00 32.00 C 30.43 33.57 25.20 29.02 23.95 29.54 C 22.70 30.06 22.22 36.97 20.00 36.97 C 17.78 36.97 17.30 30.06 16.05 29.54 C 14.80 29.02 9.57 33.57 8.00 32.00 C 6.43 30.43 10.98 25.20 10.46 23.95 C 9.94 22.70 3.03 22.22 3.03 20.00 C 3.03 17.78 9.94 17.30 10.46 16.05 C 10.98 14.80 6.43 9.57 8.00 8.00 C 9.57 6.43 14.80 10.98 16.05 10.46 C 17.30 9.94 17.78 3.03 20.00 3.03 C 22.22 3.03 22.70 9.94 23.95 10.46 C 25.20 10.98 30.43 6.43 32.00 8.00 C 33.57 9.57 29.02 14.80 29.54 16.05 C 30.06 17.30 36.97 17.78 36.97 20.00 Z"></path>
+            </svg>
+        </div>
     </div>
     <!-- 启动公告（解决浏览器自动播放策略） -->
     <div class="welcome-overlay" id="welcomeOverlay" onclick="this.classList.add('hidden');setTimeout(()=>{try{this.remove()}catch(e){}},400)">
@@ -306,7 +407,7 @@
                         <circle cx="38.5" cy="37.5" r="3.6" fill="currentColor" fill-opacity="0.72"/>
                     </svg>
                 </div>
-                <img id="songCover" class="song-cover" src="https://p2.music.126.net/8i-fh32MJD0mbOAAoiaCNw==/109951170729335255.jpg" alt="歌曲封面" style="object-fit: cover;">
+                <img id="songCover" class="song-cover" src="https://p2.music.126.net/8i-fh32MJD0mbOAAoiaCNw==/109951170729335255.jpg?param=500y500" alt="歌曲封面" style="object-fit: cover;">
                 <img id="songCover2" class="song-cover song-cover-2" alt="歌曲封面" style="object-fit: cover;">
             </div>
 
@@ -467,6 +568,14 @@
                     <line x1="5.5" y1="11" x2="13.5" y2="11"></line>
                 </svg>
             </button>
+            <button class="icon-action-btn" title="桌面小组件" id="desktopWidgetsBtn" data-tb-group="enhance" data-tooltip="桌面小组件" aria-label="桌面小组件">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="3" y="3" width="8" height="8" rx="2"></rect>
+                    <rect x="13" y="3" width="8" height="5" rx="1.8"></rect>
+                    <rect x="13" y="10" width="8" height="11" rx="2"></rect>
+                    <rect x="3" y="13" width="8" height="8" rx="2"></rect>
+                </svg>
+            </button>
 
             <button class="icon-action-btn" id="sleepTimerBtn" data-tb-group="enhance" data-tooltip="睡眠定时器" aria-label="睡眠定时器">
                 <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -543,7 +652,7 @@
         <div class="bottom-control-bar" id="bottomControlBar">
             <!-- 左侧：歌曲信息卡片 -->
             <div class="bottom-song-card">
-                <img class="bottom-song-cover" id="bottomSongCover" src="https://p2.music.126.net/8i-fh32MJD0mbOAAoiaCNw==/109951170729335255.jpg" alt="封面">
+                <img class="bottom-song-cover" id="bottomSongCover" src="https://p2.music.126.net/8i-fh32MJD0mbOAAoiaCNw==/109951170729335255.jpg?param=500y500" alt="封面">
                 <div class="bottom-song-info">
                     <div class="bottom-song-title" id="bottomSongTitle">嘘つきは恋のはじまり</div>
                     <div class="bottom-song-meta-row">
@@ -1109,6 +1218,83 @@
                         </svg>
                     </div>
                 </div>
+                <div class="view-mode-card" data-mode="sumi" onclick="(function(){var c=document.getElementById('lyricStyleControls');if(!c)return;c.querySelectorAll('.appearance-mode-btn').forEach(function(b){b.classList.toggle('active',b.dataset.mode==='sumi')});c.querySelectorAll('[data-mode-section]').forEach(function(s){if(s.dataset.modeSection==='sumi'){s.classList.add('active');s.style.setProperty('display','block','important');}else{s.classList.remove('active');s.style.setProperty('display','none','important');}});if(window.switchAppearanceMode)window.switchAppearanceMode('sumi');})();">
+                    <div class="view-mode-preview view-mode-preview-sumi">
+                        <div class="vm-sumi-wash" aria-hidden="true"></div>
+                        <div class="vm-sumi-mount" aria-hidden="true"></div>
+                        <div class="vm-sumi-cols">
+                            <span class="vm-sumi-col-dim">山色空蒙</span>
+                            <span class="vm-sumi-col-main">浮墨落宣</span>
+                            <span class="vm-sumi-col-dim">清风入画</span>
+                        </div>
+                        <span class="vm-sumi-seal" aria-hidden="true">浮墨</span>
+                    </div>
+                    <div class="view-mode-info">
+                        <div class="view-mode-name">浮墨 · Sumi</div>
+                        <div class="view-mode-desc">WebGL2 生宣水墨毛细晕染流场 × 竖排诗卷、远山雾岚与金缮朱印</div>
+                    </div>
+                    <div class="view-mode-check">
+                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+                            <polyline points="20 6 9 17 4 12"></polyline>
+                        </svg>
+                    </div>
+                </div>
+                <div class="view-mode-card" data-mode="abyss" onclick="(function(){var c=document.getElementById('lyricStyleControls');if(!c)return;c.querySelectorAll('.appearance-mode-btn').forEach(function(b){b.classList.toggle('active',b.dataset.mode==='abyss')});c.querySelectorAll('[data-mode-section]').forEach(function(s){if(s.dataset.modeSection==='abyss'){s.classList.add('active');s.style.setProperty('display','block','important');}else{s.classList.remove('active');s.style.setProperty('display','none','important');}});if(window.switchAppearanceMode)window.switchAppearanceMode('abyss');})();">
+                    <div class="view-mode-preview view-mode-preview-abyss">
+                        <div class="vm-abyss-ring" aria-hidden="true"></div>
+                        <div class="vm-abyss-disk" aria-hidden="true"></div>
+                        <div class="vm-abyss-core" aria-hidden="true"></div>
+                        <div class="vm-abyss-text"><span class="lit">星渊</span>引力场</div>
+                    </div>
+                    <div class="view-mode-info">
+                        <div class="view-mode-name">星渊 · Abyss</div>
+                        <div class="view-mode-desc">光线步进黑洞视界 / 深海荧光水母 / 3D 体积极光 × 悬浮光学景深排版</div>
+                    </div>
+                    <div class="view-mode-check">
+                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+                            <polyline points="20 6 9 17 4 12"></polyline>
+                        </svg>
+                    </div>
+                </div>
+                <div class="view-mode-card" data-mode="automaton" onclick="(function(){var c=document.getElementById('lyricStyleControls');if(!c)return;c.querySelectorAll('.appearance-mode-btn').forEach(function(b){b.classList.toggle('active',b.dataset.mode==='automaton')});c.querySelectorAll('[data-mode-section]').forEach(function(s){if(s.dataset.modeSection==='automaton'){s.classList.add('active');s.style.setProperty('display','block','important');}else{s.classList.remove('active');s.style.setProperty('display','none','important');}});if(window.switchAppearanceMode)window.switchAppearanceMode('automaton');})();">
+                    <div class="view-mode-preview view-mode-preview-automaton">
+                        <div class="vm-auto-gear" aria-hidden="true"></div>
+                        <div class="vm-auto-flaps">
+                            <span class="vm-auto-tile">机</span>
+                            <span class="vm-auto-tile is-on">械</span>
+                            <span class="vm-auto-tile">诗</span>
+                            <span class="vm-auto-tile">篇</span>
+                        </div>
+                        <div class="vm-auto-sub">CAL. ARIA · 28800 VPH</div>
+                    </div>
+                    <div class="view-mode-info">
+                        <div class="view-mode-name">机械诗 · Automaton</div>
+                        <div class="view-mode-desc">真齿比啮合瑞士陀飞轮齿轮 × 3D 机械翻页字牌与光学游标剧场</div>
+                    </div>
+                    <div class="view-mode-check">
+                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+                            <polyline points="20 6 9 17 4 12"></polyline>
+                        </svg>
+                    </div>
+                </div>
+                <div class="view-mode-card" data-mode="hakoniwa" onclick="(function(){var c=document.getElementById('lyricStyleControls');if(!c)return;c.querySelectorAll('.appearance-mode-btn').forEach(function(b){b.classList.toggle('active',b.dataset.mode==='hakoniwa')});c.querySelectorAll('[data-mode-section]').forEach(function(s){if(s.dataset.modeSection==='hakoniwa'){s.classList.add('active');s.style.setProperty('display','block','important');}else{s.classList.remove('active');s.style.setProperty('display','none','important');}});if(window.switchAppearanceMode)window.switchAppearanceMode('hakoniwa');})();">
+                    <div class="view-mode-preview view-mode-preview-hakoniwa">
+                        <div class="vm-hako-slab" aria-hidden="true">
+                            <div class="vm-hako-house"></div>
+                            <div class="vm-hako-glass"></div>
+                        </div>
+                        <div class="vm-hako-tag">HAKONIWA · 3D DIORAMA</div>
+                    </div>
+                    <div class="view-mode-info">
+                        <div class="view-mode-name">箱庭 · Hakoniwa</div>
+                        <div class="view-mode-desc">四套精工 3D 微缩场景切块 × 活体招牌歌名联动 × 360° 手办把玩运镜</div>
+                    </div>
+                    <div class="view-mode-check">
+                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+                            <polyline points="20 6 9 17 4 12"></polyline>
+                        </svg>
+                    </div>
+                </div>
                 
                 
                     
@@ -1160,12 +1346,13 @@
     <!-- 听歌识曲弹窗页面 -->
     <div class="search-overlay" id="audioRecognizeOverlay">
         <div class="search-modal audio-recognize-modal">
-            <div class="search-modal-header">
-                <div class="source-toggle">
-                    <button class="source-btn active" id="recTabMic">麦克风录音</button>
-                    <button class="source-btn" id="recTabFile">上传音频</button>
+            <div class="search-modal-header rec-modal-header">
+                <div class="source-toggle rec-tab-toggle">
+                    <button class="source-btn active" id="recTabMic" type="button">听歌识曲</button>
+                    <button class="source-btn" id="recTabHum" type="button">哼唱与清唱</button>
+                    <button class="source-btn" id="recTabFile" type="button">上传音频</button>
                 </div>
-                <button class="search-close" id="audioRecognizeCloseBtn" title="关闭">
+                <button class="search-close" id="audioRecognizeCloseBtn" title="关闭" type="button">
                     <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
                         <line x1="6" y1="6" x2="18" y2="18"></line>
                         <line x1="18" y1="6" x2="6" y2="18"></line>
@@ -1173,61 +1360,114 @@
                 </button>
             </div>
 
-            <!-- 麦克风录音面板 -->
-            <div class="audio-rec-body" id="recMicSection">
-                <div class="rec-visualizer-container">
-                    <canvas id="recSpectrumCanvas" class="rec-spectrum-canvas" width="480" height="110"></canvas>
-                </div>
-                <div class="rec-control-area">
-                    <button class="rec-toggle-btn" id="recToggleBtn" title="点击开始录音">
-                        <svg class="rec-mic-icon" id="recMicIcon" viewBox="0 0 24 24" width="28" height="28" fill="currentColor">
-                            <path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3z"></path>
-                            <path d="M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z"></path>
-                        </svg>
-                        <svg class="rec-stop-icon" id="recStopIcon" style="display:none;" viewBox="0 0 24 24" width="24" height="24" fill="currentColor">
-                            <rect x="6" y="6" width="12" height="12" rx="2"></rect>
-                        </svg>
-                    </button>
-                    <div class="rec-timer-badge" id="recTimerText">00:00</div>
-                    <div class="rec-instruction-text" id="recInstructionText">点击按钮开始录音，再次点击停止并开始识别</div>
-                </div>
-            </div>
+            <div class="rec-scroll-shell">
+                <!-- 录音与哼唱面板 -->
+                <div class="audio-rec-body" id="recMicSection">
+                    <div class="rec-stage-card">
+                        <div class="rec-stage-head">
+                            <div class="rec-stage-title-group">
+                                <div class="rec-stage-title" id="recStageTitle">原曲声学指纹识曲</div>
+                                <div class="rec-stage-engines" id="recEnginePills">
+                                    <span class="rec-engine-pill is-ready" data-engine="netease">网易云指纹</span>
+                                    <span class="rec-engine-pill is-ready" data-engine="shazam">Shazam</span>
+                                </div>
+                            </div>
+                            <button class="rec-ghost-pill" id="recAcrToggleBtn" type="button" style="display:none;">ACRCloud 密钥</button>
+                        </div>
 
-            <!-- 本地文件上传面板 -->
-            <div class="audio-rec-body" id="recFileSection" style="display: none;">
-                <div class="font-upload-dropzone rec-dropzone" id="recDropZone">
-                    <input type="file" id="recFileInput" accept="audio/*,.mp3,.wav,.m4a,.flac,.ogg,.aac,.webm" style="display: none;">
-                    <div class="font-upload-icon">
-                        <svg viewBox="0 0 24 24" width="36" height="36" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-                            <polyline points="17 8 12 3 7 8"></polyline>
-                            <line x1="12" y1="3" x2="12" y2="15"></line>
-                        </svg>
+                        <!-- ACRCloud 密钥折叠抽屉（哼唱模式可选） -->
+                        <div class="rec-acr-drawer" id="recAcrConfigPanel" style="display:none;">
+                            <div class="rec-acr-tip">选填：填写 ACRCloud 密钥可启用专业哼唱/吹口哨识别；不填也会自动使用已配置的 Gemini 听音识曲与实时歌词反查。</div>
+                            <div class="rec-acr-grid">
+                                <input class="rec-input" id="recAcrHost" type="text" autocomplete="off" placeholder="ACRCloud Host (例: identify-cn-north-1.acrcloud.cn)">
+                                <input class="rec-input" id="recAcrKey" type="text" autocomplete="off" placeholder="Access Key">
+                                <input class="rec-input" id="recAcrSecret" type="password" autocomplete="off" placeholder="Access Secret">
+                            </div>
+                            <div class="rec-acr-actions">
+                                <button class="rec-primary-btn" id="recAcrSaveBtn" type="button">保存配置</button>
+                            </div>
+                        </div>
+
+                        <div class="rec-visualizer-container">
+                            <canvas id="recSpectrumCanvas" class="rec-spectrum-canvas" width="520" height="96"></canvas>
+                            <div class="rec-live-transcript" id="recLiveTranscript" style="display:none;"></div>
+                        </div>
+
+                        <div class="rec-control-area">
+                            <button class="rec-toggle-btn" id="recToggleBtn" title="点击开始录音" type="button">
+                                <svg class="rec-mic-icon" id="recMicIcon" viewBox="0 0 24 24" width="28" height="28" fill="currentColor">
+                                    <path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3z"></path>
+                                    <path d="M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z"></path>
+                                </svg>
+                                <svg class="rec-stop-icon" id="recStopIcon" style="display:none;" viewBox="0 0 24 24" width="24" height="24" fill="currentColor">
+                                    <rect x="6" y="6" width="12" height="12" rx="2"></rect>
+                                </svg>
+                            </button>
+                            <div class="rec-timer-badge" id="recTimerText">00:00</div>
+                            <div class="rec-instruction-text" id="recInstructionText">点击开始录音（建议 4~10 秒），自动并联网易云与 Shazam 识曲</div>
+                        </div>
+
+                        <div class="rec-secondary-actions" id="recSecondaryActions">
+                            <button class="rec-action-chip" id="recSystemLoopbackBtn" type="button">
+                                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line></svg>
+                                <span>捕获电脑正在播放的声音</span>
+                            </button>
+                        </div>
+
+                        <!-- 哼唱与清唱快捷歌词反查栏 -->
+                        <div class="rec-lyric-quickbar" id="recLyricQuickbar" style="display:none;">
+                            <input class="rec-input rec-lyric-input" id="recLyricQuickInput" type="text" placeholder="记得一两句歌词？直接输入立刻跨平台反查…">
+                            <button class="rec-primary-btn" id="recLyricQuickBtn" type="button">按词找歌</button>
+                        </div>
+
+                        <!-- 麦克风权限恢复提示 -->
+                        <div class="rec-recovery-box" id="recMicRecoveryBox" style="display:none;"></div>
                     </div>
-                    <div class="font-upload-text">点击或拖拽音频文件到此处识曲</div>
-                    <div class="font-upload-hint">支持 MP3, WAV, FLAC, M4A, OGG, AAC, WEBM</div>
                 </div>
-            </div>
 
-            <!-- 分析进度条 -->
-            <div class="rec-status-bar" id="recStatusBanner" style="display: none;">
-                <div class="rec-spinner"></div>
-                <div class="rec-status-msg" id="recStatusMsg">正在提取声学指纹与特征比对...</div>
-            </div>
-
-            <!-- 识别结果与三大音源匹配列表 -->
-            <div class="rec-results-container" id="recResultsSection" style="display: none;">
-                <div class="rec-hero-card" id="recHeroCard">
-                    <img class="rec-hero-cover" id="recHeroCover" src="" alt="封面" style="display:none;">
-                    <div class="rec-hero-info">
-                        <div class="rec-hero-title" id="recHeroTitle">未知歌曲</div>
-                        <div class="rec-hero-artist" id="recHeroArtist">未知歌手</div>
-                        <div class="rec-hero-badge" id="recHeroBadge">Shazam 声学指纹</div>
+                <!-- 本地文件上传面板 -->
+                <div class="audio-rec-body" id="recFileSection" style="display: none;">
+                    <div class="rec-stage-card">
+                        <div class="font-upload-dropzone rec-dropzone" id="recDropZone">
+                            <input type="file" id="recFileInput" accept="audio/*,.mp3,.wav,.m4a,.flac,.ogg,.aac,.webm" style="display: none;">
+                            <div class="font-upload-icon">
+                                <svg viewBox="0 0 24 24" width="36" height="36" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                                    <polyline points="17 8 12 3 7 8"></polyline>
+                                    <line x1="12" y1="3" x2="12" y2="15"></line>
+                                </svg>
+                            </div>
+                            <div class="font-upload-text">点击或拖拽音频文件到此处识曲</div>
+                            <div class="font-upload-hint">支持 MP3, WAV, FLAC, M4A, OGG, AAC, WEBM</div>
+                        </div>
                     </div>
                 </div>
-                <div class="rec-sources-header">三大平台最佳匹配播放版本</div>
-                <div class="rec-sources-list" id="recSourcesList">
-                    <!-- 动态渲染 3 个源的匹配卡片 -->
+
+                <!-- 分析进度条 -->
+                <div class="rec-status-bar" id="recStatusBanner" style="display: none;">
+                    <div class="rec-spinner"></div>
+                    <div class="rec-status-msg" id="recStatusMsg">正在提取声学指纹与特征比对...</div>
+                </div>
+
+                <!-- 识别结果与三大音源匹配列表 -->
+                <div class="rec-results-container" id="recResultsSection" style="display: none;">
+                    <div class="rec-hero-card" id="recHeroCard">
+                        <img class="rec-hero-cover" id="recHeroCover" src="" alt="封面" style="display:none;">
+                        <div class="rec-hero-info">
+                            <div class="rec-hero-title" id="recHeroTitle">未知歌曲</div>
+                            <div class="rec-hero-artist" id="recHeroArtist">未知歌手</div>
+                            <div class="rec-hero-badge" id="recHeroBadge">Shazam 声学指纹</div>
+                        </div>
+                        <button class="rec-ghost-pill rec-retry-btn" id="recRetryBtn" type="button">重新识别</button>
+                    </div>
+                    <div class="rec-candidates-wrap" id="recCandidatesWrap" style="display:none;">
+                        <div class="rec-sources-header">其他可能匹配的候选曲目</div>
+                        <div class="rec-candidates-row" id="recCandidatesList"></div>
+                    </div>
+                    <div class="rec-sources-header">三大平台最佳匹配播放版本</div>
+                    <div class="rec-sources-list" id="recSourcesList">
+                        <!-- 动态渲染 3 个源的匹配卡片 -->
+                    </div>
                 </div>
             </div>
         </div>

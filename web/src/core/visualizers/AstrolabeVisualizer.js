@@ -421,7 +421,11 @@ export class AstrolabeVisualizer extends VisualizerBase {
         const w = Math.max(320, Math.round(width || (typeof window !== 'undefined' ? window.innerWidth : 1280) || 1280));
         const h = Math.max(240, Math.round(height || (typeof window !== 'undefined' ? window.innerHeight : 720) || 720));
         const lowPerf = this._isLowPerf ? this._isLowPerf() : false;
-        this._dpr = lowPerf ? 1 : Math.min(1.5, (typeof window !== 'undefined' && window.devicePixelRatio) || 1);
+        const isSw = Boolean(
+            (typeof window !== 'undefined' && window.__isSoftwareRenderer)
+            || (typeof document !== 'undefined' && document.documentElement && document.documentElement.classList.contains('is-software-renderer'))
+        );
+        this._dpr = isSw ? 0.62 : (lowPerf ? 1 : Math.min(1.5, (typeof window !== 'undefined' && window.devicePixelRatio) || 1));
         const cw = Math.round(w * this._dpr);
         const ch = Math.round(h * this._dpr);
         if (this._canvas.width !== cw || this._canvas.height !== ch) {

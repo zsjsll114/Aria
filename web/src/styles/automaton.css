@@ -1,0 +1,528 @@
+/* ============================================================
+ * automaton.css — 「机械诗 · Automaton」瑞士陀飞轮与 3D 机械翻页字牌剧场样式
+ * ============================================================ */
+
+.player-container.view-automaton,
+.preview-player.view-automaton {
+    position: relative;
+    overflow: hidden;
+    padding: 0 !important;
+    width: 100%;
+    height: 100%;
+    flex-direction: column;
+    background: #0c0d11 !important;
+}
+
+.player-container.view-automaton.auto-light-dial,
+.preview-player.view-automaton.auto-light-dial {
+    background: #ece8df !important;
+}
+
+.player-container.view-automaton .player-controls-wrapper,
+.player-container.view-automaton .lyrics-area-wrapper,
+.preview-player.view-automaton .cover-area,
+.preview-player.view-automaton .preview-cover-area,
+.preview-player.view-automaton .lyrics-container,
+.preview-player.view-automaton .preview-lyrics-container,
+.preview-player.view-automaton .scroll-container,
+.preview-player.view-automaton .preview-lyrics-scroll,
+.preview-player.view-automaton .preview-wireframes {
+    display: none !important;
+}
+
+body:not(.mv-bg-on) .player-container.view-automaton .blur-background,
+body:not(.mv-bg-on) .player-container.view-automaton .color-overlay {
+    display: none !important;
+}
+
+.player-container.view-automaton .top-action-buttons {
+    display: flex !important;
+    position: absolute !important;
+    top: calc(var(--titlebar-top-offset, 0px) + clamp(10px, 2vh, 30px)) !important;
+    right: clamp(10px, 2vw, 30px) !important;
+    z-index: 100 !important;
+    pointer-events: auto !important;
+}
+
+.player-container.view-automaton .bottom-control-bar {
+    display: flex !important;
+    position: absolute !important;
+    bottom: 20px !important;
+    left: 50% !important;
+    transform: translateX(-50%) !important;
+    z-index: 90 !important;
+    margin: 0 !important;
+    background: rgba(16, 17, 22, 0.54) !important;
+    backdrop-filter: blur(24px) saturate(165%) !important;
+    -webkit-backdrop-filter: blur(24px) saturate(165%) !important;
+    border: 1px solid rgba(255, 255, 255, 0.14) !important;
+    border-radius: 24px !important;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.34) !important;
+    pointer-events: auto !important;
+}
+
+.player-container.view-automaton .flyin-translation-area {
+    display: none !important;
+}
+
+html#ariaRoot.is-software-renderer .player-container.view-automaton .bottom-control-bar,
+html#ariaRoot body.perf-low .player-container.view-automaton .bottom-control-bar,
+html#ariaRoot body.perf-minimal .player-container.view-automaton .bottom-control-bar {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    background: rgba(18, 18, 22, 0.94) !important;
+}
+
+.visualizer-stage-automaton,
+.auto-stage {
+    position: absolute !important;
+    inset: 0 !important;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    z-index: 10;
+    pointer-events: none;
+    user-select: none;
+    font-family: var(--vis-font-family, var(--app-font-family, "DIN Alternate", "Noto Sans SC", "PingFang SC", sans-serif)) !important;
+    --auto-flap-top: #1c1d22;
+    --auto-flap-bot: #15161a;
+    --auto-flap-border: rgba(255, 232, 184, 0.14);
+    --auto-flap-hinge: #070709;
+    --auto-flap-ink: #f4ecd8;
+    --auto-flap-dim: rgba(244, 236, 216, 0.34);
+    --auto-flap-active-bg: #27241d;
+    --auto-flap-active-ink: #ffdfa0;
+    --auto-accent: #f0b858;
+    --auto-emotion: #ff6e4a;
+    --auto-lens-border: rgba(240, 184, 88, 0.72);
+    --auto-lens-glow: rgba(240, 184, 88, 0.22);
+    --auto-sub-bg: rgba(18, 18, 22, 0.72);
+    --auto-sub-ink: rgba(242, 232, 208, 0.80);
+    --auto-hud-ink: rgba(232, 208, 158, 0.62);
+    --auto-scale: 1;
+}
+
+.auto-canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+}
+
+/* 顶部精密表盘遥测条 */
+.auto-hud {
+    position: absolute;
+    top: calc(var(--titlebar-top-offset, 48px) + 12px);
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 14;
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    padding: 5px 14px;
+    border-radius: 999px;
+    border: 1px solid var(--auto-flap-border);
+    background: var(--auto-sub-bg);
+    color: var(--auto-hud-ink);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.14em;
+    font-variant-numeric: tabular-nums;
+    text-transform: uppercase;
+}
+
+.auto-hud-sep {
+    opacity: 0.45;
+}
+
+/* 中央三层机械翻页总站剧场 + 5 机位 3D 透视运镜 */
+.auto-board-wrap {
+    position: absolute;
+    inset: 22% 5% 22% 5%;
+    z-index: 13;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    perspective: 1150px;
+}
+
+.auto-board-rig {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+    transform-style: preserve-3d;
+    transition: transform 0.72s var(--e-enter-soft);
+}
+
+.auto-board-rig.shot-wide {
+    transform: rotateY(0deg) rotateX(0deg) scale(1);
+}
+
+.auto-board-rig.shot-tilt-left {
+    transform: rotateY(9deg) rotateX(3deg) translateX(-18px) scale(1.04);
+}
+
+.auto-board-rig.shot-tilt-right {
+    transform: rotateY(-9deg) rotateX(-2.5deg) translateX(18px) scale(1.04);
+}
+
+.auto-board-rig.shot-macro {
+    transform: rotateY(0deg) rotateX(4deg) scale(1.09);
+}
+
+.auto-rail-sub {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 5px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--auto-flap-border);
+    background: var(--auto-sub-bg);
+    opacity: 0.56;
+    transition: opacity 0.4s ease;
+}
+
+.auto-rail-tag {
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    color: var(--auto-accent);
+    margin-right: 6px;
+    font-variant-numeric: tabular-nums;
+}
+
+.auto-mini-tile {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 19px;
+    height: 24px;
+    padding: 0 3px;
+    border-radius: 3px;
+    background: linear-gradient(180deg, var(--auto-flap-top) 0%, var(--auto-flap-top) 48%, var(--auto-flap-hinge) 50%, var(--auto-flap-bot) 52%, var(--auto-flap-bot) 100%);
+    border: 1px solid var(--auto-flap-border);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--auto-flap-dim);
+}
+
+.auto-mini-space {
+    width: 6px;
+}
+
+.auto-board-chassis {
+    position: relative;
+    padding: clamp(16px, 2.4vw, 28px) clamp(20px, 3vw, 36px);
+    border-radius: 16px;
+    border: 1px solid var(--auto-flap-border);
+    background: color-mix(in srgb, var(--auto-flap-bot) 82%, transparent);
+    box-shadow:
+        0 24px 64px rgba(0, 0, 0, 0.44),
+        inset 0 1px 0 rgba(255, 255, 255, 0.08),
+        inset 0 -2px 12px rgba(0, 0, 0, 0.38);
+    max-width: min(88vw, 1140px);
+}
+
+.auto-stage.is-light-dial .auto-board-chassis {
+    background: rgba(246, 243, 236, 0.90);
+    border-color: rgba(24, 26, 32, 0.14);
+    box-shadow:
+        0 20px 48px rgba(32, 34, 42, 0.14),
+        inset 0 1px 0 rgba(255, 255, 255, 0.85);
+}
+
+.auto-board-screw {
+    position: absolute;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    border: 1px solid var(--auto-flap-border);
+    background: radial-gradient(circle at 35% 35%, rgba(255, 255, 255, 0.34), rgba(0, 0, 0, 0.45));
+}
+
+.auto-s-tl { top: 9px; left: 9px; }
+.auto-s-tr { top: 9px; right: 9px; }
+.auto-s-bl { bottom: 9px; left: 9px; }
+.auto-s-br { bottom: 9px; right: 9px; }
+
+.auto-flap-deck {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: clamp(5px, 0.7vw, 10px) clamp(4px, 0.55vw, 8px);
+}
+
+.auto-space {
+    display: inline-block;
+    width: clamp(10px, 1.4vw, 20px);
+    height: 1px;
+}
+
+/* 单枚 3D 机械翻页字牌单元 (Solari Split-Flap Cell) */
+.auto-flap {
+    --cell-h: calc(clamp(54px, 7.6vw, 88px) * var(--auto-scale, 1));
+    --cell-w: calc(clamp(44px, 6.2vw, 74px) * var(--auto-scale, 1));
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--cell-w);
+    height: var(--cell-h);
+    border-radius: 7px;
+    border: 1px solid var(--auto-flap-border);
+    background: var(--auto-flap-bot);
+    box-shadow:
+        0 6px 14px rgba(0, 0, 0, 0.42),
+        inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    overflow: hidden;
+    transform-style: preserve-3d;
+    transition: background-color 0.22s var(--e-enter-soft), border-color 0.22s var(--e-enter-soft), transform 0.22s var(--e-enter-soft);
+}
+
+.auto-flap.is-narrow {
+    width: calc(var(--cell-w) * 0.76);
+}
+
+.auto-flap-deck.is-compact .auto-flap {
+    --cell-h: calc(clamp(46px, 5.8vw, 70px) * var(--auto-scale, 1));
+    --cell-w: calc(clamp(38px, 4.9vw, 60px) * var(--auto-scale, 1));
+}
+
+.auto-flap-deck.is-dense .auto-flap {
+    --cell-h: calc(clamp(38px, 4.4vw, 56px) * var(--auto-scale, 1));
+    --cell-w: calc(clamp(32px, 3.8vw, 48px) * var(--auto-scale, 1));
+}
+
+.auto-flap-top,
+.auto-flap-bot,
+.auto-flap-leaf {
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 50%;
+    overflow: hidden;
+    display: flex;
+    justify-content: center;
+}
+
+.auto-flap-top {
+    top: 0;
+    align-items: flex-start;
+    background: linear-gradient(180deg, color-mix(in srgb, var(--auto-flap-top) 100%, #ffffff 4%) 0%, var(--auto-flap-top) 100%);
+}
+
+.auto-flap-bot {
+    bottom: 0;
+    align-items: flex-end;
+    background: linear-gradient(180deg, color-mix(in srgb, var(--auto-flap-bot) 100%, #000000 14%) 0%, var(--auto-flap-bot) 100%);
+}
+
+.auto-flap-leaf {
+    top: 0;
+    align-items: flex-start;
+    background: var(--auto-flap-top);
+    transform-origin: bottom center;
+    backface-visibility: hidden;
+    opacity: 0;
+    pointer-events: none;
+}
+
+.auto-flap.is-flipping .auto-flap-leaf {
+    opacity: 1;
+    animation: autoFlapFold 0.14s linear forwards;
+}
+
+.auto-g {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: var(--cell-h);
+    line-height: 1;
+    font-size: calc(var(--cell-h) * 0.58);
+    font-weight: 700;
+    color: var(--auto-flap-dim);
+    transition: color 0.18s ease, text-shadow 0.2s ease;
+}
+
+.auto-flap-bot .auto-g {
+    transform: translateY(0);
+}
+
+.auto-flap.is-lit .auto-g {
+    color: var(--auto-flap-ink);
+}
+
+.auto-flap.is-current {
+    border-color: var(--auto-lens-border);
+    transform: translateY(-2px);
+}
+
+.auto-flap.is-current .auto-flap-top,
+.auto-flap.is-current .auto-flap-bot {
+    background: var(--auto-flap-active-bg);
+}
+
+.auto-flap.is-current .auto-g {
+    color: var(--auto-flap-active-ink);
+    text-shadow: 0 0 14px var(--auto-lens-glow);
+}
+
+/* 辉光管阴极电离暖光 */
+.auto-stage.is-nixie .auto-flap.is-lit .auto-g {
+    text-shadow:
+        0 0 10px rgba(255, 134, 42, 0.85),
+        0 0 22px rgba(255, 86, 18, 0.55);
+}
+
+.auto-flap.is-emotion.is-lit {
+    border-color: var(--auto-emotion);
+}
+
+.auto-flap.is-emotion.is-lit .auto-g {
+    color: var(--auto-emotion);
+    text-shadow: 0 0 var(--emotion-glow, 12px) color-mix(in srgb, var(--auto-emotion) 55%, transparent);
+}
+
+/* 翻页牌水平物理铰链中缝与左右铆钉 */
+.auto-flap-seam {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 50%;
+    height: 2px;
+    transform: translateY(-50%);
+    background: var(--auto-flap-hinge);
+    box-shadow: 0 1px 0 rgba(255, 255, 255, 0.06);
+    z-index: 3;
+}
+
+.auto-flap-seam::before,
+.auto-flap-seam::after {
+    content: '';
+    position: absolute;
+    top: -3px;
+    width: 3px;
+    height: 8px;
+    border-radius: 1px;
+    background: rgba(255, 255, 255, 0.16);
+}
+
+.auto-flap-seam::before { left: 2px; }
+.auto-flap-seam::after { right: 2px; }
+
+/* 光学游标放大镜框 */
+.auto-cursor-lens {
+    position: absolute;
+    top: 0;
+    left: 0;
+    border-radius: 10px;
+    border: 1.5px solid var(--auto-lens-border);
+    box-shadow: 0 0 22px var(--auto-lens-glow), inset 0 0 10px var(--auto-lens-glow);
+    pointer-events: none;
+    opacity: 0;
+    z-index: 6;
+    transition: transform 0.16s var(--e-enter-soft), width 0.16s var(--e-enter-soft), height 0.16s var(--e-enter-soft), opacity 0.22s ease;
+}
+
+/* 底部珐琅铭牌译文条 */
+.auto-subtitles {
+    position: absolute;
+    left: 50%;
+    bottom: clamp(134px, 16.5vh, 178px);
+    transform: translateX(-50%);
+    z-index: 14;
+    max-width: min(82vw, 920px);
+    padding: 8px 20px;
+    border-radius: 999px;
+    border: 1px solid var(--auto-flap-border);
+    background: var(--auto-sub-bg);
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.auto-romaji {
+    font-size: 12px;
+    letter-spacing: 0.08em;
+    color: var(--auto-hud-ink);
+}
+
+.auto-trans {
+    font-size: clamp(14px, 1.45vw, 18px);
+    font-weight: 500;
+    letter-spacing: 0.04em;
+    color: var(--auto-sub-ink);
+}
+
+@keyframes autoFlapFold {
+    0% {
+        transform: rotateX(0deg);
+        filter: brightness(1.08);
+    }
+    100% {
+        transform: rotateX(-90deg);
+        filter: brightness(0.42);
+    }
+}
+
+/* 样式切换卡片缩略预览 */
+.view-mode-preview-automaton {
+    position: relative;
+    overflow: hidden;
+    background: radial-gradient(circle at 50% 45%, #191a20 0%, #090a0e 100%) !important;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+}
+
+.vm-auto-gear {
+    position: absolute;
+    width: 112px;
+    height: 112px;
+    border-radius: 50%;
+    border: 2px dashed rgba(240, 184, 88, 0.26);
+    box-shadow: inset 0 0 0 12px rgba(240, 184, 88, 0.06);
+}
+
+.vm-auto-flaps {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    gap: 5px;
+}
+
+.vm-auto-tile {
+    position: relative;
+    width: 28px;
+    height: 36px;
+    border-radius: 4px;
+    background: linear-gradient(180deg, #24252c 0%, #1c1d22 49%, #070709 50%, #17181d 51%, #131419 100%);
+    border: 1px solid rgba(255, 224, 168, 0.20);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 15px;
+    font-weight: 700;
+    color: rgba(244, 236, 216, 0.72);
+    box-shadow: 0 4px 10px rgba(0, 0, 0, 0.45);
+}
+
+.vm-auto-tile.is-on {
+    color: #ffdfa0;
+    border-color: rgba(240, 184, 88, 0.85);
+    box-shadow: 0 0 12px rgba(240, 184, 88, 0.35);
+}
+
+.vm-auto-sub {
+    position: relative;
+    z-index: 2;
+    font-size: 9px;
+    letter-spacing: 0.16em;
+    color: rgba(232, 208, 158, 0.58);
+}

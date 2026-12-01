@@ -78,7 +78,55 @@ if exist _eval\qqmusic-api-py (
     git -C _eval\qqmusic-api-py reset --hard 5f87b07b85923f8862d7b57f9d558ce0314ba1a7
 )
 
-rem ---------- 5. kuromoji dictionary (same-origin, git-ignored) ----------
+rem ---------- 5. Optional multi-platform GitHub vendors (on-demand in Settings) ----------
+if exist _eval\bodian-music-api (
+    echo [skip] _eval\bodian-music-api already exists
+) else (
+    echo [git] cloning Mintcolour/bodian-music-api...
+    git clone --quiet --depth 1 https://github.com/Mintcolour/bodian-music-api.git _eval\bodian-music-api
+)
+if exist _eval\bodian-music-api\package.json (
+    pushd _eval\bodian-music-api
+    call npm install --omit=dev --no-audit --no-fund
+    popd
+)
+
+if exist _eval\qishui-api (
+    echo [skip] _eval\qishui-api already exists
+) else (
+    echo [git] cloning guowenye/qishui-api...
+    git clone --quiet --depth 1 https://github.com/guowenye/qishui-api.git _eval\qishui-api
+)
+if exist _eval\qishui-api\package.json (
+    pushd _eval\qishui-api
+    call npm install --omit=dev --no-audit --no-fund
+    popd
+)
+
+if exist _eval\feiniu-music-api (
+    echo [skip] _eval\feiniu-music-api already exists
+) else (
+    echo [git] cloning MaYunFei/mygo-music-feiniu...
+    git clone --quiet --depth 1 https://github.com/MaYunFei/mygo-music-feiniu.git _eval\feiniu-music-api
+)
+
+if not exist _eval\ytmusic-api mkdir _eval\ytmusic-api
+if not exist _eval\ytmusic-api\package.json (
+    echo {"name":"aria-ytmusic-vendor","private":true,"type":"module","dependencies":{"youtubei.js":"^13.0.0","undici":"^7.0.0"}}>_eval\ytmusic-api\package.json
+)
+pushd _eval\ytmusic-api
+call npm install --omit=dev --no-audit --no-fund
+popd
+
+if not exist _eval\spotify-api mkdir _eval\spotify-api
+if not exist _eval\spotify-api\package.json (
+    echo {"name":"aria-spotify-vendor","private":true,"type":"module","dependencies":{"@spotify/web-api-ts-sdk":"^1.2.0"}}>_eval\spotify-api\package.json
+)
+pushd _eval\spotify-api
+call npm install --omit=dev --no-audit --no-fund
+popd
+
+rem ---------- 6. kuromoji dictionary (same-origin, git-ignored) ----------
 rem The PV word segmenter loads this dict from web/src/vendor/kuromoji/dict/.
 rem It is ~17MB so it is git-ignored; mirror it from node_modules here.
 echo [dict] syncing kuromoji dictionary into web\src\vendor\kuromoji\dict ...

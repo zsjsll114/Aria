@@ -210,8 +210,8 @@ export function extractCoverPalette(img) {
     if (!img) return { primary: '#3a86ff', secondary: '#ff006e', accent: '#ffbe0b' };
     try {
         const canvas = document.createElement('canvas');
-        const ctx = /** @type {CanvasRenderingContext2D} */ (canvas.getContext('2d'));
-        const w = 40, h = 40;
+        const ctx = /** @type {CanvasRenderingContext2D} */ (canvas.getContext('2d', { willReadFrequently: true }));
+        const w = 32, h = 32;
         canvas.width = w; canvas.height = h;
         ctx.drawImage(img, 0, 0, w, h);
         const data = ctx.getImageData(0, 0, w, h).data;

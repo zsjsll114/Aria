@@ -46,7 +46,7 @@ function keepsRelativeOrder(list, given) {
 const STATIC_IDS = [
     'openSearchBtn', 'openDailyBtn', 'openRankingsBtn', 'openStatsBtn',
     'openFavoritesBtn', 'openPlaylistsBtn', 'npQuickToggle', 'desktopLyricsBtn',
-    'sleepTimerBtn', 'openViewModeBtn', 'openSettingsBtn',
+    'desktopWidgetsBtn', 'sleepTimerBtn', 'openViewModeBtn', 'openSettingsBtn',
 ];
 
 /* ==================== 1. registry / 默认顺序 ==================== */

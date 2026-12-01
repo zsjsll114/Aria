@@ -36,8 +36,8 @@ import { jizuraPresetSignature, recommendJizuraPreset } from './jizuraPreset.js'
 
 const TAG = JIZURA_TAG;
 
-/** 重建 plan / 换档后的"不计入调速统计"帧数（见构造函数里的注释） */
-const WARMUP_FRAMES = 15;
+/** 重建 plan / 换档后的"不计入调速统计"帧数（仅覆盖首 3 帧一次性纸纹成本，随后立刻启用自适应调速） */
+const WARMUP_FRAMES = 3;
 
 export class JizuraVisualizer extends VisualizerBase {
     constructor(container, options = {}) {
@@ -49,6 +49,7 @@ export class JizuraVisualizer extends VisualizerBase {
         this.plan = null;
         this._enginePromise = null;
         this._planKey = '';
+        this._planDirty = true;
         this._renderScale = 1;
         this._mvOn = false;
         this._mvObserver = null;
@@ -131,6 +132,7 @@ export class JizuraVisualizer extends VisualizerBase {
     onLyricsLoaded() {
         /* 歌词变了 → 让下一帧重建 plan（不做同步重建：此时引擎可能还没就绪） */
         this._planKey = '';
+        this._planDirty = true;
         this._forceFrame = true;
     }
 
@@ -189,7 +191,10 @@ export class JizuraVisualizer extends VisualizerBase {
             const r = collectJizuraFx(next.fx, s);
             if (r.dirty) { next.fx = r.fx; dirty = true; }
         }
-        if (dirty) this._planKey = '';
+        if (dirty) {
+            this._planKey = '';
+            this._planDirty = true;
+        }
         this._forceFrame = true;
     }
 
@@ -206,6 +211,7 @@ export class JizuraVisualizer extends VisualizerBase {
         super.setLyrics(lines, aiData);
         this.modeOptions.aiPreset = jizuraPresetSignature(this.aiData);
         this._preset = null;   /* 推荐结果作废：下次重建时按新分析结果重算 */
+        this._planDirty = true;
     }
 
     /**
@@ -234,9 +240,12 @@ export class JizuraVisualizer extends VisualizerBase {
         this._lastTime = Number(timeSec) || 0;
         if (this._destroyed || this._failed) return;
         if (!this.J) { void this._ensureEngine(); return; }
-        const key = jizuraPlanKey(this.lines, this.modeOptions);
-        if (key !== this._planKey) {
-            if (!this._rebuildPlan(key)) return;
+        if (this._planDirty || !this._planKey) {
+            const key = jizuraPlanKey(this.lines, this.modeOptions);
+            if (key !== this._planKey) {
+                if (!this._rebuildPlan(key)) return;
+            }
+            this._planDirty = false;
         }
         if (!this._shouldRender(timeSec)) return;
         this._render(timeSec);
@@ -290,6 +299,7 @@ export class JizuraVisualizer extends VisualizerBase {
                 this._applyFont();
                 this._layout(true);      /* 引擎到了 → 画幅可按 J.designSize 精确定尺寸 */
                 this._planKey = '';      /* 触发下一帧重建 plan */
+                this._planDirty = true;
                 this._forceFrame = true;
                 return J;
             }).catch((e) => { logCatch(TAG, e); this._failed = true; return null; });
@@ -527,6 +537,7 @@ export class JizuraVisualizer extends VisualizerBase {
             if (sameBpm && sameEnergy) return;
             this._analysis = a;
             this._planKey = '';        /* 置脏：下一帧按真实分析重建 */
+            this._planDirty = true;
             this._forceFrame = true;
             logInfo(TAG, `取到已缓存的分析：bpm=${a.bpm || '无'}`
                 + ` / 能量包络=${a.energy ? a.energy.length + ' 帧 @ ' + a.energyRate.toFixed(1) + 'fps' : '无'}`
@@ -540,12 +551,20 @@ export class JizuraVisualizer extends VisualizerBase {
     _applyQuality() {
         const q = this.modeOptions.perf || 'auto';
         const last = PERF_LEVELS.length - 1;
+        const isSw = Boolean(
+            (typeof window !== 'undefined' && window.__isSoftwareRenderer)
+            || (typeof document !== 'undefined' && document.documentElement && document.documentElement.classList.contains('is-software-renderer'))
+        );
         this._quality = q;
-        this._dprCap = qualityToDprCap(q);
+        this._dprCap = isSw ? 0.75 : qualityToDprCap(q);
+        /* ★ 虚拟机/CPU 软渲染：从 fast-low（索引 2：关滤镜 + 0.75 倍率 + fpsDiv:1 满 60fps）起步，
+           既免去冷启动 10 帧卡顿，又避免落进 eco 的 fpsDiv:2（30fps 封顶） */
+        const startLvl = (isSw && q === 'auto') ? Math.min(2, last) : qualityStartLevel(q);
+        const maxLvl = (isSw && q === 'auto') ? Math.min(2, last) : last;
         this._governor = createPerfGovernor({
-            startLevel: qualityStartLevel(q),
-            minLevel: q === 'eco' ? last : 0,
-            maxLevel: last,
+            startLevel: startLvl,
+            minLevel: q === 'eco' ? last : (isSw ? Math.min(2, last) : 0),
+            maxLevel: maxLvl,
         });
         this._level = this._governor.level();
         this._forceFrame = true;

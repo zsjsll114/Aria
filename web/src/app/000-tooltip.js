@@ -11,6 +11,7 @@
 import { saveSettings } from './180-boot-config.js';
 import { logCatch } from '../services/log.js';
 import { ACCENT_PRESETS, DEFAULT_ACCENT } from '../config/themePalette.js';
+import { esc } from '../utils/formatters.js';
 (function () {
   if (document.getElementById('aria-tip')) return;
 
@@ -67,15 +68,23 @@ import { ACCENT_PRESETS, DEFAULT_ACCENT } from '../config/themePalette.js';
     return '';
   }
 
+  var tipVisible = false;
+  var tipLastText = '';
+
   function showAt(el) {
     var text = getTooltipText(el);
     if (!text) { hide(); return; }
-    tip.textContent = text;
+    /* ★ 性能：鼠标在同一带提示控件的子节点（SVG/path/span）间移动时直接跳过，避免反复触发同步布局 */
+    if (tipVisible && tip._for === el && tipLastText === text) return;
+    tipLastText = text;
+    if (tip.textContent !== text) tip.textContent = text;
     var r = el.getBoundingClientRect();
     if (r.width === 0 && r.height === 0) { hide(); return; }
     var cx = r.left + r.width / 2;
 
-    tip.style.display = 'block';
+    if (!tipVisible) {
+      tip.style.display = 'block';
+    }
     /* 定位前需先让布局生效以获得自身尺寸 */
     var tw = tip.offsetWidth;
     var th = tip.offsetHeight;
@@ -89,12 +98,18 @@ import { ACCENT_PRESETS, DEFAULT_ACCENT } from '../config/themePalette.js';
 
     tip.style.left = Math.round(left) + 'px';
     tip.style.top = Math.round(top) + 'px';
-    tip.classList.add('visible');
+    if (!tipVisible) {
+      tip.classList.add('visible');
+      tipVisible = true;
+    }
     /* 记录本次关联目标，供 mouseout 判断 */
     tip._for = el;
   }
 
   function hide() {
+    if (!tipVisible && !tip._for) return;
+    tipVisible = false;
+    tipLastText = '';
     tip.classList.remove('visible');
     tip.style.display = 'none';
     tip._for = null;
@@ -104,11 +119,15 @@ import { ACCENT_PRESETS, DEFAULT_ACCENT } from '../config/themePalette.js';
   document.addEventListener('mouseover', function (e) {
     var node = e.target;
     var el = node && node.closest ? node.closest('[data-tooltip],[title]') : null;
-    if (!el || el === tip || tip.contains(el)) { hide(); return; }
+    if (!el || el === tip || tip.contains(el)) {
+      if (tipVisible) hide();
+      return;
+    }
     showAt(el);
   }, true);
 
   document.addEventListener('mouseout', function (e) {
+    if (!tipVisible) return;
     var from = e.target;
     var to = e.relatedTarget;
     if (!from) return;
@@ -313,6 +332,25 @@ import { ACCENT_PRESETS, DEFAULT_ACCENT } from '../config/themePalette.js';
         background:color-mix(in srgb,var(--theme-color,#68C79F) 16%,transparent);
         transform:translateY(-1px);
       }
+      .aria-oobe-src-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:12px}
+      .aria-oobe-src-pill{
+        display:flex;align-items:center;justify-content:space-between;gap:8px;
+        padding:8px 11px;border-radius:10px;border:1px solid rgba(255,255,255,.10);
+        background:rgba(255,255,255,.04);cursor:pointer;transition:background .18s ease,border-color .18s ease;
+      }
+      .aria-oobe-src-pill:hover{background:rgba(255,255,255,.08)}
+      .aria-oobe-src-pill.on{
+        border-color:color-mix(in srgb,var(--theme-color,#68C79F) 72%,transparent);
+        background:color-mix(in srgb,var(--theme-color,#68C79F) 15%,transparent);
+      }
+      .aria-oobe-src-name{font-size:12.5px;font-weight:600;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+      .aria-oobe-src-state{font-size:10.5px;color:rgba(255,255,255,.55);flex:0 0 auto}
+      .aria-oobe-src-pill.on .aria-oobe-src-state{color:var(--theme-color,#68C79F)}
+      .aria-oobe-qr-box{
+        margin-top:10px;padding:10px 12px;border-radius:11px;display:flex;align-items:center;gap:12px;
+        background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);
+      }
+      .aria-oobe-qr-box img{width:92px;height:92px;border-radius:8px;background:#fff;padding:4px;object-fit:contain;flex:0 0 auto}
       
       /* Win11 底部操作栏 */
       .aria-oobe-foot{display:flex;align-items:center;justify-content:space-between;margin-top:28px;padding-top:18px;border-top:1px solid rgba(255,255,255,.08)}
@@ -381,7 +419,42 @@ import { ACCENT_PRESETS, DEFAULT_ACCENT } from '../config/themePalette.js';
     var perfPref = 'auto';                                       /* auto|low|balanced|high */
     var qualityPref = 'lossless';                                /* lossless|exhigh|standard */
     var emotionGlowPref = true;                                  /* AI 情感词高亮与微光 */
-    var shEnabled = jsonGet('selfhost_prefs', null) || { enabled: { kugou: false, qq: false, netease: false }, dailySource: 'netease' };
+    var shEnabled = jsonGet('selfhost_prefs', null) || { enabled: { kugou: true, qq: true, netease: true }, dailySource: 'netease' };
+    var oobeSourceIds = ['netease', 'qq', 'kugou', 'bodian', 'qishui', 'ytmusic', 'spotify', 'apple', 'feiniu', 'lx', 'navidrome'];
+    var oobeSourceMap = {
+      netease: shEnabled.enabled.netease !== false,
+      qq: shEnabled.enabled.qq !== false,
+      kugou: shEnabled.enabled.kugou !== false,
+      bodian: false,
+      qishui: false,
+      ytmusic: false,
+      spotify: false,
+      apple: false,
+      feiniu: false,
+      lx: false,
+      navidrome: false,
+    };
+    var oobeSourceTouched = {};
+    var oobeExtraQr = { id: '', key: '', img: '', msg: '', timer: 0 };
+    var stopOobeExtraQr = function () {
+      if (oobeExtraQr.timer) { clearInterval(oobeExtraQr.timer); oobeExtraQr.timer = 0; }
+      oobeExtraQr.id = ''; oobeExtraQr.key = ''; oobeExtraQr.img = ''; oobeExtraQr.msg = '';
+    };
+    if (typeof fetch === 'function') {
+      fetch('/api/sources/registry')
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (d) {
+          if (d && d.ok && Array.isArray(d.platforms)) {
+            d.platforms.forEach(function (p) {
+              if (p && p.id && !oobeSourceTouched[p.id]) {
+                oobeSourceMap[p.id] = Boolean(p.enabled);
+              }
+            });
+            if (step === 3 && overlay.isConnected) render();
+          }
+        })
+        .catch(function (e) { logCatch('oobe', e); });
+    }
     var themeColor = DEFAULT_ACCENT;                             /* 初始主题色（松雨） */
 
     var T = {
@@ -531,34 +604,144 @@ import { ACCENT_PRESETS, DEFAULT_ACCENT } from '../config/themePalette.js';
         }
       },
       3: {
-        title: '自建音乐服务', sub: '接入自建音源服务，扫码登录后可使用官方音质与歌单',
+        title: '音源开关与扫码登录', sub: '按需开启常用音源并扫码登录；未勾平台零后台占用，随时可在设置修改',
         render: function (el) {
-          var defs = { netease: '网易云音乐', qq: 'QQ 音乐', kugou: '酷狗音乐' };
-          el.innerHTML = '<div class="aria-oobe-switch">' + Object.keys(defs).map(function (k) {
-            return '<div class="aria-oobe-toggle' + (shEnabled.enabled[k] ? ' on' : '') + '" data-role="sh" data-k="' + k + '"><div class="aria-oobe-title">' + defs[k] + '</div><div class="aria-oobe-desc" style="font-size:11px">' + (shEnabled.enabled[k] ? '已开启' : '未开启') + '</div></div>';
-          }).join('') + '</div>' +
-            '<div class="aria-oobe-scan-row">' + Object.keys(defs).map(function (k) {
-              return '<button class="aria-oobe-scan-btn" data-role="scan" data-k="' + k + '">扫码登录 ' + defs[k] + '</button>';
+          var coreDefs = [
+            { id: 'netease', label: '网易云音乐' },
+            { id: 'qq', label: 'QQ 音乐' },
+            { id: 'kugou', label: '酷狗音乐' }
+          ];
+          var extraDefs = [
+            { id: 'bodian', label: '波点音乐' },
+            { id: 'qishui', label: '汽水音乐' },
+            { id: 'ytmusic', label: 'YouTube Music' },
+            { id: 'spotify', label: 'Spotify' },
+            { id: 'apple', label: 'Apple Music' },
+            { id: 'feiniu', label: '飞牛音乐' },
+            { id: 'lx', label: '洛雪音源' },
+            { id: 'navidrome', label: 'Navidrome' }
+          ];
+          var qrDefs = [
+            { id: 'netease', label: '网易云音乐', kind: 'core' },
+            { id: 'qq', label: 'QQ 音乐', kind: 'core' },
+            { id: 'kugou', label: '酷狗音乐', kind: 'core' },
+            { id: 'bodian', label: '波点音乐', kind: 'extra' },
+            { id: 'qishui', label: '汽水音乐', kind: 'extra' }
+          ];
+          var renderPill = function (item) {
+            var on = Boolean(oobeSourceMap[item.id]);
+            return '<div class="aria-oobe-src-pill' + (on ? ' on' : '') + '" data-role="src-tog" data-k="' + esc(item.id) + '">' +
+              '<span class="aria-oobe-src-name">' + esc(item.label) + '</span>' +
+              '<span class="aria-oobe-src-state">' + (on ? '已开启' : '未开启') + '</span>' +
+            '</div>';
+          };
+          var extraQrHtml = oobeExtraQr.id
+            ? '<div class="aria-oobe-qr-box">' +
+                (oobeExtraQr.img ? '<img src="' + esc(oobeExtraQr.img) + '" alt="" />' : '') +
+                '<div><div class="aria-oobe-title" style="font-size:13px">' +
+                  esc(oobeExtraQr.id === 'qishui' ? '请使用抖音扫码登录汽水音乐' : '请使用波点音乐扫码登录') +
+                '</div><div class="aria-oobe-desc" style="font-size:11.5px;margin-top:4px">' +
+                  esc(oobeExtraQr.msg || '等待扫码确认…') +
+                '</div></div></div>'
+            : '';
+
+          el.innerHTML =
+            '<div class="aria-oobe-label" style="margin-bottom:8px;font-size:12px;font-weight:600;color:rgba(255,255,255,.75)">核心音源</div>' +
+            '<div class="aria-oobe-src-grid" style="grid-template-columns:repeat(3,minmax(0,1fr))">' + coreDefs.map(renderPill).join('') + '</div>' +
+            '<div class="aria-oobe-label" style="margin-bottom:8px;font-size:12px;font-weight:600;color:rgba(255,255,255,.75)">扩展音源与自建服务器</div>' +
+            '<div class="aria-oobe-src-grid">' + extraDefs.map(renderPill).join('') + '</div>' +
+            '<div class="aria-oobe-label" style="margin-bottom:8px;font-size:12px;font-weight:600;color:rgba(255,255,255,.75)">快捷扫码登录</div>' +
+            '<div class="aria-oobe-scan-row" style="flex-wrap:wrap">' + qrDefs.map(function (q) {
+              return '<button type="button" class="aria-oobe-scan-btn" data-role="scan" data-kind="' + esc(q.kind) + '" data-k="' + esc(q.id) + '">扫码登录 ' + esc(q.label) + '</button>';
             }).join('') + '</div>' +
-            '<div class="aria-oobe-desc" style="margin-top:16px;font-size:11.5px;color:rgba(255,255,255,.55)">未启用的音源播放时将自动走多源解析获取。</div>';
-          el.querySelectorAll('[data-role="sh"]').forEach(function (it) {
+            extraQrHtml +
+            '<div class="aria-oobe-desc" style="margin-top:12px;font-size:11.5px;color:rgba(255,255,255,.55)">需要代理 / 账号配置可在「设置 → 音源」中继续填写。</div>';
+
+          el.querySelectorAll('[data-role="src-tog"]').forEach(function (it) {
             var k = it.dataset.k;
             it.addEventListener('click', function () {
-              shEnabled.enabled[k] = !shEnabled.enabled[k];
-              it.classList.toggle('on', shEnabled.enabled[k]);
-              it.querySelector('.aria-oobe-desc').textContent = shEnabled.enabled[k] ? '已开启' : '未开启';
+              oobeSourceMap[k] = !oobeSourceMap[k];
+              oobeSourceTouched[k] = true;
+              if (k === 'netease' || k === 'qq' || k === 'kugou') {
+                shEnabled.enabled[k] = oobeSourceMap[k];
+              }
+              it.classList.toggle('on', oobeSourceMap[k]);
+              var stEl = it.querySelector('.aria-oobe-src-state');
+              if (stEl) stEl.textContent = oobeSourceMap[k] ? '已开启' : '未开启';
             });
           });
           el.querySelectorAll('[data-role="scan"]').forEach(function (btn) {
             btn.addEventListener('click', function () {
-              shEnabled.enabled[btn.dataset.k] = true;
-              try { jsonSet('selfhost_prefs', shEnabled); } catch (e) { /* 静默 */ }
-              doScan(btn.dataset.k);
+              var k = btn.dataset.k;
+              var kind = btn.dataset.kind;
+              oobeSourceMap[k] = true;
+              oobeSourceTouched[k] = true;
+              if (kind === 'core') {
+                shEnabled.enabled[k] = true;
+                try { jsonSet('selfhost_prefs', shEnabled); } catch (e) { logCatch('oobe', e); }
+                doScan(k);
+              } else {
+                doExtraScan(k);
+              }
             });
           });
         }
       }
     };
+
+    function doExtraScan(platform) {
+      stopOobeExtraQr();
+      oobeExtraQr = { id: platform, key: '', img: '', msg: '正在启动并获取二维码…', timer: 0 };
+      if (step === 3) render();
+      fetch('/api/sources/' + encodeURIComponent(platform) + '/toggle', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: true })
+      })
+        .then(function () {
+          return fetch('/api/sources/' + encodeURIComponent(platform) + '/auth/qr', { method: 'POST' });
+        })
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          if (!d || !d.ok || !d.qrImg) {
+            oobeExtraQr.msg = (d && d.err) || '获取二维码失败';
+            if (step === 3 && overlay.isConnected) render();
+            return;
+          }
+          oobeExtraQr.key = String(d.key || '');
+          oobeExtraQr.img = String(d.qrImg || '');
+          oobeExtraQr.msg = '请扫码确认登录…';
+          if (step === 3 && overlay.isConnected) render();
+          oobeExtraQr.timer = window.setInterval(function () {
+            fetch('/api/sources/' + encodeURIComponent(platform) + '/auth/qr/check', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ key: oobeExtraQr.key })
+            })
+              .then(function (r) { return r.json(); })
+              .then(function (c) {
+                if (c && c.loggedIn) {
+                  stopOobeExtraQr();
+                  oobeExtraQr = { id: platform, key: '', img: '', msg: '扫码登录成功', timer: 0 };
+                  if (step === 3 && overlay.isConnected) render();
+                } else if (c && (c.status === 'expired' || c.status === 'error')) {
+                  stopOobeExtraQr();
+                  oobeExtraQr = { id: platform, key: '', img: '', msg: c.err || '二维码已过期，请重试', timer: 0 };
+                  if (step === 3 && overlay.isConnected) render();
+                } else if (c && c.status === 'scanned') {
+                  oobeExtraQr.msg = '已扫码，请在手机端确认…';
+                  if (step === 3 && overlay.isConnected) render();
+                }
+              })
+              .catch(function (e) { logCatch('oobe', e); });
+          }, 2200);
+        })
+        .catch(function (e) {
+          logCatch('oobe', e);
+          oobeExtraQr.msg = '获取二维码失败';
+          if (step === 3 && overlay.isConnected) render();
+        });
+    }
 
     /* ★ 扫码登录重构（2026-09-23 修复用户体验核心痛点）：
        绝对不再生硬隐藏 OOBE（overlay.style.display = 'none'）！
@@ -655,15 +838,39 @@ import { ACCENT_PRESETS, DEFAULT_ACCENT } from '../config/themePalette.js';
     overlay.addEventListener("click", function (e) { if (e.target === overlay) { /* 忽略背景点击，防误触跳过 */ } });
 
     function finish() {
+      stopOobeExtraQr();
       try {
         localStorage.setItem('aria_perf_pref', perfPref);
+        shEnabled.enabled = shEnabled.enabled || {};
+        shEnabled.enabled.netease = Boolean(oobeSourceMap.netease);
+        shEnabled.enabled.qq = Boolean(oobeSourceMap.qq);
+        shEnabled.enabled.kugou = Boolean(oobeSourceMap.kugou);
         jsonSet('selfhost_prefs', shEnabled);
-        /* 音质偏好应用 */
+        /* 同步 OOBE 阶段用户改动过的音源开关到全 11 平台按需后端 */
+        if (typeof fetch === 'function') {
+          var touchedIds = oobeSourceIds.filter(function (id) { return Boolean(oobeSourceTouched[id]); });
+          if (touchedIds.length) {
+            Promise.all(touchedIds.map(function (id) {
+              return fetch('/api/sources/' + encodeURIComponent(id) + '/toggle', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ enabled: Boolean(oobeSourceMap[id]) })
+              }).catch(function (e) { logCatch('oobe', e); });
+            })).then(function () {
+              if (window.Aria && window.Aria.sourcesManager && typeof window.Aria.sourcesManager.refresh === 'function') {
+                window.Aria.sourcesManager.refresh();
+              }
+            }).catch(function (e) { logCatch('oobe', e); });
+          }
+        }
+        /* 音质偏好应用（全平台同步：QQ / 网易云 / 酷狗 / 扩展音源与自建服务器） */
         if (qualityPref && typeof appSettings !== 'undefined' && appSettings) {
           if (!appSettings.quality) appSettings.quality = {};
           appSettings.quality.qqPlayback = (qualityPref === 'lossless') ? 'flac' : (qualityPref === 'exhigh' ? '320' : '128');
           appSettings.quality.neteasePlayback = qualityPref;
-          try { saveSettings(); } catch (e) { /* 静默 */ }
+          appSettings.quality.kugouPlayback = (qualityPref === 'lossless') ? 'flac' : (qualityPref === 'exhigh' ? '320' : '128');
+          appSettings.quality.extraPlayback = (qualityPref === 'lossless') ? 'lossless' : (qualityPref === 'exhigh' ? 'high' : 'standard');
+          try { saveSettings(); } catch (e) { logCatch('oobe', e); }
         }
         /* AI 情感词上色偏好应用 */
         if (typeof appSettings !== 'undefined' && appSettings && appSettings.lyrics) {

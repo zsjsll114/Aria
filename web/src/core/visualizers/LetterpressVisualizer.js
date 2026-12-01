@@ -347,7 +347,7 @@ export class LetterpressVisualizer extends VisualizerBase {
     }
     if (!chars.length) chars.push(...'LETTERPRESS'.split(''));
 
-    const targetCell = Math.max(26, Math.min(58, Math.min(w * 0.036, h * 0.062)));
+    const targetCell = Math.max(46, Math.min(72, Math.min(w * 0.052, h * 0.088)));
     const cols = Math.max(4, Math.round(w / targetCell));
     const rows = Math.max(4, Math.round(h / targetCell));
     const effCell = Math.min(w / cols, h / rows);
@@ -355,7 +355,7 @@ export class LetterpressVisualizer extends VisualizerBase {
     el.style.gridTemplateColumns = `repeat(${cols}, 1fr)`;
     el.style.gridTemplateRows = `repeat(${rows}, 1fr)`;
     const frag = document.createDocumentFragment();
-    const total = Math.min(cols * rows, 1600);
+    const total = Math.min(cols * rows, 420);
     for (let i = 0; i < total; i++) {
       const ch = chars[(i * 7 + Math.floor(i / cols) * 3) % chars.length];
       const sp = document.createElement('span');
@@ -384,15 +384,20 @@ export class LetterpressVisualizer extends VisualizerBase {
     }
   }
 
-  /* 唱到某字：字盘里拣出一枚同字铅字（轮流取，避免总亮同一格） */
+  /* 唱到某字：字盘里拣出一枚同字铅字（零同步 offsetWidth 强排，异步 rAF 重启动画） */
   pickSort(ch) {
     const list = this._caseMap && this._caseMap.get(ch);
     if (!list || !list.length) return;
     list._k = ((list._k || 0) + 1) % list.length;
     const sp = list[list._k];
-    sp.classList.remove('lp-picked');
-    void sp.offsetWidth;
-    sp.classList.add('lp-picked');
+    if (sp.classList.contains('lp-picked')) {
+      sp.classList.remove('lp-picked');
+      requestAnimationFrame(() => {
+        if (sp.isConnected) sp.classList.add('lp-picked');
+      });
+    } else {
+      sp.classList.add('lp-picked');
+    }
   }
 
   onLyricsLoaded() {
@@ -489,8 +494,9 @@ export class LetterpressVisualizer extends VisualizerBase {
         } catch (e2) { /* 保底失败也只能放弃 */ }
       }
       incoming._roller.classList.remove('lp-inking');
-      void incoming._roller.offsetWidth;
-      incoming._roller.classList.add('lp-inking');
+      requestAnimationFrame(() => {
+        if (incoming._roller && incoming._roller.isConnected) incoming._roller.classList.add('lp-inking');
+      });
       outgoing.classList.remove('is-active');
       incoming.classList.add('is-active');
       if (this.activeSlot !== 1 - this.activeSlot) this.activeSlot = 1 - this.activeSlot;
@@ -512,20 +518,34 @@ export class LetterpressVisualizer extends VisualizerBase {
   renderLine(line, slot = this._renderSlot || this.slots[this.activeSlot]) {
     const units = buildUnits(line);
 
-    /* ① 版心 */
+    /* ① 版心（预缓存时间与状态，onUpdate 零 dataset 解析、零全表 classList 抖动） */
     this.charEls = [];
+    this._charItems = [];
+    this._lastGiantLit = -1;
     slot._main.innerHTML = '';
+    const mainFrag = document.createDocumentFragment();
     for (const u of units) {
       const span = document.createElement('span');
-      span.className = 'lp-char' + (u.t === ' ' ? ' lp-space' : '');
+      const isSpace = u.t === ' ';
+      span.className = 'lp-char' + (isSpace ? ' lp-space' : '');
       span.textContent = u.t;
-      span.dataset.start = String(Math.round(u.s));
-      span.dataset.end = String(Math.round(u.e));
-      /* 手排铅字的微歪斜（确定性 ±0.5°） */
+      const s = Math.round(u.s);
+      const e = Math.round(u.e);
+      span.dataset.start = String(s);
+      span.dataset.end = String(e);
       span.style.setProperty('--char-tilt', (((this.charEls.length % 3) - 1) * 0.5).toFixed(2) + 'deg');
-      slot._main.appendChild(span);
+      mainFrag.appendChild(span);
       this.charEls.push(span);
+      this._charItems.push({
+        el: span,
+        s,
+        e,
+        isSpace,
+        firstCh: isSpace ? '' : (Array.from(u.t)[0] || ''),
+        state: 0,
+      });
     }
+    slot._main.appendChild(mainFrag);
 
     /* ② 钢印标记：情感词命中 → 唱响时用强调色；每个字带确定性墨量（手压不匀） */
     const full = units.map(u => u.t).join('');
@@ -546,7 +566,6 @@ export class LetterpressVisualizer extends VisualizerBase {
     units.forEach((u, ui) => {
       const isEmo = emoHits.some(([a, b]) => off < b && (off + u.t.length) > a);
       if (isEmo) this.charEls[ui].classList.add('lp-emotion');
-      /* 手压墨量不均：0.9~1.0 确定性波动（压印的真实感） */
       const ink = 0.9 + ((ui * 37) % 11) / 100;
       this.charEls[ui].style.setProperty('--char-ink', ink.toFixed(2));
       off += u.t.length;
@@ -557,37 +576,46 @@ export class LetterpressVisualizer extends VisualizerBase {
     slot._giant.dataset.hero = hero;
     slot._giant.innerHTML = '';
     this.giantChars = [];
+    const giantFrag = document.createDocumentFragment();
     for (const ch of Array.from(hero)) {
       const s = document.createElement('span');
       s.className = 'lp-giant-ch';
       s.textContent = ch;
-      slot._giant.appendChild(s);
+      giantFrag.appendChild(s);
       this.giantChars.push(s);
     }
+    slot._giant.appendChild(giantFrag);
 
-    /* ④ 巨物自适应：字幅大的字体（像素体等）下 2.2em 可能超出纸页宽，逐级缩到放得下 */
+    /* ④ 巨物自适应：一次比例估算收敛（1-2 次布局，取代 10 次逐级强制回流） */
     slot._giant.style.fontSize = '';
-    let gGuard = 0;
-    while (gGuard < 10 && slot._giant.scrollWidth > slot.clientWidth * 0.94) {
-      const cur = parseFloat(slot._giant.style.fontSize) ||
-                  parseFloat(getComputedStyle(slot._giant).fontSize) || 100;
-      slot._giant.style.fontSize = (cur * 0.88).toFixed(1) + 'px';
-      gGuard++;
+    const slotW = slot.clientWidth;
+    if (slotW > 0 && hero) {
+      const gw = slot._giant.scrollWidth;
+      if (gw > slotW * 0.94) {
+        const cur = parseFloat(getComputedStyle(slot._giant).fontSize) || 100;
+        const nextFs = cur * Math.max(0.25, (slotW * 0.90) / gw);
+        slot._giant.style.fontSize = nextFs.toFixed(1) + 'px';
+      }
     }
 
-    /* ⑤ 翻译：按设置开关显隐（此前忽略 showTranslation，开关无效） */
+    /* ⑤ 翻译：按设置开关显隐 */
     const trans = String(line.trans || line.translation || '');
     slot._trans.textContent = trans;
     slot._trans.style.display = (this.showTranslation && trans) ? '' : 'none';
-    /* ★ 落印：巨物以重压入场（大→正、虚→实），像整块大字字模压进纸里 */
+    /* ★ 落印：零同步 offsetWidth 强排 */
     slot._giant.classList.remove('lp-giant-press');
-    void slot._giant.offsetWidth;
-    if (hero) slot._giant.classList.add('lp-giant-press');
+    if (hero) {
+      requestAnimationFrame(() => {
+        if (slot._giant && slot._giant.isConnected) slot._giant.classList.add('lp-giant-press');
+      });
+    }
     this.fitBody(slot, this._curGi != null ? this._curGi : null);
+    this._schedulePreRenderNext();
   }
 
   destroy() {
     if (this._resizeTimer) { clearTimeout(this._resizeTimer); this._resizeTimer = 0; }
+    if (this._preFitTimer) { clearTimeout(this._preFitTimer); this._preFitTimer = 0; }
     if (this._ro) { this._ro.disconnect(); this._ro = null; }
     if (this._onWinResize && typeof window !== 'undefined') {
       window.removeEventListener('resize', this._onWinResize);
@@ -597,40 +625,36 @@ export class LetterpressVisualizer extends VisualizerBase {
     super.destroy();
   }
 
-  /* 版心字号自适应：量**整个版心块**（主歌词+翻译）——只量主歌词时翻译会溢出纸页。
-     超出就逐级缩小（×0.86，最多 8 级）。 */
+  /* 版心字号自适应：按宽高比直接收敛（1-3 次布局取代旧 16 次连续强制同步重排） */
   fitBody(slot, gi = null) {
     if (!slot || !slot._main) return;
-    /* ★ 缩放纸页根字号：主歌词/翻译/巨物都以 em 挂在它下面，整体等比缩放。
-       ★ 有预计算结果（同 gi）直接套用，0 次迭代；否则走收缩循环。
-       ★ 判定要同时看高与宽：像素字体等自定义字体的字幅远宽于常规字体。 */
     const pre = (gi != null && this._preFit && this._preFit.gi === gi) ? this._preFit.size : null;
     if (pre) { slot.style.fontSize = pre; this._preFit = null; }
     else slot.style.fontSize = '';
-    const body = slot.querySelector('.lp-body');
+    const body = slot._body || (slot._body = slot.querySelector('.lp-body'));
     if (!body) return;
-    const fits = () => {
-      void slot.offsetHeight;                 /* ★ 强制重排：字号刚改过，禁止读到脏布局 */
-      return body.scrollHeight <= slot.clientHeight * 0.60 &&
-             body.scrollWidth <= slot.clientWidth;
-    };
-    let guard = 0;
-    while (guard < 16 && !fits()) {
-      const cur = parseFloat(slot.style.fontSize) ||
-                  parseFloat(getComputedStyle(slot).fontSize) || 48;
-      slot.style.fontSize = (cur * 0.84).toFixed(1) + 'px';
-      guard++;
+    const maxH = slot.clientHeight * 0.60;
+    const maxW = slot.clientWidth;
+    if (maxH <= 0 || maxW <= 0) return;
+    let cur = 0;
+    for (let guard = 0; guard < 5; guard++) {
+      const bh = body.scrollHeight;
+      const bw = body.scrollWidth;
+      if (bh <= maxH && bw <= maxW) break;
+      if (!cur) cur = parseFloat(slot.style.fontSize) || parseFloat(getComputedStyle(slot).fontSize) || 48;
+      const rH = bh > maxH ? Math.sqrt(maxH / bh) : 1;
+      const rW = bw > maxW ? (maxW / bw) : 1;
+      const factor = Math.max(0.32, Math.min(0.88, Math.min(rH, rW) * 0.96));
+      cur = cur * factor;
+      slot.style.fontSize = cur.toFixed(1) + 'px';
     }
   }
 
-  /* ★ 溢出自愈：任何原因（FOUT、字体切换、渲染中途异常跳过 fitBody）导致的
-     版心超界，都会在下一帧被检测并当场重跑 fitBody——不再依赖"找出所有
-     可能的溢出场景"，而是让结果自适应收敛。每帧两次 getBoundingClientRect，
-     元素少，开销可忽略。 */
+  /* 溢出自愈：仅由外部/resize/字体加载按需调用，严禁在每帧 onUpdate 中执行 getBoundingClientRect */
   checkOverflow() {
     const slot = this.slots[this.activeSlot];
     if (!slot || !slot._main) return;
-    const body = slot.querySelector('.lp-body');
+    const body = slot._body || (slot._body = slot.querySelector('.lp-body'));
     if (!body) return;
     const pr = slot.getBoundingClientRect();
     const br = body.getBoundingClientRect();
@@ -639,9 +663,17 @@ export class LetterpressVisualizer extends VisualizerBase {
     }
   }
 
-  /* ★ 后台预计算下一页 fit 字号：在隐藏测量层用「下一页版式 + 下一行内容」
-     量出合适的字号，存 _preFit；换页上屏时直接套用（0 次迭代），调整全程不可见。
-     不写纸槽——写槽与挂起激活/自愈竞态（实测会把下一页内容写进当前画面）。 */
+  _schedulePreRenderNext() {
+    if (this._preFitTimer) clearTimeout(this._preFitTimer);
+    this._preFitTimer = setTimeout(() => {
+      this._preFitTimer = 0;
+      if (this.viewContainer && this.viewContainer.isConnected) {
+        this.maybePreRenderNext();
+      }
+    }, 80);
+  }
+
+  /* ★ 后台预计算下一页 fit 字号（仅切行后空闲触发一次，每帧零布局开销） */
   maybePreRenderNext() {
     if (!this._fontsReady || !this._curLine) return;
     if (!this.lines || !this.lines.length || !this._meaEl) return;
@@ -650,64 +682,79 @@ export class LetterpressVisualizer extends VisualizerBase {
     if (!nextLine) return;
     const nextSec = this.lineSection[nextIdx];
     if (!nextSec) return;
-    if (this._preFit && this._preFit.gi === nextSec.gi) return;   /* 已预算 */
+    if (this._preFit && this._preFit.gi === nextSec.gi) return;
     const mea = this._meaEl;
     mea.className = `lp-paper lp-mea ${nextSec.paper.cls} ${nextSec.layout.cls}`;
     mea.style.fontSize = '';
-    /* 用下一行内容在测量层跑一遍收缩，得到目标字号 */
     const savedMain = mea.querySelector('.lp-main');
     if (savedMain) savedMain.innerHTML = '';
     const units = buildUnits(nextLine);
     if (savedMain && units) {
+      const frag = document.createDocumentFragment();
       for (const u of units) {
         const sp = document.createElement('span');
         sp.className = 'lp-char' + (u.t === ' ' ? ' lp-space' : '');
         sp.textContent = u.t;
-        savedMain.appendChild(sp);
+        frag.appendChild(sp);
       }
+      savedMain.appendChild(frag);
       const trans = mea.querySelector('.lp-trans');
       if (trans) trans.textContent = String(nextLine.trans || nextLine.translation || '');
-      let guard = 0;
-      const fits = () => {
-        void mea.offsetHeight;
-        return mea.querySelector('.lp-body').scrollHeight <= mea.clientHeight * 0.60 &&
-               mea.querySelector('.lp-body').scrollWidth <= mea.clientWidth;
-      };
-      while (guard < 16 && !fits()) {
-        const cur = parseFloat(getComputedStyle(mea).fontSize) || 48;
-        mea.style.fontSize = (cur * 0.84).toFixed(1) + 'px';
-        guard++;
+      const meaBody = mea.querySelector('.lp-body');
+      const maxH = mea.clientHeight * 0.60;
+      const maxW = mea.clientWidth;
+      if (meaBody && maxH > 0 && maxW > 0) {
+        let cur = 0;
+        for (let guard = 0; guard < 5; guard++) {
+          const bh = meaBody.scrollHeight;
+          const bw = meaBody.scrollWidth;
+          if (bh <= maxH && bw <= maxW) break;
+          if (!cur) cur = parseFloat(getComputedStyle(mea).fontSize) || 48;
+          const rH = bh > maxH ? Math.sqrt(maxH / bh) : 1;
+          const rW = bw > maxW ? (maxW / bw) : 1;
+          cur = cur * Math.max(0.32, Math.min(0.88, Math.min(rH, rW) * 0.96));
+          mea.style.fontSize = cur.toFixed(1) + 'px';
+        }
       }
       this._preFit = { gi: nextSec.gi, size: mea.style.fontSize };
     }
   }
 
-  /* 每帧只切 class（零重建、零重排，过渡不会被切断） */
+  /* 每帧只对状态真正变化的单字切 class（零回流、零 dataset 解析、零冗余样式失效） */
   onUpdate(timeMs) {
-    this.maybePreRenderNext();
-    this.checkOverflow();
-    for (const span of this.charEls) {
-      const s = +span.dataset.start, e = +span.dataset.end;
-      if (timeMs >= e) {
-        if (!span.classList.contains('lp-sung')) span.classList.add('lp-sung');
-        span.classList.remove('lp-active');
-      } else if (timeMs >= s) {
-        if (!span.classList.contains('lp-active') && !span.classList.contains('lp-space')) {
-          this.pickSort(Array.from(span.textContent || '')[0]);
+    const items = this._charItems;
+    if (items && items.length) {
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i];
+        const want = timeMs >= it.e ? 2 : (timeMs >= it.s ? 1 : 0);
+        if (want === it.state) continue;
+        const prev = it.state;
+        it.state = want;
+        const cl = it.el.classList;
+        if (want === 2) {
+          if (prev === 0) cl.add('lp-sung');
+          if (prev === 1) cl.remove('lp-active');
+        } else if (want === 1) {
+          if (!it.isSpace && it.firstCh) this.pickSort(it.firstCh);
+          cl.add('lp-sung', 'lp-active');
+        } else {
+          cl.remove('lp-sung', 'lp-active');
         }
-        span.classList.add('lp-sung', 'lp-active');
-      } else {
-        span.classList.remove('lp-sung', 'lp-active');
       }
     }
-    /* 巨物跟着唱到哪一字上墨 */
+    /* 巨物跟着唱到哪一字上墨（仅 lit 数量变化时写 class） */
     const line = this._curLine;
     if (line && this.giantChars.length) {
       const ls = line.start !== undefined ? line.start : line.time || 0;
       const le = line.end !== undefined ? line.end : ls + (line.duration || 5000);
       const p = Math.max(0, Math.min(1, (timeMs - ls) / Math.max(1, le - ls)));
       const lit = Math.floor(p * this.giantChars.length);
-      this.giantChars.forEach((ch, i) => ch.classList.toggle('lp-giant-sung', i < lit));
+      if (lit !== this._lastGiantLit) {
+        this._lastGiantLit = lit;
+        for (let i = 0; i < this.giantChars.length; i++) {
+          this.giantChars[i].classList.toggle('lp-giant-sung', i < lit);
+        }
+      }
     }
   }
 

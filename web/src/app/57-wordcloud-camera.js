@@ -13,6 +13,7 @@ import { updateMobileLyricPreview } from './60-mobile-dual-page.js';
    卡不卡只有设备自己知道（约束 12：开发机测不出软件光栅化的代价）。
    埋点每帧一次 Map.get + 几次数值运算，无分配、不读 DOM。 */
 import { frame as probeFrame, registerLoop } from '../core/frameProbe.js';
+import { logCatch } from '../services/log.js';
 
 /* ★ 摄像机统一写入入口：平移 + 缩放走纯 GPU 合成器层（零每帧 zoom 重排、零冗余 DOM 查询） */
 let _wcZoomRef = null;
@@ -297,6 +298,10 @@ class WaveLyricSystem {
         this.inited = false;
         this._remeasureTick = 0; /* 行高节流重测计数 */
         this._lastUserScrolling = null; /* 滚轮浏览标志上一帧值（用于 lastOpacity 补写，见 step） */
+        this._layoutDirty = true;
+        this._lastGapPushY = 0;
+        this._lastViewH = 0;
+        this._settledFrames = 0;
     }
 
     /* ★ 行高重测：绝对定位物理模式下，若行因窗口变窄/字号变化/翻译开关等
@@ -305,12 +310,17 @@ class WaveLyricSystem {
     remeasureVisible() {
         if (!this.inited) return;
         const nodes = this.nodes;
+        let changed = false;
         for (let i = 0; i < nodes.length; i++) {
             const nd = nodes[i];
             if (!nd || !nd.el) continue;
             if (nd.el.dataset.virtual === 'true' || nd.el.style.visibility === 'hidden') continue;
             const h = nd.el.clientHeight || nd.h;
-            if (h > 0 && h !== nd.h) nd.h = h;
+            if (h > 0 && h !== nd.h) { nd.h = h; changed = true; }
+        }
+        if (changed) {
+            this._layoutDirty = true;
+            this._settledFrames = 0;
         }
     }
 
@@ -368,11 +378,14 @@ class WaveLyricSystem {
         this.inited = true;
         this.activeIndex = -1;
         this.browse = 0;
+        this._layoutDirty = true;
+        this._lastGapPushY = 0;
+        this._lastViewH = 0;
+        this._settledFrames = 0;
     }
 
     viewCenterY() {
-        const c = typeof document !== 'undefined' ? document.querySelector('.lyrics-container') : null;
-        return c ? c.clientHeight / 2 : window.innerHeight / 2;
+        return getLyricsViewHeight() * 0.5;
     }
 
     /* 非均匀间距场：激活行钉中心，间距 = 行高半和 + 随距离衰减的空白（呼吸空间） */
@@ -381,7 +394,12 @@ class WaveLyricSystem {
         const ctr = this.activeIndex;
         if (n === 0 || ctr < 0) return;
         const { padBase, padActive, padDecay } = WAVE_CONFIG;
-        const center = this.viewCenterY();
+        const vh = getLyricsViewHeight();
+        const center = vh * 0.5;
+        this._lastViewH = vh;
+        const gapAdd = (lyricsGapState.active && ctr === lyricsGapState.lineKey) ? lyricsGapPush.y : 0;
+        this._lastGapPushY = gapAdd;
+        this._layoutDirty = false;
         this.nodes[ctr].targetY = center;
         let prevY = center;
         for (let i = ctr - 1; i >= 0; i--) {
@@ -397,26 +415,29 @@ class WaveLyricSystem {
             const pad = padBase + (padActive - padBase) * Math.exp(-d * padDecay);
             /* ★ 三点撑开：激活行与下一行之间叠加歌词GapPush 的实时弹簧量（非线性推挤下方行） */
             const gap = (this.nodes[i].h + this.nodes[i - 1].h) / 2 + pad
-                + (lyricsGapState.active && ctr === lyricsGapState.lineKey && i - 1 === ctr ? lyricsGapPush.y : 0);
+                + (i - 1 === ctr ? gapAdd : 0);
             this.nodes[i].targetY = nxtY + gap;
             nxtY = this.nodes[i].targetY;
         }
     }
 
-    /* 切换激活行：snap=瞬时对齐（seek/进模式），否则注入冲量发波 */    setActive(index, snap) {
+    /* 切换激活行：snap=瞬时对齐（seek/进模式），否则注入冲量发波 */
+    setActive(index, snap) {
         if (!this.inited || index < 0 || index >= this.nodes.length) return;
         const prevIdx = this.activeIndex;
         this.activeIndex = index;
+        this._layoutDirty = true;
+        this._settledFrames = 0;
         this.updateTargetLayout();
         if (!snap && prevIdx >= 0 && prevIdx !== index) {
             /* 激波注入（Impulse Injection）：切行方向的反向冲量，临近 5 行非对称发射点燃纵波 */
             const dir = index > prevIdx ? 1 : -1;
             const imp = WAVE_CONFIG.impulse;
-            for (let i = 0; i < this.nodes.length; i++) {
+            const lo = Math.max(0, index - 4);
+            const hi = Math.min(this.nodes.length - 1, index + 4);
+            for (let i = lo; i <= hi; i++) {
                 const d = Math.abs(i - index);
-                if (d < 5) {
-                    this.nodes[i].vy += (5 - d) * imp * (-dir);
-                }
+                this.nodes[i].vy += (5 - d) * imp * (-dir);
             }
         }
         if (snap) {
@@ -438,6 +459,7 @@ class WaveLyricSystem {
     browseBy(delta) {
         if (!this.inited) return;
         this.browse -= delta;
+        this._settledFrames = 0;
     }
 
     /* 未播放/未定位时：歌词从视口顶部排布（贴近老版"顶部对齐"），
@@ -445,6 +467,8 @@ class WaveLyricSystem {
     layoutFromTop() {
         const n = this.nodes.length;
         if (!n) return;
+        this._layoutDirty = false;
+        this._lastViewH = getLyricsViewHeight();
         const { padBase } = WAVE_CONFIG;
         let yy = this.nodes[0].h / 2 + 24;
         for (let i = 0; i < n; i++) {
@@ -454,47 +478,60 @@ class WaveLyricSystem {
         }
     }
 
-    /* 每帧物理积分 + DOM 写入 */
+    /* 每帧物理积分 + DOM 写入；返回 true 表示所有可见质点已静止收敛（供 rAF 按需休眠） */
     step(dt) {
-        if (!this.inited) return;
+        if (!this.inited) return true;
         /* 容器整体平移归零：物理模式的位姿全在行级 transform，禁止残留容器位移 */
-        const sc = typeof document !== 'undefined' ? document.getElementById('lyricsScroll') : null;
+        const sc = lyricsScrollEl();
         if (sc && sc.style.transform && sc.style.transform !== 'none' && sc.style.transform !== 'translateY(0px)') {
             sc.style.transition = 'none';
             sc.style.transform = 'translateY(0px)';
         }
-        const { kAnchor, kCouple, damping, browseK, visWindow } = WAVE_CONFIG;
-        /* ★ 桥接全局：isUserScrolling 是 globalThis 上的访问器属性（infrastructure/globalBridge），
-           每次读都是一次 getter 调用。原实现在「逐行循环」里读它（每帧 ~70 次），
-           这里改为每帧只读一次。 */
+        const { kAnchor, kCouple, damping, browseK } = WAVE_CONFIG;
         const userScrolling = isUserScrolling;
         const n = this.nodes.length;
+        if (this.activeIndex < 0 && activeLineIndex >= 0) { this.setActive(activeLineIndex, true); }
+
+        const vh = getLyricsViewHeight();
+        const curGapAdd = (lyricsGapState.active && this.activeIndex === lyricsGapState.lineKey) ? lyricsGapPush.y : 0;
+        const needRelayout = this._layoutDirty
+            || vh !== this._lastViewH
+            || Math.abs(curGapAdd - this._lastGapPushY) > 0.05;
+        if (needRelayout) {
+            this._settledFrames = 0;
+            if (this.activeIndex < 0) this.layoutFromTop();
+            else this.updateTargetLayout();
+        }
+
+        const nodes = this.nodes;
+        if (userScrolling !== this._lastUserScrolling) {
+            this._lastUserScrolling = userScrolling;
+            this._settledFrames = 0;
+            if (!userScrolling) {
+                for (let i = 0; i < n; i++) nodes[i].lastOpacity = -1;
+            }
+        }
+
+        /* 已经连续多帧静止且无外部扰动 → 直接跳过 O(N) 弹簧积分与 DOM 写入（0 CPU / 0 样式失效） */
+        if (this._settledFrames >= 4 && !userScrolling && Math.abs(this.browse) < 0.05) {
+            return true;
+        }
+
         const steps = Math.max(1, Math.ceil(dt * 60));
         const sdt = dt / steps;
         const scale = sdt * 60;              /* ≈1.0 @60fps */
         const damp = Math.pow(damping, scale);
         const kA = kAnchor * scale;
         const kC = kCouple * scale;
-        if (this.activeIndex < 0 && activeLineIndex >= 0) { this.setActive(activeLineIndex, true); }
-        /* 每帧以实时 gapSpring 重算目标布局（三点撑开实时生效） */
-        if (this.activeIndex < 0) this.layoutFromTop();
-        else this.updateTargetLayout();
+
         /* 滚轮浏览回中：仅在用户停止滚轮操作（!isUserScrolling）后柔和弹回 */
         if (!userScrolling) {
             this.browse += (0 - this.browse) * browseK * scale;
+            if (Math.abs(this.browse) < 0.04) this.browse = 0;
         }
-        const nodes = this.nodes;
-        /* ★ 滚轮浏览期间 .lyrics-container.user-scrolling .line 用 opacity:!important 接管了
-           行透明度（见 base.css）→ 本方法写进去的 inline opacity 是死写，但每帧仍会为
-           可见窗口内每一行（~70 行）触发一次样式失效。跳过它视觉完全一致（CSS 胜过 inline）。
-           滚轮结束（标志翻转）时把 lastOpacity 置 -1，下一帧强制补一次写，不留旧值。 */
-        if (userScrolling !== this._lastUserScrolling) {
-            this._lastUserScrolling = userScrolling;
-            if (!userScrolling) {
-                for (let i = 0; i < n; i++) nodes[i].lastOpacity = -1;
-            }
-        }
+
         const off = this.browse;
+        let maxEnergy = Math.abs(off);
         for (let s = 0; s < steps; s++) {
             for (let i = 0; i < n; i++) {
                 const nd = nodes[i];
@@ -512,33 +549,24 @@ class WaveLyricSystem {
                 }
                 nd.vy = (nd.vy + force) * damp;
                 nd.y += nd.vy * scale;
+                if (s === steps - 1) {
+                    const ePos = Math.abs(target - nd.y);
+                    const eVel = Math.abs(nd.vy);
+                    if (ePos > maxEnergy) maxEnergy = ePos;
+                    if (eVel * 6 > maxEnergy) maxEnergy = eVel * 6;
+                }
             }
         }
 
-        /* 动态形态：缩放原点由 tokens 层的 --aria-lyric-origin 单点决定（不在此处计算） */
-
-        /* 视口可见范围动态裁剪：以当前视口像素高度为准，仅渲染中心 ±1 屏范围（避免无谓开销与误裁）
-           ★ 性能（2026-09-20）：容器引用改为模块级缓存（失连才重查）——原本每帧
-           document.querySelector('.lyrics-container')×2（三目两侧各一次），常驻 rAF 下纯浪费 */
-        const lcEl = lyricsContainerEl();
-        const vh = lcEl ? lcEl.clientHeight
-            : (typeof window !== 'undefined' ? window.innerHeight : 800);
-        /* ★ 视口中心在「质点坐标」里是不动的常量：弹簧把每个质点拉向
-           `targetY + off`（见下方积分），且渲染写的是 `translate3d(0, nd.y - h/2, 0)`
-           —— 即节点中心就是 `nd.y`。所以屏幕中心对应的节点恒满足 `nd.y ≈ viewCenterY()`。
-           此处原来写成 `viewCenterY() - off`，等于把中心按滚轮偏移量挪了一次，
-           偏差 ≈ |browse| 像素 ÷ 行高（滚得越远差得越多）；一旦超过下面 ±35 行的
-           窗口上限，真正可见的行就落到窗口外被 visibility:hidden —— 这正是
-           「歌词滚动得越远、可见行越少，最后整片看不见」的根因。 */
-        const centerPos = this.viewCenterY();
-        const visibleMargin = Math.max(450, vh * 0.9);
+        const centerPos = vh * 0.5;
+        /* ★ 视口可见范围动态裁剪（紧缩至 ±11 行上限）：只让真实可见的 ~10~18 行保持合成层，
+           同步给视口外行挂 .line-placeholder（content-visibility: hidden）大幅降低每帧样式/合成开销。 */
+        const visibleMargin = Math.max(220, vh * 0.52 + 80);
 
         let from = 0, to = n - 1;
-        if (n > 25) {
-            /* 二分/中心发散探测当前视口中心附近的行 */
+        if (n > 14) {
             let ci = (this.activeIndex >= 0 && this.activeIndex < n) ? this.activeIndex : 0;
             let ciDist = Math.abs(nodes[ci].y - centerPos);
-            /* 简单微调探寻距离视口中心最近的节点 */
             if (ci > 0 && Math.abs(nodes[ci - 1].y - centerPos) < ciDist) {
                 while (ci > 0 && Math.abs(nodes[ci - 1].y - centerPos) < ciDist) {
                     ciDist = Math.abs(nodes[--ci].y - centerPos);
@@ -548,24 +576,26 @@ class WaveLyricSystem {
                     ciDist = Math.abs(nodes[++ci].y - centerPos);
                 }
             }
-            /* 向上下扩展至超出视口可见余量（至少保证各 12 行，上限各 35 行） */
             let f = ci;
-            while (f > 0 && (centerPos - nodes[f].y < visibleMargin || (ci - f) < 12) && (ci - f) < 35) f--;
+            while (f > 0 && (centerPos - nodes[f].y < visibleMargin || (ci - f) < 5) && (ci - f) < 11) f--;
             let t = ci;
-            while (t < n - 1 && (nodes[t].y - centerPos < visibleMargin || (t - ci) < 12) && (t - ci) < 35) t++;
+            while (t < n - 1 && (nodes[t].y - centerPos < visibleMargin || (t - ci) < 5) && (t - ci) < 11) t++;
             from = f;
             to = t;
         }
         const lerpFactor = Math.min(1, 0.15 * scale);
 
-        /* ★ 行高节流重测：默认每 30 帧；在低性能或无显卡软件渲染下放宽至 180 帧（≈3s），
-           避免无显卡虚拟机每半秒读取 clientHeight 造成频繁强制回流（Layout Thrashing） */
         const isLowPerf = typeof document !== 'undefined' && document.body &&
             (document.body.classList.contains('perf-low') || document.body.classList.contains('perf-minimal') ||
              (typeof window !== 'undefined' && Boolean(window.__isSoftwareRenderer)));
-        const remeasureInterval = isLowPerf ? 180 : 30;
-        if (++this._remeasureTick >= remeasureInterval) { this._remeasureTick = 0; this.remeasureVisible(); }
+        /* 仅在有运动时才按节流重测行高（静止后不再反复读 clientHeight 触发回流） */
+        if (maxEnergy > 0.2) {
+            const remeasureInterval = isLowPerf ? 180 : 60;
+            if (++this._remeasureTick >= remeasureInterval) { this._remeasureTick = 0; this.remeasureVisible(); }
+        }
 
+        let visMorphMoving = false;
+        let waveMovedDom = false;
         for (let i = from; i <= to; i++) {
             const nd = nodes[i];
             if (nd.el.dataset.virtual === 'true' || nd.el.style.visibility === 'hidden') {
@@ -580,7 +610,6 @@ class WaveLyricSystem {
                 if (rm && rm.style.visibility) rm.style.visibility = '';
             }
 
-            /* 形态变化：缩放与透明度随与激活行的实际距离平滑逼近 */
             const distToActive = Math.abs(i - this.activeIndex);
             let targetScale, targetOpacity;
             if (userScrolling) {
@@ -593,8 +622,10 @@ class WaveLyricSystem {
 
             nd.scale += (targetScale - nd.scale) * lerpFactor;
             nd.opacity += (targetOpacity - nd.opacity) * lerpFactor;
+            if (Math.abs(targetScale - nd.scale) > 0.002 || (!userScrolling && Math.abs(targetOpacity - nd.opacity) > 0.006)) {
+                visMorphMoving = true;
+            }
 
-            /* ★ 脏检查写入：微小变动跳过 DOM 赋值，低配模式下适当提高阈值减少 CPU 重排 */
             const diffY = Math.abs(nd.y - nd.lastY);
             const diffScale = Math.abs(nd.scale - nd.lastScale);
             const thY = isLowPerf ? 0.25 : 0.08;
@@ -603,11 +634,9 @@ class WaveLyricSystem {
                 nd.lastY = nd.y;
                 nd.lastScale = nd.scale;
                 nd.el.style.transform = `translate3d(0, ${(nd.y - nd.h / 2).toFixed(2)}px, 0) scale(${nd.scale.toFixed(3)})`;
+                waveMovedDom = true;
             }
 
-            /* ★ 滚轮浏览期间透明度由 .user-scrolling 的 !important 规则接管 → 不写 inline
-               （写了也是死写，却仍要让样式失效一次）。物理量 nd.opacity 照常推进，
-               滚轮一结束就靠上面重置的 lastOpacity 补写回来。 */
             if (!userScrolling) {
                 const diffOpacity = Math.abs(nd.opacity - nd.lastOpacity);
                 const thOp = isLowPerf ? 0.02 : 0.008;
@@ -622,6 +651,7 @@ class WaveLyricSystem {
             if (nd.el.dataset.virtual !== 'true') {
                 nd.el.style.visibility = 'hidden';
                 nd.el.dataset.virtual = 'true';
+                nd.el.classList.add('line-placeholder');
             }
         }
         for (let i = to + 1; i < n; i++) {
@@ -629,8 +659,17 @@ class WaveLyricSystem {
             if (nd.el.dataset.virtual !== 'true') {
                 nd.el.style.visibility = 'hidden';
                 nd.el.dataset.virtual = 'true';
+                nd.el.classList.add('line-placeholder');
             }
         }
+
+        if (waveMovedDom) _recordLyricsPaintCommit();
+        if (!userScrolling && !visMorphMoving && maxEnergy < 0.14) {
+            this._settledFrames++;
+        } else {
+            this._settledFrames = 0;
+        }
+        return this._settledFrames >= 4;
     }
 
     /* 退出歌词模式/切歌：还原行样式（恢复流式布局给其它模式） */
@@ -668,17 +707,59 @@ function cleanupLyricsTouchesFromLines(els) {
     }
 }
 
-/* ★ 性能（2026-09-20）：歌词容器引用缓存——wave.step 常驻 rAF 每帧都要拿
-   .lyrics-container（读 clientHeight 做可见窗口裁剪），querySelector 每帧两连发是纯浪费。
-   失连（重渲染/切模式）时才重查。 */
+/* ★ 性能（2026-11-29）：缓存 .lyrics-container、#lyricsScroll 及视口高度（ResizeObserver 驱动），
+   彻底消除常驻/播放 rAF 中每帧 3 次 clientHeight 强制布局回流与 DOM 查询。 */
 let _lyricsContainerRef = null;
+let _lyricsScrollRef = null;
+let _lyricsViewH = 0;
+let _lyricsResizeObs = null;
+
 function lyricsContainerEl() {
     if (!_lyricsContainerRef || !_lyricsContainerRef.isConnected) {
         _lyricsContainerRef = (typeof document !== 'undefined')
             ? document.querySelector('.lyrics-container')
             : null;
+        if (_lyricsContainerRef) {
+            _lyricsViewH = _lyricsContainerRef.clientHeight || (typeof window !== 'undefined' ? window.innerHeight : 800);
+            if (typeof ResizeObserver === 'function') {
+                try {
+                    if (_lyricsResizeObs) _lyricsResizeObs.disconnect();
+                    _lyricsResizeObs = new ResizeObserver((entries) => {
+                        for (const ent of entries) {
+                            const h = Math.round(ent.contentRect && ent.contentRect.height ? ent.contentRect.height : (_lyricsContainerRef ? _lyricsContainerRef.clientHeight : 0));
+                            if (h > 0 && h !== _lyricsViewH) {
+                                _lyricsViewH = h;
+                                if (wave && wave.inited) {
+                                    wave._layoutDirty = true;
+                                    wave._settledFrames = 0;
+                                    ensureLyricsFxLoop();
+                                }
+                            }
+                        }
+                    });
+                    _lyricsResizeObs.observe(_lyricsContainerRef);
+                } catch (e) { logCatch('wordcloudCamera', e); }
+            }
+        }
     }
     return _lyricsContainerRef;
+}
+
+function lyricsScrollEl() {
+    if (!_lyricsScrollRef || !_lyricsScrollRef.isConnected) {
+        _lyricsScrollRef = (typeof document !== 'undefined') ? document.getElementById('lyricsScroll') : null;
+    }
+    return _lyricsScrollRef;
+}
+
+function getLyricsViewHeight() {
+    const el = lyricsContainerEl();
+    if (_lyricsViewH > 0) return _lyricsViewH;
+    if (el) {
+        const h = el.clientHeight;
+        if (h > 0) { _lyricsViewH = h; return h; }
+    }
+    return typeof window !== 'undefined' ? (window.innerHeight || 800) : 800;
 }
 
 /* 确保物理引擎就绪（懒初始化单例） */
@@ -698,14 +779,19 @@ function waveCleanup() {
 }
 
 /* ★ 窗口尺寸变化常导致歌词换行（宽度变窄→行变高）→ 物理行高立即重测，
-   不等下一次 30 帧节流，避免重排瞬间重叠 */
+   不等下一次节流，避免重排瞬间重叠 */
 if (typeof window !== 'undefined') {
     let _waveReH = null;
     window.addEventListener('resize', function () {
         if (!wave || !wave.inited) return;
         clearTimeout(_waveReH);
         _waveReH = setTimeout(function () {
-            if (wave && wave.inited) wave.remeasureVisible();
+            if (wave && wave.inited) {
+                const lc = lyricsContainerEl();
+                if (lc && lc.clientHeight > 0) _lyricsViewH = lc.clientHeight;
+                wave.remeasureVisible();
+                ensureLyricsFxLoop();
+            }
         }, 150);
     });
 }
@@ -715,13 +801,21 @@ function waveSetActiveFromPlayback(index, snap) {
     if (!amNormalLyricsMode()) return;
     waveEnsure();
     wave.setActive(index, snap);
+    ensureLyricsFxLoop();
 }
 
+const NON_NORMAL_VIEW_CLASSES = [
+    'view-wordcloud', 'view-flyin', 'view-pv', 'view-tunnel', 'view-dimension',
+    'view-letterpress', 'view-neon', 'view-poster', 'view-prism', 'view-astrolabe',
+    'view-vitrail', 'view-focalcut', 'view-sumi', 'view-abyss', 'view-automaton', 'view-hakoniwa'
+];
+
 function amNormalLyricsMode() {
-    const sc = typeof document !== 'undefined' ? document.getElementById('lyricsScroll') : null;
+    const sc = lyricsScrollEl();
     if (!sc || !playerContainer) return false;
-    for (const v of ['view-wordcloud', 'view-flyin', 'view-pv', 'view-tunnel', 'view-dimension', 'view-letterpress', 'view-neon', 'view-poster', 'view-prism', 'view-astrolabe', 'view-vitrail', 'view-focalcut']) {
-        if (playerContainer.classList.contains(v)) return false;
+    const cl = playerContainer.classList;
+    for (let i = 0; i < NON_NORMAL_VIEW_CLASSES.length; i++) {
+        if (cl.contains(NON_NORMAL_VIEW_CLASSES[i])) return false;
     }
     return true;
 }
@@ -765,10 +859,16 @@ function resetLyricsSprings() {
     lyricsGapState.active = false; lyricsGapState.lineKey = -1;
     if (lyricsGapDotEl) lyricsGapDotEl.style.opacity = '0';
     cleanupLyricsRipple();
-    /* ★ 物理引擎：歌词模式切歌/重排 → 重建质点；其它模式 → 清理接管样式 */
+    /* ★ 物理引擎：歌词模式切歌/重排 → 重建质点并唤醒物理循环；其它模式 → 清理接管样式 */
     if (wave) {
-        if (amNormalLyricsMode()) wave.reset();
-        else if (wave.inited) wave.cleanup();
+        if (amNormalLyricsMode()) {
+            wave.reset();
+            ensureLyricsFxLoop();
+        } else if (wave.inited) {
+            wave.cleanup();
+        }
+    } else if (lineElements.length && amNormalLyricsMode()) {
+        ensureLyricsFxLoop();
     }
     for (let i = 0; i < lineElements.length; i++) {
         const el = lineElements[i];
@@ -877,6 +977,7 @@ globalThis.Aria.__lyricsScrollTo = function (targetY, snap, targetIndex) {
             ? targetIndex
             : (activeLineIndex >= 0 ? activeLineIndex : 0);
         wave.setActive(idx, !!snap);
+        ensureLyricsFxLoop();
         return;
     }
     if (lyricsSpring.target == null) lyricsSpring.y = currentScrollY || 0;
@@ -890,6 +991,7 @@ globalThis.Aria.__lyricsScrollTo = function (targetY, snap, targetIndex) {
 globalThis.Aria.__lyricsWheelApply = function (deltaY) {
     if (amNormalLyricsMode() && wave && wave.inited) {
         wave.browseBy(deltaY);
+        ensureLyricsFxLoop();
         return;
     }
     const sc = typeof document !== 'undefined' ? document.getElementById('lyricsScroll') : null;
@@ -1140,6 +1242,38 @@ function updateLyricsGapDots(t) {
 const FX_PROBE_SOURCE = 'lyricsFx';
 registerLoop(FX_PROBE_SOURCE, '歌词弹簧/波纹循环');
 
+function _isBgHiddenDoc() {
+    if (typeof document === 'undefined' || !document.documentElement) return false;
+    const root = document.documentElement;
+    return root.classList.contains('is-bg-hidden') || root.getAttribute('data-bg-throttle') === 'hidden';
+}
+
+/* ★ 真实歌词区视觉提交频率采样（供调试浮窗展示“歌词区实际更新 FPS”，区分空 rAF 与真实 DOM 刷新） */
+let _lrcPaintCount = 0;
+let _lrcPaintWinStart = 0;
+let _lrcPaintLastMark = 0;
+function _recordLyricsPaintCommit() {
+    if (typeof window === 'undefined' || !window.Aria) return;
+    const now = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+    /* 同一帧内 wave + word-highlight 多次写 DOM 只算 1 次视觉提交 */
+    if (now - _lrcPaintLastMark < 4) return;
+    _lrcPaintLastMark = now;
+    if (!_lrcPaintWinStart) _lrcPaintWinStart = now;
+    _lrcPaintCount++;
+    const winMs = now - _lrcPaintWinStart;
+    if (winMs >= 750) {
+        let m = window.Aria.__lyricsPerfMetrics;
+        if (!m) {
+            m = { audioTickHz: 0, paintFps: 0, lastPaintTs: 0 };
+            window.Aria.__lyricsPerfMetrics = m;
+        }
+        m.paintFps = (_lrcPaintCount * 1000) / winMs;
+        m.lastPaintTs = now;
+        _lrcPaintCount = 0;
+        _lrcPaintWinStart = now;
+    }
+}
+
 let lyricsFxRafId = 0;
 function isLyricsFxLoopRunning() { return !!lyricsFxLoopOn; }
 function stopLyricsFxLoop() {
@@ -1149,14 +1283,24 @@ function stopLyricsFxLoop() {
 }
 function ensureLyricsFxLoop() {
     if (lyricsFxLoopOn) return;
+    if (typeof document !== 'undefined') {
+        if (document.hidden) return;
+        if (document.body && document.body.classList.contains('aria-hub-open')) return;
+        if (_isBgHiddenDoc()) return;
+    }
     if (!amNormalLyricsMode()) {
         waveCleanup();
         return;
     }
+    if (!lineElements.length) return;
     lyricsFxLoopOn = true;
     let last = performance.now();
     (function tick(ts) {
         if (!lyricsFxLoopOn) return;
+        if (typeof document !== 'undefined' && (document.hidden || (document.body && document.body.classList.contains('aria-hub-open')))) {
+            stopLyricsFxLoop();
+            return;
+        }
         if (!amNormalLyricsMode()) {
             /* ★ 2026-11-19：离开默认/歌词模式后直接停掉本 rAF 循环（而非空转 60fps），
                消除词云/飞入/全屏视觉模式下的冗余主线程回调；切回默认/歌词模式时自动再启。 */
@@ -1164,18 +1308,44 @@ function ensureLyricsFxLoop() {
             stopLyricsFxLoop();
             return;
         }
-        lyricsFxRafId = requestAnimationFrame(tick);
+        if (!lineElements.length) {
+            stopLyricsFxLoop();
+            return;
+        }
         probeFrame(FX_PROBE_SOURCE, ts);
-        const now = performance.now();
+        const now = typeof ts === 'number' && ts > 0 ? ts : performance.now();
         const dt = Math.min(0.04, Math.max(0.001, (now - last) / 1000));
         last = now;
-        /* ★ 耦合弹簧纵波：物理引擎接管歌词定位（行绝对定位，无容器平移）。
-           旧容器弹簧 stepLyricsScroll 不再执行，仅保留为回退参考。 */
         stepGapPush(dt);
-        if (lineElements.length) waveEnsure();
-        if (wave && wave.inited) wave.step(dt);
+        waveEnsure();
+        const waveSettled = (wave && wave.inited) ? wave.step(dt) : true;
         updateLyricsGapDots((typeof currentTime === 'number' ? currentTime : 0) + (lyricOffset || 0));
+
+        /* ★ 2026-11-29 智能按需休眠：弹簧已收敛、间奏三点无活动、用户未滚轮且未在播放时彻底停止 rAF，
+           彻底消除高刷屏静止/暂停/浏览页时的 240Hz 空转；切行/滚轮/缩放/返回舞台自动秒醒。 */
+        const gapSettled = lyricsGapPush.y === lyricsGapPush.target && lyricsGapPush.v === 0 && !lyricsGapState.active;
+        const playing = Boolean(typeof isPlaying !== 'undefined' && isPlaying);
+        if (waveSettled && gapSettled && !isUserScrolling && !playing) {
+            stopLyricsFxLoop();
+            return;
+        }
+        lyricsFxRafId = requestAnimationFrame(tick);
     })();
+}
+
+/* 返回舞台（离开浏览页）时按需恢复歌词物理循环 */
+if (typeof document !== 'undefined' && typeof MutationObserver === 'function' && document.body) {
+    let _wasHubOpenFx = document.body.classList.contains('aria-hub-open');
+    new MutationObserver(() => {
+        const inHub = document.body.classList.contains('aria-hub-open');
+        if (inHub && !_wasHubOpenFx) {
+            stopLyricsFxLoop();
+        } else if (!inHub && _wasHubOpenFx && lineElements.length && amNormalLyricsMode()) {
+            if (wave && wave.inited) wave._settledFrames = 0;
+            ensureLyricsFxLoop();
+        }
+        _wasHubOpenFx = inHub;
+    }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
 }
 
 /* 默认/歌词模式弹簧参数随行间隔动态调整（AMLL getPosYSpringPolicy 思路）。
@@ -1272,8 +1442,36 @@ function _wcComputeTarget(t, scrollEl, viewW, viewH) {
     let wordX, wordY;
 
     if (lineBox) {
+        /* ★ 逐词画布坐标按行惰性测量（仅在首次唱到该行时测本行 ~15 词，消除切入词云时同步遍历 2280 词） */
+        if (activeWords.length > 0 && activeLineEl && !activeLineEl._wcWordsMeasured && lineBox) {
+            activeLineEl._wcWordsMeasured = true;
+            for (let j = 0; j < activeWords.length; j++) {
+                const wEl = activeWords[j];
+                if (!wEl) continue;
+                let relX = wEl.offsetLeft;
+                let relY = wEl.offsetTop;
+                let parent = wEl.offsetParent;
+                while (parent && parent !== activeLineEl && activeLineEl.contains(parent)) {
+                    relX += parent.offsetLeft;
+                    relY += parent.offsetTop;
+                    parent = parent.offsetParent;
+                }
+                const ww = wEl.offsetWidth || 0;
+                const wh = wEl.offsetHeight || 0;
+                const ox = relX + ww * 0.5;
+                const oy = relY + wh * 0.5;
+                wEl._wcPos = {
+                    wx: lineBox.x + (ox > 0 ? ox : lineBox.w * 0.5),
+                    wy: lineBox.y + (oy > 0 ? oy : lineBox.h * 0.5),
+                    w: ww,
+                    h: wh,
+                };
+            }
+        }
+
         let wordCx = lineBox.cx;
         let wordCy = lineBox.cy;
+        let trackedByWord = false;
         if (activeWords.length > 0 && typeof t === 'number') {
             let curIdx = 0;
             for (let j = 0; j < activeWords.length; j++) {
@@ -1292,17 +1490,20 @@ function _wcComputeTarget(t, scrollEl, viewW, viewH) {
             const p0 = curWord && curWord._wcPos;
             const p1 = nextWord && nextWord._wcPos;
             if (p0) {
+                trackedByWord = true;
                 wordCx = p0.wx;
                 wordCy = p0.wy;
-                /* ★ 句内连续滑移插值：随当前字进度平滑过渡到下一字，消除字间跳变顿挫 */
-                if (p1) {
-                    const tm = _wordTimingCache.get(curWord);
-                    const dur = tm ? (tm.e - tm.s) : 0;
-                    if (tm && dur > 20 && t > tm.s) {
-                        const u = Math.max(0, Math.min(1, (t - tm.s) / dur));
-                        const smoothU = u * u * (3 - 2 * u);
+                /* ★ 句内连续滑移插值：随当前字进度平滑过渡到下一字（末字平滑扫到字尾），消除顿挫 */
+                const tm = _wordTimingCache.get(curWord);
+                const dur = tm ? (tm.e - tm.s) : 0;
+                if (tm && dur > 20 && t > tm.s) {
+                    const u = Math.max(0, Math.min(1, (t - tm.s) / dur));
+                    const smoothU = u * u * (3 - 2 * u);
+                    if (p1) {
                         wordCx = p0.wx + (p1.wx - p0.wx) * smoothU;
                         wordCy = p0.wy + (p1.wy - p0.wy) * smoothU;
+                    } else if (p0.w > 0) {
+                        wordCx = p0.wx + (p0.w * 0.45) * smoothU;
                     }
                 }
             }
@@ -1315,13 +1516,59 @@ function _wcComputeTarget(t, scrollEl, viewW, viewH) {
                 }
             }
             if (focusEl && focusEl._wcPos) {
+                trackedByWord = true;
                 wordCx = focusEl._wcPos.wx;
                 wordCy = focusEl._wcPos.wy;
             }
         }
-        /* 镜头柔柔牵引当前演唱字，同时保住整句居中构图（58% 句心 + 42% 字心） */
-        wordX = lineBox.cx * 0.58 + wordCx * 0.42;
-        wordY = lineBox.cy * 0.65 + wordCy * 0.35;
+
+        /* 兜底：无逐字时间轴的纯行级长句，按行播放进度从左到右匀速牵引镜头 */
+        if (!trackedByWord && typeof t === 'number' && Array.isArray(lyrics) && lyrics[activeLineIndex]) {
+            const curLine = lyrics[activeLineIndex];
+            const nextLine = lyrics[activeLineIndex + 1];
+            const lStart = typeof curLine.start === 'number' ? curLine.start : 0;
+            const lEnd = (typeof curLine.end === 'number' && curLine.end > lStart)
+                ? curLine.end
+                : (nextLine && typeof nextLine.start === 'number' && nextLine.start > lStart
+                    ? nextLine.start
+                    : lStart + 4000);
+            const span = Math.max(200, lEnd - lStart);
+            const prog = Math.max(0, Math.min(1, (t - lStart) / span));
+            wordCx = lineBox.x + lineBox.w * prog;
+        }
+
+        /* ★ 长句自适应镜头追踪：
+           短句（缩放后宽 ≤ 视口安全宽）保持 58% 句心 + 42% 字心的居中诗意构图；
+           长句（缩放后宽超出视口安全宽）随高亮进度平滑平移追踪当前词，并将焦点钳制在
+           [句左+安全半宽, 句右-安全半宽] 内，确保首尾与当前演唱字始终留在屏内不溢出。 */
+        const scaledW = lineBox.w * endScale;
+        const scaledH = lineBox.h * endScale;
+        const safeW = Math.max(200, viewW * 0.80);
+        const safeH = Math.max(120, viewH * 0.72);
+
+        if (scaledW > safeW) {
+            const halfSafeCanvasW = (safeW * 0.5) / endScale;
+            const minFx = lineBox.x + halfSafeCanvasW;
+            const maxFx = lineBox.x + lineBox.w - halfSafeCanvasW;
+            const clampedWordX = Math.max(minFx, Math.min(maxFx, wordCx));
+            const gentleX = lineBox.cx * 0.58 + wordCx * 0.42;
+            const overflowRatio = Math.min(1, (scaledW - safeW) / Math.max(80, safeW * 0.25));
+            wordX = gentleX * (1 - overflowRatio) + clampedWordX * overflowRatio;
+        } else {
+            wordX = lineBox.cx * 0.58 + wordCx * 0.42;
+        }
+
+        if (scaledH > safeH) {
+            const halfSafeCanvasH = (safeH * 0.5) / endScale;
+            const minFy = lineBox.y + halfSafeCanvasH;
+            const maxFy = lineBox.y + lineBox.h - halfSafeCanvasH;
+            const clampedWordY = Math.max(minFy, Math.min(maxFy, wordCy));
+            const gentleY = lineBox.cy * 0.65 + wordCy * 0.35;
+            const overflowRatioY = Math.min(1, (scaledH - safeH) / Math.max(60, safeH * 0.25));
+            wordY = gentleY * (1 - overflowRatioY) + clampedWordY * overflowRatioY;
+        } else {
+            wordY = lineBox.cy * 0.65 + wordCy * 0.35;
+        }
     } else {
         /* 极罕见兜底：若布局缓存尚未就绪才读取一次包围盒 */
         const focusEl = activeWords[0] || activeLineEl;
@@ -1346,7 +1593,7 @@ function _wcComputeTarget(t, scrollEl, viewW, viewH) {
 /* ★ 自停平滑 rAF：供手动滚轮缩放、拖拽跟手/惯性与暂停态切行平滑收敛，静止后自动停表（0% CPU） */
 function _wcEnsureSmoothRaf() {
     if (wcSpring.rafId || typeof requestAnimationFrame !== 'function') return;
-    if (typeof document !== 'undefined' && (document.hidden || (document.documentElement && document.documentElement.classList.contains('is-bg-throttled')))) {
+    if (typeof document !== 'undefined' && (document.hidden || _isBgHiddenDoc())) {
         return;
     }
     const tick = (now) => {
@@ -1354,7 +1601,7 @@ function _wcEnsureSmoothRaf() {
         if (!wordcloudLayoutDone || !playerContainer || !playerContainer.classList.contains('view-wordcloud')) {
             return;
         }
-        if (typeof document !== 'undefined' && (document.hidden || (document.documentElement && document.documentElement.classList.contains('is-bg-throttled')))) {
+        if (typeof document !== 'undefined' && (document.hidden || _isBgHiddenDoc())) {
             return;
         }
         if (!wcContainerRef || !wcContainerRef.isConnected) wcContainerRef = document.querySelector('.lyrics-container');
@@ -1607,7 +1854,7 @@ function scheduleLineVisualSync(centerIndex) {
 function syncLineVisualRange(centerIndex) {
     const total = lineElements.length;
     if (!total) return;
-    const win = 14; /* 可视窗口 ±14 行；远处行屏幕外不可见，保持上次状态 */
+    const win = 8; /* 可视窗口 ±8 行（匹配 WaveLyricSystem 裁剪范围，避免 30 行同时触发 filter 过渡） */
     const from = Math.max(0, centerIndex - win);
     const to = Math.min(total - 1, centerIndex + win);
     for (let i = from; i <= to; i++) updateLineBlur(i);
@@ -1618,7 +1865,9 @@ function resetLineWordsHighlight(idx) {
     const words = wordElementsByLine[idx] || [];
     const highlights = wordHighlightElementsByLine[idx] || [];
     for (let i = 0; i < words.length; i++) {
-        if (words[i] && words[i].classList.contains('active')) words[i].classList.remove('active');
+        if (words[i]) {
+            words[i].classList.remove('active', 'word-done');
+        }
         if (highlights[i]) {
             highlights[i].style.setProperty('--reveal', '0%');
             highlights[i].classList.remove('done');
@@ -1745,6 +1994,7 @@ function updateLyricsHighlight() {
 
             /* 只更新当前活动行内的单词高亮，使用缓存的 .word-highlight 元素
                ★ 用户滚动时仍然更新逐字高亮，让用户看到当前播放进度 */
+            let _highlightMutated = false;
             {
                 const activeWords = wordElementsByLine[activeLineIndex] || [];
                 const activeHighlights = wordHighlightElementsByLine[activeLineIndex] || [];
@@ -1769,7 +2019,8 @@ function updateLyricsHighlight() {
                     } else if (t >= end) {
                         pct = 100;
                     } else if (end > start) {
-                        pct = Math.round((t - start) / (end - start) * 1000) / 10;
+                        /* ★ 量化到 0.5% 步进：240Hz 高刷下削减 4-5× 逐字 CSS 自定义属性样式失效，肉眼零阶梯 */
+                        pct = Math.round(((t - start) / (end - start)) * 200) * 0.5;
                     } else {
                         /* ★ 兜底（2026-09-26）：end==start 的零长词元（真实逐字源里也存在，
                            非合成路径独有）pct 只能是 0 或 100。此前除零产出 NaN，
@@ -1801,15 +2052,19 @@ function updateLyricsHighlight() {
                            歌词字符，保持零重栅格化。 */
                         highlightEl.style.setProperty('--reveal', (pct >= 100 ? 300 : pct) + '%');
                     }
-                    /* 完全高亮后添加 done 移除前沿渐变，部分高亮时保留渐变 */
+                    /* 完全高亮后添加 done 移除前沿渐变，并同步父词 .word-done（替代高成本 :has(.word-highlight.done)） */
                     if (pct >= 100) {
                         highlightEl.classList.add('done');
+                        wordEl.classList.add('word-done');
                     } else {
                         highlightEl.classList.remove('done');
+                        wordEl.classList.remove('word-done');
                     }
                     lastWordProgress.set(wordEl, pct);
+                    _highlightMutated = true;
                 }
             }
+            if (_highlightMutated) _recordLyricsPaintCommit();
 
             /* 词云模式：每帧以原生显示器刷新率驱动临界阻尼弹簧运镜
                ★ 移除原 >=16ms/33ms 时间门槛：旧门槛在 60Hz（16.6ms 抖动）与 120Hz+ 屏幕上会
@@ -1828,8 +2083,8 @@ function updateLyricsHighlight() {
             }
 
             /* 默认/歌词模式：弹簧滚动 + 行间三点由常驻 rAF 驱动（ensureLyricsFxLoop），
-               后台节流期不重新自启，等回到前台由 287 恢复 */
-            if (!(typeof document !== 'undefined' && document.documentElement && document.documentElement.classList.contains('is-bg-throttled'))) {
+               仅真正隐藏/最小化（TIER_HIDDEN）不自启，失焦但窗口可见（TIER_IDLE）保持流畅运行 */
+            if (!_isBgHiddenDoc()) {
                 ensureLyricsFxLoop();
             }
         }

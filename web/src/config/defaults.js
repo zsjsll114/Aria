@@ -8,7 +8,7 @@ export const DEFAULT_SONG = {
     mid: '',
     song: 'T氏の話を信じるな (feat. 初音ミク & 重音テト)',
     singer: 'ピノキオピー/初音ミク/重音テト',
-    cover: 'https://p3.music.126.net/DmrEz0M4GwSeISIReCNNgw==/109951171319581237.jpg',
+    cover: 'https://p3.music.126.net/DmrEz0M4GwSeISIReCNNgw==/109951171319581237.jpg?param=500y500',
     source: 'netease',
     url: 'https://music.163.com/song/media/outer/url?id=2716424334'
 };
@@ -16,7 +16,7 @@ export const DEFAULT_SONG = {
 export const playerConfig = {
     songTitle: '嘘つきは恋のはじまり',
     songArtist: '洛天依',
-    coverUrl: 'https://p2.music.126.net/8i-fh32MJD0mbOAAoiaCNw==/109951170729335255.jpg',
+    coverUrl: 'https://p2.music.126.net/8i-fh32MJD0mbOAAoiaCNw==/109951170729335255.jpg?param=500y500',
     defaultVolume: 80,
     enableBlurBackground: true
 };
@@ -175,7 +175,8 @@ export const DEFAULT_SETTINGS = {
         neteasePlayback: 'exhigh',
         neteaseDownload: 'lossless',
         kugouPlayback: '320',
-        kugouDownload: 'flac'
+        kugouDownload: 'flac',
+        extraPlayback: 'lossless'
     },
     shortcuts: { ...DEFAULT_SHORTCUTS },
     modeSettings: {
@@ -384,6 +385,31 @@ export const DEFAULT_SETTINGS = {
             focalcutPolarity: 'auto', focalcutCutRate: 'normal',
             focalcutSplitLens: true, focalcutCamera: 0.90,
             focalcutGuides: true, focalcutRackFocus: true
+        },
+        sumi: {
+            fontSize: 1.0, highlightColor: '', themeColor: DEFAULT_ACCENT,
+            fontFamily: 'default', showTranslation: true, showRomaji: true,
+            emotionGlow: 10, sumiPalette: 'auto', sumiLayout: 'auto',
+            sumiBleed: 0.75, sumiGold: 0.72, sumiLandscape: true, sumiSeal: true
+        },
+        abyss: {
+            fontSize: 1.0, highlightColor: '', themeColor: DEFAULT_ACCENT,
+            fontFamily: 'default', showTranslation: true, showRomaji: true,
+            emotionGlow: 12, abyssWorld: 'auto', abyssIntensity: 1.0,
+            abyssReactive: 1.0, abyssDof: true, abyssParticles: true
+        },
+        automaton: {
+            fontSize: 1.0, highlightColor: '', themeColor: DEFAULT_ACCENT,
+            fontFamily: 'default', showTranslation: true, showRomaji: true,
+            emotionGlow: 10, automatonTheme: 'auto', automatonFlapSpeed: 1.0,
+            automatonGears: 1.0, automatonLens: true, automatonTelemetry: true
+        },
+        hakoniwa: {
+            fontSize: 1.0, highlightColor: '', themeColor: DEFAULT_ACCENT,
+            fontFamily: 'default', showTranslation: true, showRomaji: true,
+            emotionGlow: 10, hakoniwaScene: 'auto', hakoniwaCamera: 'narrative',
+            hakoniwaStyle: 'auto', hakoniwaDensity: 'ultra',
+            hakoniwaDiegetic: true, hakoniwaLyricPos: 'top-left'
         }
     },
     ai: {

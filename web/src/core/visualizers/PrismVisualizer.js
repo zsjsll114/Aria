@@ -290,9 +290,13 @@ export class PrismVisualizer extends VisualizerBase {
         const w = Math.max(1, Math.round(width || 800));
         const h = Math.max(1, Math.round(height || 600));
         const lowPerf = this._isLowPerf();
+        const isSw = Boolean(
+            (typeof window !== 'undefined' && window.__isSoftwareRenderer)
+            || (typeof document !== 'undefined' && document.documentElement && document.documentElement.classList.contains('is-software-renderer'))
+        );
         const rawDpr = typeof window !== 'undefined' ? (window.devicePixelRatio || 1) : 1;
-        const capDpr = lowPerf ? 1 : Math.min(1.25, rawDpr);
-        this._dpr = Math.max(0.75, +(capDpr * (lowPerf ? 1 : this._adaptiveScale)).toFixed(2));
+        const capDpr = isSw ? 0.62 : (lowPerf ? 1 : Math.min(1.25, rawDpr));
+        this._dpr = isSw ? 0.62 : Math.max(0.75, +(capDpr * (lowPerf ? 1 : this._adaptiveScale)).toFixed(2));
         const cw = Math.round(w * this._dpr);
         const ch = Math.round(h * this._dpr);
         this._canvas.width = cw;

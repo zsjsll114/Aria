@@ -68,6 +68,10 @@ const CHECK_ICON = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" 
 const SUBMENU_FLAG = 'has-toolbar-items';
 /* 工具条宿主：key 必须与 core/toolbarLayout.js 的 bar 名一致 */
 const BARS = { top: '.top-action-buttons' };
+/* 精简舞台（Workspace Hub）模式下右上角默认仅保留这两颗常用键（其余全部收进「⋯」菜单，
+   并支持用户在「设置 → 界面 → 界面控件」或「⋯ → 自定义右上角栏」自由增删与排序）。 */
+const SLIM_PREF_KEY = 'stageToolbar';
+const SLIM_DEFAULT_VISIBLE = new Set(['desktopLyricsBtn', 'openViewModeBtn']);
 
 function doc() { return typeof document !== 'undefined' ? document : null; }
 function q(sel) { const d = doc(); return d && d.querySelector ? d.querySelector(sel) : null; }
@@ -86,6 +90,48 @@ function settings() {
 
 /* ==================== 偏好读写 ==================== */
 
+function defaultSlimTopLayout() {
+    const order = defaultLayout('top').order;
+    return {
+        order,
+        hidden: order.filter(id => !SLIM_DEFAULT_VISIBLE.has(id)),
+    };
+}
+
+function sanitizeSlimTopLayout(raw) {
+    const def = defaultSlimTopLayout();
+    if (!raw || typeof raw !== 'object' || !Array.isArray(raw.order)) return def;
+    const regSet = new Set(def.order);
+    const seen = new Set();
+    const order = [];
+    for (const id of raw.order) {
+        if (typeof id === 'string' && regSet.has(id) && !seen.has(id)) {
+            seen.add(id);
+            order.push(id);
+        }
+    }
+    /* 新版本往 registry 新增的按钮（如 desktopWidgetsBtn）：插入默认槽位，且默认归入 hidden，
+       绝不打扰老用户已经排好的右上角精简栏 */
+    const newlyAdded = new Set();
+    for (let i = 0; i < def.order.length; i++) {
+        const id = def.order[i];
+        if (seen.has(id)) continue;
+        newlyAdded.add(id);
+        let insertAt = order.length;
+        for (let j = i - 1; j >= 0; j--) {
+            const idx = order.indexOf(def.order[j]);
+            if (idx !== -1) { insertAt = idx + 1; break; }
+        }
+        order.splice(insertAt, 0, id);
+        seen.add(id);
+    }
+    const rawHidden = new Set(Array.isArray(raw.hidden) ? raw.hidden.filter(id => typeof id === 'string' && regSet.has(id)) : []);
+    for (const id of newlyAdded) {
+        if (!SLIM_DEFAULT_VISIBLE.has(id)) rawHidden.add(id);
+    }
+    return { order, hidden: order.filter(id => rawHidden.has(id)) };
+}
+
 function readBars() {
     try {
         const s = settings();
@@ -96,6 +142,29 @@ function readBars() {
         TOOLBAR_BARS.forEach(b => { bars[b] = defaultLayout(b); });
         return bars;
     }
+}
+
+function readSlimTopLayout() {
+    try {
+        const s = settings();
+        const saved = s && s.interface ? s.interface[SLIM_PREF_KEY] : null;
+        return sanitizeSlimTopLayout(saved);
+    } catch (e) {
+        logCatch(TAG, e);
+        return defaultSlimTopLayout();
+    }
+}
+
+function writeSlimTopLayout(nextLayout) {
+    const s = settings();
+    if (!s || !s.interface) return false;
+    const clean = sanitizeSlimTopLayout(nextLayout);
+    if (layoutEqual(clean, defaultSlimTopLayout())) delete s.interface[SLIM_PREF_KEY];
+    else s.interface[SLIM_PREF_KEY] = clean;
+    try {
+        saveSettings();
+    } catch (e) { logCatch(TAG, e); }
+    return true;
 }
 
 function writeBars(bars) {
@@ -111,7 +180,24 @@ function writeBars(bars) {
 }
 
 function layoutFor(bar) {
+    if (bar === 'top' && isSlimStageActive()) return readSlimTopLayout();
     return readBars()[bar] || defaultLayout(bar);
+}
+
+function activeDefaultLayout(bar) {
+    if (bar === 'top' && isSlimStageActive()) return defaultSlimTopLayout();
+    return defaultLayout(bar);
+}
+
+function activeSanitizeLayout(bar, raw) {
+    if (bar === 'top' && isSlimStageActive()) return sanitizeSlimTopLayout(raw);
+    return sanitizeLayout(bar, raw);
+}
+
+function activeIsRemovable(bar, id) {
+    /* 精简工作区模式下，左侧导轨与「⋯」菜单常驻，右上角所有已登记按钮均可自由显隐 */
+    if (bar === 'top' && isSlimStageActive()) return controlsOfBar(bar).some(c => c.id === id);
+    return isRemovable(bar, id);
 }
 
 /* ==================== 工具条与按钮 ==================== */
@@ -163,7 +249,7 @@ function isOnOf(el) {
  *  未登记的节点完全不在 registry 里 → 永远不会被隐藏 → 不会进这里。 */
 function overflowControls(bar) {
     const { map } = childrenOf(bar);
-    const layout = sanitizeLayout(bar, layoutFor(bar));
+    const layout = activeSanitizeLayout(bar, layoutFor(bar));
     const out = [];
     for (const id of layout.order) {
         if (!layout.hidden.includes(id)) continue;
@@ -181,7 +267,9 @@ let _applying = false;
 function applyBar(bar) {
     const { host, map } = childrenOf(bar);
     if (!host) return;                       /* lyrics.html / remote.html：整块缺席就静默不做 */
-    const layout = sanitizeLayout(bar, layoutFor(bar));
+    const d = doc();
+    if (bar === 'top' && d && d.body) d.body.classList.add('tb-managed');
+    const layout = activeSanitizeLayout(bar, layoutFor(bar));
     const wanted = resolveChildIds(bar, layout, Array.from(map.keys())).map(k => map.get(k));
 
     /* 逐格比对：已经在位的一律不写，DOM 已符合期望时整趟零 mutation，
@@ -398,7 +486,7 @@ function rowHTML(ctrl, index, total) {
  *  直接不列——列一行灰掉的去隐藏一个不存在的按钮没有意义 */
 function listedControls(bar) {
     const { map } = childrenOf(bar);
-    const layout = sanitizeLayout(bar, layoutFor(bar));
+    const layout = activeSanitizeLayout(bar, layoutFor(bar));
     const out = [];
     layout.order.forEach((id, index) => {
         const el = map.get(id);
@@ -409,7 +497,7 @@ function listedControls(bar) {
             el,
             label: labelOf(el),
             hidden: layout.hidden.includes(id),
-            removable: isRemovable(bar, id),
+            removable: activeIsRemovable(bar, id),
         });
     });
     return out;
@@ -421,6 +509,12 @@ function renderSettings() {
     try {
         const controls = listedControls('top');
         syncGroupHost();
+        const descEl = byId('tbCustomizeDesc');
+        if (descEl) {
+            descEl.textContent = isSlimStageActive()
+                ? tx('选择要在舞台右上角直接显示的按钮并调整顺序；隐藏的按钮会自动收进「⋯」菜单，绝不丢失。')
+                : tx('调整右上角按钮的顺序，或隐藏不常用的。隐藏的按钮不会消失，会收进「更多」菜单，点它等于点原按钮。');
+        }
         if (!controls.length) {
             list.innerHTML = `<div class="setting-desc">${esc(tx('当前没有可设置的按钮'))}</div>`;
             return;
@@ -439,13 +533,13 @@ function renderSettings() {
                 slot.appendChild(icon);
             }
             row.querySelector('[data-tb-act="toggle"]')?.addEventListener('click', () => {
-                commit(setHidden(sanitizeLayout('top', layoutFor('top')), c.id, !c.hidden, c.removable));
+                commit(setHidden(activeSanitizeLayout('top', layoutFor('top')), c.id, !c.hidden, c.removable));
             });
             row.querySelector('[data-tb-act="up"]')?.addEventListener('click', () => {
-                commit(moveId(sanitizeLayout('top', layoutFor('top')), c.id, -1));
+                commit(moveId(activeSanitizeLayout('top', layoutFor('top')), c.id, -1));
             });
             row.querySelector('[data-tb-act="down"]')?.addEventListener('click', () => {
-                commit(moveId(sanitizeLayout('top', layoutFor('top')), c.id, 1));
+                commit(moveId(activeSanitizeLayout('top', layoutFor('top')), c.id, 1));
             });
         });
     } catch (e) { logCatch(TAG, e); }
@@ -474,10 +568,7 @@ function syncGroupHost() {
     const section = q('[data-section="interface"]');
     const body = byId('settingsBody');
     if (!group || !body) return;
-    const slim = isSlimStageActive();
-    group.hidden = slim;
-    /* ★ 精简工作区工具栏模式下该组整块隐藏，绝不读取 section.offsetParent 触发同步回流 */
-    if (slim) return;
+    group.hidden = false;
     const active = !!(section && section.classList.contains('active'));
     const sectionRenders = !!(section && section.offsetParent);
     const inInterface = !!(section && group.closest && group.closest('[data-section="interface"]') === section);
@@ -504,7 +595,7 @@ function mountSettingsGroup(targetHost) {
             <div class="setting-row">
                 <div>
                     <div class="setting-label">${esc(tx('自定义工具栏'))}</div>
-                    <div class="setting-desc">${esc(tx('调整右上角按钮的顺序，或隐藏不常用的。隐藏的按钮不会消失，会收进「更多」菜单，点它等于点原按钮。'))}</div>
+                    <div class="setting-desc" id="tbCustomizeDesc">${esc(tx('调整右上角按钮的顺序，或隐藏不常用的。隐藏的按钮不会消失，会收进「更多」菜单，点它等于点原按钮。'))}</div>
                 </div>
                 <div class="setting-control">
                     <button type="button" class="setting-btn" id="tbRestoreDefaults">${esc(tx('恢复默认'))}</button>
@@ -513,14 +604,9 @@ function mountSettingsGroup(targetHost) {
             <div id="${LIST_ID}"></div>`;
         host.appendChild(group);
         group.querySelector('#tbRestoreDefaults')?.addEventListener('click', () => {
-            const bars = readBars();
-            if (layoutEqual(bars.top, defaultLayout('top'))) return;
-            bars.top = defaultLayout('top');
-            if (writeBars(bars)) {
-                applyAll();
-                syncStaticSubmenu();
-                renderSettings();
-            }
+            const def = activeDefaultLayout('top');
+            if (layoutEqual(layoutFor('top'), def)) return;
+            commit(def);
         });
     } catch (e) { logCatch(TAG, e); }
 }
@@ -536,12 +622,41 @@ registerSettingsGroup('interface', {
 /* 改一份布局 → 存盘 → 立即生效（不需要刷新页面） */
 function commit(nextLayout) {
     try {
-        const bars = readBars();
-        bars.top = nextLayout;
-        if (!writeBars(bars)) return;
+        let ok = false;
+        if (isSlimStageActive()) {
+            ok = writeSlimTopLayout(nextLayout);
+        } else {
+            const bars = readBars();
+            bars.top = nextLayout;
+            ok = writeBars(bars);
+        }
+        if (!ok) return;
         applyAll();
         syncStaticSubmenu();
         renderSettings();
+    } catch (e) { logCatch(TAG, e); }
+}
+
+function openToolbarSettings() {
+    try {
+        const btn = byId('openSettingsBtn');
+        if (btn) btn.click();
+        setTimeout(() => {
+            try {
+                if (typeof window !== 'undefined' && typeof window.switchSettingsTab === 'function') {
+                    window.switchSettingsTab('interface');
+                }
+                setTimeout(() => {
+                    try {
+                        renderSettings();
+                        const grp = byId(GROUP_ID);
+                        if (grp && typeof grp.scrollIntoView === 'function') {
+                            grp.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                        }
+                    } catch (e) { logCatch(TAG, e); }
+                }, 120);
+            } catch (e) { logCatch(TAG, e); }
+        }, 80);
     } catch (e) { logCatch(TAG, e); }
 }
 
@@ -593,7 +708,10 @@ function watchConfigLanded() {
                         const slim = isSlimStageActive();
                         if (slim === lastSlim) return;
                         lastSlim = slim;
+                        applyAll();
+                        syncStaticSubmenu();
                         syncGroupHost();
+                        if (byId(GROUP_ID)) renderSettings();
                     } catch (e) { logCatch(TAG, e); }
                 }).observe(d.body, { attributes: true, attributeFilter: ['class'] });
             }
@@ -629,12 +747,13 @@ function boot() {
             Aria.__toolbar = {
                 apply: applyAll,
                 layout: () => layoutFor('top'),
-                defaults: () => defaultLayout('top'),
-                reset: () => commit(defaultLayout('top')),
-                hide: id => commit(setHidden(sanitizeLayout('top', layoutFor('top')), id,
-                    true, isRemovable('top', id))),
-                show: id => commit(setHidden(sanitizeLayout('top', layoutFor('top')), id,
-                    false, isRemovable('top', id))),
+                defaults: () => activeDefaultLayout('top'),
+                reset: () => commit(activeDefaultLayout('top')),
+                openSettings: openToolbarSettings,
+                hide: id => commit(setHidden(activeSanitizeLayout('top', layoutFor('top')), id,
+                    true, activeIsRemovable('top', id))),
+                show: id => commit(setHidden(activeSanitizeLayout('top', layoutFor('top')), id,
+                    false, activeIsRemovable('top', id))),
                 controls: () => listedControls('top'),
                 overflow: () => TOOLBAR_BARS.reduce((acc, bar) => acc.concat(overflowControls(bar)), []).map((ctrl) => ({
                     id: ctrl.id,

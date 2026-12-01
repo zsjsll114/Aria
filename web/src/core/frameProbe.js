@@ -234,4 +234,5 @@ export function stopHeartbeat() {
 }
 
 registerLoop(GLOBAL_SOURCE, '页面全局帧时（内置心跳）', true);
-startHeartbeat();
+/* ★ 2026-11-29 性能优化：默认不常驻 240Hz 空跑心跳 rAF（避免高刷屏静止时持续唤醒 Chromium Viz 合成器），
+   打开诊断面板时由 284-diagnostics.js 按需启动 startHeartbeat()，关闭后立即停止。 */

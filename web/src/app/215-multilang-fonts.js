@@ -89,6 +89,15 @@ async function applyAdvancedFonts() {
             const adv = appSettings.interface.advancedFonts;
             if (!adv || !adv.enabled) {
                 removeAdvancedFontFaces();
+                const gKey = appSettings.interface && appSettings.interface.fontFamily;
+                if (typeof document !== 'undefined') {
+                    if (gKey && gKey !== 'default' && gKey !== 'inherit') {
+                        const curFF = document.documentElement.style.getPropertyValue('--app-font-family').trim();
+                        if (curFF) document.documentElement.style.setProperty('--aria-user-font-family', curFF);
+                    } else {
+                        document.documentElement.style.removeProperty('--aria-user-font-family');
+                    }
+                }
                 /* 恢复全局字体（统一走 210-color-multilang.js 的唯一模板） */
                 if (typeof document !== 'undefined' && document.getElementById('font-family-style')) {
                     writeFontFamilyStyle('var(--app-font-family)');
@@ -161,6 +170,12 @@ async function applyAdvancedFonts() {
             /* 应用全局 font-family：各语言独立字体族优先，回退到全局字体 */
             const globalFF = document.documentElement.style.getPropertyValue('--app-font-family') || FONT_FAMILY_MAP.default;
             const headFF = usedFams.length ? usedFams.map(f => `'${f}'`).join(', ') + ', ' + globalFF : globalFF;
+            const gFontKey = appSettings.interface && appSettings.interface.fontFamily;
+            if (usedFams.length > 0 || (gFontKey && gFontKey !== 'default' && gFontKey !== 'inherit')) {
+                document.documentElement.style.setProperty('--aria-user-font-family', headFF);
+            } else {
+                document.documentElement.style.removeProperty('--aria-user-font-family');
+            }
             /* ★ 供预览框等消费：仅各语言字体族（不含全局回退），其自行拼接回退 */
             if (typeof window !== 'undefined') Aria.__multilangFamilyList = usedFams.map(f => `'${f}'`).join(', ');
             document.documentElement.style.setProperty('--app-multilang-fonts', usedFams.map(f => `'${f}'`).join(', '));

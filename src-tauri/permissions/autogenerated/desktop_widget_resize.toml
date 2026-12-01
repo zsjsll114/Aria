@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-desktop-widget-resize"
+description = "Enables the desktop_widget_resize command without any pre-configured scope."
+commands.allow = ["desktop_widget_resize"]
+
+[[permission]]
+identifier = "deny-desktop-widget-resize"
+description = "Denies the desktop_widget_resize command without any pre-configured scope."
+commands.deny = ["desktop_widget_resize"]

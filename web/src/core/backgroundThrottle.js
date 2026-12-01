@@ -145,6 +145,10 @@ export function isBackgroundThrottled() {
     return _tier !== TIER_NONE;
 }
 
+export function isBackgroundHidden() {
+    return _tier === TIER_HIDDEN;
+}
+
 export function backgroundThrottleTier() {
     return _tier;
 }
@@ -265,6 +269,7 @@ function markRoot(tier) {
         const root = doc && doc.documentElement;
         if (!root || !root.classList) return;
         root.classList.toggle('is-bg-throttled', !!tier);
+        root.classList.toggle('is-bg-hidden', tier === TIER_HIDDEN);
         if (typeof root.setAttribute === 'function') {
             if (tier) root.setAttribute('data-bg-throttle', tier);
             else root.removeAttribute('data-bg-throttle');

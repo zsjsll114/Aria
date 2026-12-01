@@ -339,6 +339,48 @@ function resolveFontFamilyInner(fontKey) {
                     focalcutCamera: getMS('focalcut', 'focalcutCamera', 0.90),
                     focalcutGuides: getMS('focalcut', 'focalcutGuides', true),
                     focalcutRackFocus: getMS('focalcut', 'focalcutRackFocus', true),
+                }),
+                sumi: Object.assign({}, defaultVisModeVar('sumi'), {
+                    fontFamily: getMS('sumi', 'fontFamily', globalFontKey),
+                    showTranslation: getMS('sumi', 'showTranslation', true),
+                    showRomaji: getMS('sumi', 'showRomaji', true),
+                    sumiPalette: getMS('sumi', 'sumiPalette', 'auto'),
+                    sumiLayout: getMS('sumi', 'sumiLayout', 'auto'),
+                    sumiBleed: getMS('sumi', 'sumiBleed', 0.75),
+                    sumiGold: getMS('sumi', 'sumiGold', 0.72),
+                    sumiLandscape: getMS('sumi', 'sumiLandscape', true),
+                    sumiSeal: getMS('sumi', 'sumiSeal', true),
+                }),
+                abyss: Object.assign({}, defaultVisModeVar('abyss'), {
+                    fontFamily: getMS('abyss', 'fontFamily', globalFontKey),
+                    showTranslation: getMS('abyss', 'showTranslation', true),
+                    showRomaji: getMS('abyss', 'showRomaji', true),
+                    abyssWorld: getMS('abyss', 'abyssWorld', 'auto'),
+                    abyssIntensity: getMS('abyss', 'abyssIntensity', 1.0),
+                    abyssReactive: getMS('abyss', 'abyssReactive', 1.0),
+                    abyssDof: getMS('abyss', 'abyssDof', true),
+                    abyssParticles: getMS('abyss', 'abyssParticles', true),
+                }),
+                automaton: Object.assign({}, defaultVisModeVar('automaton'), {
+                    fontFamily: getMS('automaton', 'fontFamily', globalFontKey),
+                    showTranslation: getMS('automaton', 'showTranslation', true),
+                    showRomaji: getMS('automaton', 'showRomaji', true),
+                    automatonTheme: getMS('automaton', 'automatonTheme', 'auto'),
+                    automatonFlapSpeed: getMS('automaton', 'automatonFlapSpeed', 1.0),
+                    automatonGears: getMS('automaton', 'automatonGears', 1.0),
+                    automatonLens: getMS('automaton', 'automatonLens', true),
+                    automatonTelemetry: getMS('automaton', 'automatonTelemetry', true),
+                }),
+                hakoniwa: Object.assign({}, defaultVisModeVar('hakoniwa'), {
+                    fontFamily: getMS('hakoniwa', 'fontFamily', globalFontKey),
+                    showTranslation: getMS('hakoniwa', 'showTranslation', true),
+                    showRomaji: getMS('hakoniwa', 'showRomaji', true),
+                    hakoniwaScene: getMS('hakoniwa', 'hakoniwaScene', 'auto'),
+                    hakoniwaCamera: getMS('hakoniwa', 'hakoniwaCamera', 'narrative'),
+                    hakoniwaStyle: getMS('hakoniwa', 'hakoniwaStyle', 'auto'),
+                    hakoniwaDensity: getMS('hakoniwa', 'hakoniwaDensity', 'ultra'),
+                    hakoniwaDiegetic: getMS('hakoniwa', 'hakoniwaDiegetic', true),
+                    hakoniwaLyricPos: getMS('hakoniwa', 'hakoniwaLyricPos', 'top-left'),
                 })
                 };
             this.globalVars = { 
@@ -421,7 +463,16 @@ function resolveFontFamilyInner(fontKey) {
             const reRender = () => {
                 if (this.destroyed || this._previewsSuspended) return;
                 if (!this.currentMode) return;
-                if (!this.lineElements || this.lineElements.length === 0) {
+                const isCustomStage = this.currentMode === 'pv'
+                    || this.currentMode === 'tempera'
+                    || this.currentMode === 'tunnel'
+                    || Boolean(this.visManager && this.visManager.has(this.currentMode));
+                if (isCustomStage) {
+                    if (this.visManager && this.visManager.has(this.currentMode)) {
+                        this.visManager.handleResize();
+                    }
+                    this.update(this.lastTime || 0);
+                } else if (!this.lineElements || this.lineElements.length === 0) {
                     this.setMode(this.currentMode);
                 } else if (this.currentMode === 'flyin') {
                     this.updateFlyinTranslation(this.activeLineIndex >= 0 ? this.activeLineIndex : 0, true);
@@ -1430,7 +1481,7 @@ function resolveFontFamilyInner(fontKey) {
                （浮层没打开时它还是会保持 none，见 _syncPreviewRootVisibility。） */
             this._syncPreviewRootVisibility();
             this._wcLastTransform = '';   /* 切模式后 scrollEl 的 transform 可能被其他模式改写，强制相机重写 */
-            this.playerEl.classList.remove('view-cover', 'view-lyrics', 'view-flyin', 'view-wordcloud', 'view-pv', 'view-tempera', 'view-tunnel', 'view-dimension', 'view-letterpress', 'view-neon', 'view-jizura', 'view-prism', 'view-astrolabe', 'view-vitrail', 'view-focalcut');
+            this.playerEl.classList.remove('view-cover', 'view-lyrics', 'view-flyin', 'view-wordcloud', 'view-pv', 'view-tempera', 'view-tunnel', 'view-dimension', 'view-letterpress', 'view-neon', 'view-jizura', 'view-prism', 'view-astrolabe', 'view-vitrail', 'view-focalcut', 'view-sumi', 'view-abyss', 'view-automaton', 'view-hakoniwa');
 
             const ca = this.playerEl.querySelector('.preview-cover-area');
             if (ca) ca.style.display = (mode === 'cover') ? '' : 'none';
@@ -1442,7 +1493,14 @@ function resolveFontFamilyInner(fontKey) {
                 this._hideAllPvPreviewContainers();
                 if (this.pvEngine) this.pvEngine.stop();
 
-                this.visManager.switchMode(mode, this.playerEl);
+                const alreadyMounted = this.visManager.currentMode === mode
+                    && Boolean(this.visManager.activeInstance || this.visManager._loadingPromises?.has(mode));
+                if (!alreadyMounted) {
+                    this.visManager.switchMode(mode, this.playerEl);
+                } else if (this.visManager.activeInstance) {
+                    this.visManager.start();
+                    this.visManager.handleResize();
+                }
                 this.visManager.setLyrics(this.lyrics, {
                     accent_color: (this.modeVars[mode] && this.modeVars[mode].themeColor) || '#E8BE6A'
                 });

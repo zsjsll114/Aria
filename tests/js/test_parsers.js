@@ -459,6 +459,43 @@ test('mergeLyrics：两道守卫在新对齐下依旧生效（偏移版）', () 
     assertInOrder(ja, ['奔向夜空', '与你同看的天空']);
 });
 
+test('mergeLyrics：一句话被 YRC 拆成多行而译文/罗马音只在首行 → 自动按分句拆派或平稳续接', () => {
+    // 场景 A：译文带空格/逗号分句，原文一句话被拆成 2~3 段
+    const originalsA = [
+        { start: 10000, end: 11400, original: 'ジャージには白シャツ' },
+        { start: 11450, end: 12900, original: '絶対変だって言われても' },
+        { start: 13200, end: 15000, original: '好きなんだもんしょうがない' },
+    ];
+    const translationsA = [
+        { time: 10000, text: '运动服配白衬衫 就算被说绝对很奇怪' },
+        { time: 13200, text: '因为喜欢也没办法呀' },
+    ];
+    const romajiA = [
+        { start: 10000, original: 'jaa ji ni wa shiro shatsu zettai hen datte iwaretemo', words: [] },
+        { start: 13200, original: 'suki nandamon shouganai', words: [] },
+    ];
+    const resA = mergeLyrics(originalsA, translationsA, romajiA);
+    assert.equal(resA[0].translation, '运动服配白衬衫');
+    assert.equal(resA[1].translation, '就算被说绝对很奇怪');
+    assert.equal(resA[2].translation, '因为喜欢也没办法呀');
+    assert.ok(resA[0].romaji.length > 0 && resA[1].romaji.length > 0, '拆句后半段也应分到对应罗马音');
+
+    // 场景 B：整句译文无空格/标点，紧密拆句后半段平稳续接整句翻译而不是变空
+    const originalsB = [
+        { start: 20000, end: 21100, original: '夜空を見上げて' },
+        { start: 21150, end: 22300, original: '君の名前を呼んだ' },
+        { start: 23000, end: 25000, original: '風が答えた' },
+    ];
+    const translationsB = [
+        { time: 20000, text: '仰望夜空轻声呼唤你的名字' },
+        { time: 23000, text: '微风轻声作答' },
+    ];
+    const resB = mergeLyrics(originalsB, translationsB);
+    assert.equal(resB[0].translation, '仰望夜空轻声呼唤你的名字');
+    assert.equal(resB[1].translation, '仰望夜空轻声呼唤你的名字');
+    assert.equal(resB[2].translation, '微风轻声作答');
+});
+
 /* ==================== detectAndParseLyrics ==================== */
 test('detectAndParseLyrics：自动识别 QQ/网易 YRC 与字符串入参', () => {
     const qq = detectAndParseLyrics({ yrc: '[0,3750]编(6750,375)曲(7125,375)' });

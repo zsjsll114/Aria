@@ -42,9 +42,16 @@ export const buildTemperaTextViews = (
             fontWeight: weightToken,
             fontSize: placement.fontSize,
         };
+        const keywordStroke = placement.color
+            ? { color: palette.paper, width: Math.max(2.2, placement.fontSize * 0.048), join: 'round' }
+            : undefined;
         const display = new Text({
             text: placement.char,
-            style: new TextStyle({ ...baseStyle, fill: placement.color ?? palette.ink }),
+            style: new TextStyle({
+                ...baseStyle,
+                fill: placement.color ?? palette.ink,
+                ...(keywordStroke ? { stroke: keywordStroke } : {}),
+            }),
         });
         display.anchor.set(0.5);
         display.position.set(placement.x, placement.y);

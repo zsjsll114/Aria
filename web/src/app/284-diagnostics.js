@@ -29,7 +29,7 @@ import { getLanguage, translatePhrase } from '../core/i18n.js';
 import { getLogs, logCatch, logWarn } from '../services/log.js';
 import { channelMeta, describeBadge, describeDetail, getResolveTrace, RESOLVE_LOG_TAGS } from '../services/playSource.js';
 import { listGlobals } from '../core/globalRegistry.js';
-import { allStats as probeAllStats, probeInfo, running as probeRunning } from '../core/frameProbe.js';
+import { allStats as probeAllStats, probeInfo, running as probeRunning, startHeartbeat, stopHeartbeat } from '../core/frameProbe.js';
 import { detectHardware, getPerformanceSettings, getPerfVfx, getVfxOverrides } from './180-boot-config.js';
 import { fetchStatus, selfhostEnabled } from './selfhost-runtime.js';
 import { PERFORMANCE_PROFILES } from '../config/performance.js';
@@ -575,6 +575,7 @@ export async function showDiagnosticsModal() {
         logWarn('diagnostics', '缺少 #diagnosticsOverlay 骨架，诊断页无法打开（见接线清单）');
         return;
     }
+    startHeartbeat();
     applyStaticLabels();
     overlay.classList.add('visible');
     await refresh();
@@ -583,6 +584,7 @@ export async function showDiagnosticsModal() {
 function hide() {
     const overlay = overlayEl();
     if (overlay) overlay.classList.remove('visible');
+    stopHeartbeat();
 }
 
 /* 面板与菜单里的静态文案由 JS 上语言（本分片自带词表，不依赖 i18n 的 DOM 扫描根）。

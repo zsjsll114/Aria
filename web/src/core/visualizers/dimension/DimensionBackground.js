@@ -123,18 +123,23 @@ export class DimensionBackground {
 
         const t = this.time;
 
-        // 1. 深色基底
-        const [br, bg, bb] = this.theme.base.map(Math.round);
+        // 1. 深色基底（零临时数组分配）
+        const tBase = this.theme.base;
+        const br = Math.round(tBase[0]), bg = Math.round(tBase[1]), bb = Math.round(tBase[2]);
         ctx.fillStyle = `rgb(${br}, ${bg}, ${bb})`;
         ctx.fillRect(0, 0, w, h);
 
-        const [slr, slg, slb] = this.theme.silkLight.map(Math.round);
-        const [smr, smg, smb] = this.theme.silkMid.map(Math.round);
-        const [sdr, sdg, sdb] = this.theme.silkDark.map(Math.round);
+        const tSL = this.theme.silkLight;
+        const tSM = this.theme.silkMid;
+        const tSD = this.theme.silkDark;
+        const slr = Math.round(tSL[0]), slg = Math.round(tSL[1]), slb = Math.round(tSL[2]);
+        const smr = Math.round(tSM[0]), smg = Math.round(tSM[1]), smb = Math.round(tSM[2]);
+        const sdr = Math.round(tSD[0]), sdg = Math.round(tSD[1]), sdb = Math.round(tSD[2]);
 
         // 2. 核心流体丝绸缎面波纹（Silk Ribbon Flow）
         // 渲染 6 层宏大的流动丝绸曲面
         const numRibbons = 6;
+        const ribbonStep = Math.max(28, Math.floor(w / 24));
         for (let r = 0; r < numRibbons; r++) {
             ctx.save();
             const rPhase = t * 0.5 + r * 1.3;
@@ -145,7 +150,7 @@ export class DimensionBackground {
             const grad = ctx.createLinearGradient(0, yBase - thickness, w, yBase + thickness);
             const alphaLight = (0.35 - r * 0.04 + bass * 0.20 + treble * 0.05).toFixed(3);
             const alphaMid = (0.22 - r * 0.02).toFixed(3);
-            const alphaDark = (0.08).toFixed(3);
+            const alphaDark = '0.080';
 
             if (r % 2 === 0) {
                 grad.addColorStop(0, `rgba(${sdr}, ${sdg}, ${sdb}, ${alphaDark})`);
@@ -163,11 +168,10 @@ export class DimensionBackground {
             ctx.beginPath();
 
             // 上边缘曲线 (Top Silk Crest)
-            const step = Math.max(20, Math.floor(w / 35));
             ctx.moveTo(0, h + 50);
             ctx.lineTo(0, yBase - thickness * 0.5);
 
-            for (let x = 0; x <= w + step; x += step) {
+            for (let x = 0; x <= w + ribbonStep; x += ribbonStep) {
                 const nx = x / w;
                 // 复杂域扭曲波动方程 (Domain-warped wave formula)
                 const wave1 = Math.sin(nx * 3.5 + rPhase * 0.9) * 80;
@@ -186,13 +190,13 @@ export class DimensionBackground {
 
         // 3. 丝绸细致高光纹理线条 (Silk Sheen Ribs)
         ctx.save();
+        const sheenStep = Math.max(24, Math.floor(w / 28));
         for (let s = 0; s < 5; s++) {
             ctx.beginPath();
             const sPhase = t * 0.6 + s * 1.5;
             const startY = h * (0.25 + s * 0.14);
-            const step = Math.max(15, Math.floor(w / 40));
 
-            for (let x = 0; x <= w + step; x += step) {
+            for (let x = 0; x <= w + sheenStep; x += sheenStep) {
                 const nx = x / w;
                 const wave = Math.sin(nx * 4.0 + sPhase) * 90 + Math.cos(nx * 8.5 - sPhase * 1.3) * 50;
                 const sy = startY + wave;
@@ -209,7 +213,8 @@ export class DimensionBackground {
 
         // 4. 低频能量光：丝绸底部随真实低频起伏
         const freq = audioData.freqData;
-        const [ar, ag, ab] = this.theme.accent.map(Math.round);
+        const tAcc = this.theme.accent;
+        const ar = Math.round(tAcc[0]), ag = Math.round(tAcc[1]), ab = Math.round(tAcc[2]);
         /* 低频越强，丝绸底部那一团能量光越大越亮；高频给它加一点冷色边 */
         const bloomRadius = Math.min(w, h) * (0.32 + bass * 0.20 + treble * 0.04);
         if (bloomRadius > 1) {

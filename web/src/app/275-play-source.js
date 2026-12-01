@@ -20,6 +20,14 @@ const PLATFORM_ICON_SRC = {
     netease: 'src/img/NeteaseMusicIcon.svg',
     kugou: 'src/img/KugouMusicIcon.svg',
     kuwo: 'src/img/KuwoMusicIcon.svg',
+    bodian: 'src/img/BodianMusicIcon.jpg',
+    ytmusic: 'src/img/YouTubeMusicIcon.svg',
+    spotify: 'src/img/SpotifyIcon.svg',
+    qishui: 'src/img/QishuiMusicIcon.jpg',
+    apple: 'src/img/AppleMusicIcon.svg',
+    feiniu: 'src/img/FeiniuMusicIcon.jpg',
+    lx: 'src/img/LxMusicIcon.png',
+    navidrome: 'src/img/NavidromeIcon.svg',
 };
 
 const LOCAL_ICON_SVG = '<svg class="ps-platform-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg>';
@@ -30,6 +38,14 @@ const PLATFORM_LABEL_BY_KEY = {
     netease: '网易云音乐',
     kugou: '酷狗音乐',
     kuwo: '酷我音乐',
+    bodian: '波点音乐',
+    ytmusic: 'YouTube Music',
+    spotify: 'Spotify',
+    qishui: '汽水音乐',
+    apple: 'Apple Music',
+    feiniu: '飞牛音乐',
+    lx: '洛雪音源',
+    navidrome: 'Navidrome',
     local: '本地文件',
 };
 

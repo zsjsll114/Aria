@@ -810,12 +810,23 @@ const ChorusDetector = {
             log('正在解码音频...');
             var AudioCtx = window.AudioContext || window.webkitAudioContext;
             var audioCtx = new AudioCtx();
-            var audioBuffer = await audioCtx.decodeAudioData(arrayBuffer);
-            audioCtx.close();
+            var audioBuffer = null;
+            try {
+                audioBuffer = await audioCtx.decodeAudioData(arrayBuffer);
+            } finally {
+                arrayBuffer = null;
+                try { audioCtx.close(); } catch (_c) { /* ignore close error */ }
+            }
 
-            var samples = audioBuffer.getChannelData(0);
+            /* 立即降采样复制为轻量 Float32Array 并释放整首立体声 AudioBuffer（单首 ~45MB） */
+            /** @type {Float32Array|null} */
+            var rawSamples = audioBuffer.getChannelData(0);
             var sampleRate = audioBuffer.sampleRate;
             var duration = audioBuffer.duration;
+            var samples = new Float32Array(rawSamples.length);
+            samples.set(rawSamples);
+            rawSamples = null;
+            audioBuffer = null;
 
             log('  采样数: ' + samples.length + ', 采样率: ' + sampleRate + 'Hz, 时长: ' + (duration ? duration.toFixed(1) + 's' : '异常'));
 
@@ -901,7 +912,12 @@ const ChorusDetector = {
                         };
                     `;
                     var blob = new Blob([workerCode], { type: 'application/javascript' });
-                    worker = new Worker(URL.createObjectURL(blob));
+                    var workerBlobUrl = URL.createObjectURL(blob);
+                    try {
+                        worker = new Worker(workerBlobUrl);
+                    } finally {
+                        try { URL.revokeObjectURL(workerBlobUrl); } catch (_r) { /* ignore */ }
+                    }
                 } catch (/** @type {any} */ e) { logCatch('chorusDetector', e); }
             }
             if (!worker) throw new Error('无法创建 Worker，回退主线程');

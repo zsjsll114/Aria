@@ -364,6 +364,241 @@ function monotonicAlign(rows, tracks, rowTime, trackTime) {
     return map;
 }
 
+/* ==================== 拆句译文/罗马音分派与续接（2026-11-28） ====================
+ * 真实高频现象：网易云 YRC / QQ QRC / 酷狗 KRC 逐字轨常把一句完整歌词拆成 2~4 条紧邻短行
+ * （例如日文快歌/说唱 `[45100,1400] part1` + `[46500,1300] part2` + `[47800,1400] part3`），
+ * 而译文轨（tlyric）或罗马音轨（romalrc）仍按整句只在首段时间戳 `[00:45.10]` 给一条完整文本。
+ * 严格 1:1 对齐会让首段拿到整句翻译，而紧随其后的第 2、3 段全部空白！
+ *
+ * 处理策略（严格保住 1:1 不变量与「真缺译行不误借」守卫）：
+ *   1. 仅识别「首行已配对 + 后续紧邻未配对短行 + 未以句末标点收束 + 时间连贯」的拆句段 [a, runEnd)；
+ *   2. 若该段译文可按自然分句符（空格/逗号/顿号/分号/斜杠）切出 >= 2 个有效子句，按各段原文字符权重
+ *      单调拆分分配给每段（每段拿到属于自己的那半句译文，绝不重复、绝不空白）；
+ *   3. 若整句译文无标点不可切分，但时间连贯性 + 译文长度/行数比明确证明它覆盖了整段拆句，
+ *      则将整句译文平稳续接到后半段，保证切段时翻译不突然消失；
+ *   4. 罗马音同步处理：若携带带时间戳的 romajiWords 则按各段 start 精准切分，否则按空格音节按权重切分。 */
+const TERMINAL_PUNCT_RE = /[。！？!?…]$/;
+const INTERLUDE_ONLY_RE = /^[\s♪♫~～\-—·.。…()（）【】[\]]*$/;
+
+/** @param {string} s @returns {number} */
+function visibleCharCount(s) {
+    return String(s || '').replace(/\s+/g, '').length;
+}
+
+/** @param {string} text @returns {string[]} */
+function splitTranslationClauses(text) {
+    const raw = String(text || '').trim();
+    if (!raw) return [];
+    // 先按明显空格/斜杠/中文逗号顿号分号切分，保留标点附着于前子句尾部
+    const parts = raw
+        .split(/\s{1,}|(?<=[，、；;,\/／])\s*/)
+        .map(p => p.trim().replace(/^[,，、；;\/／]+|[\/／]+$/g, '').trim())
+        .filter(p => visibleCharCount(p) >= 2);
+    return parts.length >= 2 ? parts : [raw];
+}
+
+/**
+ * 将 m 个有序单元按各目标段权重 weights[0..k-1] 单调划分为 k 组（尽可能每组非空）
+ * @param {string[]} units
+ * @param {number[]} weights
+ * @param {string} joiner
+ * @returns {string[]}
+ */
+function partitionUnitsByWeights(units, weights, joiner) {
+    const k = weights.length;
+    const m = units.length;
+    if (k <= 0) return [];
+    if (k === 1) return [units.join(joiner)];
+    const totalW = weights.reduce((s, w) => s + Math.max(1, w), 0);
+    const out = new Array(k).fill('');
+
+    if (m >= k) {
+        let cursor = 0;
+        let cumW = 0;
+        for (let i = 0; i < k; i++) {
+            cumW += Math.max(1, /** @type {number} */ (weights[i]));
+            const remainingGroups = k - 1 - i;
+            let endIdx = i === k - 1
+                ? m
+                : Math.round((cumW / totalW) * m);
+            endIdx = Math.max(cursor + 1, Math.min(m - remainingGroups, endIdx));
+            out[i] = units.slice(cursor, endIdx).join(joiner);
+            cursor = endIdx;
+        }
+        return out;
+    }
+
+    // 单元数少于段数（如 2 个子句覆盖 3 段拆句）：每段映射到其累计权重落入的对应子句
+    let cumW = 0;
+    for (let i = 0; i < k; i++) {
+        const w = Math.max(1, /** @type {number} */ (weights[i]));
+        const midRatio = (cumW + w * 0.5) / totalW;
+        cumW += w;
+        const uIdx = Math.max(0, Math.min(m - 1, Math.floor(midRatio * m)));
+        out[i] = /** @type {string} */ (units[uIdx]);
+    }
+    return out;
+}
+
+/**
+ * 判断 [a, b) 内从 a 起连续多少条短行属于同一拆句组
+ * @param {any[]} merged
+ * @param {number} a
+ * @param {number} b
+ * @returns {number}
+ */
+function findSplitSentenceRunEnd(merged, a, b) {
+    const maxEnd = Math.min(b, a + 5);
+    let end = a + 1;
+    for (let m = a; m < maxEnd - 1; m++) {
+        const cur = merged[m];
+        const nxt = merged[m + 1];
+        if (!cur || !nxt) break;
+        const curText = String(cur.original || cur.text || '').trim();
+        const nxtText = String(nxt.original || nxt.text || '').trim();
+        if (!curText || !nxtText || INTERLUDE_ONLY_RE.test(nxtText)) break;
+        if (TERMINAL_PUNCT_RE.test(curText)) break;
+
+        const curStart = toFiniteTime(cur.start);
+        const nxtStart = toFiniteTime(nxt.start);
+        if (curStart === null || nxtStart === null || nxtStart < curStart) break;
+        const curEnd = toFiniteTime(cur.end);
+        const hasExplicitEnd = curEnd !== null && curEnd > curStart;
+        if (hasExplicitEnd) {
+            const gap = nxtStart - curEnd;
+            if (gap > 1800) break;
+        } else {
+            const step = nxtStart - curStart;
+            if (step > 2500) break;
+        }
+        end = m + 2;
+    }
+    return end;
+}
+
+/**
+ * @param {any[]} merged
+ * @param {number} totalTranslations
+ */
+function propagateSplitTranslations(merged, totalTranslations) {
+    if (!merged || merged.length < 2 || totalTranslations <= 0) return;
+    /** @type {number[]} */
+    const matchedIndices = [];
+    for (let i = 0; i < merged.length; i++) {
+        if (merged[i] && merged[i].translation) matchedIndices.push(i);
+    }
+    if (!matchedIndices.length) return;
+
+    const origMoreThanTrans = merged.length >= Math.max(totalTranslations + 1, Math.ceil(totalTranslations * 1.2));
+
+    for (let mi = 0; mi < matchedIndices.length; mi++) {
+        const a = /** @type {number} */ (matchedIndices[mi]);
+        const b = mi + 1 < matchedIndices.length ? /** @type {number} */ (matchedIndices[mi + 1]) : merged.length;
+        if (b - a < 2) continue;
+
+        const anchor = merged[a];
+        const trans = String(anchor.translation || '').trim();
+        const tVis = visibleCharCount(trans);
+        // 过短文本（如测试占位 'T0'/'T1' 或单字叹词）不视为整句拆译
+        if (tVis < 4) continue;
+
+        const runEnd = findSplitSentenceRunEnd(merged, a, b);
+        const k = runEnd - a;
+        if (k < 2) continue;
+
+        const subLines = merged.slice(a, runEnd);
+        const weights = subLines.map(l => Math.max(1, visibleCharCount(l.original || l.text || '')));
+        const clauses = splitTranslationClauses(trans);
+        const hasNextAnchor = b < merged.length;
+        const hasExplicitEnd = toFiniteTime(anchor.end) !== null && Number(anchor.end) > Number(anchor.start);
+        const firstOrigVis = Math.max(1, /** @type {number} */ (weights[0]));
+
+        if (clauses.length >= 2) {
+            // 有明确分句/空格：按各段原文长度权重精准拆给每一段
+            const isCjkTrans = CJK_RE.test(trans);
+            const assigned = partitionUnitsByWeights(clauses, weights, isCjkTrans ? ' ' : ' ');
+            for (let i = 0; i < k; i++) {
+                subLines[i].translation = assigned[i] || trans;
+            }
+            continue;
+        }
+
+        // 无分句标点的连续整句译文：仅在时间紧密衔接且行数/句长证据充分时向后续接
+        const tightLink = hasExplicitEnd
+            ? (Number(subLines[1].start) - Number(anchor.end) <= 950)
+            : (Number(subLines[1].start) - Number(anchor.start) <= 2200);
+        const longEnough = tVis >= 6 && (tVis >= firstOrigVis * 0.85 || origMoreThanTrans);
+        if (tightLink && longEnough && (hasNextAnchor || (totalTranslations >= 2 && origMoreThanTrans))) {
+            for (let i = 1; i < k; i++) {
+                subLines[i].translation = trans;
+            }
+        }
+    }
+}
+
+/**
+ * @param {any[]} merged
+ * @param {number} totalRomaji
+ */
+function propagateSplitRomaji(merged, totalRomaji) {
+    if (!merged || merged.length < 2 || totalRomaji <= 0) return;
+    /** @type {number[]} */
+    const matchedIndices = [];
+    for (let i = 0; i < merged.length; i++) {
+        if (merged[i] && merged[i].romaji) matchedIndices.push(i);
+    }
+    if (!matchedIndices.length) return;
+
+    for (let mi = 0; mi < matchedIndices.length; mi++) {
+        const a = /** @type {number} */ (matchedIndices[mi]);
+        const b = mi + 1 < matchedIndices.length ? /** @type {number} */ (matchedIndices[mi + 1]) : merged.length;
+        if (b - a < 2) continue;
+
+        const anchor = merged[a];
+        const roma = String(anchor.romaji || '').trim();
+        if (visibleCharCount(roma) < 6) continue;
+
+        const runEnd = findSplitSentenceRunEnd(merged, a, b);
+        const k = runEnd - a;
+        if (k < 2) continue;
+
+        const subLines = merged.slice(a, runEnd);
+        /** @type {any[]} */
+        const rWords = Array.isArray(anchor.romajiWords) ? anchor.romajiWords : [];
+        const hasTimedWords = rWords.length >= k && rWords.every(w => w && toFiniteTime(w.start) !== null);
+        if (hasTimedWords) {
+            /** @type {any[][]} */
+            const buckets = Array.from({ length: k }, () => []);
+            for (const w of rWords) {
+                const wt = Number(w.start);
+                let target = 0;
+                for (let i = 1; i < k; i++) {
+                    if (wt >= Number(subLines[i].start) - 180) target = i;
+                }
+                /** @type {any[]} */ (buckets[target]).push(w);
+            }
+            if (buckets.filter(bk => bk.length > 0).length >= 2) {
+                for (let i = 0; i < k; i++) {
+                    const bk = /** @type {any[]} */ (buckets[i]);
+                    subLines[i].romajiWords = bk;
+                    subLines[i].romaji = bk.map(w => w.text || '').join('').trim();
+                }
+                continue;
+            }
+        }
+
+        const tokens = roma.split(/\s+/).filter(Boolean);
+        if (tokens.length >= k) {
+            const weights = subLines.map(l => Math.max(1, visibleCharCount(l.original || l.text || '')));
+            const assigned = partitionUnitsByWeights(tokens, weights, ' ');
+            for (let i = 0; i < k; i++) {
+                subLines[i].romaji = assigned[i] || '';
+                if (i > 0) subLines[i].romajiWords = [];
+            }
+        }
+    }
+}
+
 /**
  * @param {any[]} originals
  * @param {any[]} [translations]
@@ -409,6 +644,8 @@ export function mergeLyrics(originals, translations = [], romaji = []) {
         }
         merged.push(mergedLine);
     }
+    if (hasTranslations) propagateSplitTranslations(merged, translations.length);
+    if (hasRomaji) propagateSplitRomaji(merged, romaji.length);
     return merged;
 }
 

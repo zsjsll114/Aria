@@ -52,6 +52,7 @@ export const TOOLBAR_CONTROLS = [
     { id: 'openPlaylistsBtn', bar: 'top', group: 'library', removable: true },
     { id: 'npQuickToggle', bar: 'top', group: 'enhance', removable: true },
     { id: 'desktopLyricsBtn', bar: 'top', group: 'enhance', removable: true },
+    { id: 'desktopWidgetsBtn', bar: 'top', group: 'enhance', removable: true },
     { id: 'sleepTimerBtn', bar: 'top', group: 'enhance', removable: true },
     { id: 'readabilityBtn', bar: 'top', group: 'enhance', removable: true },
     { id: 'zenModeBtn', bar: 'top', group: 'system', removable: true },

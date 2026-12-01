@@ -360,9 +360,12 @@ function renderLyrics(lyrics) {
                 document.head.appendChild(style);
             }
 
-            /* 虚拟滚动：只渲染视口附近的歌词，其余用占位符 */
-            const renderRange = LYRICS_VIRTUAL_SCROLL.renderRange;
+            /* 虚拟滚动：只渲染视口附近的歌词，其余用占位符；用 DocumentFragment 一次挂载避免逐行回流 */
             const totalLines = lyrics.length;
+            const isFlyinModeNow = Boolean(playerContainer && playerContainer.classList.contains('view-flyin'));
+            const showTrans = Boolean(appSettings.lyrics && appSettings.lyrics.showTranslation);
+            const showRoma = Boolean(appSettings.lyrics && appSettings.lyrics.showRomaji);
+            const frag = document.createDocumentFragment();
 
             for (let i = 0; i < totalLines; i++) {
                 const line = lyrics[i];
@@ -388,7 +391,7 @@ function renderLyrics(lyrics) {
                     /* ★ 行内单词渲染（RTL 整词/飞入逐字/词云英文整词/空白占位/微动画
                        全部分叉已收敛到模块级私有函数 buildWordsInto，见文件头部） */
                     const lineHasRTL = buildWordsInto(wordsContainer, line, i, {
-                        isFlyinMode: playerContainer.classList.contains('view-flyin')
+                        isFlyinMode: isFlyinModeNow
                     });
                     if (lineHasRTL) {
                         wordsContainer.style.direction = 'rtl';
@@ -396,8 +399,10 @@ function renderLyrics(lyrics) {
                     originalEl.appendChild(wordsContainer);
                 }
                 else if (line.original) {
+                    originalEl.classList.add('no-words');
                     originalEl.innerHTML = processTextForLatin(escapeHtml(line.original));
                 } else {
+                    originalEl.classList.add('no-words');
                     originalEl.innerHTML = processTextForLatin(escapeHtml(line.text || ""));
                 }
 
@@ -412,34 +417,35 @@ function renderLyrics(lyrics) {
 
                 lineEl.appendChild(originalEl);
 
-                if (line.translation && line.translation.trim() !== '//' && appSettings.lyrics.showTranslation) {
+                if (line.translation && line.translation.trim() !== '//' && showTrans) {
                     const transEl = document.createElement('div');
                     transEl.className = 'lrc-translation';
                     transEl.textContent = line.translation;
                     lineEl.appendChild(transEl);
                 }
 
-                if (line.romaji && appSettings.lyrics.showRomaji) {
+                if (line.romaji && showRoma) {
                     const romaEl = document.createElement('div');
                     romaEl.className = 'lrc-romaji';
                     romaEl.textContent = line.romaji;
                     lineEl.appendChild(romaEl);
                 }
 
-                scrollEl.appendChild(lineEl);
+                frag.appendChild(lineEl);
             }
+            if (scrollEl) scrollEl.appendChild(frag);
             /* 渲染完成后缓存元素引用，供高亮更新高效使用 */
             cacheLyricElements();
 
-            /* ★ 词云模式：切歌后重新排版（延时到期前若已离开词云则跳过） */
+            /* ★ 词云模式：切歌后下一帧立即排版（消除 60ms 二次跳变与延迟回流） */
             if (playerContainer.classList.contains('view-wordcloud') && lineElements.length > 0) {
-                setTimeout(() => {
+                requestAnimationFrame(() => {
                     if (!playerContainer.classList.contains('view-wordcloud')) return;
                     layoutWordCloud();
                     if (activeLineIndex >= 0) {
                         updateWordcloudCamera();
                     }
-                }, 60);
+                });
             }
         }
 
@@ -538,17 +544,8 @@ function cacheLyricElements() {
                         }
                         tunnelEngineInstance.update(audio ? audio.currentTime : 0);
                     };
-                    /* ★ 切歌确认：进模式后的新歌渲染走同一 token 确认流程（而非直喂），
-                       3s 护栏防「进入时已弹 + 渲染又弹」双弹；同歌重复渲染不重弹 */
-                    const shAsk = typeof window !== 'undefined' && Aria.__tunnelEnsureAnalysis === 'function'
-                        && (Aria.__tunnelLastAskAt || 0) < Date.now() - 3000
-                        && Aria.__tunnelFedSong !== sig;
                     if (typeof window !== 'undefined') Aria.__tunnelFedSong = sig;
-                    if (shAsk) {
-                        Aria.__tunnelEnsureAnalysis(feedTunnel);
-                    } else {
-                        feedTunnel(currentAiTheme || {});
-                    }
+                    feedTunnel(currentAiTheme || {});
                 }
             }
             if (mainVisManager) {

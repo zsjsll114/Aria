@@ -25,13 +25,19 @@ function getInactiveCover() {
             return layers[1 - activeCoverIndex] || layers[0];
         }
 
-/* URL 规整：剥离误包裹的反引号/引号与首尾空白（部分接口返回脏数据会导致图片永远加载失败）
-   + QQ封面 800x800 降为 500x500：体积约减半，手机网络下封面能与背景同步快速出现 */
+/* URL 规整：剥离误包裹的反引号/引号与首尾空白 + 封面尺寸收敛：
+   - QQ 封面 800x800 → 500x500；
+   - 网易云 music.126.net 裸链默认下发 3000×3000 原图（单张 RGBA 解码 36MB，挂封面+底栏+模糊背景会直接暴吃上百 MB），
+     统一压至 ?param=500y500（0.95MB，清晰度远超 220px 封面区 @2x DPR）。 */
 function sanitizeImageUrl(u) {
             if (typeof u !== 'string') return u;
-            return u.trim()
+            let clean = u.trim()
                 .replace(/^[`'"\s]+/, '').replace(/[`'"\s]+$/, '')
                 .replace(/(photo_new\/T002R)800x800(M000)/, '$1500x500$2');
+            if (/^https?:\/\/p\d+\.music\.126\.net\/[^?]+\.(?:jpg|jpeg|png|webp)$/i.test(clean)) {
+                clean += '?param=500y500';
+            }
+            return clean;
         }
 
 function markCoverAreaEmpty() {
@@ -199,14 +205,15 @@ function extractDominantColor(imgElement) {
             }
             try {
                 const canvas = document.createElement('canvas');
-                const ctx = canvas.getContext('2d');
-                canvas.width = 50;
-                canvas.height = 50;
-                ctx.drawImage(imgElement, 0, 0, 50, 50);
-                const imageData = ctx.getImageData(0, 0, 50, 50);
+                /* willReadFrequently: true 强制走 CPU 快速内存路径，避免 GPU→CPU 同步读回阻塞 300~1400ms */
+                const ctx = canvas.getContext('2d', { willReadFrequently: true });
+                canvas.width = 32;
+                canvas.height = 32;
+                ctx.drawImage(imgElement, 0, 0, 32, 32);
+                const imageData = ctx.getImageData(0, 0, 32, 32);
                 const pixels = imageData.data;
                 let r = 0, g = 0, b = 0, count = 0;
-                for (let i = 0; i < pixels.length; i += 20) {
+                for (let i = 0; i < pixels.length; i += 16) {
                     r += pixels[i];
                     g += pixels[i + 1];
                     b += pixels[i + 2];
@@ -269,75 +276,150 @@ function shouldUsePrebakedBlur() {
     if (typeof document === 'undefined') return false;
     const body = document.body;
     if (!body) return false;
-    return body.classList.contains('perf-low') ||
+    return body.classList.contains('perf-medium') ||
+           body.classList.contains('perf-low') ||
            body.classList.contains('perf-minimal') ||
            document.documentElement.classList.contains('is-software-renderer') ||
            Boolean(window.__isSoftwareRenderer);
 }
 
-function generatePrebakedBlurBackground(imageUrl, blurPx = 60, brightness = 0.35) {
+function generatePrebakedBlurBackground(imageUrl, blurPx = 60, brightness = 0.35, bakeSize = 160) {
     return new Promise((resolve) => {
         if (!imageUrl || typeof document === 'undefined') return resolve(imageUrl);
-        const cacheKey = `${imageUrl}_${blurPx}_${brightness}`;
+        const effBlur = shouldUsePrebakedBlur() ? Math.max(48, Number(blurPx) || 0) : (Number(blurPx) || 60);
+        const BAKE_SIZE = Math.max(128, Math.min(256, Number(bakeSize) || 160));
+        const cacheKey = `${imageUrl}_${effBlur}_${brightness}_${BAKE_SIZE}`;
         if (prebakedBlurCache.has(cacheKey)) {
             return resolve(prebakedBlurCache.get(cacheKey));
         }
 
-        const img = new Image();
-        img.crossOrigin = 'anonymous';
-        img.onload = () => {
-            try {
-                const BAKE_SIZE = 128;
-                const canvas = document.createElement('canvas');
-                canvas.width = BAKE_SIZE;
-                canvas.height = BAKE_SIZE;
-                const ctx = canvas.getContext('2d');
-                if (!ctx) return resolve(imageUrl);
-
-                /* 1. 先缩放绘制到 128x128（大比例缩放本身即完成高性价比低通去噪） */
-                ctx.drawImage(img, 0, 0, BAKE_SIZE, BAKE_SIZE);
-
-                /* 2. 尝试利用 Canvas 2D 进行微量滤镜 (128px 画布上的 5px 相当于全屏 70px) */
-                let filterApplied = false;
+        const isExternalHttp = /^https?:\/\//i.test(imageUrl)
+            && (typeof location === 'undefined' || !imageUrl.startsWith(location.origin));
+        const tryLoadAndBake = (srcUrl, allowProxyFallback) => {
+            const img = new Image();
+            img.crossOrigin = 'anonymous';
+            img.onload = () => {
                 try {
-                    if (typeof ctx.filter === 'string') {
-                        const r = Math.max(3, Math.min(8, Math.round(blurPx * 0.1)));
-                        ctx.filter = `blur(${r}px) brightness(${brightness})`;
-                        ctx.drawImage(canvas, 0, 0);
-                        ctx.filter = 'none';
-                        filterApplied = true;
-                    }
-                } catch (_) { logCatch('coverBackground', _); }
+                    const canvas = document.createElement('canvas');
+                    canvas.width = BAKE_SIZE;
+                    canvas.height = BAKE_SIZE;
+                    /* CPU 离屏烘焙：避免 GPU-backed canvas 在 toBlob/toDataURL 时触发整管线同步 flush 掉帧 */
+                    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+                    if (!ctx) return resolve(imageUrl);
 
-                /* 3. 若 ctx.filter 不可用，使用经典双重下采样柔化 + 压暗 */
-                if (!filterApplied) {
-                    const smallCanvas = document.createElement('canvas');
-                    smallCanvas.width = 48;
-                    smallCanvas.height = 48;
-                    const sctx = smallCanvas.getContext('2d');
-                    if (sctx) {
-                        sctx.drawImage(canvas, 0, 0, 48, 48);
-                        ctx.clearRect(0, 0, BAKE_SIZE, BAKE_SIZE);
-                        ctx.imageSmoothingEnabled = true;
-                        ctx.drawImage(smallCanvas, 0, 0, BAKE_SIZE, BAKE_SIZE);
+                    /* 1. 略微过扫描绘制到离屏画布（外扩 12% 防止高斯模糊在画布四边产生暗边） */
+                    const bleed = Math.round(BAKE_SIZE * 0.12);
+                    ctx.imageSmoothingEnabled = true;
+                    ctx.imageSmoothingQuality = 'high';
+                    ctx.drawImage(img, -bleed, -bleed, BAKE_SIZE + bleed * 2, BAKE_SIZE + bleed * 2);
+
+                    /* 2. 双趟柔和离屏高斯模糊 + 轻度饱和度增益（与极致档 60px 实时模糊观感一致，零逐帧 GPU 卷积） */
+                    let filterApplied = false;
+                    try {
+                        if (typeof ctx.filter === 'string') {
+                            const tmp = document.createElement('canvas');
+                            tmp.width = BAKE_SIZE;
+                            tmp.height = BAKE_SIZE;
+                            const tctx = tmp.getContext('2d', { willReadFrequently: true });
+                            const scaleRatio = BAKE_SIZE / 160;
+                            const r = Math.max(6, Math.min(24, Math.round(effBlur * 0.16 * scaleRatio)));
+                            if (tctx) {
+                                tctx.filter = `blur(${r}px) saturate(1.28)`;
+                                tctx.drawImage(canvas, 0, 0);
+                                ctx.clearRect(0, 0, BAKE_SIZE, BAKE_SIZE);
+                                ctx.filter = `blur(${Math.max(4, Math.round(r * 0.65))}px) brightness(${brightness})`;
+                                ctx.drawImage(tmp, 0, 0);
+                                ctx.filter = 'none';
+                            } else {
+                                ctx.filter = `blur(${r}px) saturate(1.25) brightness(${brightness})`;
+                                ctx.drawImage(canvas, 0, 0);
+                                ctx.filter = 'none';
+                            }
+                            filterApplied = true;
+                        }
+                    } catch (_) { logCatch('coverBackground', _); }
+
+                    /* 3. 若 ctx.filter 不可用，使用双重平滑下采样柔化 + 压暗 */
+                    if (!filterApplied) {
+                        const smallCanvas = document.createElement('canvas');
+                        smallCanvas.width = 24;
+                        smallCanvas.height = 24;
+                        const sctx = smallCanvas.getContext('2d');
+                        if (sctx) {
+                            sctx.imageSmoothingEnabled = true;
+                            sctx.drawImage(canvas, 0, 0, 24, 24);
+                            ctx.clearRect(0, 0, BAKE_SIZE, BAKE_SIZE);
+                            ctx.imageSmoothingEnabled = true;
+                            ctx.drawImage(smallCanvas, 0, 0, BAKE_SIZE, BAKE_SIZE);
+                        }
+                        ctx.fillStyle = `rgba(0, 0, 0, ${Math.max(0, Math.min(1, 1 - brightness))})`;
+                        ctx.fillRect(0, 0, BAKE_SIZE, BAKE_SIZE);
                     }
-                    ctx.fillStyle = `rgba(0, 0, 0, ${Math.max(0, Math.min(1, 1 - brightness))})`;
+
+                    /* 4. 柔和暗角渐变：提升文字/玻璃卡片对比度，且避免平滑渐变带状色块 */
+                    const vg = ctx.createRadialGradient(
+                        BAKE_SIZE * 0.5, BAKE_SIZE * 0.45, BAKE_SIZE * 0.18,
+                        BAKE_SIZE * 0.5, BAKE_SIZE * 0.5, BAKE_SIZE * 0.78
+                    );
+                    vg.addColorStop(0, 'rgba(0, 0, 0, 0)');
+                    vg.addColorStop(1, 'rgba(4, 6, 12, 0.24)');
+                    ctx.fillStyle = vg;
                     ctx.fillRect(0, 0, BAKE_SIZE, BAKE_SIZE);
-                }
 
-                const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
-                if (prebakedBlurCache.size >= MAX_PREBAKE_CACHE) {
-                    const firstKey = prebakedBlurCache.keys().next().value;
-                    prebakedBlurCache.delete(firstKey);
+                    /* 优先异步 canvas.toBlob(WebP) + ObjectURL（后台编码零阻塞主线程），不可用时退回 toDataURL */
+                    const commitBakedUrl = (bakedUrl) => {
+                        if (!bakedUrl) return resolve(imageUrl);
+                        if (prebakedBlurCache.size >= MAX_PREBAKE_CACHE) {
+                            const firstKey = prebakedBlurCache.keys().next().value;
+                            const evicted = prebakedBlurCache.get(firstKey);
+                            prebakedBlurCache.delete(firstKey);
+                            if (typeof evicted === 'string' && evicted.startsWith('blob:') && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+                                try { URL.revokeObjectURL(evicted); } catch (_r) { /* ignore */ }
+                            }
+                        }
+                        prebakedBlurCache.set(cacheKey, bakedUrl);
+                        resolve(bakedUrl);
+                    };
+
+                    if (typeof canvas.toBlob === 'function' && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+                        canvas.toBlob((blob) => {
+                            if (blob && blob.size > 0) {
+                                commitBakedUrl(URL.createObjectURL(blob));
+                                return;
+                            }
+                            try {
+                                commitBakedUrl(canvas.toDataURL('image/jpeg', 0.92));
+                            } catch (_f) {
+                                resolve(imageUrl);
+                            }
+                        }, 'image/webp', 0.90);
+                    } else {
+                        let dataUrl = '';
+                        try {
+                            const webp = canvas.toDataURL('image/webp', 0.92);
+                            if (webp && webp.startsWith('data:image/webp')) dataUrl = webp;
+                        } catch (_) { /* 静默回退 */ }
+                        if (!dataUrl) dataUrl = canvas.toDataURL('image/jpeg', 0.94);
+                        commitBakedUrl(dataUrl);
+                    }
+                } catch (_e) {
+                    if (allowProxyFallback && isExternalHttp) {
+                        tryLoadAndBake(`/proxy?url=${encodeURIComponent(imageUrl)}`, false);
+                        return;
+                    }
+                    resolve(imageUrl);
                 }
-                prebakedBlurCache.set(cacheKey, dataUrl);
-                resolve(dataUrl);
-            } catch (e) {
+            };
+            img.onerror = () => {
+                if (allowProxyFallback && isExternalHttp) {
+                    tryLoadAndBake(`/proxy?url=${encodeURIComponent(imageUrl)}`, false);
+                    return;
+                }
                 resolve(imageUrl);
-            }
+            };
+            img.src = srcUrl;
         };
-        img.onerror = () => resolve(imageUrl);
-        img.src = imageUrl;
+        tryLoadAndBake(imageUrl, true);
     });
 }
 
@@ -406,6 +488,7 @@ function setBlurBackground(imageUrl) {
 
             const applyBgImage = (urlToSet, isBaked) => {
                 if (myGen !== bgGen) return;
+                inactiveLayer.classList.toggle('is-prebaked', !!isBaked);
                 inactiveLayer.style.backgroundImage = `url("${urlToSet}")`;
                 inactiveLayer.style.filter = (isBaked || !playerConfig.enableBlurBackground)
                     ? 'none'
@@ -430,12 +513,17 @@ function setBlurBackground(imageUrl) {
                 activeBgIndex = 1 - activeBgIndex;
             };
 
-            if (usePrebaked && playerConfig.enableBlurBackground) {
-                /* ★ 预烘焙模式：异步离屏微缩模糊 + 压暗一次性生成，CSS filter 置 none，
-                   免除每帧高斯卷积计算，后续 bgSway 旋转只变换纯位图，CPU 零压力 */
-                generatePrebakedBlurBackground(imageUrl, blurPx, brightness).then(bakedUrl => {
+            const wantBake = (usePrebaked || blurPx >= 18) && playerConfig.enableBlurBackground;
+            if (wantBake) {
+                /* ★ 全档位预烘焙优化：blur >= 18px 时离屏一次性烘焙为 256×256（低配 160×160）
+                   平滑 WebP 位图并设 filter: none，彻底消除 150%×150% 旋转层每帧实时 60px 高斯卷积；
+                   若跨域图无法导出 dataURL 则自动回落到实时 CSS filter，绝不丢模糊效果。 */
+                const bakeSize = usePrebaked ? 160 : 256;
+                inactiveLayer.dataset.rawBgUrl = imageUrl;
+                generatePrebakedBlurBackground(imageUrl, blurPx, brightness, bakeSize).then(bakedUrl => {
                     if (myGen !== bgGen) return;
-                    applyBgImage(bakedUrl, true);
+                    const actuallyBaked = typeof bakedUrl === 'string' && bakedUrl.startsWith('data:');
+                    applyBgImage(bakedUrl, actuallyBaked);
                     tryCrossfade();
                 }).catch(() => {
                     if (myGen !== bgGen) return;
@@ -443,6 +531,7 @@ function setBlurBackground(imageUrl) {
                     tryCrossfade();
                 });
             } else {
+                inactiveLayer.dataset.rawBgUrl = imageUrl;
                 applyBgImage(imageUrl, false);
                 /* 预加载图片，加载完成后淡入 */
                 const img = new Image();

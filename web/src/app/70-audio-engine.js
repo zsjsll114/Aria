@@ -24,7 +24,116 @@ import { frame as probeFrame, registerLoop } from '../core/frameProbe.js';
 import { registerAudioListener, onRoleSwap } from '../core/dualDeck.js';
 import { crossfaderPhase, abortCrossfade, automixSwapJustCompleted } from '../core/automix/crossfader.js';
 import { bindProgressHoverTip, calcProgressPercent, hideProgressTimeTip, showProgressTimeTip } from '../core/progressPreview.js';
-import { isBackgroundThrottled } from '../core/backgroundThrottle.js';
+import { isBackgroundHidden } from '../core/backgroundThrottle.js';
+
+/* ★ 高精度单调音频时钟插值器（2026-12-01）：
+   在虚拟机（VMware/VirtualBox/QEMU/Hyper-V）与部分 Windows 虚拟声卡/音频缓冲下，
+   <audio>.currentTime 仅随音频缓冲回调每 ~200-250ms 跳变一次（~4-5Hz），
+   即使 rAF 跑在 30~60fps，歌词逐字高亮也会被锁死在 <5fps 的“幻灯片”步进。
+   此处将原生 audio.currentTime 锚定到 performance.now() 按 playbackRate 做单调平滑插值，
+   同时把外推上限严格限制在 +320ms 内并在缓冲/暂停/seek 时立刻重锚，既杜绝掉帧又绝不漂移。 */
+const _smoothClock = {
+    valid: false,
+    lastRawSec: 0,
+    anchorSec: 0,
+    anchorPerf: 0,
+    smoothSec: 0,
+    rawTickCount: 0,
+    rawTickWindowStart: 0,
+    rawTickHz: 0,
+    lastSamplePerf: 0,
+};
+
+function _publishClockMetrics(nowTs) {
+    if (typeof window === 'undefined' || !window.Aria) return;
+    let m = window.Aria.__lyricsPerfMetrics;
+    if (!m) {
+        m = { audioTickHz: 0, paintFps: 0, paintCount: 0, paintWindowStart: 0, lastPaintTs: 0 };
+        window.Aria.__lyricsPerfMetrics = m;
+    }
+    m.audioTickHz = _smoothClock.rawTickHz;
+    m.lastClockTs = nowTs;
+}
+
+function resetSmoothAudioClock(sec) {
+    const now = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+    const s = Number.isFinite(sec) ? Math.max(0, sec) : 0;
+    _smoothClock.valid = true;
+    _smoothClock.lastRawSec = s;
+    _smoothClock.anchorSec = s;
+    _smoothClock.anchorPerf = now;
+    _smoothClock.smoothSec = s;
+    _smoothClock.lastSamplePerf = now;
+}
+
+function sampleSmoothAudioTimeMs(nowTs) {
+    const now = (typeof nowTs === 'number' && nowTs > 0)
+        ? nowTs
+        : ((typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now());
+    const rawSec = (audio && Number.isFinite(audio.currentTime)) ? Math.max(0, audio.currentTime) : 0;
+    const rate = (audio && Number.isFinite(audio.playbackRate) && audio.playbackRate > 0) ? audio.playbackRate : 1;
+
+    if (!_smoothClock.valid || !audio || audio.paused || !isPlaying) {
+        resetSmoothAudioClock(rawSec);
+        return rawSec * 1000;
+    }
+
+    /* 统计原生 audio.currentTime 真实刷新频率（用于调试浮窗定位声卡粗步进） */
+    if (!_smoothClock.rawTickWindowStart) _smoothClock.rawTickWindowStart = now;
+    const rawChanged = Math.abs(rawSec - _smoothClock.lastRawSec) > 0.0005;
+    if (rawChanged) {
+        _smoothClock.rawTickCount++;
+        const winMs = now - _smoothClock.rawTickWindowStart;
+        if (winMs >= 800) {
+            _smoothClock.rawTickHz = (_smoothClock.rawTickCount * 1000) / winMs;
+            _smoothClock.rawTickCount = 0;
+            _smoothClock.rawTickWindowStart = now;
+            _publishClockMetrics(now);
+        }
+
+        const err = rawSec - _smoothClock.smoothSec;
+        /* 大跳转（seek/切歌/异常回退 > 260ms）立刻硬对齐 */
+        if (Math.abs(err) > 0.26 || rawSec < _smoothClock.lastRawSec - 0.05) {
+            _smoothClock.anchorSec = rawSec;
+            _smoothClock.anchorPerf = now;
+            _smoothClock.smoothSec = rawSec;
+        } else if (rawSec >= _smoothClock.smoothSec) {
+            /* 原生时钟追上或略超预测值：以原生值重锚，保持严格前向 */
+            _smoothClock.anchorSec = rawSec;
+            _smoothClock.anchorPerf = now;
+            _smoothClock.smoothSec = rawSec;
+        } else {
+            /* 预测略微超前原生值（常见于声卡抖动 5~40ms）：温和收拢锚点但不倒退，消除逐字回跳 */
+            const nudged = Math.max(rawSec, _smoothClock.smoothSec + err * 0.25);
+            _smoothClock.anchorSec = nudged;
+            _smoothClock.anchorPerf = now;
+            _smoothClock.smoothSec = Math.max(_smoothClock.smoothSec, nudged);
+        }
+        _smoothClock.lastRawSec = rawSec;
+        _smoothClock.lastSamplePerf = now;
+        return _smoothClock.smoothSec * 1000;
+    }
+
+    /* 原生值未跳变：在两次音频缓冲回调之间做受限单调外推（缓冲/停滞时不外推） */
+    const buffering = Boolean(typeof isBuffering !== 'undefined' && isBuffering) || (audio.readyState < 3);
+    if (!buffering) {
+        const dtSec = Math.max(0, (now - _smoothClock.anchorPerf) / 1000) * rate;
+        const maxLead = 0.32 * rate;
+        const est = Math.min(_smoothClock.lastRawSec + maxLead, _smoothClock.anchorSec + dtSec);
+        if (est > _smoothClock.smoothSec) {
+            _smoothClock.smoothSec = est;
+        }
+    }
+    const winMs = now - _smoothClock.rawTickWindowStart;
+    if (winMs >= 1200) {
+        _smoothClock.rawTickHz = (_smoothClock.rawTickCount * 1000) / winMs;
+        _smoothClock.rawTickCount = 0;
+        _smoothClock.rawTickWindowStart = now;
+        _publishClockMetrics(now);
+    }
+    _smoothClock.lastSamplePerf = now;
+    return _smoothClock.smoothSec * 1000;
+}
 
 /* ★ 播放态 UI 同步（Automix 角色顶替专用入口）。
    为什么需要它：Automix 交接时 dualDeck.swapRoles() 会把常驻监听搬到新活跃
@@ -48,9 +157,13 @@ function applyPlayingState() {
         }
 
 /* 角色顶替后立刻对齐一次（新 A 已在播放，见上方注释） */
-onRoleSwap(() => applyPlayingState());
+onRoleSwap(() => {
+    resetSmoothAudioClock(audio ? audio.currentTime : 0);
+    applyPlayingState();
+});
 
 registerAudioListener('play', () => {
+            resetSmoothAudioClock(audio ? audio.currentTime : 0);
             applyPlayingState();
             /* 音量保护：如果音量被淡出到0但未恢复，播放时立即恢复 */
             if (audio.volume === 0 && volume > 0) {
@@ -63,7 +176,12 @@ registerAudioListener('play', () => {
         });
 
 registerAudioListener('pause', () => {
+            resetSmoothAudioClock(audio ? audio.currentTime : 0);
             applyPlayingState();
+        });
+
+registerAudioListener('ratechange', () => {
+            resetSmoothAudioClock(audio ? audio.currentTime : 0);
         });
 
 /* 卡死检测本体已迁入 core/stallDetector.js（core 层接管第 1 个模块，2026-09-25）。
@@ -105,20 +223,36 @@ registerAudioListener('error', () => {
 let _lastFgSyncAt = 0;
 if (typeof document !== 'undefined') {
             document.addEventListener('visibilitychange', () => {
-                if (!document.hidden && !isBackgroundThrottled()) {
+                if (!document.hidden && !isBackgroundHidden()) {
                     syncForegroundLyricsNow();
                 }
             });
+            /* 从浏览页切回播放舞台时立即把歌词高亮与视觉引擎对齐到当前毫秒，消除休眠恢复闪跳 */
+            if (typeof MutationObserver !== 'undefined' && document.body) {
+                let _wasHubOpen = document.body.classList.contains('aria-hub-open');
+                const _stageReturnMo = new MutationObserver(() => {
+                    const isHub = document.body.classList.contains('aria-hub-open');
+                    if (_wasHubOpen && !isHub && !document.hidden) {
+                        syncForegroundLyricsNow();
+                    }
+                    _wasHubOpen = isHub;
+                });
+                _stageReturnMo.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+            }
         }
 
 registerAudioListener('timeupdate', () => {
-            currentTime = audio.currentTime * 1000;
-            if (isBackgroundThrottled()) {
+            if (!isLyricsLoopRunning) {
+                currentTime = audio.currentTime * 1000;
+                resetSmoothAudioClock(audio.currentTime);
+            }
+            if (isBackgroundHidden()) {
+                currentTime = audio.currentTime * 1000;
                 syncBgActiveLineIndex(currentTime);
                 return;
             }
             /* ★ 性能（2026-11-19）：60fps 主 rAF 循环正在驱动时，禁止 timeupdate（~4Hz 异相回调）
-               重复调用视觉引擎 update()，消除周期性双更新与帧间隔抖动。 */
+               重复调用视觉引擎 update() 或用旧缓冲时间覆写单调插值时钟，消除周期性双更新与回跳。 */
             if (isLyricsLoopRunning) return;
             if (pvEngineInstance && currentViewMode === 'pv') {
                 pvEngineInstance.update((currentTime + lyricOffset) / 1000);
@@ -159,11 +293,14 @@ function syncBgActiveLineIndex(tMs) {
     }
 }
 
+let _lastHubPosAt = 0;
+let _lastStagePosAt = 0;
+
 function lyricsAnimationLoop(ts) {
             if (!isLyricsLoopRunning) return;
-            /* 后台节流且桌面歌词开着时降频到 ~10Hz 轻量时间同步：
-               只推进 currentTime 与 activeLineIndex 供桌面歌词窗口，跳过主窗 DOM 与全部视觉引擎 */
-            if (isBackgroundThrottled()) {
+            /* 仅真正最小化/后台不可见（TIER_HIDDEN）才降频；窗口失焦但可见（TIER_IDLE）保持全帧歌词渲染，
+               避免主窗仍然可见时歌词被杀停或跌成 ~4fps timeupdate。 */
+            if (isBackgroundHidden()) {
                 let dtkOn = false;
                 try { dtkOn = typeof localStorage !== 'undefined' && localStorage.getItem('aria_dtk_enabled') === '1'; } catch { /* ignore */ }
                 if (dtkOn && audio.src && !audio.paused && isPlaying) {
@@ -180,38 +317,70 @@ function lyricsAnimationLoop(ts) {
                 return;
             }
             probeFrame(HL_PROBE_SOURCE, ts);
+            const hubOpen = typeof document !== 'undefined' && document.body && document.body.classList.contains('aria-hub-open');
 
             /* ★ 接管只读显示模式：NPS 虚拟时钟驱动歌词高亮/进度（audio 未加载歌曲） */
             const np = (typeof window !== 'undefined' && window.Aria) ? window.Aria.get('__npDisplay') : null;
             if (np && np.active && typeof window.Aria.__npClock === 'function') {
                 currentTime = Math.max(0, window.Aria.__npClock()) * 1000;
-                updateLyricsHighlight();
-                updatePlaybackPosition();
-                if (pvEngineInstance && currentViewMode === 'pv') {
-                    pvEngineInstance.update((currentTime + lyricOffset) / 1000);
-                }
-                if (tunnelEngineInstance && currentViewMode === 'tunnel') {
-                    tunnelEngineInstance.update((currentTime + lyricOffset) / 1000);
-                }
-                if (mainVisManager && mainVisManager.has(currentViewMode)) {
-                    mainVisManager.update((currentTime + lyricOffset) / 1000);
+                if (hubOpen) {
+                    syncBgActiveLineIndex(currentTime);
+                    const nowTs = typeof ts === 'number' ? ts : performance.now();
+                    if (nowTs - _lastHubPosAt >= 50) {
+                        _lastHubPosAt = nowTs;
+                        updatePlaybackPosition();
+                    }
+                } else {
+                    updateLyricsHighlight();
+                    const nowTs = typeof ts === 'number' ? ts : performance.now();
+                    if (nowTs - _lastStagePosAt >= 50) {
+                        _lastStagePosAt = nowTs;
+                        updatePlaybackPosition();
+                    }
+                    if (pvEngineInstance && currentViewMode === 'pv') {
+                        pvEngineInstance.update((currentTime + lyricOffset) / 1000);
+                    }
+                    if (tunnelEngineInstance && currentViewMode === 'tunnel') {
+                        tunnelEngineInstance.update((currentTime + lyricOffset) / 1000);
+                    }
+                    if (mainVisManager && mainVisManager.has(currentViewMode)) {
+                        mainVisManager.update((currentTime + lyricOffset) / 1000);
+                    }
                 }
                 lyricsRafId = requestAnimationFrame(lyricsAnimationLoop);
                 return;
             }
 
             if (audio.src && !audio.paused && isPlaying) {
-                currentTime = audio.currentTime * 1000;
-                updateLyricsHighlight();
-                updatePlaybackPosition();
-                if (pvEngineInstance && currentViewMode === 'pv') {
-                    pvEngineInstance.update((currentTime + lyricOffset) / 1000);
+                const isDraggingProg = Boolean(typeof window !== 'undefined' && window.Aria && window.Aria.__draggingProgress);
+                if (!isDraggingProg) {
+                    currentTime = sampleSmoothAudioTimeMs(ts);
                 }
-                if (tunnelEngineInstance && currentViewMode === 'tunnel') {
-                    tunnelEngineInstance.update((currentTime + lyricOffset) / 1000);
-                }
-                if (mainVisManager && mainVisManager.has(currentViewMode)) {
-                    mainVisManager.update((currentTime + lyricOffset) / 1000);
+                if (hubOpen) {
+                    /* 浏览页遮盖播放舞台时：跳过不可见舞台逐字 DOM 重绘与后台 3D/Pixi 视觉引擎更新，
+                       仅保持底部播放栏 20Hz 顺滑进度 + 轻量活动行同步（桌面歌词/手机遥控器零延迟） */
+                    syncBgActiveLineIndex(currentTime);
+                    const nowTs = typeof ts === 'number' ? ts : performance.now();
+                    if (!isDraggingProg && nowTs - _lastHubPosAt >= 50) {
+                        _lastHubPosAt = nowTs;
+                        updatePlaybackPosition();
+                    }
+                } else {
+                    updateLyricsHighlight();
+                    const nowTs = typeof ts === 'number' ? ts : performance.now();
+                    if (!isDraggingProg && nowTs - _lastStagePosAt >= 50) {
+                        _lastStagePosAt = nowTs;
+                        updatePlaybackPosition();
+                    }
+                    if (pvEngineInstance && currentViewMode === 'pv') {
+                        pvEngineInstance.update((currentTime + lyricOffset) / 1000);
+                    }
+                    if (tunnelEngineInstance && currentViewMode === 'tunnel') {
+                        tunnelEngineInstance.update((currentTime + lyricOffset) / 1000);
+                    }
+                    if (mainVisManager && mainVisManager.has(currentViewMode)) {
+                        mainVisManager.update((currentTime + lyricOffset) / 1000);
+                    }
                 }
                 lyricsRafId = requestAnimationFrame(lyricsAnimationLoop);
             } else {
@@ -289,6 +458,7 @@ registerAudioListener('ended', () => {
 /* ★ 修复：统一的 seeked 事件处理，确保所有跳转方式（键盘、进度条拖拽、程序跳转）
            都能正确重置滚动状态、更新虚拟渲染、滚动到正确位置 */
 registerAudioListener('seeked', () => {
+            resetSmoothAudioClock(audio.currentTime);
             currentTime = audio.currentTime * 1000;
             isUserScrolling = false;
             if (scrollTimeout) { clearTimeout(scrollTimeout); }
@@ -299,21 +469,33 @@ registerAudioListener('seeked', () => {
             }
         });
 
-/* 进度条点击与拖拽定位 + 悬停时间预览 */
+/* 进度条点击与拖拽定位：拖动期间仅预览时间与进度条，松手后一次性 seek 避免音频进程堵塞 */
 let _isDraggingMainProgress = false;
 let _suppressMainProgressClick = false;
-function _seekMainProgressFromPointer(e) {
+let _pendingMainSeekSec = null;
+function _previewMainProgressFromPointer(e) {
             if ((typeof window !== 'undefined' && window.Aria && window.Aria.__npActive && window.Aria.__npActive())) return; /* 接管只读：不可拖 */
             const duration = getDuration();
             if (!progressTrack || duration <= 0) return;
             const rect = progressTrack.getBoundingClientRect();
             const percent = calcProgressPercent(e.clientX, rect);
             const targetSec = percent * (duration / 1000);
-            audio.currentTime = targetSec;
-            currentTime = targetSec * 1000;
+            _pendingMainSeekSec = targetSec;
+            if (progressEl) progressEl.style.width = `${percent * 100}%`;
+            if (currentTimeEl) currentTimeEl.textContent = formatTime(targetSec * 1000);
+            showProgressTimeTip(progressTrack, e.clientX, duration);
+        }
+function _commitMainProgressSeek(targetSec) {
+            if (targetSec === null || !Number.isFinite(targetSec)) return;
+            const duration = getDuration();
+            if (duration <= 0) return;
+            const clampedSec = Math.max(0, Math.min(duration / 1000, targetSec));
+            audio.currentTime = clampedSec;
+            resetSmoothAudioClock(clampedSec);
+            currentTime = clampedSec * 1000;
+            const percent = duration > 0 ? Math.max(0, Math.min(1, currentTime / duration)) : 0;
             if (progressEl) progressEl.style.width = `${percent * 100}%`;
             if (currentTimeEl) currentTimeEl.textContent = formatTime(currentTime);
-            showProgressTimeTip(progressTrack, e.clientX, duration);
             isUserScrolling = false;
             if (scrollTimeout) { clearTimeout(scrollTimeout); }
             updateLyricsHighlight();
@@ -328,18 +510,23 @@ progressTrack?.addEventListener('mousedown', (e) => {
             if ((typeof window !== 'undefined' && window.Aria && window.Aria.__npActive && window.Aria.__npActive())) return;
             if (getDuration() <= 0) return;
             _isDraggingMainProgress = true;
-            _seekMainProgressFromPointer(e);
+            if (typeof window !== 'undefined' && window.Aria) window.Aria.__draggingProgress = true;
+            _previewMainProgressFromPointer(e);
             e.preventDefault();
         });
 if (typeof document !== 'undefined') {
             document.addEventListener('mousemove', (e) => {
-                if (_isDraggingMainProgress) _seekMainProgressFromPointer(e);
+                if (_isDraggingMainProgress) _previewMainProgressFromPointer(e);
             });
             document.addEventListener('mouseup', () => {
                 if (!_isDraggingMainProgress) return;
                 _isDraggingMainProgress = false;
+                if (typeof window !== 'undefined' && window.Aria) window.Aria.__draggingProgress = false;
                 _suppressMainProgressClick = true;
                 hideProgressTimeTip();
+                const target = _pendingMainSeekSec;
+                _pendingMainSeekSec = null;
+                _commitMainProgressSeek(target);
                 requestAnimationFrame(() => { _suppressMainProgressClick = false; });
             });
         }
@@ -348,7 +535,11 @@ progressTrack?.addEventListener('click', (e) => {
                 _suppressMainProgressClick = false;
                 return;
             }
-            _seekMainProgressFromPointer(e);
+            _previewMainProgressFromPointer(e);
+            const target = _pendingMainSeekSec;
+            _pendingMainSeekSec = null;
+            _commitMainProgressSeek(target);
+            hideProgressTimeTip();
         });
 
 /* 音量控制（对数曲线：手柄位置 → dB 均匀步进 → 声压，见 utils/volumeCurve.js） */
@@ -372,9 +563,13 @@ function persistVolume(v) {
 
 function updateVolume(newVolume) {
             if ((typeof window !== 'undefined' && window.Aria && window.Aria.__npActive && window.Aria.__npActive())) return; /* 接管只读：音量不可调 */
-            volume = Math.max(0, Math.min(100, newVolume));
+            volume = Math.max(0, Math.min(100, Number(newVolume) || 0));
+            audio.muted = volume <= 0;
             audio.volume = volumePercentToGain(volume);
             if (volumeBar) volumeBar.style.width = `${volume}%`;
+            if (typeof window !== 'undefined' && window.Aria && typeof window.Aria.__syncBottomBarVolume === 'function') {
+                try { window.Aria.__syncBottomBarVolume(); } catch (e) { logCatch('audioEngine', e); }
+            }
             persistVolume(volume);
         }
 globalThis.updateVolume = updateVolume;
@@ -469,6 +664,7 @@ function syncForegroundLyricsNow() {
     _lastFgSyncAt = now;
     stopLyricsLoop();
     const tSec = (audio && Number.isFinite(audio.currentTime)) ? audio.currentTime : (currentTime / 1000 || 0);
+    resetSmoothAudioClock(tSec);
     currentTime = Math.max(0, tSec * 1000);
     /* ★ 切回前台时先清掉全部残留 .line.active，再重置 activeLineIndex 强制重刷，
        彻底防止后台同步改过索引后旧句残留叠加、飞入模式后续句变小。 */

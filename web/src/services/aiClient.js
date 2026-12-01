@@ -142,6 +142,7 @@ export function geminiMaxOutput(model) {
  * 发送 Gemini 文本/多模态生成请求
  * @param {Object} params
  * @param {string} params.prompt 用户 Prompt
+ * @param {Array<any>} [params.inlineParts] 多模态附件段
  * @param {string} [params.systemInstruction] 系统指令
  * @param {string} [params.apiKey] API Key
  * @param {string} [params.apiBase] 反代或官方 Base
@@ -156,6 +157,7 @@ export function geminiMaxOutput(model) {
  */
 export async function geminiGenerateContent({
     prompt,
+    inlineParts = [],
     systemInstruction = '',
     apiKey = '',
     apiBase = GEMINI_DEFAULT_BASE,
@@ -191,9 +193,14 @@ export async function geminiGenerateContent({
         genConfig.temperature = 0.7;
     }
 
+    /** @type {any[]} */
+    const userParts = Array.isArray(inlineParts) && inlineParts.length
+        ? [...inlineParts, { text: prompt }]
+        : [{ text: prompt }];
+
     /** @type {{contents: any[], generationConfig: any, systemInstruction?: any}} */
     const bodyObj = {
-        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        contents: [{ role: 'user', parts: userParts }],
         generationConfig: genConfig
     };
     if (systemInstruction && systemInstruction.trim()) {

@@ -188,16 +188,46 @@
 
 #hwDetails {
     margin-top: 4px;
+    interpolate-size: allow-keywords;
+}
+
+#hwDetails::details-content {
+    block-size: 0;
+    opacity: 0;
+    overflow: clip;
+    transition:
+        block-size var(--d-slow) var(--e-enter),
+        opacity var(--d-base) var(--e-enter-soft),
+        content-visibility var(--d-slow) allow-discrete;
+}
+
+#hwDetails[open]::details-content {
+    block-size: auto;
+    opacity: 1;
 }
 
 #hwDetails summary {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
     cursor: pointer;
     color: rgba(255, 255, 255, 0.45);
     font-size: 12px;
     user-select: none;
     list-style: none;
     outline: none;
-    transition: color 0.15s ease;
+    transition: color var(--d-fast) var(--e-enter-soft);
+}
+
+#hwDetails summary::before {
+    content: '▸';
+    display: inline-block;
+    font-size: 10px;
+    transition: transform var(--d-base) var(--e-enter);
+}
+
+#hwDetails[open] > summary::before {
+    transform: rotate(90deg);
 }
 
 #hwDetails summary::-webkit-details-marker {
@@ -212,6 +242,29 @@
     margin-top: 8px;
     padding-top: 8px;
     border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+#hwDetails[open] > .settings-hw-extra {
+    animation: ariaSettingsExpand var(--d-base) var(--e-enter-soft);
+}
+
+@keyframes ariaSettingsExpand {
+    from {
+        opacity: 0;
+        transform: translateY(-6px);
+    }
+    to {
+        opacity: 1;
+        transform: none;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    #hwDetails::details-content,
+    #hwDetails[open] > .settings-hw-extra {
+        transition-duration: 1ms;
+        animation-duration: 1ms;
+    }
 }
 
 .settings-effects-box {

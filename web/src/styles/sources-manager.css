@@ -1,0 +1,361 @@
+/* ============================================================
+ * sources-manager.css — 设置页「11 平台按需音源中心」样式
+ *
+ * 复刻清晰双列平台勾选矩阵 + Navidrome 独立服务栏 + 按需配置展开卡；
+ * 严格遵循动效令牌规范（仅显式属性过渡 + motion.css 令牌）。
+ * ============================================================ */
+
+.sm-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    margin-bottom: 18px;
+}
+
+.sm-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.sm-title {
+    font-size: 16px;
+    font-weight: 700;
+    color: #fff;
+    line-height: 1.3;
+}
+
+.sm-sub {
+    font-size: 12px;
+    color: rgba(255, 255, 255, 0.62);
+    line-height: 1.55;
+    margin-top: 4px;
+}
+
+.sm-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+}
+
+.sm-card {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 11px 13px;
+    border-radius: 13px;
+    background: rgba(255, 255, 255, 0.045);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    cursor: pointer;
+    transition: background var(--d-fast) var(--e-enter-soft),
+                border-color var(--d-fast) var(--e-enter-soft);
+}
+
+.sm-card:hover {
+    background: rgba(255, 255, 255, 0.085);
+    border-color: rgba(255, 255, 255, 0.2);
+}
+
+.sm-card.is-enabled {
+    background: rgba(var(--aria-accent-rgb), 0.1);
+    border-color: rgba(var(--aria-accent-rgb), 0.48);
+}
+
+.sm-card.is-selected {
+    box-shadow: 0 0 0 1px rgba(var(--aria-accent-rgb), 0.65);
+}
+
+.sm-card-ico {
+    width: 24px;
+    height: 24px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+}
+
+.sm-card-ico svg,
+.sm-card-ico img {
+    width: 22px;
+    height: 22px;
+    display: block;
+    object-fit: cover;
+    border-radius: 5px;
+}
+
+.sm-card-meta {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.sm-card-name {
+    font-size: 13px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.94);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.sm-card-status {
+    font-size: 11px;
+    color: rgba(255, 255, 255, 0.56);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.sm-card-status.is-live {
+    color: #5ee69c;
+}
+
+.sm-card-status.is-warn {
+    color: #ffbd59;
+}
+
+.sm-card-status.is-err {
+    color: #ff7b72;
+}
+
+.sm-check {
+    width: 20px;
+    height: 20px;
+    border-radius: 6px;
+    border: 1.5px solid rgba(255, 255, 255, 0.28);
+    background: rgba(255, 255, 255, 0.04);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    color: #0b0e14;
+    cursor: pointer;
+    padding: 0;
+    transition: background var(--d-fast) var(--e-enter-soft),
+                border-color var(--d-fast) var(--e-enter-soft);
+}
+
+.sm-check.is-on {
+    background: #fff;
+    border-color: #fff;
+}
+
+.sm-check:disabled {
+    opacity: 0.45;
+    cursor: wait;
+}
+
+.sm-notes {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 11.5px;
+    color: rgba(255, 255, 255, 0.52);
+    line-height: 1.55;
+    padding: 2px 4px;
+}
+
+.sm-navidrome-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 14px;
+    border-radius: 13px;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.sm-navidrome-bar.is-enabled {
+    border-color: rgba(var(--aria-accent-rgb), 0.45);
+    background: rgba(var(--aria-accent-rgb), 0.08);
+}
+
+.sm-detail {
+    padding: 14px 16px;
+    border-radius: 14px;
+    background: rgba(255, 255, 255, 0.045);
+    border: 1px solid rgba(255, 255, 255, 0.11);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    transform-origin: top center;
+    animation: smDetailReveal var(--d-base) var(--e-enter);
+}
+
+@keyframes smDetailReveal {
+    from {
+        opacity: 0;
+        transform: translateY(-6px) scale(0.992);
+    }
+    to {
+        opacity: 1;
+        transform: none;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .sm-detail {
+        animation-duration: 1ms;
+    }
+}
+
+.sm-detail-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.sm-detail-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13.5px;
+    font-weight: 600;
+    color: #fff;
+}
+
+.sm-repo-tag {
+    font-size: 11px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.08);
+    color: rgba(255, 255, 255, 0.72);
+}
+
+.sm-form-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+}
+
+.sm-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.sm-field.is-full {
+    grid-column: 1 / -1;
+}
+
+.sm-field label {
+    font-size: 11.5px;
+    color: rgba(255, 255, 255, 0.7);
+}
+
+.sm-input {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 7px 10px;
+    border-radius: 9px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(0, 0, 0, 0.25);
+    color: #fff;
+    font-size: 12px;
+    outline: none;
+    transition: border-color var(--d-fast) var(--e-enter-soft);
+}
+
+.sm-input:focus {
+    border-color: var(--aria-accent);
+}
+
+.sm-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.sm-qr-box {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 10px 12px;
+    border-radius: 11px;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.sm-qr-img {
+    width: 112px;
+    height: 112px;
+    border-radius: 8px;
+    background: #fff;
+    padding: 4px;
+    object-fit: contain;
+}
+
+.sm-lx-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.sm-lx-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 10px;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.sm-lx-item.is-active {
+    border-color: rgba(var(--aria-accent-rgb), 0.55);
+    background: rgba(var(--aria-accent-rgb), 0.1);
+}
+
+.sm-core-host .sm-core-group {
+    margin: 0 !important;
+    padding: 0 !important;
+    background: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
+}
+
+.sm-core-host .sm-core-group::before,
+.sm-core-host .sm-core-group::after {
+    display: none !important;
+}
+
+@media (max-width: 680px) {
+    .sm-grid,
+    .sm-form-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+/* 多音源启用时，搜索页与热门歌单顶栏音源胶囊支持横向滚动不溢出 */
+#searchOverlay .source-toggle,
+#hotPlaylistsOverlay .hp-source-toggle {
+    overflow-x: auto;
+    scrollbar-width: none;
+    max-width: calc(100% - 120px);
+    flex-wrap: nowrap;
+}
+
+#searchOverlay .source-toggle::-webkit-scrollbar,
+#hotPlaylistsOverlay .hp-source-toggle::-webkit-scrollbar {
+    display: none;
+}
+
+#searchOverlay .source-toggle .source-btn,
+#hotPlaylistsOverlay .hp-source-toggle .source-btn {
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+#searchOverlay .source-toggle .source-btn[hidden] {
+    display: none;
+}

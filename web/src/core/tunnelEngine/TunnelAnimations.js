@@ -453,7 +453,10 @@ const DECORATION_LIBRARY = {
   },
   'cloud': (rng, c) => {
     const x = 120 + rng() * 180, y = 150 + rng() * 180;
-    return `<g filter="url(#tunnel-blur-deco)" opacity="0.3"><circle cx="${N(x)}" cy="${N(y)}" r="46" fill="${c}"/><circle cx="${N(x + 52)}" cy="${N(y + 10)}" r="36" fill="${c}"/><circle cx="${N(x - 48)}" cy="${N(y + 14)}" r="32" fill="${c}"/></g>`;
+    const isSw = (typeof window !== 'undefined' && window.__isSoftwareRenderer)
+      || (typeof document !== 'undefined' && document.documentElement && document.documentElement.classList.contains('is-software-renderer'));
+    const fAttr = isSw ? '' : ' filter="url(#tunnel-blur-deco)"';
+    return `<g${fAttr} opacity="0.3"><circle cx="${N(x)}" cy="${N(y)}" r="46" fill="${c}"/><circle cx="${N(x + 52)}" cy="${N(y + 10)}" r="36" fill="${c}"/><circle cx="${N(x - 48)}" cy="${N(y + 14)}" r="32" fill="${c}"/></g>`;
   },
   'organic-blob': (rng, c) => `<path d="M 250 ${N(140 + rng() * 40)} C ${N(330 + rng() * 40)} ${N(150 + rng() * 60)}, ${N(360 + rng() * 30)} ${N(280 + rng() * 50)}, ${N(270 + rng() * 40)} ${N(350 + rng() * 30)} C ${N(180 + rng() * 40)} ${N(380 + rng() * 30)}, ${N(130 + rng() * 40)} ${N(280 + rng() * 50)}, 250 ${N(140 + rng() * 40)} Z" fill="${c}" opacity="0.14"/>`,
   'bokeh': (rng, c) => {

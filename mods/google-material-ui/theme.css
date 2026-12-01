@@ -1,0 +1,4259 @@
+/* ============================================================================
+ * Material 3 Expressive v4.0 — Aria 全域 Android 16 Material 3 Expressive 规范重构
+ *
+ * 严格遵循 Google Material 3 Expressive（m3.material.io · Android 16 / 2025-2026）五大核心支柱：
+ *  1. 真实弹簧物理动效系统（MotionScheme.expressive()）：
+ *     · 基于阻尼谐振方程预计算 CSS linear() 弹簧曲线（Spatial Fast/Default/Slow 过冲回弹 +
+ *       Effects Fast/Default 临界阻尼零闪烁），支持与 Standard 方案实时热切换；
+ *  2. 标志性 Wavy Scrubber 波形进度条（LinearWavyProgressIndicator / Android 16 媒体条）：
+ *     · 播放态活动轨以 60fps CSS 合成器驱动无缝正弦波流淌，暂停/拖动平滑收平为直线，
+ *       搭配 4×24px 竖向药丸滑柄、表面断层间隙与末端止点；
+ *  3. MaterialShapes 35 形状库与动态形变：
+ *     · 12 瓣花边饼干 Cookie-12 / 四叶草 Clover 舞台封面与缓慢旋转柔光花环、
+ *       大尺寸全圆 ↔ 方圆弹簧形变 Play FAB、未选 10px ↔ 选中全圆胶囊 Filter Chips、
+ *       SoftBurst 花形英雄卡装饰与变形加载指示器；
+ *  4. Connected Button Groups 联动按钮组 & Vibrant 鲜活悬浮工具栏：
+ *     · 外圆内方不对称圆角 + 按下弹性扩宽与邻键微让推挤；
+ *     · 鲜活高对比容器配色的 Floating Media Toolbar 与顶角悬浮操作胶囊；
+ *  5. Emphasized 高表现力粗体排版与 SchemeExpressive 鲜活三色调色板：
+ *     · 28px+ 700/800 字重编辑式页面标题 + 等宽数字 + 10 套深浅/封面动态 HCT 鲜活三色方案；
+ *     · 零通配 * 选择器、零 backdrop-filter（锁 60fps）、浅色模式 100% WCAG-AA 对比覆盖。
+ * ============================================================================ */
+
+/* ==================== 1. Material 3 Expressive 系统令牌与真实弹簧物理曲线 ==================== */
+html#ariaRoot {
+  --md-rail-w: 248px;
+
+  /* 默认色板：Android 16 M3 Expressive 莓果薰衣草深色（mod.js 按用户所选 10 套方案 / 封面动态覆写） */
+  --md-sys-color-primary: #e4b7ff;
+  --md-sys-color-primary-hover: #f0d4ff;
+  --md-sys-color-on-primary: #3e0e6e;
+  --md-sys-color-primary-container: #5c2894;
+  --md-sys-color-on-primary-container: #f4e4ff;
+
+  --md-sys-color-secondary: #ffb1c8;
+  --md-sys-color-secondary-container: #632941;
+  --md-sys-color-on-secondary-container: #ffd9e3;
+
+  --md-sys-color-tertiary: #7ee5b6;
+  --md-sys-color-on-tertiary: #003824;
+  --md-sys-color-tertiary-container: #0a5237;
+  --md-sys-color-on-tertiary-container: #b5ffda;
+  --md-tertiary-rgb: 126, 229, 182;
+
+  --md-sys-color-background: #16111d;
+  --md-sys-color-surface: #191321;
+  --md-sys-color-surface-dim: #110d17;
+  --md-sys-color-surface-container-lowest: #0f0b15;
+  --md-sys-color-surface-container-low: #20192a;
+  --md-sys-color-surface-container: #271f33;
+  --md-sys-color-surface-container-high: #322942;
+  --md-sys-color-surface-container-highest: #3f3452;
+
+  --md-sys-color-on-surface: #f0e6f9;
+  --md-sys-color-on-surface-variant: #d1c2e0;
+  --md-sys-color-on-surface-muted: #9c8db0;
+
+  --md-sys-color-outline: #9c8db0;
+  --md-sys-color-outline-variant: #504263;
+
+  --md-sys-color-inverse-surface: #f0e6f9;
+  --md-sys-color-inverse-on-surface: #322940;
+  --md-sys-color-scrim: rgba(12, 8, 18, 0.58);
+
+  --md-sys-color-error: #ffb4ab;
+  --md-sys-color-error-container: #93000a;
+  --md-sys-color-on-error-container: #ffdad6;
+  --md-sys-color-success: #7ce49d;
+  --md-sys-color-warning: #ffb870;
+  --md-chorus-color: #ffd24c;
+
+  /* M3E Vibrant Floating Toolbar 专用高对比令牌 */
+  --md-vibrant-dock-bg: #321e54;
+  --md-vibrant-dock-fg: #f6ebff;
+  --md-vibrant-dock-muted: #d7c2f0;
+  --md-vibrant-dock-track: rgba(246, 235, 255, 0.22);
+  --md-vibrant-fab-bg: #ffb1c8;
+  --md-vibrant-fab-hover: #ffc8d9;
+  --md-vibrant-fab-fg: #4c0f28;
+
+  --md-dock-bg: var(--md-vibrant-dock-bg);
+  --md-dock-fg: var(--md-vibrant-dock-fg);
+  --md-dock-muted: var(--md-vibrant-dock-muted);
+  --md-dock-track: var(--md-vibrant-dock-track);
+  --md-dock-fab-bg: var(--md-vibrant-fab-bg);
+  --md-dock-fab-hover: var(--md-vibrant-fab-hover);
+  --md-dock-fab-fg: var(--md-vibrant-fab-fg);
+
+  --md-state-hover: rgba(240, 230, 249, 0.09);
+  --md-state-pressed: rgba(240, 230, 249, 0.15);
+  --md-state-primary-hover: rgba(228, 183, 255, 0.14);
+  --md-state-primary-pressed: rgba(228, 183, 255, 0.22);
+
+  /* M3 Expressive 扩充圆角标尺 */
+  --md-shape-xs: 6px;
+  --md-shape-sm: 10px;
+  --md-shape-md: 16px;
+  --md-shape-lg: 20px;
+  --md-shape-card: 24px;
+  --md-shape-sheet: 32px;
+  --md-shape-xl: 32px;
+  --md-shape-full: 9999px;
+
+  --md-elev-1: 0 1px 3px rgba(0, 0, 0, 0.26), 0 1px 4px 1px rgba(0, 0, 0, 0.14);
+  --md-elev-2: 0 2px 6px rgba(0, 0, 0, 0.28), 0 4px 12px 2px rgba(0, 0, 0, 0.16);
+  --md-elev-3: 0 6px 16px 3px rgba(0, 0, 0, 0.24), 0 2px 6px rgba(0, 0, 0, 0.30);
+  --md-elev-4: 0 12px 28px 6px rgba(0, 0, 0, 0.28), 0 3px 8px rgba(0, 0, 0, 0.34);
+
+  /* ★ MotionScheme.expressive() 真实阻尼弹簧物理曲线（CSS linear()） ★ */
+  --md-spring-spatial-fast: linear(0, 0.0887, 0.2890, 0.5218, 0.7358, 0.9039, 1.0178, 1.0815, 1.1055, 1.1023, 1.0838, 1.0593, 1.0354, 1.0156, 1.0015, 0.9930, 0.9892, 0.9887, 0.9903, 0.9928, 0.9954, 0.9977, 1);
+  --md-spring-spatial-default: linear(0, 0.0752, 0.2497, 0.4609, 0.6652, 0.8369, 0.9648, 1.0480, 1.0923, 1.1066, 1.1006, 1.0829, 1.0606, 1.0385, 1.0196, 1.0053, 0.9958, 0.9906, 0.9887, 0.9891, 0.9909, 0.9932, 0.9956, 0.9977, 1);
+  --md-spring-spatial-slow: linear(0, 0.0711, 0.2302, 0.4169, 0.5946, 0.7443, 0.8595, 0.9407, 0.9929, 1.0224, 1.0357, 1.0383, 1.0348, 1.0284, 1.0212, 1.0145, 1.0090, 1.0048, 1.0019, 1.0000, 0.9990, 0.9986, 1);
+  --md-spring-effects-fast: linear(0, 0.1219, 0.3374, 0.5372, 0.6916, 0.8009, 0.8743, 0.9220, 0.9523, 0.9711, 0.9826, 0.9897, 1);
+  --md-spring-effects-default: linear(0, 0.1107, 0.3124, 0.5058, 0.6605, 0.7737, 0.8525, 0.9054, 0.9402, 0.9625, 0.9767, 0.9857, 0.9912, 0.9947, 1);
+  --md-motion-expressive: var(--md-spring-spatial-default);
+  --md-dur-fast: 340ms;
+  --md-dur-default: 480ms;
+  --md-dur-slow: 620ms;
+
+  /* Wavy 波形遮罩与 MaterialShapes 归一化矢量遮罩（内联 base64 SVG，零外链） */
+  --m3e-wave-mask-28: url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyOCIgaGVpZ2h0PSIxNiIgdmlld0JveD0iMCAwIDI4IDE2Ij48cGF0aCBkPSJNIC0yOC4wMCA4LjAwIEMgLTI1LjY3IDYuMDEgLTIzLjMzIDQuMjAgLTIxLjAwIDQuMjAgQyAtMTguNjcgNC4yMCAtMTYuMzMgNi4wMSAtMTQuMDAgOC4wMCBDIC0xMS42NyA5Ljk5IC05LjMzIDExLjgwIC03LjAwIDExLjgwIEMgLTQuNjcgMTEuODAgLTIuMzMgOS45OSAwLjAwIDguMDAgQyAyLjMzIDYuMDEgNC42NyA0LjIwIDcuMDAgNC4yMCBDIDkuMzMgNC4yMCAxMS42NyA2LjAxIDE0LjAwIDguMDAgQyAxNi4zMyA5Ljk5IDE4LjY3IDExLjgwIDIxLjAwIDExLjgwIEMgMjMuMzMgMTEuODAgMjUuNjcgOS45OSAyOC4wMCA4LjAwIEMgMzAuMzMgNi4wMSAzMi42NyA0LjIwIDM1LjAwIDQuMjAgQyAzNy4zMyA0LjIwIDM5LjY3IDYuMDEgNDIuMDAgOC4wMCBDIDQ0LjMzIDkuOTkgNDYuNjcgMTEuODAgNDkuMDAgMTEuODAgQyA1MS4zMyAxMS44MCA1My42NyA5Ljk5IDU2LjAwIDguMDAiIGZpbGw9Im5vbmUiIHN0cm9rZT0iYmxhY2siIHN0cm9rZS13aWR0aD0iMy42IiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz48L3N2Zz4=");
+  --m3e-wave-mask-24: url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIxNCIgdmlld0JveD0iMCAwIDI0IDE0Ij48cGF0aCBkPSJNIC0yNC4wMCA3LjAwIEMgLTIyLjAwIDUuMzIgLTIwLjAwIDMuODAgLTE4LjAwIDMuODAgQyAtMTYuMDAgMy44MCAtMTQuMDAgNS4zMiAtMTIuMDAgNy4wMCBDIC0xMC4wMCA4LjY4IC04LjAwIDEwLjIwIC02LjAwIDEwLjIwIEMgLTQuMDAgMTAuMjAgLTIuMDAgOC42OCAwLjAwIDcuMDAgQyAyLjAwIDUuMzIgNC4wMCAzLjgwIDYuMDAgMy44MCBDIDguMDAgMy44MCAxMC4wMCA1LjMyIDEyLjAwIDcuMDAgQyAxNC4wMCA4LjY4IDE2LjAwIDEwLjIwIDE4LjAwIDEwLjIwIEMgMjAuMDAgMTAuMjAgMjIuMDAgOC42OCAyNC4wMCA3LjAwIEMgMjYuMDAgNS4zMiAyOC4wMCAzLjgwIDMwLjAwIDMuODAgQyAzMi4wMCAzLjgwIDM0LjAwIDUuMzIgMzYuMDAgNy4wMCBDIDM4LjAwIDguNjggNDAuMDAgMTAuMjAgNDIuMDAgMTAuMjAgQyA0NC4wMCAxMC4yMCA0Ni4wMCA4LjY4IDQ4LjAwIDcuMDAiIGZpbGw9Im5vbmUiIHN0cm9rZT0iYmxhY2siIHN0cm9rZS13aWR0aD0iMy4yIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz48L3N2Zz4=");
+  --m3e-shape-cookie12: url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMDAgMTAwIj48cGF0aCBkPSJNIDk3LjggNTAuMCBDIDk3LjggNTIuOCA5My40IDU1LjIgOTAuMiA1Ny4xIEMgODcuMCA1OC45IDg2LjUgNjAuOCA4OC4zIDY0LjAgQyA5MC4yIDY3LjEgOTIuOCA3MS41IDkxLjQgNzMuOSBDIDkwLjAgNzYuMyA4NC45IDc2LjIgODEuMiA3Ni4yIEMgNzcuNiA3Ni4yIDc2LjIgNzcuNiA3Ni4yIDgxLjIgQyA3Ni4yIDg0LjkgNzYuMyA5MC4wIDczLjkgOTEuNCBDIDcxLjUgOTIuOCA2Ny4xIDkwLjIgNjQuMCA4OC4zIEMgNjAuOCA4Ni41IDU4LjkgODcuMCA1Ny4xIDkwLjIgQyA1NS4yIDkzLjQgNTIuOCA5Ny44IDUwLjAgOTcuOCBDIDQ3LjIgOTcuOCA0NC44IDkzLjQgNDIuOSA5MC4yIEMgNDEuMSA4Ny4wIDM5LjIgODYuNSAzNi4wIDg4LjMgQyAzMi45IDkwLjIgMjguNSA5Mi44IDI2LjEgOTEuNCBDIDIzLjcgOTAuMCAyMy44IDg0LjkgMjMuOCA4MS4yIEMgMjMuOCA3Ny42IDIyLjQgNzYuMiAxOC44IDc2LjIgQyAxNS4xIDc2LjIgMTAuMCA3Ni4zIDguNiA3My45IEMgNy4yIDcxLjUgOS44IDY3LjEgMTEuNyA2NC4wIEMgMTMuNSA2MC44IDEzLjAgNTguOSA5LjggNTcuMSBDIDYuNiA1NS4yIDIuMiA1Mi44IDIuMiA1MC4wIEMgMi4yIDQ3LjIgNi42IDQ0LjggOS44IDQyLjkgQyAxMy4wIDQxLjEgMTMuNSAzOS4yIDExLjcgMzYuMCBDIDkuOCAzMi45IDcuMiAyOC41IDguNiAyNi4xIEMgMTAuMCAyMy43IDE1LjEgMjMuOCAxOC44IDIzLjggQyAyMi40IDIzLjggMjMuOCAyMi40IDIzLjggMTguOCBDIDIzLjggMTUuMSAyMy43IDEwLjAgMjYuMSA4LjYgQyAyOC41IDcuMiAzMi45IDkuOCAzNi4wIDExLjcgQyAzOS4yIDEzLjUgNDEuMSAxMy4wIDQyLjkgOS44IEMgNDQuOCA2LjYgNDcuMiAyLjIgNTAuMCAyLjIgQyA1Mi44IDIuMiA1NS4yIDYuNiA1Ny4xIDkuOCBDIDU4LjkgMTMuMCA2MC44IDEzLjUgNjQuMCAxMS43IEMgNjcuMSA5LjggNzEuNSA3LjIgNzMuOSA4LjYgQyA3Ni4zIDEwLjAgNzYuMiAxNS4xIDc2LjIgMTguOCBDIDc2LjIgMjIuNCA3Ny42IDIzLjggODEuMiAyMy44IEMgODQuOSAyMy44IDkwLjAgMjMuNyA5MS40IDI2LjEgQyA5Mi44IDI4LjUgOTAuMiAzMi45IDg4LjMgMzYuMCBDIDg2LjUgMzkuMiA4Ny4wIDQxLjEgOTAuMiA0Mi45IEMgOTMuNCA0NC44IDk3LjggNDcuMiA5Ny44IDUwLjAgWiIgZmlsbD0iYmxhY2siLz48L3N2Zz4=");
+  --m3e-shape-clover4: url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMDAgMTAwIj48cGF0aCBkPSJNIDgxLjEgNTAuMCBDIDgxLjEgNTIuNyA4Mi41IDU1LjUgODQuMiA1OS4yIEMgODUuOSA2Mi44IDg3LjggNjcuNCA4OC4xIDcyLjAgQyA4OC40IDc2LjYgODcuMSA4MS4yIDg0LjEgODQuMSBDIDgxLjIgODcuMSA3Ni42IDg4LjQgNzIuMCA4OC4xIEMgNjcuNCA4Ny44IDYyLjggODUuOSA1OS4yIDg0LjIgQyA1NS41IDgyLjUgNTIuNyA4MS4xIDUwLjAgODEuMSBDIDQ3LjMgODEuMSA0NC41IDgyLjUgNDAuOCA4NC4yIEMgMzcuMiA4NS45IDMyLjYgODcuOCAyOC4wIDg4LjEgQyAyMy40IDg4LjQgMTguOCA4Ny4xIDE1LjkgODQuMSBDIDEyLjkgODEuMiAxMS42IDc2LjYgMTEuOSA3Mi4wIEMgMTIuMiA2Ny40IDE0LjEgNjIuOCAxNS44IDU5LjIgQyAxNy41IDU1LjUgMTguOSA1Mi43IDE4LjkgNTAuMCBDIDE4LjkgNDcuMyAxNy41IDQ0LjUgMTUuOCA0MC44IEMgMTQuMSAzNy4yIDEyLjIgMzIuNiAxMS45IDI4LjAgQyAxMS42IDIzLjQgMTIuOSAxOC44IDE1LjkgMTUuOSBDIDE4LjggMTIuOSAyMy40IDExLjYgMjguMCAxMS45IEMgMzIuNiAxMi4yIDM3LjIgMTQuMSA0MC44IDE1LjggQyA0NC41IDE3LjUgNDcuMyAxOC45IDUwLjAgMTguOSBDIDUyLjcgMTguOSA1NS41IDE3LjUgNTkuMiAxNS44IEMgNjIuOCAxNC4xIDY3LjQgMTIuMiA3Mi4wIDExLjkgQyA3Ni42IDExLjYgODEuMiAxMi45IDg0LjEgMTUuOSBDIDg3LjEgMTguOCA4OC40IDIzLjQgODguMSAyOC4wIEMgODcuOCAzMi42IDg1LjkgMzcuMiA4NC4yIDQwLjggQyA4Mi41IDQ0LjUgODEuMSA0Ny4zIDgxLjEgNTAuMCBaIiBmaWxsPSJibGFjayIvPjwvc3ZnPg==");
+  --m3e-shape-burst: url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMDAgMTAwIj48cGF0aCBkPSJNIDk2LjYgNTAuMCBDIDk2LjYgNTQuMSA4Ny44IDU3LjIgODEuOCA1OC41IEMgNzUuNyA1OS45IDc1LjEgNjEuMiA3OC41IDY2LjQgQyA4MS44IDcxLjcgODUuOCA4MC4wIDgyLjkgODIuOSBDIDgwLjAgODUuOCA3MS43IDgxLjggNjYuNCA3OC41IEMgNjEuMiA3NS4xIDU5LjkgNzUuNyA1OC41IDgxLjggQyA1Ny4yIDg3LjggNTQuMSA5Ni42IDUwLjAgOTYuNiBDIDQ1LjkgOTYuNiA0Mi44IDg3LjggNDEuNSA4MS44IEMgNDAuMSA3NS43IDM4LjggNzUuMSAzMy42IDc4LjUgQyAyOC4zIDgxLjggMjAuMCA4NS44IDE3LjEgODIuOSBDIDE0LjIgODAuMCAxOC4yIDcxLjcgMjEuNSA2Ni40IEMgMjQuOSA2MS4yIDI0LjMgNTkuOSAxOC4yIDU4LjUgQyAxMi4yIDU3LjIgMy40IDU0LjEgMy40IDUwLjAgQyAzLjQgNDUuOSAxMi4yIDQyLjggMTguMiA0MS41IEMgMjQuMyA0MC4xIDI0LjkgMzguOCAyMS41IDMzLjYgQyAxOC4yIDI4LjMgMTQuMiAyMC4wIDE3LjEgMTcuMSBDIDIwLjAgMTQuMiAyOC4zIDE4LjIgMzMuNiAyMS41IEMgMzguOCAyNC45IDQwLjEgMjQuMyA0MS41IDE4LjIgQyA0Mi44IDEyLjIgNDUuOSAzLjQgNTAuMCAzLjQgQyA1NC4xIDMuNCA1Ny4yIDEyLjIgNTguNSAxOC4yIEMgNTkuOSAyNC4zIDYxLjIgMjQuOSA2Ni40IDIxLjUgQyA3MS43IDE4LjIgODAuMCAxNC4yIDgyLjkgMTcuMSBDIDg1LjggMjAuMCA4MS44IDI4LjMgNzguNSAzMy42IEMgNzUuMSAzOC44IDc1LjcgNDAuMSA4MS44IDQxLjUgQyA4Ny44IDQyLjggOTYuNiA0NS45IDk2LjYgNTAuMCBaIiBmaWxsPSJibGFjayIvPjwvc3ZnPg==");
+
+  --md-font-sans: 'Google Sans Flex', 'Google Sans', 'Plus Jakarta Sans', 'Product Sans', 'Roboto', 'HarmonyOS Sans SC', 'Noto Sans SC', 'PingFang SC', 'Segoe UI Variable Display', 'Microsoft YaHei UI', 'Microsoft YaHei', system-ui, -apple-system, sans-serif;
+
+  --titlebar-fg: var(--md-sys-color-on-surface);
+  --titlebar-hover-bg: var(--md-state-hover);
+  --titlebar-veil-bg: var(--md-sys-color-secondary-container);
+}
+
+/* Standard 动效方案（无过冲克制曲线） */
+html#ariaRoot[data-aria-mod-motion="standard"] {
+  --md-spring-spatial-fast: cubic-bezier(0.2, 0, 0, 1);
+  --md-spring-spatial-default: cubic-bezier(0.2, 0, 0, 1);
+  --md-spring-spatial-slow: cubic-bezier(0.2, 0, 0, 1);
+  --md-dur-fast: 200ms;
+  --md-dur-default: 300ms;
+  --md-dur-slow: 400ms;
+}
+
+/* Standard 中性色阶悬浮工具栏风格 */
+html#ariaRoot[data-aria-mod-toolbar="standard"] {
+  --md-dock-bg: var(--md-sys-color-surface-container-high);
+  --md-dock-fg: var(--md-sys-color-on-surface);
+  --md-dock-muted: var(--md-sys-color-on-surface-variant);
+  --md-dock-track: var(--md-sys-color-secondary-container);
+  --md-dock-fab-bg: var(--md-sys-color-primary);
+  --md-dock-fab-hover: var(--md-sys-color-primary-hover);
+  --md-dock-fab-fg: var(--md-sys-color-on-primary);
+}
+
+/* 官方 Material 3 Expressive Light 默认色板 */
+html#ariaRoot[data-aria-mod-mode="light"] {
+  --md-sys-color-primary: #7636c2;
+  --md-sys-color-primary-hover: #6227aa;
+  --md-sys-color-on-primary: #ffffff;
+  --md-sys-color-primary-container: #eedbff;
+  --md-sys-color-on-primary-container: #2b0057;
+
+  --md-sys-color-secondary: #b02e63;
+  --md-sys-color-secondary-container: #ffd8e6;
+  --md-sys-color-on-secondary-container: #3f001d;
+
+  --md-sys-color-tertiary: #006c4b;
+  --md-sys-color-on-tertiary: #ffffff;
+  --md-sys-color-tertiary-container: #a6f6d0;
+  --md-sys-color-on-tertiary-container: #002114;
+  --md-tertiary-rgb: 0, 108, 75;
+
+  --md-sys-color-background: #fcf5ff;
+  --md-sys-color-surface: #ffffff;
+  --md-sys-color-surface-dim: #e4d6f0;
+  --md-sys-color-surface-container-lowest: #ffffff;
+  --md-sys-color-surface-container-low: #f7eefc;
+  --md-sys-color-surface-container: #f1e5fa;
+  --md-sys-color-surface-container-high: #e8d9f5;
+  --md-sys-color-surface-container-highest: #decbee;
+
+  --md-sys-color-on-surface: #20162b;
+  --md-sys-color-on-surface-variant: #4d3e5e;
+  --md-sys-color-on-surface-muted: #766689;
+
+  --md-sys-color-outline: #7f6f92;
+  --md-sys-color-outline-variant: #d1c2e2;
+
+  --md-sys-color-inverse-surface: #342942;
+  --md-sys-color-inverse-on-surface: #f8eeff;
+  --md-sys-color-scrim: rgba(32, 22, 43, 0.36);
+
+  --md-sys-color-error: #ba1a1a;
+  --md-sys-color-error-container: #ffdad6;
+  --md-sys-color-on-error-container: #410002;
+  --md-sys-color-success: #146c2e;
+  --md-sys-color-warning: #9a5200;
+  --md-chorus-color: #eba000;
+
+  --md-vibrant-dock-bg: #ead4ff;
+  --md-vibrant-dock-fg: #280750;
+  --md-vibrant-dock-muted: #553480;
+  --md-vibrant-dock-track: rgba(40, 7, 80, 0.16);
+  --md-vibrant-fab-bg: #7636c2;
+  --md-vibrant-fab-hover: #6227aa;
+  --md-vibrant-fab-fg: #ffffff;
+
+  --md-state-hover: rgba(32, 22, 43, 0.08);
+  --md-state-pressed: rgba(32, 22, 43, 0.14);
+  --md-state-primary-hover: rgba(118, 54, 194, 0.10);
+  --md-state-primary-pressed: rgba(118, 54, 194, 0.17);
+
+  --md-elev-1: 0 1px 3px rgba(32, 22, 43, 0.12), 0 1px 4px 1px rgba(32, 22, 43, 0.07);
+  --md-elev-2: 0 2px 6px rgba(32, 22, 43, 0.14), 0 4px 12px 2px rgba(32, 22, 43, 0.08);
+  --md-elev-3: 0 6px 16px 2px rgba(32, 22, 43, 0.14), 0 2px 5px rgba(32, 22, 43, 0.12);
+  --md-elev-4: 0 12px 28px 4px rgba(32, 22, 43, 0.18), 0 3px 8px rgba(32, 22, 43, 0.12);
+}
+
+/* ==================== 2. 容器级 Emphasized 排版、三色背景氛围、Ink Ripple 与邻键弹性推挤 ==================== */
+html#ariaRoot {
+  color-scheme: dark;
+  scrollbar-color: var(--md-sys-color-outline-variant) transparent;
+}
+
+html#ariaRoot[data-aria-mod-mode="light"] {
+  color-scheme: light;
+}
+
+html#ariaRoot body {
+  font-weight: 400;
+  color: var(--md-sys-color-on-surface) !important;
+  background-color: var(--md-sys-color-background) !important;
+}
+
+html#ariaRoot #appTitlebar,
+html#ariaRoot #ariaWsRail,
+html#ariaRoot #ariaWsBottomBar,
+html#ariaRoot #ariaWsSubbar,
+html#ariaRoot #ariaGlobalSearchDrop,
+html#ariaRoot #ariaStageMoreMenu,
+html#ariaRoot #rankingsOverlay,
+html#ariaRoot #hotPlaylistsOverlay,
+html#ariaRoot #modMarketplaceOverlay,
+html#ariaRoot #roamingOverlay,
+html#ariaRoot #playlistsOverlay,
+html#ariaRoot #favoritesOverlay,
+html#ariaRoot #recentOverlay,
+html#ariaRoot #statsOverlay,
+html#ariaRoot #searchOverlay,
+html#ariaRoot #artistOverlay,
+html#ariaRoot #audioRecognizeOverlay,
+html#ariaRoot #lyricSearchOverlay,
+html#ariaRoot #settingsOverlay,
+html#ariaRoot #viewModeOverlay,
+html#ariaRoot #sleepTimerOverlay,
+html#ariaRoot #lyricSourceOverlay,
+html#ariaRoot #playSourceOverlay,
+html#ariaRoot #diagnosticsOverlay,
+html#ariaRoot #colorPickerOverlay,
+html#ariaRoot #plmPanel,
+html#ariaRoot .aria-dialog-overlay,
+html#ariaRoot .ctx-menu,
+html#ariaRoot .eq-panel,
+html#ariaRoot .vfx-recipe-modal,
+html#ariaRoot .global-floating-toast,
+html#ariaRoot #aria-tip,
+html#ariaRoot .osd-card,
+html#ariaRoot .player-controls-wrapper,
+html#ariaRoot .bottom-control-bar,
+html#ariaRoot .top-action-buttons,
+html#ariaRoot .lyric-offset-control,
+html#ariaRoot .roam-hud-layer {
+  font-family: var(--aria-user-font-family, var(--md-font-sans)) !important;
+  -webkit-font-smoothing: antialiased;
+  color: var(--md-sys-color-on-surface);
+}
+
+html#ariaRoot #settingsOverlay .preview-player {
+  font-family: var(--app-font-family, 'Segoe UI', 'Microsoft YaHei', sans-serif) !important;
+}
+
+/* ★ M3 Expressive Emphasized Type Scale：正文克制清晰(400/500)，标题/展示/强调大胆有力(700/800) ★ */
+html#ariaRoot body input,
+html#ariaRoot body select,
+html#ariaRoot body textarea,
+html#ariaRoot body label,
+html#ariaRoot body p,
+html#ariaRoot body a {
+  font-weight: 400;
+}
+
+html#ariaRoot body button {
+  font-weight: 500;
+}
+
+html#ariaRoot body h1,
+html#ariaRoot body h2,
+html#ariaRoot body h3,
+html#ariaRoot body strong,
+html#ariaRoot body b {
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+html#ariaRoot.aria-desktop {
+  border-radius: var(--aria-mod-win-radius, 24px) !important;
+  box-shadow: inset 0 0 0 1px var(--md-sys-color-outline-variant) !important;
+}
+
+/* 双极 Expressive 柔色光晕底幕（Primary + Tertiary） */
+html#ariaRoot body::before {
+  background:
+    radial-gradient(ellipse 68% 54% at 14% 16%, rgba(var(--aria-accent-rgb, 228, 183, 255), 0.18) 0%, transparent 62%),
+    radial-gradient(ellipse 52% 46% at 88% 84%, rgba(var(--md-tertiary-rgb, 126, 229, 182), 0.11) 0%, transparent 62%),
+    var(--md-sys-color-background) !important;
+}
+
+/* M3E Light 浅色舞台背景与高可读深墨逐字歌词：
+   保留专辑封面柔和漫射色彩，仅叠轻盈浅雾确保深墨逐字歌词清晰可读；
+   严格限定经典浅底歌词模式，避免暗色 3D 视觉器被强涂黑字 */
+html#ariaRoot[data-aria-mod-mode="light"] .blur-background {
+  filter: blur(52px) brightness(1.20) saturate(1.38) !important;
+  opacity: 0.74 !important;
+}
+
+html#ariaRoot[data-aria-mod-mode="light"].is-software-renderer .blur-background,
+html#ariaRoot[data-aria-mod-mode="light"] body.perf-low .blur-background,
+html#ariaRoot[data-aria-mod-mode="light"] body.perf-minimal .blur-background {
+  filter: brightness(1.18) saturate(1.24) !important;
+  opacity: 0.68 !important;
+}
+
+html#ariaRoot[data-aria-mod-mode="light"] .player-container.view-cover:not(.preview-player),
+html#ariaRoot[data-aria-mod-mode="light"] .player-container.view-lyrics:not(.preview-player),
+html#ariaRoot[data-aria-mod-mode="light"] .player-container.view-flyin:not(.preview-player),
+html#ariaRoot[data-aria-mod-mode="light"] .player-container.view-wordcloud:not(.preview-player) {
+  background: radial-gradient(ellipse 84% 72% at 50% 42%, rgba(255, 251, 255, 0.36) 0%, rgba(245, 240, 252, 0.54) 100%) !important;
+}
+
+html#ariaRoot[data-aria-mod-mode="light"] .player-container.view-flyin:not(.preview-player)::before {
+  background: linear-gradient(135deg, rgba(255, 252, 255, 0.24), rgba(244, 239, 250, 0.20)) !important;
+}
+
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .line:not(.active) .lrc-original,
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .line:not(.active) .word,
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .line:not(.active) .word-highlight,
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .lyric-line:not(.active) {
+  color: rgba(32, 22, 43, 0.44) !important;
+  text-shadow: 0 1px 10px rgba(255, 255, 255, 0.55) !important;
+}
+
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .line.active .word,
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .line.active .word.active {
+  color: rgba(32, 22, 43, 0.44) !important;
+  text-shadow: 0 1px 10px rgba(255, 255, 255, 0.55) !important;
+}
+
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .line.active .word:not(.word-emotion) > .word-highlight {
+  color: var(--md-sys-color-on-surface) !important;
+  text-shadow: 0 1px 12px rgba(255, 255, 255, 0.72) !important;
+}
+
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .line.active .word:not(.word-emotion) > .word-highlight:not(.rtl-highlight) {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(var(--reveal) - 22px), transparent var(--reveal));
+  mask-image: linear-gradient(to right, #000 calc(var(--reveal) - 22px), transparent var(--reveal));
+}
+
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .line.active .lrc-original.no-words,
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .lyric-line.active,
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .lyric-line.active .lyric-char {
+  color: var(--md-sys-color-on-surface) !important;
+  text-shadow: 0 1px 12px rgba(255, 255, 255, 0.72) !important;
+}
+
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .line .lrc-translation,
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .line .lrc-romaji,
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .lyric-line .lyric-translation {
+  color: var(--md-sys-color-on-surface-variant) !important;
+  text-shadow: 0 1px 8px rgba(255, 255, 255, 0.55) !important;
+}
+
+/* Material 3 Expressive Ink Ripple */
+html#ariaRoot .md3-ripple-host {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit !important;
+  overflow: hidden !important;
+  pointer-events: none;
+  z-index: 0;
+}
+
+html#ariaRoot .md3-ripple-wave {
+  position: absolute;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.18;
+  transform: scale(0);
+  pointer-events: none;
+  animation: md3InkRipple 520ms var(--md-spring-effects-default) forwards;
+}
+
+@keyframes md3InkRipple {
+  0% { transform: scale(0); opacity: 0.24; }
+  62% { transform: scale(0.98); opacity: 0.11; }
+  100% { transform: scale(1.08); opacity: 0; }
+}
+
+/* ★ M3E Connected Button Group 邻键弹簧推挤反应（保留按钮原有圆润轮廓，绝不压成尖角或直角矩形） ★ */
+html#ariaRoot .m3e-pressing {
+  transform: scale(0.95) !important;
+}
+
+html#ariaRoot .m3e-adj-prev {
+  transform: translateX(-2px) scale(0.97) !important;
+}
+
+html#ariaRoot .m3e-adj-next {
+  transform: translateX(2px) scale(0.97) !important;
+}
+
+/* ==================== 3. M3E Top App Bar + Connected Nav Group + 44px Pill SearchBar ==================== */
+html#ariaRoot body.aria-ws-ready #ariaWsChromeGlass.aria-ws-chrome-glass,
+html#ariaRoot.aria-bright-backdrop body.aria-ws-ready:not(.aria-hub-open) #ariaWsChromeGlass.aria-ws-chrome-glass,
+html#ariaRoot body.aria-ws-ready.aria-hub-open #ariaWsChromeGlass.aria-ws-chrome-glass {
+  background: transparent !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  clip-path: none !important;
+}
+
+html#ariaRoot body.aria-ws-ready #ariaWsChromeGlass.aria-ws-chrome-glass::before,
+html#ariaRoot body.aria-ws-ready #ariaWsChromeGlass.aria-ws-chrome-glass::after,
+html#ariaRoot.aria-bright-backdrop body.aria-ws-ready:not(.aria-hub-open) #ariaWsChromeGlass.aria-ws-chrome-glass::before,
+html#ariaRoot.aria-bright-backdrop body.aria-ws-ready:not(.aria-hub-open) #ariaWsChromeGlass.aria-ws-chrome-glass::after,
+html#ariaRoot body.aria-ws-ready.aria-hub-open #ariaWsChromeGlass.aria-ws-chrome-glass::before,
+html#ariaRoot body.aria-ws-ready.aria-hub-open #ariaWsChromeGlass.aria-ws-chrome-glass::after {
+  background: var(--md-sys-color-surface-container-low) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html#ariaRoot body.aria-ws-ready.aria-hub-open #ariaWsChromeGlass.aria-ws-chrome-glass::after {
+  width: var(--md-rail-w, 248px) !important;
+  bottom: 0 !important;
+}
+
+html#ariaRoot body.aria-ws-ready:not(.aria-hub-open) #ariaWsChromeGlass.aria-ws-chrome-glass::after {
+  width: 56px !important;
+  bottom: 0 !important;
+}
+
+html#ariaRoot[data-aria-mod-rail="m3-rail"] body.aria-ws-ready:not(.aria-hub-open) #ariaWsChromeGlass.aria-ws-chrome-glass::after {
+  width: 88px !important;
+  bottom: 0 !important;
+}
+
+html#ariaRoot body.aria-ws-ready #appTitlebar {
+  background: transparent !important;
+  color: var(--md-sys-color-on-surface) !important;
+}
+
+html#ariaRoot body.aria-ws-ready #appTitlebar::after {
+  opacity: 0 !important;
+}
+
+/* M3E 品牌徽标：MaterialShapes 12 瓣花边饼干容器 + Bold Emphasized 字标 */
+html#ariaRoot #appTitlebar .tb-logo {
+  width: 32px;
+  height: 32px;
+  border-radius: 12px;
+  background: var(--md-sys-color-primary-container) !important;
+  color: var(--md-sys-color-on-primary-container) !important;
+  -webkit-mask-image: var(--m3e-shape-cookie12);
+  mask-image: var(--m3e-shape-cookie12);
+  -webkit-mask-size: 100% 100%;
+  mask-size: 100% 100%;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+}
+
+html#ariaRoot #appTitlebar .tb-brand {
+  font-size: 18px;
+  font-weight: 800 !important;
+  letter-spacing: -0.03em;
+  color: var(--md-sys-color-on-surface) !important;
+}
+
+/* ★ 顶栏后退/前进：M3E Connected Button Group（外全圆 + 内 6px 小圆角 + 2px 间距 + 弹簧按压） ★ */
+html#ariaRoot .aria-tb-nav {
+  gap: 2px !important;
+  background: transparent !important;
+}
+
+html#ariaRoot .aria-tb-nav-btn {
+  width: 34px;
+  height: 32px;
+  background: var(--md-sys-color-surface-container-high) !important;
+  color: var(--md-sys-color-on-surface-variant) !important;
+  border: none !important;
+  transition:
+    transform var(--md-dur-fast) var(--md-spring-spatial-fast),
+    border-radius var(--md-dur-fast) var(--md-spring-spatial-fast),
+    background-color 180ms var(--md-spring-effects-fast),
+    color 180ms var(--md-spring-effects-fast) !important;
+}
+
+html#ariaRoot .aria-tb-nav-btn:first-child {
+  border-radius: 9999px 6px 6px 9999px !important;
+}
+
+html#ariaRoot .aria-tb-nav-btn:last-child {
+  border-radius: 6px 9999px 9999px 6px !important;
+}
+
+html#ariaRoot .aria-tb-nav-btn:hover:not(:disabled) {
+  background: var(--md-sys-color-secondary-container) !important;
+  color: var(--md-sys-color-on-secondary-container) !important;
+  transform: scale(1.04);
+}
+
+html#ariaRoot .aria-tb-nav-btn:disabled {
+  background: var(--md-sys-color-surface-container) !important;
+  opacity: 0.46;
+}
+
+html#ariaRoot #appTitlebar .tb-btn {
+  width: 44px;
+  color: var(--md-sys-color-on-surface-variant) !important;
+  transition: background-color 160ms var(--md-spring-effects-fast), color 160ms var(--md-spring-effects-fast);
+}
+
+html#ariaRoot #appTitlebar .tb-btn:hover {
+  background: var(--md-state-hover) !important;
+  color: var(--md-sys-color-on-surface) !important;
+}
+
+html#ariaRoot #appTitlebar .tb-btn.tb-close:hover {
+  background: #ba1a1a !important;
+  color: #ffffff !important;
+}
+
+/* 官方 M3 Expressive SearchBar：44px 无边框实色药丸 + 聚焦弹簧微弹 */
+html#ariaRoot .aria-tb-search,
+html#ariaRoot body.aria-hub-open .aria-tb-search {
+  width: min(548px, 100%) !important;
+  height: 44px !important;
+  padding: 0 20px !important;
+  border-radius: var(--md-shape-full) !important;
+  background: var(--md-sys-color-surface-container-high) !important;
+  border: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: none !important;
+  transition:
+    background-color 200ms var(--md-spring-effects-fast),
+    box-shadow 220ms var(--md-spring-effects-default),
+    transform var(--md-dur-fast) var(--md-spring-spatial-fast) !important;
+}
+
+html#ariaRoot .aria-tb-search:hover {
+  background: var(--md-sys-color-surface-container-highest) !important;
+}
+
+html#ariaRoot .aria-tb-search:focus-within,
+html#ariaRoot .aria-tb-search.is-open,
+html#ariaRoot.aria-bright-backdrop .aria-tb-search:focus-within,
+html#ariaRoot.aria-bright-backdrop .aria-tb-search.is-open {
+  background: var(--md-sys-color-surface) !important;
+  box-shadow: 0 0 0 2.5px var(--md-sys-color-primary), var(--md-elev-2) !important;
+  transform: scale(1.012);
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html#ariaRoot .aria-tb-search-ico {
+  color: var(--md-sys-color-on-surface-variant) !important;
+  opacity: 1 !important;
+}
+
+html#ariaRoot .aria-tb-search:focus-within .aria-tb-search-ico,
+html#ariaRoot .aria-tb-search.is-open .aria-tb-search-ico {
+  color: var(--md-sys-color-primary) !important;
+}
+
+html#ariaRoot .aria-tb-search-input,
+html#ariaRoot body.aria-hub-open .aria-tb-search-input,
+html#ariaRoot .aria-tb-search:focus-within .aria-tb-search-input {
+  color: var(--md-sys-color-on-surface) !important;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+html#ariaRoot .aria-tb-search-input::placeholder,
+html#ariaRoot body.aria-hub-open .aria-tb-search-input::placeholder {
+  color: var(--md-sys-color-on-surface-muted) !important;
+  opacity: 1 !important;
+  font-weight: 400;
+}
+
+html#ariaRoot .aria-tb-search-clear {
+  background: var(--md-sys-color-surface-container-highest) !important;
+  color: var(--md-sys-color-on-surface-variant) !important;
+}
+
+html#ariaRoot .aria-ws-kbd {
+  background: var(--md-sys-color-surface-container-low) !important;
+  border: none !important;
+  border-radius: 8px;
+  color: var(--md-sys-color-on-surface-muted) !important;
+  font-weight: 600;
+  opacity: 1;
+}
+
+/* M3E Search View 下拉：32px 大圆角 + 弹簧入场 */
+html#ariaRoot .aria-tb-search-drop {
+  top: calc(var(--titlebar-height, 54px) + 6px);
+  width: 548px;
+  border-radius: var(--md-shape-xl) !important;
+  background: var(--md-sys-color-surface-container-high) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border: none !important;
+  box-shadow: var(--md-elev-3) !important;
+  padding: 16px;
+  transition:
+    opacity 180ms var(--md-spring-effects-fast),
+    transform var(--md-dur-default) var(--md-spring-spatial-default),
+    visibility 0s linear 180ms !important;
+}
+
+html#ariaRoot .aria-tb-search-drop.visible {
+  transition:
+    opacity 200ms var(--md-spring-effects-fast),
+    transform var(--md-dur-default) var(--md-spring-spatial-default),
+    visibility 0s linear 0s !important;
+}
+
+html#ariaRoot .aria-drop-section-head,
+html#ariaRoot .aria-drop-clear-all,
+html#ariaRoot .aria-drop-sub,
+html#ariaRoot .aria-drop-ico,
+html#ariaRoot .aria-drop-empty {
+  color: var(--md-sys-color-on-surface-muted) !important;
+}
+
+html#ariaRoot .aria-drop-clear-all:hover {
+  color: var(--md-sys-color-primary) !important;
+  background: var(--md-state-primary-hover) !important;
+}
+
+html#ariaRoot .aria-drop-chip {
+  border-radius: var(--md-shape-full) !important;
+  background: var(--md-sys-color-surface-container-low) !important;
+  border: none !important;
+  color: var(--md-sys-color-on-surface) !important;
+  font-weight: 600 !important;
+  transition:
+    background-color 160ms var(--md-spring-effects-fast),
+    transform var(--md-dur-fast) var(--md-spring-spatial-fast) !important;
+}
+
+html#ariaRoot .aria-drop-chip-del {
+  color: var(--md-sys-color-on-surface-muted) !important;
+}
+
+html#ariaRoot .aria-drop-chip-del:hover {
+  color: var(--md-sys-color-on-surface) !important;
+}
+
+html#ariaRoot .aria-drop-chip:hover,
+html#ariaRoot .aria-drop-chip.is-selected {
+  background: var(--md-sys-color-secondary-container) !important;
+  color: var(--md-sys-color-on-secondary-container) !important;
+  transform: scale(1.03);
+}
+
+html#ariaRoot .aria-drop-hot,
+html#ariaRoot .aria-drop-row {
+  border-radius: var(--md-shape-md) !important;
+  color: var(--md-sys-color-on-surface) !important;
+}
+
+html#ariaRoot .aria-drop-hot:hover,
+html#ariaRoot .aria-drop-hot.is-selected,
+html#ariaRoot .aria-drop-row:hover,
+html#ariaRoot .aria-drop-row.is-selected {
+  background: var(--md-state-hover) !important;
+}
+
+html#ariaRoot .aria-drop-hot-no,
+html#ariaRoot .aria-drop-tag {
+  color: var(--md-sys-color-primary) !important;
+  font-weight: 800 !important;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ==================== 4. M3E 弹簧导航抽屉 (248px) & M3E 精简图标导轨 (88px) ==================== */
+html#ariaRoot body.aria-hub-open #ariaWsRail.aria-ws-rail {
+  width: var(--md-rail-w, 248px) !important;
+  bottom: 0 !important;
+  background: var(--md-sys-color-surface-container-low) !important;
+  padding: 10px 14px 16px !important;
+}
+
+html#ariaRoot[data-aria-mod-bottombar="docked"] body.aria-hub-open #ariaWsRail.aria-ws-rail {
+  bottom: 80px !important;
+}
+
+html#ariaRoot body.aria-ws-ready:not(.aria-hub-open) #ariaWsRail.aria-ws-rail {
+  background: var(--md-sys-color-surface-container-low) !important;
+}
+
+html#ariaRoot body.aria-ws-ready:not(.aria-hub-open) #ariaWsRail.aria-ws-rail.aria-rail-peek,
+html#ariaRoot body.aria-ws-ready:not(.aria-hub-open) #ariaWsRail.aria-ws-rail.is-rail-closing {
+  background: transparent !important;
+}
+
+html#ariaRoot #ariaWsRail.aria-ws-rail::before,
+html#ariaRoot body.aria-ws-ready:not(.aria-hub-open) #ariaWsRail.aria-ws-rail.aria-rail-peek::before,
+html#ariaRoot body.aria-ws-ready:not(.aria-hub-open) #ariaWsRail.aria-ws-rail.is-rail-closing::before {
+  background: var(--md-sys-color-surface-container-low) !important;
+  box-shadow: none !important;
+  opacity: 1 !important;
+}
+
+html#ariaRoot body.aria-hub-open #ariaWsRail.aria-ws-rail::before {
+  opacity: 0 !important;
+}
+
+html#ariaRoot #ariaWsRail .aria-ws-rail-wing,
+html#ariaRoot.aria-bright-backdrop #ariaWsRail .aria-ws-rail-wing,
+html#ariaRoot #ariaWsRail.has-modal-backdrop .aria-ws-rail-wing,
+html#ariaRoot body.aria-hub-open #ariaWsRail.aria-ws-rail .aria-ws-rail-wing {
+  background: var(--md-sys-color-surface-container-low) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: none !important;
+}
+
+html#ariaRoot body.aria-ws-ready:not(.aria-hub-open) #ariaWsRail.aria-ws-rail.aria-rail-peek .aria-ws-rail-wing {
+  box-shadow: var(--md-elev-3) !important;
+  border-radius: 0 32px 32px 0;
+}
+
+/* --- M3E 248px Navigation Drawer（48px 舒展胶囊 + 弹簧指示器滑行） --- */
+html#ariaRoot[data-aria-mod-rail="m3-drawer"] body.aria-hub-open #ariaWsRail.aria-ws-rail {
+  width: 248px !important;
+  padding: 10px 14px 16px !important;
+}
+
+html#ariaRoot[data-aria-mod-rail="m3-drawer"] body.aria-hub-open #ariaWsRail .aria-ws-rail-wing-clip,
+html#ariaRoot[data-aria-mod-rail="m3-drawer"] body.aria-hub-open #ariaWsRail .aria-ws-rail-wing {
+  width: 192px !important;
+}
+
+html#ariaRoot .aria-ws-rail-gtitle {
+  color: var(--md-sys-color-on-surface-muted) !important;
+  font-weight: 700 !important;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 0 16px;
+}
+
+html#ariaRoot .aria-ws-rail-gtitle::after {
+  background: var(--md-sys-color-outline-variant) !important;
+}
+
+html#ariaRoot .aria-ws-rail-indicator {
+  height: 48px !important;
+  border-radius: var(--md-shape-full) !important;
+  background: var(--md-sys-color-secondary-container) !important;
+  clip-path: inset(0 calc(100% - 40px) 0 0 round 9999px) !important;
+  transition:
+    transform var(--md-dur-default) var(--md-spring-spatial-default),
+    clip-path var(--md-dur-default) var(--md-spring-spatial-default),
+    opacity 160ms var(--md-spring-effects-fast) !important;
+}
+
+html#ariaRoot body.aria-hub-open .aria-ws-rail-indicator,
+html#ariaRoot #ariaWsRail.aria-rail-peek .aria-ws-rail-indicator {
+  clip-path: inset(0 0 0 0 round 9999px) !important;
+}
+
+html#ariaRoot .aria-ws-rail-indicator::after,
+html#ariaRoot .aria-ws-rail-item.active::before {
+  display: none !important;
+}
+
+html#ariaRoot .aria-ws-rail-item,
+html#ariaRoot body.aria-hub-open .aria-ws-rail-item,
+html#ariaRoot #ariaWsRail.aria-rail-peek .aria-ws-rail-item {
+  height: 48px;
+  padding: 0 16px;
+  gap: 12px;
+  border-radius: var(--md-shape-full) !important;
+  color: var(--md-sys-color-on-surface-variant) !important;
+  font-size: 14px;
+  font-weight: 500 !important;
+  transition:
+    background-color 180ms var(--md-spring-effects-fast),
+    color 180ms var(--md-spring-effects-fast),
+    transform var(--md-dur-fast) var(--md-spring-spatial-fast),
+    border-radius var(--md-dur-fast) var(--md-spring-spatial-fast) !important;
+}
+
+html#ariaRoot .aria-ws-rail-item:hover {
+  background: var(--md-state-hover) !important;
+  color: var(--md-sys-color-on-surface) !important;
+}
+
+html#ariaRoot .aria-ws-rail-item:active {
+  border-radius: 16px !important;
+  transform: scale(0.97);
+}
+
+html#ariaRoot .aria-ws-rail-item.active {
+  background: var(--md-sys-color-secondary-container) !important;
+  color: var(--md-sys-color-on-secondary-container) !important;
+  font-weight: 700 !important;
+}
+
+html#ariaRoot .aria-ws-rail-scroll.has-indicator .aria-ws-rail-item.active {
+  background: transparent !important;
+  color: var(--md-sys-color-on-secondary-container) !important;
+}
+
+html#ariaRoot .aria-ws-rail-item.active .aria-ws-rail-ico {
+  color: var(--md-sys-color-on-secondary-container) !important;
+  transform: scale(1.06);
+  transition: transform var(--md-dur-fast) var(--md-spring-spatial-fast);
+}
+
+html#ariaRoot .aria-ws-rail-foot {
+  border-top: 1px solid var(--md-sys-color-outline-variant) !important;
+  padding-top: 10px;
+}
+
+/* --- M3E 88px Navigation Rail（56×32 弹簧胶囊指示器 + Bold 激活标签） --- */
+html#ariaRoot[data-aria-mod-rail="m3-rail"] body.aria-ws-ready #ariaWsRail.aria-ws-rail,
+html#ariaRoot[data-aria-mod-rail="m3-rail"] body.aria-ws-ready:not(.aria-hub-open) #ariaWsRail.aria-ws-rail,
+html#ariaRoot[data-aria-mod-rail="m3-rail"] body.aria-ws-ready:not(.aria-hub-open) #ariaWsRail.aria-ws-rail.aria-rail-peek,
+html#ariaRoot[data-aria-mod-rail="m3-rail"] body.aria-ws-ready:not(.aria-hub-open) #ariaWsRail.aria-ws-rail.is-rail-closing {
+  width: 88px !important;
+  padding: 10px 6px 14px !important;
+  background: var(--md-sys-color-surface-container-low) !important;
+}
+
+html#ariaRoot[data-aria-mod-rail="m3-rail"] body.aria-ws-ready #ariaWsRail .aria-ws-rail-wing-clip,
+html#ariaRoot[data-aria-mod-rail="m3-rail"] body.aria-ws-ready #ariaWsRail .aria-ws-rail-wing,
+html#ariaRoot[data-aria-mod-rail="m3-rail"] body.aria-ws-ready:not(.aria-hub-open) #ariaWsRail.aria-rail-peek .aria-ws-rail-wing {
+  width: 32px !important;
+  box-shadow: none !important;
+  border-radius: 0 !important;
+}
+
+html#ariaRoot[data-aria-mod-rail="m3-rail"] body.aria-ws-ready .aria-ws-rail-indicator {
+  display: none !important;
+}
+
+html#ariaRoot[data-aria-mod-rail="m3-rail"] body.aria-ws-ready .aria-ws-rail-gtitle {
+  height: 12px !important;
+  padding: 0 !important;
+  margin: 4px 0 !important;
+}
+
+html#ariaRoot[data-aria-mod-rail="m3-rail"] body.aria-ws-ready .aria-ws-rail-gtitle-txt {
+  display: none !important;
+}
+
+html#ariaRoot[data-aria-mod-rail="m3-rail"] body.aria-ws-ready .aria-ws-rail-gtitle::after {
+  opacity: 0.65 !important;
+  transform: scaleX(1) !important;
+  left: 24px !important;
+  width: 28px !important;
+}
+
+html#ariaRoot[data-aria-mod-rail="m3-rail"] body.aria-ws-ready .aria-ws-rail-group {
+  gap: 6px !important;
+}
+
+html#ariaRoot[data-aria-mod-rail="m3-rail"] body.aria-ws-ready .aria-ws-rail-item,
+html#ariaRoot[data-aria-mod-rail="m3-rail"] body.aria-ws-ready #ariaWsRail.aria-rail-peek .aria-ws-rail-item {
+  height: auto !important;
+  min-height: 58px !important;
+  padding: 4px 2px !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 4px !important;
+  border-radius: 18px !important;
+  background: transparent !important;
+  text-align: center !important;
+}
+
+html#ariaRoot[data-aria-mod-rail="m3-rail"] body.aria-ws-ready .aria-ws-rail-item:hover {
+  background: transparent !important;
+}
+
+html#ariaRoot[data-aria-mod-rail="m3-rail"] body.aria-ws-ready .aria-ws-rail-item .aria-ws-rail-ico {
+  width: 56px !important;
+  height: 32px !important;
+  flex: 0 0 32px !important;
+  border-radius: var(--md-shape-full) !important;
+  transition:
+    background-color 180ms var(--md-spring-effects-fast),
+    color 180ms var(--md-spring-effects-fast),
+    transform var(--md-dur-fast) var(--md-spring-spatial-fast),
+    border-radius var(--md-dur-fast) var(--md-spring-spatial-fast) !important;
+}
+
+html#ariaRoot[data-aria-mod-rail="m3-rail"] body.aria-ws-ready .aria-ws-rail-item:hover .aria-ws-rail-ico {
+  background: var(--md-state-hover) !important;
+  transform: scale(1.05);
+}
+
+html#ariaRoot[data-aria-mod-rail="m3-rail"] body.aria-ws-ready .aria-ws-rail-item:active .aria-ws-rail-ico {
+  border-radius: 10px !important;
+  transform: scale(0.94);
+}
+
+html#ariaRoot[data-aria-mod-rail="m3-rail"] body.aria-ws-ready .aria-ws-rail-item.active .aria-ws-rail-ico {
+  background: var(--md-sys-color-secondary-container) !important;
+  color: var(--md-sys-color-on-secondary-container) !important;
+  transform: scale(1.04);
+}
+
+html#ariaRoot[data-aria-mod-rail="m3-rail"] body.aria-ws-ready .aria-ws-rail-lbl {
+  font-size: 11px !important;
+  line-height: 1.2 !important;
+  max-width: 74px !important;
+  text-align: center !important;
+  flex: 0 0 auto !important;
+  opacity: 1 !important;
+  transform: none !important;
+  pointer-events: auto !important;
+}
+
+html#ariaRoot[data-aria-mod-rail="m3-rail"] body.aria-ws-ready .aria-ws-rail-item.active .aria-ws-rail-lbl {
+  color: var(--md-sys-color-on-surface) !important;
+  font-weight: 700 !important;
+}
+
+html#ariaRoot[data-aria-mod-rail="m3-rail"] body.aria-ws-ready:not(.aria-hub-open) #ariaWsRail .aria-ws-rail-foot {
+  border-top-color: var(--md-sys-color-outline-variant) !important;
+}
+
+html#ariaRoot[data-aria-mod-rail="m3-rail"] body.aria-ws-ready:not(.aria-hub-open) #ariaWsRail.aria-ws-rail .aria-ws-rail-scroll,
+html#ariaRoot[data-aria-mod-rail="m3-rail"] body.aria-ws-ready:not(.aria-hub-open) #ariaWsRail.aria-ws-rail .aria-ws-rail-foot {
+  clip-path: none !important;
+  opacity: 1 !important;
+}
+
+html#ariaRoot[data-aria-mod-rail="m3-rail"] body.aria-ws-ready:not(.aria-hub-open) .player-container:not(.preview-player) {
+  padding-left: max(100px, 7vw) !important;
+}
+
+/* ==================== 5. M3E 32px 无边框内容画布与 Emphasized 编辑式页头 ==================== */
+html#ariaRoot #ariaWsBackdrop.aria-ws-backdrop,
+html#ariaRoot.aria-bright-backdrop #ariaWsBackdrop.aria-ws-backdrop {
+  background: var(--md-sys-color-surface-container-low) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html#ariaRoot body.aria-ws-ready #rankingsOverlay,
+html#ariaRoot body.aria-ws-ready #hotPlaylistsOverlay,
+html#ariaRoot body.aria-ws-ready #modMarketplaceOverlay,
+html#ariaRoot body.aria-ws-ready #roamingOverlay,
+html#ariaRoot body.aria-ws-ready #playlistsOverlay,
+html#ariaRoot body.aria-ws-ready #favoritesOverlay,
+html#ariaRoot body.aria-ws-ready #recentOverlay,
+html#ariaRoot body.aria-ws-ready #statsOverlay,
+html#ariaRoot body.aria-ws-ready #searchOverlay,
+html#ariaRoot body.aria-ws-ready #artistOverlay,
+html#ariaRoot body.aria-ws-ready #audioRecognizeOverlay,
+html#ariaRoot body.aria-ws-ready #lyricSearchOverlay,
+html#ariaRoot body.aria-ws-ready #settingsOverlay {
+  left: var(--md-rail-w, 248px) !important;
+  right: 12px !important;
+  top: calc(var(--titlebar-height, 54px) + 4px) !important;
+  bottom: 104px !important;
+}
+
+html#ariaRoot[data-aria-mod-bottombar="docked"] body.aria-ws-ready #rankingsOverlay,
+html#ariaRoot[data-aria-mod-bottombar="docked"] body.aria-ws-ready #hotPlaylistsOverlay,
+html#ariaRoot[data-aria-mod-bottombar="docked"] body.aria-ws-ready #modMarketplaceOverlay,
+html#ariaRoot[data-aria-mod-bottombar="docked"] body.aria-ws-ready #roamingOverlay,
+html#ariaRoot[data-aria-mod-bottombar="docked"] body.aria-ws-ready #playlistsOverlay,
+html#ariaRoot[data-aria-mod-bottombar="docked"] body.aria-ws-ready #favoritesOverlay,
+html#ariaRoot[data-aria-mod-bottombar="docked"] body.aria-ws-ready #recentOverlay,
+html#ariaRoot[data-aria-mod-bottombar="docked"] body.aria-ws-ready #statsOverlay,
+html#ariaRoot[data-aria-mod-bottombar="docked"] body.aria-ws-ready #searchOverlay,
+html#ariaRoot[data-aria-mod-bottombar="docked"] body.aria-ws-ready #artistOverlay,
+html#ariaRoot[data-aria-mod-bottombar="docked"] body.aria-ws-ready #audioRecognizeOverlay,
+html#ariaRoot[data-aria-mod-bottombar="docked"] body.aria-ws-ready #lyricSearchOverlay,
+html#ariaRoot[data-aria-mod-bottombar="docked"] body.aria-ws-ready #settingsOverlay {
+  bottom: 86px !important;
+}
+
+html#ariaRoot body.aria-ws-ready #rankingsOverlay > .search-modal,
+html#ariaRoot body.aria-ws-ready #hotPlaylistsOverlay > .search-modal,
+html#ariaRoot body.aria-ws-ready #modMarketplaceOverlay > .search-modal,
+html#ariaRoot body.aria-ws-ready #roamingOverlay > .search-modal,
+html#ariaRoot body.aria-ws-ready #playlistsOverlay > .search-modal,
+html#ariaRoot body.aria-ws-ready #favoritesOverlay > .search-modal,
+html#ariaRoot body.aria-ws-ready #recentOverlay > .search-modal,
+html#ariaRoot body.aria-ws-ready #statsOverlay > .search-modal,
+html#ariaRoot body.aria-ws-ready #searchOverlay > .search-modal,
+html#ariaRoot body.aria-ws-ready #artistOverlay > .artist-modal,
+html#ariaRoot body.aria-ws-ready #audioRecognizeOverlay > .audio-recognize-modal,
+html#ariaRoot body.aria-ws-ready #lyricSearchOverlay > .search-modal,
+html#ariaRoot body.aria-ws-ready #settingsOverlay > .settings-panel,
+html#ariaRoot body.aria-ws-ready #settingsOverlay > .settings-panel.fullscreen-mode {
+  background: var(--md-sys-color-surface) !important;
+  border: none !important;
+  border-radius: var(--md-shape-sheet) !important;
+  box-shadow: none !important;
+  overflow: hidden !important;
+  color: var(--md-sys-color-on-surface) !important;
+}
+
+html#ariaRoot body.aria-ws-ready #ariaWsSubbar.aria-ws-subbar {
+  left: var(--md-rail-w, 248px) !important;
+  right: 12px !important;
+  top: calc(var(--titlebar-height, 54px) + 4px) !important;
+  border-radius: var(--md-shape-sheet) var(--md-shape-sheet) 0 0 !important;
+  background: var(--md-sys-color-surface) !important;
+  border: none !important;
+  border-bottom: 1px solid var(--md-sys-color-outline-variant) !important;
+}
+
+html#ariaRoot body.aria-ws-ready.aria-hub-subpage #artistOverlay {
+  top: calc(var(--titlebar-height, 54px) + 60px) !important;
+}
+
+html#ariaRoot body.aria-ws-ready.aria-hub-subpage #artistOverlay > .artist-modal {
+  border-top-left-radius: 0 !important;
+  border-top-right-radius: 0 !important;
+}
+
+/* ★ M3 Expressive Emphasized Headline 页头（74px 舒展呼吸感 + 28px/700 高辨识编辑式大标题） ★ */
+html#ariaRoot body.aria-ws-ready #rankingsOverlay > .search-modal > .search-modal-header,
+html#ariaRoot body.aria-ws-ready #hotPlaylistsOverlay > .search-modal > .search-modal-header,
+html#ariaRoot body.aria-ws-ready #modMarketplaceOverlay > .search-modal > .search-modal-header,
+html#ariaRoot body.aria-ws-ready #roamingOverlay > .search-modal > .search-modal-header,
+html#ariaRoot body.aria-ws-ready #playlistsOverlay > .search-modal > .search-modal-header,
+html#ariaRoot body.aria-ws-ready #favoritesOverlay > .search-modal > .search-modal-header,
+html#ariaRoot body.aria-ws-ready #recentOverlay > .search-modal > .search-modal-header,
+html#ariaRoot body.aria-ws-ready #statsOverlay > .search-modal > .search-modal-header,
+html#ariaRoot body.aria-ws-ready #searchOverlay > .search-modal > .search-modal-header,
+html#ariaRoot body.aria-ws-ready #audioRecognizeOverlay > .audio-recognize-modal > .search-modal-header,
+html#ariaRoot body.aria-ws-ready #lyricSearchOverlay > .search-modal > .ls-head,
+html#ariaRoot body.aria-ws-ready #settingsOverlay > .settings-panel > .settings-header {
+  height: 74px !important;
+  min-height: 74px !important;
+  padding: 0 30px !important;
+  background: transparent !important;
+  border-bottom: none !important;
+}
+
+html#ariaRoot body.aria-ws-ready .search-modal-header .favorites-title,
+html#ariaRoot body.aria-ws-ready .search-modal-header .stats-title,
+html#ariaRoot body.aria-ws-ready #lyricSearchOverlay .ls-title,
+html#ariaRoot body.aria-ws-ready #settingsOverlay .settings-title,
+html#ariaRoot .aria-ws-subpage-title {
+  font-size: 28px !important;
+  font-weight: 800 !important;
+  letter-spacing: -0.032em !important;
+  color: var(--md-sys-color-on-surface) !important;
+}
+
+html#ariaRoot body.aria-ws-ready.aria-hub-open #viewModeOverlay,
+html#ariaRoot body.aria-ws-ready.aria-hub-open #lyricSourceOverlay,
+html#ariaRoot body.aria-ws-ready.aria-hub-open #playSourceOverlay,
+html#ariaRoot body.aria-ws-ready.aria-hub-open #diagnosticsOverlay,
+html#ariaRoot body.aria-ws-ready.aria-hub-open #lyricDownloadOverlay,
+html#ariaRoot body.aria-ws-ready.aria-hub-open #colorPickerOverlay,
+html#ariaRoot body.aria-ws-ready.aria-hub-open #aiModelsOverlay,
+html#ariaRoot body.aria-ws-ready.aria-hub-open #aiTestResultOverlay,
+html#ariaRoot body.aria-ws-ready.aria-hub-open #sleepTimerOverlay,
+html#ariaRoot body.aria-ws-ready.aria-hub-open #addToPlaylistOverlay,
+html#ariaRoot body.aria-ws-ready.aria-hub-open #importPlaylistOverlay,
+html#ariaRoot body.aria-ws-ready.aria-hub-open #createPlaylistModalOverlay,
+html#ariaRoot body.aria-ws-ready.aria-hub-open #selfFavOverlay {
+  left: var(--md-rail-w, 248px) !important;
+  bottom: 104px !important;
+}
+
+/* ==================== 6. M3E Vibrant Floating Media Toolbar + Wavy Scrubber 波形进度条 ==================== */
+html#ariaRoot #ariaWsBottomBar.aria-ws-bottombar,
+html#ariaRoot.aria-bright-backdrop #ariaWsBottomBar.aria-ws-bottombar {
+  --md-prog-surface-bg: var(--md-dock-bg);
+  left: var(--md-rail-w, 248px) !important;
+  right: 12px !important;
+  bottom: 12px !important;
+  height: 82px !important;
+  border-radius: 36px !important;
+  background: var(--md-dock-bg) !important;
+  color: var(--md-dock-fg) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border: none !important;
+  box-shadow: var(--md-elev-3) !important;
+  transition:
+    opacity 200ms var(--md-spring-effects-fast),
+    transform var(--md-dur-slow) var(--md-spring-spatial-slow),
+    background-color 240ms var(--md-spring-effects-default) !important;
+}
+
+html#ariaRoot[data-aria-mod-bottombar="docked"] #ariaWsBottomBar.aria-ws-bottombar {
+  --md-prog-surface-bg: var(--md-sys-color-surface-container);
+  left: 0 !important;
+  right: 0 !important;
+  bottom: 0 !important;
+  height: 80px !important;
+  border-radius: 0 !important;
+  background: var(--md-sys-color-surface-container) !important;
+  color: var(--md-sys-color-on-surface) !important;
+  box-shadow: var(--md-elev-1) !important;
+}
+
+html#ariaRoot[data-aria-mod-bottombar="docked"] #ariaWsBottomBar .aria-ws-now-title {
+  color: var(--md-sys-color-on-surface) !important;
+}
+
+html#ariaRoot[data-aria-mod-bottombar="docked"] #ariaWsBottomBar .aria-ws-now-artist,
+html#ariaRoot[data-aria-mod-bottombar="docked"] #ariaWsBottomBar .aria-ws-now-lyric,
+html#ariaRoot[data-aria-mod-bottombar="docked"] #ariaWsBottomBar .aria-ws-now-lyric-ico,
+html#ariaRoot[data-aria-mod-bottombar="docked"] #ariaWsBottomBar .aria-ws-time,
+html#ariaRoot[data-aria-mod-bottombar="docked"] #ariaWsBottomBar .aria-ws-ctrl-btn:not(.is-play) {
+  color: var(--md-sys-color-on-surface-variant) !important;
+}
+
+html#ariaRoot body.aria-hub-open #plmPanel {
+  bottom: 106px !important;
+}
+
+html#ariaRoot .aria-ws-now-cover {
+  width: 54px !important;
+  height: 54px !important;
+  border-radius: 16px !important;
+  border: none !important;
+  box-shadow: var(--md-elev-2) !important;
+  transition: transform var(--md-dur-fast) var(--md-spring-spatial-fast), border-radius var(--md-dur-default) var(--md-spring-spatial-default) !important;
+}
+
+html#ariaRoot body.aria-ws-playing .aria-ws-now-cover {
+  border-radius: 50% !important;
+}
+
+html#ariaRoot .aria-ws-now-left:hover .aria-ws-now-cover {
+  transform: scale(1.07) rotate(-3deg) !important;
+}
+
+html#ariaRoot .aria-ws-now-title {
+  color: var(--md-dock-fg) !important;
+  font-weight: 700 !important;
+  font-size: 14.5px !important;
+  letter-spacing: -0.015em;
+}
+
+html#ariaRoot .aria-ws-now-artist,
+html#ariaRoot .aria-ws-now-lyric,
+html#ariaRoot .aria-ws-now-lyric-ico,
+html#ariaRoot .aria-ws-time {
+  color: var(--md-dock-muted) !important;
+}
+
+html#ariaRoot .aria-ws-time {
+  font-weight: 700 !important;
+  font-variant-numeric: tabular-nums;
+}
+
+html#ariaRoot .aria-ws-now-artist:hover {
+  color: var(--md-dock-fg) !important;
+}
+
+html#ariaRoot .aria-ws-now-sep {
+  background: var(--md-dock-track) !important;
+}
+
+/* ★ 标志性 Android 16 Material 3 Expressive 波形进度条（纯 GPU 合成器 transform 驱动，零主线程 RecalcStyle） ★ */
+@keyframes m3eWaveSlide28 {
+  from { transform: translate3d(0px, 0, 0); }
+  to { transform: translate3d(28px, 0, 0); }
+}
+
+@keyframes m3eChorusCounter28 {
+  from { transform: translate3d(0px, 0, 0); }
+  to { transform: translate3d(-28px, 0, 0); }
+}
+
+@keyframes m3eWaveSlide24 {
+  from { transform: translate3d(0px, 0, 0); }
+  to { transform: translate3d(24px, 0, 0); }
+}
+
+@keyframes m3eChorusCounter24 {
+  from { transform: translate3d(0px, 0, 0); }
+  to { transform: translate3d(-24px, 0, 0); }
+}
+
+html#ariaRoot .aria-ws-prog-track {
+  position: relative !important;
+  height: 7px !important;
+  border-radius: var(--md-shape-full) !important;
+  background: var(--md-dock-track) !important;
+  box-shadow: none !important;
+  overflow: visible !important;
+}
+
+/* M3E 右端固定止点（End Stop Dot） */
+html#ariaRoot .aria-ws-prog-track::after,
+html#ariaRoot .progress-track::after,
+html#ariaRoot .bottom-progress-track::after {
+  content: '';
+  position: absolute;
+  right: 3px;
+  top: 50%;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--md-sys-color-primary);
+  opacity: 0.78;
+  transform: translateY(-50%);
+  pointer-events: none;
+  z-index: 1;
+}
+
+html#ariaRoot .aria-ws-prog-fill {
+  position: relative !important;
+  height: 100% !important;
+  z-index: 3 !important;
+  border-radius: var(--md-shape-full) 3px 3px var(--md-shape-full) !important;
+  background: var(--md-sys-color-primary) !important;
+  box-shadow: none !important;
+  overflow: visible !important;
+  transition: background-color 180ms var(--md-spring-effects-fast) !important;
+}
+
+/* 暂停/直轨态的高潮黄标投影层（叠在直轨已播段上，居于竖向滑柄之下） */
+html#ariaRoot .m3e-flat-chorus {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 2;
+  opacity: 1;
+  transition: opacity 160ms var(--md-spring-effects-fast);
+}
+
+html#ariaRoot .m3e-chorus-rail {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: var(--m3e-track-w, 100%);
+  pointer-events: none;
+}
+
+html#ariaRoot .m3e-flat-chorus .m3e-chorus-seg {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: var(--md-chorus-color, #ffd24c);
+  border-radius: var(--md-shape-full);
+}
+
+/* Wavy 波形裁切窗 + 内层 GPU 位移正弦波（内嵌反向位移 .m3e-chorus-rail，高潮黄色段像素级贴合波浪线且 100% 合成器线程运行） */
+html#ariaRoot .m3e-wave-layer {
+  position: absolute;
+  left: 0;
+  right: 6px;
+  top: 50%;
+  height: 16px;
+  overflow: hidden;
+  transform: translateY(-50%) scaleY(0.24);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 2;
+  transition:
+    transform var(--md-dur-fast) var(--md-spring-spatial-fast),
+    opacity 200ms var(--md-spring-effects-fast);
+}
+
+html#ariaRoot .m3e-wave-inner {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -28px;
+  width: calc(100% + 28px);
+  background: var(--md-sys-color-primary);
+  -webkit-mask-image: var(--m3e-wave-mask-28);
+  mask-image: var(--m3e-wave-mask-28);
+  -webkit-mask-repeat: repeat-x;
+  mask-repeat: repeat-x;
+  -webkit-mask-size: 28px 16px;
+  mask-size: 28px 16px;
+  -webkit-mask-position: 0px 50%;
+  mask-position: 0px 50%;
+  will-change: transform;
+}
+
+html#ariaRoot .m3e-wave-inner > .m3e-chorus-rail {
+  left: 28px;
+  will-change: transform;
+}
+
+html#ariaRoot .m3e-wave-layer .m3e-chorus-seg {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: var(--md-chorus-color, #ffd24c);
+  border-radius: 0;
+}
+
+html#ariaRoot .bottom-progress-bar .m3e-wave-layer {
+  height: 14px;
+}
+
+html#ariaRoot .bottom-progress-bar .m3e-wave-inner {
+  left: -24px;
+  width: calc(100% + 24px);
+  -webkit-mask-image: var(--m3e-wave-mask-24);
+  mask-image: var(--m3e-wave-mask-24);
+  -webkit-mask-size: 24px 14px;
+  mask-size: 24px 14px;
+}
+
+html#ariaRoot .bottom-progress-bar .m3e-wave-inner > .m3e-chorus-rail {
+  left: 24px;
+}
+
+/* 播放态：用 --md-prog-surface-bg 抹去已播段下方的直轨与直条高潮标，让含高潮金色的流动正弦波悬空呈现 */
+html#ariaRoot[data-aria-mod-wavy="1"] body.aria-ws-playing .aria-ws-scrubber-row:not(.is-scrubbing) .aria-ws-prog-fill,
+html#ariaRoot[data-aria-mod-wavy="1"] body.aria-ws-playing .progress-bar,
+html#ariaRoot[data-aria-mod-wavy="1"] body.aria-ws-playing .bottom-progress-bar {
+  background: transparent !important;
+  background-color: transparent !important;
+}
+
+html#ariaRoot[data-aria-mod-wavy="1"] body.aria-ws-playing .aria-ws-scrubber-row:not(.is-scrubbing) .aria-ws-prog-fill .m3e-flat-chorus,
+html#ariaRoot[data-aria-mod-wavy="1"] body.aria-ws-playing .progress-bar .m3e-flat-chorus,
+html#ariaRoot[data-aria-mod-wavy="1"] body.aria-ws-playing .bottom-progress-bar .m3e-flat-chorus {
+  opacity: 0;
+}
+
+html#ariaRoot[data-aria-mod-wavy="1"] body.aria-ws-playing .aria-ws-scrubber-row:not(.is-scrubbing) .aria-ws-prog-fill::before,
+html#ariaRoot[data-aria-mod-wavy="1"] body.aria-ws-playing .progress-bar::before,
+html#ariaRoot[data-aria-mod-wavy="1"] body.aria-ws-playing .bottom-progress-bar::before {
+  content: '';
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  left: -1px;
+  right: 0;
+  background: var(--md-prog-surface-bg, var(--md-sys-color-surface-container-high));
+  pointer-events: none;
+  z-index: 1;
+}
+
+html#ariaRoot[data-aria-mod-wavy="1"] body.aria-ws-playing .aria-ws-scrubber-row:not(.is-scrubbing) .aria-ws-prog-fill .m3e-wave-layer,
+html#ariaRoot[data-aria-mod-wavy="1"] body.aria-ws-playing .progress-bar .m3e-wave-layer,
+html#ariaRoot[data-aria-mod-wavy="1"] body.aria-ws-playing .bottom-progress-bar .m3e-wave-layer {
+  opacity: 1;
+  transform: translateY(-50%) scaleY(1);
+}
+
+html#ariaRoot[data-aria-mod-wavy="1"] body.aria-ws-playing .aria-ws-scrubber-row:not(.is-scrubbing) .aria-ws-prog-fill .m3e-wave-inner,
+html#ariaRoot[data-aria-mod-wavy="1"] body.aria-ws-playing .progress-bar .m3e-wave-inner {
+  animation: m3eWaveSlide28 1.35s linear infinite;
+}
+
+html#ariaRoot[data-aria-mod-wavy="1"] body.aria-ws-playing .aria-ws-scrubber-row:not(.is-scrubbing) .aria-ws-prog-fill .m3e-wave-inner > .m3e-chorus-rail,
+html#ariaRoot[data-aria-mod-wavy="1"] body.aria-ws-playing .progress-bar .m3e-wave-inner > .m3e-chorus-rail {
+  animation: m3eChorusCounter28 1.35s linear infinite;
+}
+
+html#ariaRoot[data-aria-mod-wavy="1"] body.aria-ws-playing .bottom-progress-bar .m3e-wave-inner {
+  animation: m3eWaveSlide24 1.25s linear infinite;
+}
+
+html#ariaRoot[data-aria-mod-wavy="1"] body.aria-ws-playing .bottom-progress-bar .m3e-wave-inner > .m3e-chorus-rail {
+  animation: m3eChorusCounter24 1.25s linear infinite;
+}
+
+/* ★ 遮挡冻结：Hub 打开时暂停背后舞台波形与封面光环，舞台前台时暂停不可见的 Hub 底栏波形 */
+html#ariaRoot body.aria-hub-open .player-container .m3e-wave-inner,
+html#ariaRoot body.aria-hub-open .player-container .m3e-wave-inner > .m3e-chorus-rail,
+html#ariaRoot body.aria-hub-open .cover-area::before,
+html#ariaRoot body:not(.aria-hub-open) #ariaWsBottomBar .m3e-wave-inner,
+html#ariaRoot body:not(.aria-hub-open) #ariaWsBottomBar .m3e-wave-inner > .m3e-chorus-rail {
+  animation-play-state: paused !important;
+}
+
+html#ariaRoot .aria-ws-prog-track:hover .aria-ws-prog-fill,
+html#ariaRoot .aria-ws-scrubber-row.is-scrubbing .aria-ws-prog-fill {
+  filter: none !important;
+  box-shadow: none !important;
+}
+
+/* M3 Expressive 标志性 4×24px 竖向药丸滑柄 + 3px 表面断层间隔环 + 拖动弹簧拉伸 */
+html#ariaRoot .aria-ws-prog-fill::after,
+html#ariaRoot .progress-bar::after,
+html#ariaRoot .bottom-progress-bar::after {
+  content: '' !important;
+  position: absolute !important;
+  top: 50% !important;
+  right: -2px !important;
+  opacity: 1 !important;
+  width: 4px !important;
+  height: 22px !important;
+  border-radius: var(--md-shape-full) !important;
+  background: var(--md-sys-color-primary) !important;
+  box-shadow: 0 0 0 3px var(--md-prog-surface-bg, var(--md-sys-color-surface-container-high)) !important;
+  transform: translateY(-50%) scale(1) !important;
+  z-index: 3 !important;
+  transition:
+    width var(--md-dur-fast) var(--md-spring-spatial-fast),
+    height var(--md-dur-fast) var(--md-spring-spatial-fast) !important;
+}
+
+html#ariaRoot .aria-ws-scrubber-row.is-scrubbing .aria-ws-prog-fill::after,
+html#ariaRoot .aria-ws-prog-track:hover .aria-ws-prog-fill::after,
+html#ariaRoot .progress-track:hover .progress-bar::after,
+html#ariaRoot .bottom-progress-track:hover .bottom-progress-bar::after {
+  width: 3px !important;
+  height: 28px !important;
+}
+
+/* ★ 底栏播放控制：M3E Connected Transport Group（外全圆内方微距 + 中央 48×48 弹簧形变 Play FAB） ★ */
+html#ariaRoot .aria-ws-ctrl-row {
+  gap: 6px !important;
+}
+
+html#ariaRoot .aria-ws-ctrl-btn {
+  width: 38px;
+  height: 38px;
+  border-radius: var(--md-shape-full) !important;
+  color: var(--md-dock-muted) !important;
+  transition:
+    transform var(--md-dur-fast) var(--md-spring-spatial-fast),
+    border-radius var(--md-dur-fast) var(--md-spring-spatial-fast),
+    background-color 180ms var(--md-spring-effects-fast),
+    color 180ms var(--md-spring-effects-fast) !important;
+}
+
+html#ariaRoot .aria-ws-ctrl-row > .aria-ws-ctrl-btn:not(.is-play) {
+  width: 44px;
+  height: 40px;
+  background: var(--md-dock-track) !important;
+  color: var(--md-dock-fg) !important;
+}
+
+html#ariaRoot .aria-ws-ctrl-row > .aria-ws-ctrl-btn:first-child {
+  border-radius: 9999px 10px 10px 9999px !important;
+}
+
+html#ariaRoot .aria-ws-ctrl-row > .aria-ws-ctrl-btn:last-child {
+  border-radius: 10px 9999px 9999px 10px !important;
+}
+
+html#ariaRoot .aria-ws-ctrl-btn:hover {
+  background: var(--md-state-hover) !important;
+  border-color: transparent !important;
+  color: var(--md-dock-fg) !important;
+  transform: scale(1.06);
+}
+
+html#ariaRoot .aria-ws-ctrl-row > .aria-ws-ctrl-btn:not(.is-play):hover {
+  background: var(--md-sys-color-secondary-container) !important;
+  color: var(--md-sys-color-on-secondary-container) !important;
+}
+
+/* M3E Morphing Play FAB：暂停 24px 全圆 ↔ 播放 14px 方圆，弹簧过冲形变 */
+html#ariaRoot .aria-ws-ctrl-btn.is-play {
+  width: 48px !important;
+  height: 44px !important;
+  border-radius: 24px !important;
+  background: var(--md-dock-fab-bg) !important;
+  border: none !important;
+  color: var(--md-dock-fab-fg) !important;
+  box-shadow: var(--md-elev-2) !important;
+  transition:
+    border-radius var(--md-dur-default) var(--md-spring-spatial-default),
+    transform var(--md-dur-fast) var(--md-spring-spatial-fast),
+    background-color 180ms var(--md-spring-effects-fast),
+    box-shadow 200ms var(--md-spring-effects-default) !important;
+}
+
+html#ariaRoot .aria-ws-ctrl-btn.is-play:hover {
+  background: var(--md-dock-fab-hover) !important;
+  color: var(--md-dock-fab-fg) !important;
+  box-shadow: var(--md-elev-3) !important;
+  transform: scale(1.07) !important;
+}
+
+html#ariaRoot body.aria-ws-playing .aria-ws-ctrl-btn.is-play {
+  border-radius: 14px !important;
+  background: var(--md-dock-fab-bg) !important;
+  color: var(--md-dock-fab-fg) !important;
+  box-shadow: var(--md-elev-2) !important;
+}
+
+html#ariaRoot body.aria-ws-playing .aria-ws-ctrl-btn.is-play:hover {
+  background: var(--md-dock-fab-hover) !important;
+  box-shadow: var(--md-elev-3) !important;
+}
+
+html#ariaRoot .aria-ws-ctrl-btn.is-play:active,
+html#ariaRoot body.aria-ws-playing .aria-ws-ctrl-btn.is-play:active {
+  transform: scale(0.92) !important;
+}
+
+/* 音量滑块同步 M3E 粗轨竖柄 */
+html#ariaRoot .aria-ws-vol-slider {
+  height: 8px !important;
+  border-radius: var(--md-shape-full) !important;
+  background: linear-gradient(90deg, var(--md-sys-color-primary) var(--vol-pct, 80%), var(--md-dock-track) var(--vol-pct, 80%)) !important;
+}
+
+html#ariaRoot .aria-ws-vol-slider::-webkit-slider-thumb {
+  width: 5px !important;
+  height: 20px !important;
+  border-radius: var(--md-shape-full) !important;
+  background: var(--md-sys-color-primary) !important;
+  box-shadow: 0 0 0 2.5px var(--md-dock-bg) !important;
+}
+
+/* ==================== 7. M3E 表现力舞台卡片 + MaterialShapes 封面形状 + 64×64 Large Play FAB ==================== */
+html#ariaRoot[data-aria-mod-stage="m3-split"] .player-container.view-cover:not(.preview-player) .player-controls-wrapper {
+  background: var(--md-sys-color-surface-container) !important;
+  border: none !important;
+  border-radius: 36px !important;
+  padding: 28px 26px 24px !important;
+  box-shadow: var(--md-elev-3) !important;
+  align-self: center !important;
+  height: auto !important;
+  max-height: calc(100vh - var(--titlebar-height, 54px) - 52px);
+}
+
+html#ariaRoot[data-aria-mod-stage="m3-split"] .player-container.view-cover:not(.preview-player) .controls-area {
+  --md-prog-surface-bg: var(--md-sys-color-surface-container-high);
+  background: var(--md-sys-color-surface-container-high) !important;
+  border: none !important;
+  border-radius: 28px !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  container-type: inline-size;
+  overflow: hidden;
+}
+
+html#ariaRoot[data-aria-mod-stage="minimal"] .player-container.view-cover:not(.preview-player) .controls-area {
+  --md-prog-surface-bg: var(--md-sys-color-surface-container);
+  background: var(--md-sys-color-surface-container) !important;
+  border: none !important;
+  border-radius: 28px !important;
+  box-shadow: var(--md-elev-2) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  container-type: inline-size;
+  overflow: hidden;
+}
+
+/* ★ MaterialShapes 舞台专辑封面形状（12 瓣花边饼干 Cookie-12 / 四叶草 Clover / 28px 方圆） ★ */
+html#ariaRoot .cover-area,
+html#ariaRoot .cover-area .song-cover,
+html#ariaRoot .cover-fallback {
+  border-radius: 28px !important;
+}
+
+html#ariaRoot .player-container.view-cover:not(.preview-player) .cover-area {
+  box-shadow: var(--md-elev-2) !important;
+  transition: transform var(--md-dur-slow) var(--md-spring-spatial-slow) !important;
+}
+
+/* Cookie-12 招牌 12 瓣花边饼干轮廓（GPU 抗锯齿矢量遮罩 + 柔和贴边阴影 + 播放态花环微旋） */
+@keyframes m3eShapeHaloSpin {
+  from { transform: rotate(0deg) scale(1.06); }
+  to { transform: rotate(360deg) scale(1.06); }
+}
+
+html#ariaRoot[data-aria-mod-shape="cookie-12"] .player-container.view-cover:not(.preview-player) .cover-area,
+html#ariaRoot[data-aria-mod-shape="clover"] .player-container.view-cover:not(.preview-player) .cover-area {
+  box-shadow: none !important;
+  overflow: visible !important;
+  filter: drop-shadow(0 14px 26px rgba(0, 0, 0, 0.28));
+}
+
+html#ariaRoot[data-aria-mod-mode="light"][data-aria-mod-shape="cookie-12"] .player-container.view-cover:not(.preview-player) .cover-area,
+html#ariaRoot[data-aria-mod-mode="light"][data-aria-mod-shape="clover"] .player-container.view-cover:not(.preview-player) .cover-area {
+  filter: drop-shadow(0 12px 24px rgba(32, 22, 43, 0.16));
+}
+
+html#ariaRoot[data-aria-mod-shape="cookie-12"] .player-container.view-cover:not(.preview-player) .cover-area::before,
+html#ariaRoot[data-aria-mod-shape="clover"] .player-container.view-cover:not(.preview-player) .cover-area::before {
+  content: '';
+  position: absolute;
+  inset: -4px;
+  z-index: 0;
+  pointer-events: none;
+  background: linear-gradient(135deg, var(--md-sys-color-primary-container) 0%, var(--md-sys-color-tertiary-container) 100%);
+  opacity: 0.55;
+  -webkit-mask-image: var(--m3e-shape-burst);
+  mask-image: var(--m3e-shape-burst);
+  -webkit-mask-size: 100% 100%;
+  mask-size: 100% 100%;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  transform: scale(1.03);
+  transition: opacity 320ms var(--md-spring-effects-default);
+}
+
+html#ariaRoot[data-aria-mod-shape="cookie-12"] body.aria-ws-playing .player-container.view-cover:not(.preview-player) .cover-area::before,
+html#ariaRoot[data-aria-mod-shape="clover"] body.aria-ws-playing .player-container.view-cover:not(.preview-player) .cover-area::before {
+  opacity: 0.78;
+  animation: m3eShapeHaloSpin 26s linear infinite;
+}
+
+html#ariaRoot[data-aria-mod-shape="cookie-12"] .player-container.view-cover:not(.preview-player) .cover-area .song-cover,
+html#ariaRoot[data-aria-mod-shape="cookie-12"] .player-container.view-cover:not(.preview-player) .cover-area .cover-fallback {
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  z-index: 1;
+  -webkit-mask-image: var(--m3e-shape-cookie12);
+  mask-image: var(--m3e-shape-cookie12);
+  -webkit-mask-size: 100% 100%;
+  mask-size: 100% 100%;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+}
+
+html#ariaRoot[data-aria-mod-shape="clover"] .player-container.view-cover:not(.preview-player) .cover-area .song-cover,
+html#ariaRoot[data-aria-mod-shape="clover"] .player-container.view-cover:not(.preview-player) .cover-area .cover-fallback {
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  z-index: 1;
+  -webkit-mask-image: var(--m3e-shape-clover4);
+  mask-image: var(--m3e-shape-clover4);
+  -webkit-mask-size: 100% 100%;
+  mask-size: 100% 100%;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+}
+
+html#ariaRoot.is-software-renderer .player-container.view-cover:not(.preview-player) .cover-area,
+html#ariaRoot body.perf-low .player-container.view-cover:not(.preview-player) .cover-area,
+html#ariaRoot body.perf-minimal .player-container.view-cover:not(.preview-player) .cover-area {
+  filter: none !important;
+}
+
+html#ariaRoot.is-software-renderer .cover-area::before,
+html#ariaRoot body.perf-low .cover-area::before,
+html#ariaRoot body.perf-minimal .cover-area::before {
+  animation: none !important;
+}
+
+html#ariaRoot .cover-fallback {
+  background: var(--md-sys-color-surface-container-high) !important;
+  border: none !important;
+  color: var(--md-sys-color-on-surface-muted) !important;
+}
+
+/* Stage Emphasized Display Typography */
+html#ariaRoot .player-container.view-cover:not(.preview-player) .song-title {
+  color: var(--md-sys-color-on-surface) !important;
+  font-weight: 800 !important;
+  letter-spacing: -0.03em !important;
+}
+
+html#ariaRoot .player-container.view-cover:not(.preview-player) .song-artist {
+  color: var(--md-sys-color-on-surface-variant) !important;
+  font-weight: 500 !important;
+}
+
+/* Stage Connected Transport Controls + 64×64 Large Morphing Play FAB
+   使用容器查询尺寸（cqi）随 controls-area 等比缩放，确保小窗口绝不溢出卡片且始终保持正圆/方圆 */
+html#ariaRoot .player-container.view-cover:not(.preview-player) .controls-area {
+  container-type: inline-size;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+html#ariaRoot .player-container.view-cover:not(.preview-player) .playback-controls {
+  gap: clamp(4px, 3cqi, 12px) !important;
+  width: 100%;
+  max-width: 100%;
+  justify-content: center;
+  box-sizing: border-box;
+}
+
+html#ariaRoot .player-container.view-cover:not(.preview-player) .playback-controls .control-button:not(.play-button) {
+  width: clamp(32px, 14.2cqi, 46px) !important;
+  min-width: 0 !important;
+  height: clamp(32px, 14.2cqi, 46px) !important;
+  border-radius: clamp(12px, 5.4cqi, 18px) !important;
+  background-color: var(--md-sys-color-surface-container-highest) !important;
+  color: var(--md-sys-color-on-surface) !important;
+  transition:
+    transform var(--md-dur-fast) var(--md-spring-spatial-fast),
+    border-radius var(--md-dur-fast) var(--md-spring-spatial-fast),
+    background-color 180ms var(--md-spring-effects-fast) !important;
+}
+
+html#ariaRoot .player-container.view-cover:not(.preview-player) .playback-controls .control-button:not(.play-button):hover {
+  background-color: var(--md-sys-color-secondary-container) !important;
+  color: var(--md-sys-color-on-secondary-container) !important;
+  border-radius: 50% !important;
+  transform: scale(1.07) !important;
+}
+
+/* 舞台主播放键：64×64 M3E Large Morphing FAB（50% 全圆 ↔ 28% 方圆，小窗按 cqi 同步缩放不溢出） */
+html#ariaRoot .player-container.view-cover:not(.preview-player) .play-button,
+html#ariaRoot .bottom-play-btn {
+  width: clamp(44px, 19.5cqi, 64px) !important;
+  min-width: 0 !important;
+  height: clamp(44px, 19.5cqi, 64px) !important;
+  border-radius: 50% !important;
+  background: var(--md-sys-color-primary) !important;
+  color: var(--md-sys-color-on-primary) !important;
+  border: none !important;
+  box-shadow: var(--md-elev-3) !important;
+  transition:
+    border-radius var(--md-dur-default) var(--md-spring-spatial-default),
+    transform var(--md-dur-fast) var(--md-spring-spatial-fast),
+    background-color 180ms var(--md-spring-effects-fast),
+    box-shadow 200ms var(--md-spring-effects-default) !important;
+}
+
+html#ariaRoot .bottom-play-btn {
+  width: 52px !important;
+  height: 52px !important;
+  border-radius: 26px !important;
+  background: var(--md-dock-fab-bg) !important;
+  color: var(--md-dock-fab-fg) !important;
+}
+
+html#ariaRoot .player-container.view-cover:not(.preview-player) .play-button:hover {
+  background: var(--md-sys-color-primary-hover) !important;
+  color: var(--md-sys-color-on-primary) !important;
+  box-shadow: var(--md-elev-4) !important;
+  transform: scale(1.07) !important;
+}
+
+html#ariaRoot .bottom-play-btn:hover {
+  background: var(--md-dock-fab-hover) !important;
+  color: var(--md-dock-fab-fg) !important;
+  box-shadow: var(--md-elev-3) !important;
+  transform: scale(1.07) !important;
+}
+
+html#ariaRoot body.aria-ws-playing .player-container.view-cover:not(.preview-player) .play-button {
+  border-radius: 18px !important;
+  background: var(--md-sys-color-primary) !important;
+  color: var(--md-sys-color-on-primary) !important;
+  box-shadow: var(--md-elev-3) !important;
+}
+
+html#ariaRoot body.aria-ws-playing .bottom-play-btn {
+  border-radius: 15px !important;
+  background: var(--md-dock-fab-bg) !important;
+  color: var(--md-dock-fab-fg) !important;
+  box-shadow: var(--md-elev-2) !important;
+}
+
+html#ariaRoot .player-container.view-cover:not(.preview-player) .play-button:active,
+html#ariaRoot .bottom-play-btn:active,
+html#ariaRoot body.aria-ws-playing .player-container.view-cover:not(.preview-player) .play-button:active,
+html#ariaRoot body.aria-ws-playing .bottom-play-btn:active {
+  transform: scale(0.92) !important;
+}
+
+/* 舞台与歌词悬浮底栏进度条（同步启用 M3E Wavy Scrubber 与末端止点） */
+html#ariaRoot .progress-track,
+html#ariaRoot .volume-track,
+html#ariaRoot .bottom-progress-track {
+  height: 7px !important;
+  background-color: var(--md-sys-color-secondary-container) !important;
+  border-radius: var(--md-shape-full) !important;
+  overflow: visible !important;
+}
+
+html#ariaRoot .bottom-control-bar .bottom-progress-track {
+  background-color: var(--md-dock-track) !important;
+}
+
+html#ariaRoot .progress-bar,
+html#ariaRoot .volume-bar,
+html#ariaRoot .bottom-progress-bar {
+  position: relative !important;
+  z-index: 3 !important;
+  background-color: var(--md-sys-color-primary) !important;
+  border-radius: var(--md-shape-full) !important;
+  overflow: visible !important;
+}
+
+html#ariaRoot .aria-ws-prog-fill::after,
+html#ariaRoot .progress-bar::after,
+html#ariaRoot .bottom-progress-bar::after {
+  z-index: 4 !important;
+}
+
+/* 未播段直轨上的高潮黄标（与波浪线上的 .m3e-chorus-seg 同色，层级位于直轨之上、已播波形层之下） */
+html#ariaRoot .chorus-marker {
+  background: var(--md-chorus-color, #ffd24c) !important;
+  box-shadow: none !important;
+  z-index: 2 !important;
+}
+
+html#ariaRoot .time-info {
+  color: var(--md-sys-color-on-surface-muted) !important;
+  font-weight: 700 !important;
+  font-variant-numeric: tabular-nums;
+}
+
+html#ariaRoot .control-button,
+html#ariaRoot .volume-icon,
+html#ariaRoot .favorite-btn {
+  color: var(--md-sys-color-on-surface-variant) !important;
+  opacity: 1 !important;
+}
+
+html#ariaRoot .control-button:hover,
+html#ariaRoot .volume-icon:hover,
+html#ariaRoot .favorite-btn:hover {
+  background-color: var(--md-state-hover) !important;
+  color: var(--md-sys-color-on-surface) !important;
+}
+
+/* base.css .icon-volume 使用纯白内联 SVG 背景，浅色模式下反相保证高对比可见 */
+html#ariaRoot[data-aria-mod-mode="light"] .icon-volume {
+  filter: invert(1) opacity(0.76) !important;
+}
+
+html#ariaRoot .play-source-badge {
+  border-radius: var(--md-shape-sm) !important;
+  background: var(--md-sys-color-tertiary-container) !important;
+  border: none !important;
+  color: var(--md-sys-color-on-tertiary-container) !important;
+  font-weight: 700 !important;
+}
+
+/* 歌词模式悬浮播控条：M3E Vibrant Floating Media Toolbar */
+html#ariaRoot .bottom-control-bar {
+  --md-prog-surface-bg: var(--md-dock-bg);
+  background: var(--md-dock-bg) !important;
+  color: var(--md-dock-fg) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border: none !important;
+  border-radius: 34px !important;
+  box-shadow: var(--md-elev-3) !important;
+}
+
+html#ariaRoot .bottom-song-cover {
+  border-radius: 14px !important;
+}
+
+html#ariaRoot .bottom-song-title,
+html#ariaRoot .bottom-current-time {
+  color: var(--md-dock-fg) !important;
+  font-weight: 700 !important;
+}
+
+html#ariaRoot .bottom-song-artist,
+html#ariaRoot .bottom-total-time,
+html#ariaRoot .speed-value,
+html#ariaRoot .volume-value,
+html#ariaRoot .bottom-collapse-btn {
+  color: var(--md-dock-muted) !important;
+}
+
+html#ariaRoot .bottom-btn {
+  border-radius: var(--md-shape-full) !important;
+  background: var(--md-dock-track) !important;
+  border: none !important;
+  color: var(--md-dock-fg) !important;
+  font-weight: 600 !important;
+  transition:
+    transform var(--md-dur-fast) var(--md-spring-spatial-fast),
+    border-radius var(--md-dur-fast) var(--md-spring-spatial-fast),
+    background-color 180ms var(--md-spring-effects-fast) !important;
+}
+
+html#ariaRoot .bottom-btn:hover {
+  background: var(--md-sys-color-secondary-container) !important;
+  color: var(--md-sys-color-on-secondary-container) !important;
+  transform: scale(1.05) !important;
+}
+
+html#ariaRoot .bottom-btn:active {
+  transform: scale(0.94) !important;
+}
+
+html#ariaRoot .bottom-favorite-btn.active {
+  background: var(--md-sys-color-tertiary-container) !important;
+  color: var(--md-sys-color-on-tertiary-container) !important;
+}
+
+/* ★ 舞台右上角：M3E Floating Toolbar（悬浮工具栏） ★ */
+html#ariaRoot .top-action-buttons,
+html#ariaRoot.aria-bright-backdrop .top-action-buttons {
+  background: var(--md-dock-bg) !important;
+  border: none !important;
+  box-shadow: var(--md-elev-3) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border-radius: var(--md-shape-full) !important;
+  padding: 6px 8px !important;
+  gap: 6px !important;
+}
+
+html#ariaRoot .icon-action-btn {
+  color: var(--md-dock-fg) !important;
+  border-radius: var(--md-shape-full) !important;
+  transition:
+    transform var(--md-dur-fast) var(--md-spring-spatial-fast),
+    border-radius var(--md-dur-fast) var(--md-spring-spatial-fast),
+    background-color 180ms var(--md-spring-effects-fast) !important;
+}
+
+html#ariaRoot .icon-action-btn:hover {
+  background: var(--md-dock-track) !important;
+  color: var(--md-dock-fg) !important;
+  transform: scale(1.07) !important;
+}
+
+html#ariaRoot .icon-action-btn:active {
+  transform: scale(0.92) !important;
+}
+
+html#ariaRoot .top-action-buttons #openViewModeBtn {
+  background: var(--md-sys-color-secondary-container) !important;
+  border-color: transparent !important;
+  color: var(--md-sys-color-on-secondary-container) !important;
+}
+
+html#ariaRoot .top-action-buttons #openSettingsBtn {
+  background: var(--md-sys-color-tertiary-container) !important;
+  border-color: transparent !important;
+  color: var(--md-sys-color-on-tertiary-container) !important;
+}
+
+html#ariaRoot .icon-action-btn.on,
+html#ariaRoot #desktopLyricsBtn.active-dl {
+  background: var(--md-dock-fab-bg) !important;
+  color: var(--md-dock-fab-fg) !important;
+  border-radius: 13px !important;
+  box-shadow: none !important;
+}
+
+html#ariaRoot .lyric-offset-control {
+  background: var(--md-dock-bg) !important;
+  border: none !important;
+  border-radius: var(--md-shape-full) !important;
+  padding: 8px 7px !important;
+  box-shadow: var(--md-elev-2) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html#ariaRoot .lyric-offset-btn {
+  background: var(--md-dock-track) !important;
+  border: none !important;
+  color: var(--md-dock-fg) !important;
+  font-weight: 600 !important;
+}
+
+html#ariaRoot .lyric-offset-input {
+  background: transparent !important;
+  border: none !important;
+  color: var(--md-dock-fg) !important;
+  font-weight: 700 !important;
+}
+
+html#ariaRoot .lyric-offset-unit {
+  color: var(--md-dock-muted) !important;
+}
+
+html#ariaRoot .lyric-offset-btn:hover {
+  background: var(--md-sys-color-secondary-container) !important;
+  color: var(--md-sys-color-on-secondary-container) !important;
+  transform: scale(1.06) !important;
+}
+
+html#ariaRoot .line .lrc-original,
+html#ariaRoot .line .word,
+html#ariaRoot .line .word-highlight {
+  font-weight: 600;
+}
+
+html#ariaRoot .line.active .lrc-original,
+html#ariaRoot .line.active .word,
+html#ariaRoot .line.active .word-highlight {
+  font-weight: 800;
+}
+
+/* ==================== 8. M3E Connected Button Groups / 弹簧形变按钮 / Pill-Morphing Filter Chips ==================== */
+/* ★ Connected Button Group（取代旧式 M3 分段按钮：外圆内方 8px + 4px 间距 + 选中全圆胶囊弹簧弹跳） ★ */
+html#ariaRoot body.aria-ws-ready #rankingsOverlay .rank-source-toggle,
+html#ariaRoot body.aria-ws-ready #hotPlaylistsOverlay .hp-source-toggle,
+html#ariaRoot body.aria-ws-ready #modMarketplaceOverlay .mm-tab-toggle,
+html#ariaRoot body.aria-ws-ready #searchOverlay .source-toggle,
+html#ariaRoot body.aria-ws-ready #audioRecognizeOverlay .source-toggle,
+html#ariaRoot .artist-tabs,
+html#ariaRoot .rank-tabs {
+  background: var(--md-sys-color-surface-container-high) !important;
+  border: none !important;
+  border-radius: var(--md-shape-full) !important;
+  padding: 4px !important;
+  gap: 3px !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html#ariaRoot .source-toggle .source-btn,
+html#ariaRoot .artist-tabs .artist-tab,
+html#ariaRoot .rank-tabs .rank-tab {
+  color: var(--md-sys-color-on-surface-variant) !important;
+  font-weight: 600 !important;
+  border-radius: 10px !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  transition:
+    transform var(--md-dur-fast) var(--md-spring-spatial-fast),
+    border-radius var(--md-dur-fast) var(--md-spring-spatial-fast),
+    color 180ms var(--md-spring-effects-fast),
+    background-color 180ms var(--md-spring-effects-fast) !important;
+}
+
+html#ariaRoot .source-toggle .source-btn:first-of-type,
+html#ariaRoot .artist-tabs .artist-tab:first-of-type,
+html#ariaRoot .rank-tabs .rank-tab:first-of-type {
+  border-radius: 9999px 10px 10px 9999px !important;
+}
+
+html#ariaRoot .source-toggle .source-btn:last-of-type,
+html#ariaRoot .artist-tabs .artist-tab:last-of-type,
+html#ariaRoot .rank-tabs .rank-tab:last-of-type {
+  border-radius: 10px 9999px 9999px 10px !important;
+}
+
+html#ariaRoot .source-toggle .source-btn:hover,
+html#ariaRoot .artist-tabs .artist-tab:hover,
+html#ariaRoot .rank-tabs .rank-tab:hover {
+  color: var(--md-sys-color-on-surface) !important;
+}
+
+html#ariaRoot .aria-seg-thumb,
+html#ariaRoot #artistOverlay .artist-tabs > .aria-seg-thumb {
+  background: var(--md-sys-color-secondary-container) !important;
+  border: none !important;
+  box-shadow: var(--md-elev-1) !important;
+  border-radius: var(--md-shape-full) !important;
+  transition:
+    transform var(--md-dur-default) var(--md-spring-spatial-default),
+    width var(--md-dur-default) var(--md-spring-spatial-default),
+    height var(--md-dur-default) var(--md-spring-spatial-default),
+    opacity 160ms var(--md-spring-effects-fast) !important;
+}
+
+html#ariaRoot .aria-seg-ready > .source-btn.active,
+html#ariaRoot .aria-seg-ready > .artist-tab.active,
+html#ariaRoot .aria-seg-host.aria-seg-ready > .source-btn.active,
+html#ariaRoot .aria-seg-host.aria-seg-ready > .artist-tab.active,
+html#ariaRoot .source-toggle:not(.aria-seg-ready) > .source-btn.active,
+html#ariaRoot .rank-tabs > .rank-tab.active {
+  color: var(--md-sys-color-on-secondary-container) !important;
+  font-weight: 700 !important;
+  border-radius: var(--md-shape-full) !important;
+}
+
+html#ariaRoot .source-toggle:not(.aria-seg-ready) > .source-btn.active,
+html#ariaRoot .rank-tabs > .rank-tab.active {
+  background: var(--md-sys-color-secondary-container) !important;
+}
+
+/* ★ M3E Filled Tonal Buttons（全圆胶囊 ↔ 12px 按压形变 + 弹簧微弹） ★ */
+html#ariaRoot .setting-btn,
+html#ariaRoot .mm-btn,
+html#ariaRoot .hp-action-btn,
+html#ariaRoot .hp-more-btn,
+html#ariaRoot .hp-back-btn,
+html#ariaRoot .roam-head-btn,
+html#ariaRoot .pl-head-pill,
+html#ariaRoot .playlist-create-btn,
+html#ariaRoot .playlist-back-btn,
+html#ariaRoot .playlist-add-btn,
+html#ariaRoot .stats-card-export-btn,
+html#ariaRoot .stats-ghost-btn,
+html#ariaRoot .about-star-btn,
+html#ariaRoot .about-link-card,
+html#ariaRoot .diag-btn,
+html#ariaRoot .st-btn-cancel,
+html#ariaRoot .plm-clear,
+html#ariaRoot .eq-header-btn,
+html#ariaRoot .aria-ws-back-btn,
+html#ariaRoot .aria-empty-btn.is-ghost,
+html#ariaRoot .ws-vfx-recipe-btn,
+html#ariaRoot .ls-reindex,
+html#ariaRoot .lp-btn,
+html#ariaRoot .lp-mini-btn,
+html#ariaRoot .rank-back,
+html#ariaRoot .rank-retry,
+html#ariaRoot .pl-batch-all,
+html#ariaRoot .search-pagination .page-btn {
+  border-radius: var(--md-shape-full) !important;
+  background: var(--md-sys-color-surface-container-high) !important;
+  border: none !important;
+  color: var(--md-sys-color-on-surface) !important;
+  font-weight: 600 !important;
+  box-shadow: none !important;
+  text-shadow: none !important;
+  transition:
+    background-color 180ms var(--md-spring-effects-fast),
+    color 180ms var(--md-spring-effects-fast),
+    border-radius var(--md-dur-fast) var(--md-spring-spatial-fast),
+    transform var(--md-dur-fast) var(--md-spring-spatial-fast) !important;
+}
+
+html#ariaRoot .setting-btn:hover,
+html#ariaRoot .mm-btn:hover:not(:disabled),
+html#ariaRoot .hp-action-btn:hover,
+html#ariaRoot .hp-more-btn:hover:not(:disabled),
+html#ariaRoot .hp-back-btn:hover,
+html#ariaRoot .roam-head-btn:hover,
+html#ariaRoot .pl-head-pill:hover,
+html#ariaRoot .playlist-create-btn:hover,
+html#ariaRoot .playlist-back-btn:hover,
+html#ariaRoot .playlist-add-btn:hover,
+html#ariaRoot .stats-card-export-btn:hover,
+html#ariaRoot .stats-ghost-btn:hover,
+html#ariaRoot .about-star-btn:hover,
+html#ariaRoot .about-link-card:hover,
+html#ariaRoot .diag-btn:hover,
+html#ariaRoot .st-btn-cancel:hover:not(:disabled),
+html#ariaRoot .plm-clear:hover,
+html#ariaRoot .eq-header-btn:hover,
+html#ariaRoot .aria-ws-back-btn:hover,
+html#ariaRoot .aria-empty-btn.is-ghost:hover,
+html#ariaRoot .ws-vfx-recipe-btn:hover,
+html#ariaRoot .ls-reindex:hover,
+html#ariaRoot .rank-back:hover,
+html#ariaRoot .pl-batch-all:hover,
+html#ariaRoot .search-pagination .page-btn:hover {
+  background: var(--md-sys-color-secondary-container) !important;
+  color: var(--md-sys-color-on-secondary-container) !important;
+  transform: scale(1.03) !important;
+}
+
+/* M3E 按压形变：全圆胶囊 → 12px 圆角方格 + 弹性按压 */
+html#ariaRoot .setting-btn:active,
+html#ariaRoot .mm-btn:active:not(:disabled),
+html#ariaRoot .hp-action-btn:active,
+html#ariaRoot .hp-more-btn:active:not(:disabled),
+html#ariaRoot .play-all-btn:active,
+html#ariaRoot .rank-playall:active,
+html#ariaRoot .aria-dialog-btn:active,
+html#ariaRoot .roam-head-btn:active,
+html#ariaRoot .pl-head-pill:active {
+  border-radius: 12px !important;
+  transform: scale(0.95) !important;
+}
+
+html#ariaRoot .mm-btn:disabled,
+html#ariaRoot .setting-btn:disabled {
+  background: var(--md-sys-color-surface-container-high) !important;
+  color: var(--md-sys-color-on-surface-muted) !important;
+  opacity: 0.65;
+  cursor: default;
+}
+
+html#ariaRoot .setting-btn.active,
+html#ariaRoot .plm-undo-btn,
+html#ariaRoot .stats-cta-btn,
+html#ariaRoot .stats-ghost-btn.is-accent,
+html#ariaRoot .font-card-btn.apply-btn {
+  border-radius: var(--md-shape-full) !important;
+  background: var(--md-sys-color-secondary-container) !important;
+  border: none !important;
+  color: var(--md-sys-color-on-secondary-container) !important;
+  font-weight: 700 !important;
+}
+
+html#ariaRoot .font-card-btn.apply-btn:hover {
+  background: var(--md-sys-color-primary) !important;
+  color: var(--md-sys-color-on-primary) !important;
+}
+
+/* M3E Filled Primary CTA Buttons */
+html#ariaRoot .setting-btn.primary,
+html#ariaRoot .mm-btn.is-primary,
+html#ariaRoot .hp-action-btn.is-primary,
+html#ariaRoot .roam-head-btn.is-primary,
+html#ariaRoot .pl-head-pill.is-accent,
+html#ariaRoot .play-all-btn,
+html#ariaRoot .rank-playall,
+html#ariaRoot .stats-play-cta,
+html#ariaRoot .diag-btn-primary,
+html#ariaRoot .st-btn-ok,
+html#ariaRoot .welcome-btn,
+html#ariaRoot .search-btn,
+html#ariaRoot .aria-empty-btn:not(.is-ghost) {
+  border-radius: var(--md-shape-full) !important;
+  background: var(--md-sys-color-primary) !important;
+  border: none !important;
+  color: var(--md-sys-color-on-primary) !important;
+  font-weight: 700 !important;
+  box-shadow: var(--md-elev-1) !important;
+  transition:
+    background-color 180ms var(--md-spring-effects-fast),
+    box-shadow 180ms var(--md-spring-effects-fast),
+    border-radius var(--md-dur-fast) var(--md-spring-spatial-fast),
+    transform var(--md-dur-fast) var(--md-spring-spatial-fast) !important;
+}
+
+html#ariaRoot .play-all-btn svg,
+html#ariaRoot .play-all-btn svg path,
+html#ariaRoot .rank-playall svg,
+html#ariaRoot .rank-playall svg path {
+  color: var(--md-sys-color-on-primary) !important;
+}
+
+html#ariaRoot .play-all-btn:not(:has(svg))::before,
+html#ariaRoot .rank-playall:not(:has(svg))::before {
+  background-color: var(--md-sys-color-on-primary) !important;
+}
+
+html#ariaRoot .setting-btn.primary:hover,
+html#ariaRoot .mm-btn.is-primary:hover,
+html#ariaRoot .hp-action-btn.is-primary:hover,
+html#ariaRoot .roam-head-btn.is-primary:hover,
+html#ariaRoot .pl-head-pill.is-accent:hover,
+html#ariaRoot .play-all-btn:hover,
+html#ariaRoot .rank-playall:hover,
+html#ariaRoot .stats-play-cta:hover,
+html#ariaRoot .diag-btn-primary:hover,
+html#ariaRoot .st-btn-ok:hover,
+html#ariaRoot .welcome-btn:hover,
+html#ariaRoot .search-btn:hover,
+html#ariaRoot .aria-empty-btn:not(.is-ghost):hover {
+  background: var(--md-sys-color-primary-hover) !important;
+  color: var(--md-sys-color-on-primary) !important;
+  box-shadow: var(--md-elev-2) !important;
+  filter: none !important;
+  transform: scale(1.04) !important;
+}
+
+html#ariaRoot .setting-btn.danger,
+html#ariaRoot .mm-btn.is-danger,
+html#ariaRoot .font-card-btn.delete-btn,
+html#ariaRoot .vr-danger {
+  border-radius: var(--md-shape-full) !important;
+  background: var(--md-sys-color-error-container) !important;
+  border: none !important;
+  color: var(--md-sys-color-on-error-container) !important;
+  font-weight: 600 !important;
+}
+
+html#ariaRoot .view-toggle-btn,
+html#ariaRoot .plm-locate {
+  border-radius: var(--md-shape-full) !important;
+  background: var(--md-sys-color-surface-container-high) !important;
+  border: none !important;
+  color: var(--md-sys-color-on-surface-variant) !important;
+}
+
+html#ariaRoot .view-toggle-btn:hover,
+html#ariaRoot .plm-locate:hover {
+  background: var(--md-sys-color-surface-container-highest) !important;
+  color: var(--md-sys-color-on-surface) !important;
+}
+
+html#ariaRoot .view-toggle-btn.active {
+  background: var(--md-sys-color-secondary-container) !important;
+  color: var(--md-sys-color-on-secondary-container) !important;
+}
+
+/* ★ M3 Expressive 形变 Filter Chips：未选 10px 轻角矩形 ↔ 选中弹簧形变为全圆药丸 + ✓ 勾选 ★ */
+html#ariaRoot .hp-chip,
+html#ariaRoot .rank-chip,
+html#ariaRoot .mm-chip,
+html#ariaRoot .eq-preset,
+html#ariaRoot .lp-pill,
+html#ariaRoot .lp-toggle-chip,
+html#ariaRoot body.aria-ws-ready #searchOverlay #searchHistory:not(:has(.suggest-item)) > .history-chip {
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: var(--md-shape-sm) !important;
+  background: var(--md-sys-color-surface-container-low) !important;
+  border: 1.5px solid var(--md-sys-color-outline-variant) !important;
+  color: var(--md-sys-color-on-surface-variant) !important;
+  font-weight: 600 !important;
+  transition:
+    border-radius var(--md-dur-default) var(--md-spring-spatial-default),
+    transform var(--md-dur-fast) var(--md-spring-spatial-fast),
+    background-color 180ms var(--md-spring-effects-fast),
+    border-color 180ms var(--md-spring-effects-fast),
+    color 180ms var(--md-spring-effects-fast) !important;
+}
+
+html#ariaRoot .hp-chip:hover,
+html#ariaRoot .rank-chip:hover,
+html#ariaRoot .mm-chip:hover,
+html#ariaRoot .eq-preset:hover,
+html#ariaRoot .lp-pill:hover,
+html#ariaRoot body.aria-ws-ready #searchOverlay #searchHistory:not(:has(.suggest-item)) > .history-chip:hover {
+  background: var(--md-sys-color-surface-container-high) !important;
+  color: var(--md-sys-color-on-surface) !important;
+  transform: scale(1.03);
+}
+
+html#ariaRoot .hp-chip.active,
+html#ariaRoot .rank-chip.active,
+html#ariaRoot .mm-chip.active,
+html#ariaRoot .eq-preset.active,
+html#ariaRoot .lp-pill.active {
+  border-radius: var(--md-shape-full) !important;
+  background: var(--md-sys-color-secondary-container) !important;
+  border-color: transparent !important;
+  color: var(--md-sys-color-on-secondary-container) !important;
+  font-weight: 700 !important;
+}
+
+html#ariaRoot .hp-chip.active::before,
+html#ariaRoot .rank-chip.active::before,
+html#ariaRoot .mm-chip.active::before,
+html#ariaRoot .eq-preset.active::before {
+  content: '';
+  display: inline-block;
+  width: 5px;
+  height: 9px;
+  border-right: 2.2px solid currentColor;
+  border-bottom: 2.2px solid currentColor;
+  transform: rotate(45deg) translate(-1px, -1px);
+  flex-shrink: 0;
+}
+
+/* 标签胶囊：中性 container + 鲜活 Tertiary Container 色块点缀 */
+html#ariaRoot .mm-tag,
+html#ariaRoot .stats-chip,
+html#ariaRoot .stats-head-pill,
+html#ariaRoot .stats-live-readout,
+html#ariaRoot .stats-swatch,
+html#ariaRoot .stats-ew-pill,
+html#ariaRoot .stats-zone-pill,
+html#ariaRoot .pl-elrc-tag,
+html#ariaRoot .sm-repo-tag,
+html#ariaRoot .rec-timer-badge,
+html#ariaRoot .result-meta-badge,
+html#ariaRoot .ls-chip,
+html#ariaRoot .ls-src,
+html#ariaRoot .roam-queue-tag {
+  border-radius: var(--md-shape-full) !important;
+  background: var(--md-sys-color-surface-container-high) !important;
+  border: none !important;
+  color: var(--md-sys-color-on-surface-variant) !important;
+  font-weight: 500 !important;
+}
+
+html#ariaRoot .stats-chip strong,
+html#ariaRoot .stats-head-pill strong,
+html#ariaRoot .stats-ew-pill.is-major,
+html#ariaRoot .stats-zone-pill.is-active {
+  color: var(--md-sys-color-on-surface) !important;
+  font-weight: 700 !important;
+}
+
+html#ariaRoot .stats-zone-pill.is-active {
+  background: var(--md-sys-color-secondary-container) !important;
+  color: var(--md-sys-color-on-secondary-container) !important;
+}
+
+/* M3E Tertiary Container 高表现力撞色徽章 */
+html#ariaRoot .vr-tag,
+html#ariaRoot .rec-hero-badge,
+html#ariaRoot .about-version,
+html#ariaRoot .font-cat-tag,
+html#ariaRoot .font-card-badge,
+html#ariaRoot .ws-mode-family-tag,
+html#ariaRoot .ws-override-badge.is-overridden {
+  border-radius: var(--md-shape-full) !important;
+  background: var(--md-sys-color-tertiary-container) !important;
+  border: none !important;
+  color: var(--md-sys-color-on-tertiary-container) !important;
+  font-weight: 700 !important;
+}
+
+/* ==================== 9. M3 Expressive 52×32 弹性开关（含按压压扁 + 选中内嵌 ✓）与滑块/输入框 ==================== */
+html#ariaRoot .setting-toggle {
+  position: relative;
+  width: 52px !important;
+  height: 32px !important;
+  border-radius: var(--md-shape-full) !important;
+  background: var(--md-sys-color-surface-container-highest) !important;
+  border: 2px solid var(--md-sys-color-outline) !important;
+  box-sizing: border-box;
+  transition:
+    background-color 200ms var(--md-spring-effects-fast),
+    border-color 200ms var(--md-spring-effects-fast) !important;
+}
+
+html#ariaRoot .setting-toggle::after {
+  top: 6px !important;
+  left: 6px !important;
+  width: 16px !important;
+  height: 16px !important;
+  background: var(--md-sys-color-outline) !important;
+  box-shadow: none !important;
+  transition:
+    transform var(--md-dur-fast) var(--md-spring-spatial-fast),
+    width var(--md-dur-fast) var(--md-spring-spatial-fast),
+    height var(--md-dur-fast) var(--md-spring-spatial-fast),
+    top var(--md-dur-fast) var(--md-spring-spatial-fast),
+    left var(--md-dur-fast) var(--md-spring-spatial-fast),
+    background-color 180ms var(--md-spring-effects-fast) !important;
+}
+
+/* M3E 开关按压弹性压扁（Thumb Squish） */
+html#ariaRoot .setting-toggle:active::after {
+  width: 24px !important;
+  height: 24px !important;
+  top: 2px !important;
+  left: 2px !important;
+}
+
+html#ariaRoot .setting-toggle.on {
+  background: var(--md-sys-color-primary) !important;
+  border-color: var(--md-sys-color-primary) !important;
+}
+
+html#ariaRoot .setting-toggle.on::after {
+  top: 2px !important;
+  left: 2px !important;
+  width: 24px !important;
+  height: 24px !important;
+  background: var(--md-sys-color-on-primary) !important;
+  transform: translateX(20px) !important;
+}
+
+/* 选中态圆柄内嵌纯 CSS ✓ 勾选符 */
+html#ariaRoot .setting-toggle.on::before {
+  content: '';
+  position: absolute;
+  top: 8px;
+  left: 31px;
+  width: 4.5px;
+  height: 9px;
+  border-right: 2px solid var(--md-sys-color-primary);
+  border-bottom: 2px solid var(--md-sys-color-primary);
+  transform: rotate(45deg);
+  z-index: 2;
+  pointer-events: none;
+}
+
+html#ariaRoot .setting-toggle.on:active::after {
+  width: 28px !important;
+  transform: translateX(16px) !important;
+}
+
+/* .toggle-switch & .mm-switch 同步 M3E 弹簧开关 */
+html#ariaRoot .toggle-switch,
+html#ariaRoot .mm-switch {
+  width: 52px !important;
+  height: 32px !important;
+  border-radius: var(--md-shape-full) !important;
+}
+
+html#ariaRoot .toggle-slider,
+html#ariaRoot .mm-switch span {
+  background: var(--md-sys-color-surface-container-highest) !important;
+  border: 2px solid var(--md-sys-color-outline) !important;
+  border-radius: var(--md-shape-full) !important;
+  box-sizing: border-box !important;
+}
+
+html#ariaRoot .toggle-slider::before,
+html#ariaRoot .mm-switch span::before {
+  width: 16px !important;
+  height: 16px !important;
+  left: 6px !important;
+  top: 6px !important;
+  bottom: auto !important;
+  border-radius: 50% !important;
+  background: var(--md-sys-color-outline) !important;
+  box-shadow: none !important;
+  transition:
+    transform var(--md-dur-fast) var(--md-spring-spatial-fast),
+    width var(--md-dur-fast) var(--md-spring-spatial-fast),
+    height var(--md-dur-fast) var(--md-spring-spatial-fast),
+    top var(--md-dur-fast) var(--md-spring-spatial-fast),
+    left var(--md-dur-fast) var(--md-spring-spatial-fast),
+    background-color 180ms var(--md-spring-effects-fast) !important;
+}
+
+html#ariaRoot .toggle-switch input:checked + .toggle-slider,
+html#ariaRoot .mm-switch input:checked + span {
+  background: var(--md-sys-color-primary) !important;
+  border-color: var(--md-sys-color-primary) !important;
+}
+
+html#ariaRoot .toggle-switch input:checked + .toggle-slider::before,
+html#ariaRoot .mm-switch input:checked + span::before {
+  width: 24px !important;
+  height: 24px !important;
+  top: 2px !important;
+  left: 2px !important;
+  background: var(--md-sys-color-on-primary) !important;
+  transform: translateX(20px) !important;
+}
+
+/* M3E 设置页与模组参数滑块 */
+html#ariaRoot .setting-slider,
+html#ariaRoot .mm-schema-row input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 10px !important;
+  border-radius: var(--md-shape-full) !important;
+  background: var(--md-sys-color-secondary-container) !important;
+  accent-color: var(--md-sys-color-primary);
+}
+
+html#ariaRoot .setting-slider::-webkit-slider-thumb,
+html#ariaRoot .mm-schema-row input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 5px !important;
+  height: 22px !important;
+  border-radius: var(--md-shape-full) !important;
+  background: var(--md-sys-color-primary) !important;
+  box-shadow: 0 0 0 3px var(--md-sys-color-surface-container-low) !important;
+  cursor: pointer;
+}
+
+html#ariaRoot .setting-slider::-moz-range-thumb,
+html#ariaRoot .mm-schema-row input[type="range"]::-moz-range-thumb {
+  width: 5px !important;
+  height: 22px !important;
+  border-radius: var(--md-shape-full) !important;
+  background: var(--md-sys-color-primary) !important;
+  border: none !important;
+  box-shadow: 0 0 0 3px var(--md-sys-color-surface-container-low) !important;
+}
+
+/* M3E TextFields & Selects */
+html#ariaRoot .setting-input,
+html#ariaRoot .setting-number-input,
+html#ariaRoot .settings-nav-search,
+html#ariaRoot .sm-input,
+html#ariaRoot .mm-input,
+html#ariaRoot .ls-box input,
+html#ariaRoot .search-box input,
+html#ariaRoot .playlist-create-box input,
+html#ariaRoot .import-url-row input,
+html#ariaRoot .playlist-name-input,
+html#ariaRoot .st-custom-input,
+html#ariaRoot .color-picker-hex,
+html#ariaRoot .aria-dialog-input,
+html#ariaRoot .vr-input,
+html#ariaRoot .mm-schema-row select {
+  border-radius: var(--md-shape-md) !important;
+  background: var(--md-sys-color-surface-container-high) !important;
+  border: 1.5px solid var(--md-sys-color-outline-variant) !important;
+  color: var(--md-sys-color-on-surface) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html#ariaRoot .setting-input::placeholder,
+html#ariaRoot .settings-nav-search::placeholder,
+html#ariaRoot .sm-input::placeholder,
+html#ariaRoot .mm-input::placeholder,
+html#ariaRoot .mm-search-input::placeholder,
+html#ariaRoot .ls-box input::placeholder,
+html#ariaRoot .search-box input::placeholder,
+html#ariaRoot .playlist-create-box input::placeholder,
+html#ariaRoot .import-url-row input::placeholder,
+html#ariaRoot .st-custom-input::placeholder,
+html#ariaRoot .vr-input::placeholder {
+  color: var(--md-sys-color-on-surface-muted) !important;
+  opacity: 1 !important;
+}
+
+html#ariaRoot .mm-schema-row select option,
+html#ariaRoot .appearance-font-select option {
+  background: var(--md-sys-color-surface-container-high) !important;
+  color: var(--md-sys-color-on-surface) !important;
+}
+
+html#ariaRoot .mm-search-input {
+  height: 38px;
+  border-radius: var(--md-shape-full) !important;
+  background: var(--md-sys-color-surface-container-high) !important;
+  border: none !important;
+  color: var(--md-sys-color-on-surface) !important;
+  padding: 0 18px;
+}
+
+html#ariaRoot .setting-input:focus,
+html#ariaRoot .setting-number-input:focus,
+html#ariaRoot .settings-nav-search:focus,
+html#ariaRoot .sm-input:focus,
+html#ariaRoot .mm-input:focus,
+html#ariaRoot .mm-search-input:focus,
+html#ariaRoot .ls-box input:focus,
+html#ariaRoot .search-box input:focus,
+html#ariaRoot .playlist-create-box input:focus,
+html#ariaRoot .import-url-row input:focus,
+html#ariaRoot .playlist-name-input:focus,
+html#ariaRoot .st-custom-input:focus,
+html#ariaRoot .color-picker-hex:focus,
+html#ariaRoot .aria-dialog-input:focus,
+html#ariaRoot .vr-input:focus {
+  border-color: var(--md-sys-color-primary) !important;
+  background: var(--md-sys-color-surface) !important;
+  box-shadow: 0 0 0 2.5px var(--md-sys-color-primary) !important;
+}
+
+html#ariaRoot .num-step-btn {
+  border-radius: var(--md-shape-sm) !important;
+  background: var(--md-sys-color-surface-container-high) !important;
+  border: none !important;
+  color: var(--md-sys-color-on-surface) !important;
+}
+
+html#ariaRoot .setting-dropdown-trigger,
+html#ariaRoot .appearance-font-select {
+  border-radius: var(--md-shape-md) !important;
+  background: var(--md-sys-color-surface-container-high) !important;
+  border: none !important;
+  color: var(--md-sys-color-on-surface) !important;
+  font-weight: 600 !important;
+}
+
+html#ariaRoot .setting-dropdown-trigger:hover,
+html#ariaRoot .appearance-font-select:hover {
+  background: var(--md-sys-color-surface-container-highest) !important;
+}
+
+html#ariaRoot .setting-dropdown-trigger::after {
+  border-top-color: var(--md-sys-color-on-surface-variant) !important;
+}
+
+html#ariaRoot .setting-dd-ico {
+  background: var(--md-sys-color-surface-container-low) !important;
+  border: none !important;
+}
+
+html#ariaRoot .setting-dropdown-menu,
+html#ariaRoot .settings-group .setting-dropdown-menu {
+  background: var(--md-sys-color-surface-container-high) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border: none !important;
+  border-radius: var(--md-shape-lg) !important;
+  box-shadow: var(--md-elev-3) !important;
+}
+
+html#ariaRoot .setting-dropdown-item {
+  border-radius: var(--md-shape-sm) !important;
+  color: var(--md-sys-color-on-surface) !important;
+  text-shadow: none !important;
+}
+
+html#ariaRoot .setting-dropdown-item:hover {
+  background: var(--md-state-hover) !important;
+  color: var(--md-sys-color-on-surface) !important;
+}
+
+html#ariaRoot .setting-dropdown-item.selected {
+  background: var(--md-sys-color-secondary-container) !important;
+  color: var(--md-sys-color-on-secondary-container) !important;
+  font-weight: 700 !important;
+  border-radius: var(--md-shape-full) !important;
+}
+
+/* ==================== 10. 设置中心 / 视觉工坊 / 音源中心（含浅色 & 软件渲染 100% 保护） ==================== */
+html#ariaRoot .settings-nav {
+  background: var(--md-sys-color-surface-container-low) !important;
+  border-right: none !important;
+  padding: 12px 10px 48px !important;
+  height: 100% !important;
+  min-height: 100% !important;
+  align-self: stretch !important;
+  box-sizing: border-box !important;
+}
+
+html#ariaRoot .settings-body {
+  color: var(--md-sys-color-on-surface) !important;
+  scroll-padding-bottom: 56px;
+}
+
+html#ariaRoot #settingsOverlay .settings-section:not([data-section="appearance"]) {
+  padding-bottom: 64px !important;
+}
+
+html#ariaRoot .settings-nav-group-title {
+  color: var(--md-sys-color-on-surface-muted) !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.04em;
+}
+
+html#ariaRoot .settings-nav .settings-tab {
+  border-radius: var(--md-shape-full) !important;
+  color: var(--md-sys-color-on-surface-variant) !important;
+  font-weight: 500 !important;
+  transition:
+    background-color 180ms var(--md-spring-effects-fast),
+    color 180ms var(--md-spring-effects-fast),
+    transform var(--md-dur-fast) var(--md-spring-spatial-fast) !important;
+}
+
+html#ariaRoot .settings-nav .settings-tab:hover {
+  background: var(--md-state-hover) !important;
+  color: var(--md-sys-color-on-surface) !important;
+}
+
+html#ariaRoot .settings-nav .settings-tab.active {
+  background: var(--md-sys-color-secondary-container) !important;
+  color: var(--md-sys-color-on-secondary-container) !important;
+  font-weight: 700 !important;
+  box-shadow: none !important;
+}
+
+html#ariaRoot .settings-nav-anchors {
+  border-left-color: var(--md-sys-color-outline-variant) !important;
+}
+
+html#ariaRoot .settings-nav-anchor {
+  border-radius: var(--md-shape-full) !important;
+  color: var(--md-sys-color-on-surface-muted) !important;
+}
+
+html#ariaRoot .settings-nav-anchor:hover {
+  background: var(--md-state-hover) !important;
+  color: var(--md-sys-color-on-surface) !important;
+}
+
+html#ariaRoot .settings-nav-anchor.active {
+  background: var(--md-state-primary-hover) !important;
+  color: var(--md-sys-color-primary) !important;
+  font-weight: 700 !important;
+}
+
+html#ariaRoot .nav-hit-badge {
+  background: var(--md-sys-color-primary) !important;
+  color: var(--md-sys-color-on-primary) !important;
+  font-weight: 700 !important;
+}
+
+/* 设置分组卡与性能降级/软件渲染浅色保护 */
+html#ariaRoot .settings-group::before,
+html#ariaRoot.is-software-renderer .settings-group::before,
+html#ariaRoot body.perf-low .settings-group::before,
+html#ariaRoot body.perf-minimal .settings-group::before {
+  background: var(--md-sys-color-surface-container-low) !important;
+  border: none !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border-radius: var(--md-shape-card) !important;
+}
+
+html#ariaRoot.is-software-renderer .ws-header::before,
+html#ariaRoot body.perf-low .ws-header::before,
+html#ariaRoot body.perf-minimal .ws-header::before {
+  background: var(--md-sys-color-surface-container) !important;
+}
+
+html#ariaRoot.is-software-renderer .ws-mode-popover,
+html#ariaRoot body.perf-low .ws-mode-popover,
+html#ariaRoot body.perf-minimal .ws-mode-popover,
+html#ariaRoot.is-software-renderer .setting-dropdown-menu,
+html#ariaRoot body.perf-low .setting-dropdown-menu,
+html#ariaRoot body.perf-minimal .setting-dropdown-menu,
+html#ariaRoot.is-software-renderer .ctx-menu,
+html#ariaRoot body.perf-low .ctx-menu,
+html#ariaRoot body.perf-minimal .ctx-menu,
+html#ariaRoot.is-software-renderer .aria-dialog,
+html#ariaRoot body.perf-low .aria-dialog,
+html#ariaRoot body.perf-minimal .aria-dialog,
+html#ariaRoot.is-software-renderer .view-mode-modal,
+html#ariaRoot body.perf-low .view-mode-modal,
+html#ariaRoot body.perf-minimal .view-mode-modal,
+html#ariaRoot.is-software-renderer .lyric-source-panel,
+html#ariaRoot body.perf-low .lyric-source-panel,
+html#ariaRoot body.perf-minimal .lyric-source-panel,
+html#ariaRoot.is-software-renderer .color-picker-panel,
+html#ariaRoot body.perf-low .color-picker-panel,
+html#ariaRoot body.perf-minimal .color-picker-panel,
+html#ariaRoot.is-software-renderer .ai-models-modal,
+html#ariaRoot body.perf-low .ai-models-modal,
+html#ariaRoot body.perf-minimal .ai-models-modal,
+html#ariaRoot.is-software-renderer .vfx-recipe-modal,
+html#ariaRoot body.perf-low .vfx-recipe-modal,
+html#ariaRoot body.perf-minimal .vfx-recipe-modal,
+html#ariaRoot.is-software-renderer .ai-status-panel,
+html#ariaRoot body.perf-low .ai-status-panel,
+html#ariaRoot body.perf-minimal .ai-status-panel,
+html#ariaRoot.is-software-renderer .player-container .bottom-control-bar,
+html#ariaRoot.is-software-renderer .player-container.view-vitrail .bottom-control-bar,
+html#ariaRoot.is-software-renderer .player-container.view-prism .bottom-control-bar,
+html#ariaRoot.is-software-renderer .player-container.view-focalcut .bottom-control-bar,
+html#ariaRoot.is-software-renderer .player-container.view-sumi .bottom-control-bar,
+html#ariaRoot.is-software-renderer .player-container.view-abyss .bottom-control-bar,
+html#ariaRoot.is-software-renderer .player-container.view-automaton .bottom-control-bar,
+html#ariaRoot body.perf-low .player-container .bottom-control-bar,
+html#ariaRoot body.perf-low .player-container.view-vitrail .bottom-control-bar,
+html#ariaRoot body.perf-low .player-container.view-prism .bottom-control-bar,
+html#ariaRoot body.perf-low .player-container.view-focalcut .bottom-control-bar,
+html#ariaRoot body.perf-low .player-container.view-sumi .bottom-control-bar,
+html#ariaRoot body.perf-low .player-container.view-abyss .bottom-control-bar,
+html#ariaRoot body.perf-low .player-container.view-automaton .bottom-control-bar,
+html#ariaRoot body.perf-minimal .player-container .bottom-control-bar,
+html#ariaRoot body.perf-minimal .player-container.view-vitrail .bottom-control-bar,
+html#ariaRoot body.perf-minimal .player-container.view-prism .bottom-control-bar,
+html#ariaRoot body.perf-minimal .player-container.view-focalcut .bottom-control-bar,
+html#ariaRoot body.perf-minimal .player-container.view-sumi .bottom-control-bar,
+html#ariaRoot body.perf-minimal .player-container.view-abyss .bottom-control-bar,
+html#ariaRoot body.perf-minimal .player-container.view-automaton .bottom-control-bar,
+html#ariaRoot.is-software-renderer .player-container .top-action-buttons,
+html#ariaRoot body.perf-low .player-container .top-action-buttons,
+html#ariaRoot body.perf-minimal .player-container .top-action-buttons,
+html#ariaRoot.is-software-renderer .lyric-offset-control,
+html#ariaRoot body.perf-low .lyric-offset-control,
+html#ariaRoot body.perf-minimal .lyric-offset-control {
+  background: var(--md-sys-color-surface-container-high) !important;
+}
+
+html#ariaRoot.is-software-renderer .settings-panel,
+html#ariaRoot body.perf-low .settings-panel,
+html#ariaRoot body.perf-minimal .settings-panel,
+html#ariaRoot.is-software-renderer .search-overlay .search-modal,
+html#ariaRoot body.perf-low .search-overlay .search-modal,
+html#ariaRoot body.perf-minimal .search-overlay .search-modal {
+  background: var(--md-sys-color-surface) !important;
+}
+
+html#ariaRoot.is-software-renderer .empty-hint,
+html#ariaRoot body.perf-low .empty-hint,
+html#ariaRoot body.perf-minimal .empty-hint,
+html#ariaRoot.is-software-renderer .status-hint,
+html#ariaRoot body.perf-low .status-hint,
+html#ariaRoot body.perf-minimal .status-hint,
+html#ariaRoot.is-software-renderer .lyric-source-hint,
+html#ariaRoot body.perf-low .lyric-source-hint,
+html#ariaRoot body.perf-minimal .lyric-source-hint,
+html#ariaRoot.is-software-renderer .ps-hint,
+html#ariaRoot body.perf-low .ps-hint,
+html#ariaRoot body.perf-minimal .ps-hint,
+html#ariaRoot.is-software-renderer .rec-status-bar,
+html#ariaRoot body.perf-low .rec-status-bar,
+html#ariaRoot body.perf-minimal .rec-status-bar,
+html#ariaRoot.is-software-renderer .lyric-download-format-section,
+html#ariaRoot body.perf-low .lyric-download-format-section,
+html#ariaRoot body.perf-minimal .lyric-download-format-section,
+html#ariaRoot.is-software-renderer .player-container.view-cover .controls-area,
+html#ariaRoot body.perf-low .player-container.view-cover .controls-area,
+html#ariaRoot body.perf-minimal .player-container.view-cover .controls-area {
+  background: var(--md-sys-color-surface-container) !important;
+}
+
+html#ariaRoot.is-software-renderer .global-floating-toast,
+html#ariaRoot body.perf-low .global-floating-toast,
+html#ariaRoot body.perf-minimal .global-floating-toast {
+  background: var(--md-sys-color-inverse-surface) !important;
+  color: var(--md-sys-color-inverse-on-surface) !important;
+}
+
+html#ariaRoot.is-software-renderer .settings-overlay::before,
+html#ariaRoot body.perf-low .settings-overlay::before,
+html#ariaRoot body.perf-minimal .settings-overlay::before,
+html#ariaRoot.is-software-renderer .search-overlay::before,
+html#ariaRoot body.perf-low .search-overlay::before,
+html#ariaRoot body.perf-minimal .search-overlay::before {
+  background: var(--md-sys-color-scrim) !important;
+}
+
+html#ariaRoot .settings-group-title,
+html#ariaRoot .appearance-section-title,
+html#ariaRoot .ws-family-header {
+  color: var(--md-sys-color-primary) !important;
+  font-weight: 700 !important;
+  font-size: 13px;
+  letter-spacing: -0.005em;
+  text-transform: none;
+}
+
+html#ariaRoot .setting-row {
+  border-bottom-color: var(--md-sys-color-outline-variant) !important;
+  border-radius: var(--md-shape-md) !important;
+}
+
+html#ariaRoot .setting-row:hover {
+  background: var(--md-state-hover) !important;
+}
+
+html#ariaRoot .setting-secret-toggle {
+  color: var(--md-sys-color-on-surface-variant) !important;
+}
+
+html#ariaRoot .setting-secret-toggle:hover {
+  color: var(--md-sys-color-on-surface) !important;
+  background: var(--md-state-hover) !important;
+}
+
+html#ariaRoot .setting-desc--ok {
+  color: var(--md-sys-color-success) !important;
+}
+
+html#ariaRoot .setting-desc--warn,
+html#ariaRoot .setting-btn--warn {
+  color: var(--md-sys-color-warning) !important;
+}
+
+html#ariaRoot #hwDetails summary {
+  color: var(--md-sys-color-on-surface-variant) !important;
+}
+
+html#ariaRoot #hwDetails summary:hover {
+  color: var(--md-sys-color-primary) !important;
+}
+
+html#ariaRoot .settings-hw-extra {
+  border-top-color: var(--md-sys-color-outline-variant) !important;
+}
+
+html#ariaRoot .settings-hw-val {
+  color: var(--md-sys-color-on-surface) !important;
+}
+
+/* 视觉工坊（Visual Workshop）全量 M3E 适配 */
+html#ariaRoot .appearance-preview {
+  border-right: none !important;
+  background: var(--md-sys-color-surface-container-low) !important;
+}
+
+html#ariaRoot #lyricPreviewContainer {
+  border-radius: 26px !important;
+  border: none !important;
+  box-shadow: var(--md-elev-2) !important;
+}
+
+html#ariaRoot .appearance-controls {
+  color: var(--md-sys-color-on-surface) !important;
+  padding-bottom: 56px !important;
+}
+
+html#ariaRoot .appearance-controls .setting-value,
+html#ariaRoot .ws-tier-count,
+html#ariaRoot .ws-override-note,
+html#ariaRoot .ws-card-desc,
+html#ariaRoot .ws-tier-summary::after {
+  color: var(--md-sys-color-on-surface-variant) !important;
+}
+
+html#ariaRoot .ws-header::before {
+  background: var(--md-sys-color-surface-container) !important;
+  border: none !important;
+  box-shadow: var(--md-elev-1) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border-radius: 24px !important;
+}
+
+html#ariaRoot .ws-mode-popover {
+  background: var(--md-sys-color-surface-container-high) !important;
+  border: none !important;
+  box-shadow: var(--md-elev-3) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border-radius: 26px !important;
+}
+
+html#ariaRoot .ws-family-group + .ws-family-group {
+  border-top-color: var(--md-sys-color-outline-variant) !important;
+}
+
+html#ariaRoot .ws-mode-stepper {
+  background: var(--md-sys-color-surface-container-high) !important;
+  border: none !important;
+  box-shadow: none !important;
+  border-radius: var(--md-shape-full) !important;
+}
+
+html#ariaRoot .ws-mode-nav-btn {
+  color: var(--md-sys-color-on-surface-variant) !important;
+  border-radius: var(--md-shape-full) !important;
+}
+
+html#ariaRoot .ws-mode-nav-btn:hover {
+  background: var(--md-state-hover) !important;
+  color: var(--md-sys-color-on-surface) !important;
+}
+
+html#ariaRoot .ws-mode-trigger,
+html#ariaRoot .ws-mode-name {
+  color: var(--md-sys-color-on-surface) !important;
+  font-weight: 700 !important;
+}
+
+html#ariaRoot .ws-mode-trigger:hover,
+html#ariaRoot .ws-mode-trigger[aria-expanded="true"] {
+  background: var(--md-state-hover) !important;
+  border-radius: var(--md-shape-full) !important;
+}
+
+html#ariaRoot .ws-mode-count {
+  background: var(--md-sys-color-surface-container-low) !important;
+  color: var(--md-sys-color-on-surface-variant) !important;
+}
+
+html#ariaRoot .ws-mode-trigger:hover .ws-mode-count,
+html#ariaRoot .ws-mode-trigger[aria-expanded="true"] .ws-mode-count {
+  background: var(--md-sys-color-secondary-container) !important;
+  color: var(--md-sys-color-on-secondary-container) !important;
+}
+
+html#ariaRoot .appearance-mode-segment {
+  background: var(--md-sys-color-surface-container-high) !important;
+  border-radius: var(--md-shape-lg) !important;
+}
+
+html#ariaRoot .appearance-mode-btn {
+  color: var(--md-sys-color-on-surface-variant) !important;
+}
+
+html#ariaRoot .appearance-mode-btn:hover {
+  color: var(--md-sys-color-on-surface) !important;
+}
+
+html#ariaRoot .appearance-mode-btn.ws-mode-card {
+  background: var(--md-sys-color-surface-container-low) !important;
+  border: none !important;
+  border-radius: 18px !important;
+  color: var(--md-sys-color-on-surface) !important;
+  transition:
+    background-color 180ms var(--md-spring-effects-fast),
+    transform var(--md-dur-fast) var(--md-spring-spatial-fast) !important;
+}
+
+html#ariaRoot .appearance-mode-btn.ws-mode-card:hover {
+  background: var(--md-sys-color-surface-container-highest) !important;
+  transform: translateY(-1px);
+}
+
+html#ariaRoot .appearance-mode-btn.ws-mode-card.active {
+  background: var(--md-sys-color-secondary-container) !important;
+  color: var(--md-sys-color-on-secondary-container) !important;
+}
+
+html#ariaRoot .appearance-mode-btn.ws-mode-card.active .ws-card-desc {
+  color: var(--md-sys-color-on-secondary-container) !important;
+  opacity: 0.85;
+}
+
+html#ariaRoot .ws-override-badge {
+  background: var(--md-sys-color-surface-container-high) !important;
+  color: var(--md-sys-color-on-surface-variant) !important;
+}
+
+html#ariaRoot .ws-override-bar {
+  background: var(--md-sys-color-surface-container) !important;
+  border: 1.5px dashed var(--md-sys-color-outline-variant) !important;
+  border-radius: 16px !important;
+}
+
+html#ariaRoot #lyricPreviewContainer .preview-controls-bar {
+  background: rgba(16, 15, 22, 0.72) !important;
+  border-top: 1px solid rgba(255, 255, 255, 0.10) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html#ariaRoot #lyricPreviewContainer .preview-ctrl-btn,
+html#ariaRoot #lyricPreviewContainer .preview-time {
+  color: rgba(255, 255, 255, 0.84) !important;
+}
+
+html#ariaRoot #lyricPreviewContainer .preview-ctrl-btn:hover {
+  color: #ffffff !important;
+  background: rgba(255, 255, 255, 0.14) !important;
+}
+
+/* 设置/音源/字体/关于全量卡片 */
+html#ariaRoot .settings-hw-card,
+html#ariaRoot .shortcut-row,
+html#ariaRoot .adv-font-row,
+html#ariaRoot .font-cat-header,
+html#ariaRoot .font-card,
+html#ariaRoot .about-feature,
+html#ariaRoot .about-project-card,
+html#ariaRoot .sm-card,
+html#ariaRoot .sm-navidrome-bar,
+html#ariaRoot .sm-detail,
+html#ariaRoot .sm-lx-item,
+html#ariaRoot .sm-qr-box {
+  background: var(--md-sys-color-surface-container) !important;
+  border: none !important;
+  border-radius: 22px !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: none !important;
+  transition:
+    background-color 180ms var(--md-spring-effects-fast),
+    transform var(--md-dur-fast) var(--md-spring-spatial-fast),
+    border-radius var(--md-dur-fast) var(--md-spring-spatial-fast) !important;
+}
+
+html#ariaRoot .sm-card:hover,
+html#ariaRoot .font-card:hover,
+html#ariaRoot .font-cat-header:hover,
+html#ariaRoot .about-feature:hover,
+html#ariaRoot .about-project-card:hover {
+  background: var(--md-sys-color-surface-container-high) !important;
+  transform: translateY(-2px);
+}
+
+html#ariaRoot .sm-card.is-enabled,
+html#ariaRoot .sm-navidrome-bar.is-enabled,
+html#ariaRoot .sm-lx-item.is-active {
+  background: var(--md-sys-color-primary-container) !important;
+}
+
+html#ariaRoot .sm-card.is-enabled .sm-card-name,
+html#ariaRoot .sm-card.is-enabled .sm-card-status {
+  color: var(--md-sys-color-on-primary-container) !important;
+}
+
+html#ariaRoot .sm-card.is-enabled .sm-card-name {
+  font-weight: 700 !important;
+}
+
+html#ariaRoot .sm-card-status.is-live {
+  color: var(--md-sys-color-success) !important;
+  font-weight: 600 !important;
+}
+
+html#ariaRoot .sm-card-status.is-warn {
+  color: var(--md-sys-color-warning) !important;
+}
+
+html#ariaRoot .sm-card-status.is-err {
+  color: var(--md-sys-color-error) !important;
+}
+
+html#ariaRoot .sm-check {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px !important;
+  border: 2px solid var(--md-sys-color-outline) !important;
+  background: transparent !important;
+  color: var(--md-sys-color-on-primary) !important;
+}
+
+html#ariaRoot .sm-check.is-on {
+  background: var(--md-sys-color-primary) !important;
+  border-color: var(--md-sys-color-primary) !important;
+  color: var(--md-sys-color-on-primary) !important;
+}
+
+html#ariaRoot .font-card-preview {
+  background: var(--md-sys-color-surface) !important;
+  border: none !important;
+  color: var(--md-sys-color-on-surface) !important;
+}
+
+html#ariaRoot .font-upload-dropzone {
+  background: var(--md-sys-color-surface-container-low) !important;
+  border-color: var(--md-sys-color-outline) !important;
+  border-radius: 22px !important;
+}
+
+html#ariaRoot .shortcut-key {
+  background: var(--md-sys-color-surface-container-high) !important;
+  border: none !important;
+  border-radius: var(--md-shape-sm) !important;
+  color: var(--md-sys-color-on-surface) !important;
+  font-weight: 600 !important;
+}
+
+html#ariaRoot .shortcut-key.recording {
+  background: var(--md-sys-color-primary-container) !important;
+  color: var(--md-sys-color-on-primary-container) !important;
+}
+
+html#ariaRoot[data-aria-mod-mode="light"] .color-swatch:not(.active) {
+  border-color: var(--md-sys-color-outline-variant) !important;
+}
+
+/* ==================== 11. M3E 表现力卡片、SoftBurst 英雄装饰、变形加载器与全站文字层级 ==================== */
+html#ariaRoot .hp-card,
+html#ariaRoot .pl-cloud-card,
+html#ariaRoot .pl-quick-grid > .playlist-item,
+html#ariaRoot .pl-cloud-plats-grid > .playlist-item,
+html#ariaRoot .hp-detail-hero,
+html#ariaRoot .mm-card,
+html#ariaRoot .mm-panel-card,
+html#ariaRoot .mm-reg-row,
+html#ariaRoot .roam-banner,
+html#ariaRoot .roam-channel-card,
+html#ariaRoot .stats-hero,
+html#ariaRoot .stats-spotlight,
+html#ariaRoot .stats-block,
+html#ariaRoot .stats-empty-stage,
+html#ariaRoot .rec-visualizer-container,
+html#ariaRoot .rec-status-bar,
+html#ariaRoot .rec-stage-card,
+html#ariaRoot .rec-hero-card,
+html#ariaRoot .rec-source-card,
+html#ariaRoot .rank-board-card {
+  background: var(--md-sys-color-surface-container) !important;
+  border: none !important;
+  border-radius: var(--md-shape-card) !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  transition:
+    background-color 180ms var(--md-spring-effects-fast),
+    box-shadow 200ms var(--md-spring-effects-default),
+    transform var(--md-dur-fast) var(--md-spring-spatial-fast),
+    border-radius var(--md-dur-fast) var(--md-spring-spatial-fast) !important;
+}
+
+html#ariaRoot .hp-card:hover,
+html#ariaRoot .pl-cloud-card:hover,
+html#ariaRoot .pl-quick-grid > .playlist-item:hover,
+html#ariaRoot .pl-cloud-plats-grid > .playlist-item:hover,
+html#ariaRoot .mm-card:hover,
+html#ariaRoot .roam-channel-card:hover,
+html#ariaRoot .rec-source-card:hover,
+html#ariaRoot .rank-board-card:hover {
+  background: var(--md-sys-color-surface-container-high) !important;
+  box-shadow: var(--md-elev-2) !important;
+  transform: translateY(-3px) !important;
+}
+
+html#ariaRoot .hp-card:active,
+html#ariaRoot .roam-channel-card:active,
+html#ariaRoot .rank-board-card:active {
+  border-radius: 18px !important;
+  transform: scale(0.98) !important;
+}
+
+html#ariaRoot .mm-card.is-enabled {
+  background: var(--md-sys-color-surface-container-high) !important;
+  box-shadow: inset 0 0 0 2.5px var(--md-sys-color-primary), var(--md-elev-1) !important;
+}
+
+/* ★ MaterialShapes SoftBurst 英雄横幅水印装饰（flex-shrink: 0 严防弹性容器挤压裁切） ★ */
+html#ariaRoot .roam-banner,
+html#ariaRoot .stats-hero,
+html#ariaRoot .hp-detail-hero,
+html#ariaRoot .mm-banner {
+  position: relative;
+  overflow: hidden;
+  flex-shrink: 0 !important;
+}
+
+html#ariaRoot .mm-banner > *,
+html#ariaRoot .roam-banner > *,
+html#ariaRoot .stats-hero > * {
+  position: relative;
+  z-index: 1;
+}
+
+html#ariaRoot .roam-banner::after,
+html#ariaRoot .stats-hero::after,
+html#ariaRoot .mm-banner::after {
+  content: '';
+  position: absolute;
+  right: -24px;
+  top: -28px;
+  width: 120px;
+  height: 120px;
+  pointer-events: none;
+  z-index: 0;
+  background: var(--md-sys-color-tertiary);
+  opacity: 0.14;
+  -webkit-mask-image: var(--m3e-shape-burst);
+  mask-image: var(--m3e-shape-burst);
+  -webkit-mask-size: 100% 100%;
+  mask-size: 100% 100%;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+}
+
+html#ariaRoot .mm-banner {
+  border-radius: 22px !important;
+  background: var(--md-sys-color-secondary-container) !important;
+  border: none !important;
+  color: var(--md-sys-color-on-secondary-container) !important;
+  font-weight: 500 !important;
+  padding: 14px 18px !important;
+}
+
+html#ariaRoot .mm-feedback {
+  border-radius: 16px !important;
+  background: var(--md-sys-color-primary-container) !important;
+  border: none !important;
+  color: var(--md-sys-color-on-primary-container) !important;
+  font-weight: 600 !important;
+}
+
+html#ariaRoot .mm-feedback.is-err {
+  background: var(--md-sys-color-error-container) !important;
+  color: var(--md-sys-color-on-error-container) !important;
+}
+
+html#ariaRoot .mm-status-pill {
+  background: var(--md-sys-color-tertiary-container) !important;
+  color: var(--md-sys-color-on-tertiary-container) !important;
+  font-weight: 700 !important;
+}
+
+html#ariaRoot .mm-tier-badge,
+html#ariaRoot .mm-vis-card-badge {
+  background: rgba(20, 14, 28, 0.82) !important;
+  border: none !important;
+  color: #ffffff !important;
+  font-weight: 700 !important;
+}
+
+html#ariaRoot .mm-perms,
+html#ariaRoot .mm-schema-box,
+html#ariaRoot .mm-code,
+html#ariaRoot .mm-dropzone {
+  background: var(--md-sys-color-surface-container-low) !important;
+  border: none !important;
+  border-radius: 18px !important;
+  color: var(--md-sys-color-on-surface-variant) !important;
+}
+
+html#ariaRoot .mm-dropzone {
+  border: 2px dashed var(--md-sys-color-outline) !important;
+}
+
+html#ariaRoot .hp-card-cover-wrap,
+html#ariaRoot .pl-cloud-card-art,
+html#ariaRoot .hp-detail-cover,
+html#ariaRoot .rank-card,
+html#ariaRoot .artist-album-cover {
+  border-radius: 18px !important;
+}
+
+/* 卡片/歌单封面快捷播放键：M3E 弹簧形变 Mini-FAB（16px 方圆 ↔ 26px 全圆） */
+html#ariaRoot .hp-card-quickplay,
+html#ariaRoot .playlist-play-btn,
+html#ariaRoot .rec-play-btn {
+  border-radius: 16px !important;
+  background: var(--md-sys-color-primary) !important;
+  border: none !important;
+  color: var(--md-sys-color-on-primary) !important;
+  box-shadow: var(--md-elev-2) !important;
+  transition:
+    border-radius var(--md-dur-default) var(--md-spring-spatial-default),
+    transform var(--md-dur-fast) var(--md-spring-spatial-fast),
+    background-color 160ms var(--md-spring-effects-fast),
+    box-shadow 180ms var(--md-spring-effects-fast) !important;
+}
+
+html#ariaRoot .hp-card-quickplay:hover,
+html#ariaRoot .playlist-play-btn:hover,
+html#ariaRoot .rec-play-btn:hover {
+  border-radius: 26px !important;
+  background: var(--md-sys-color-primary-hover) !important;
+  transform: scale(1.09);
+}
+
+/* M3E 页内加载态：标志性旋转 SoftBurst 形状指示器 */
+@keyframes m3eBadgeSpin {
+  0% { transform: rotate(0deg) scale(1); }
+  50% { transform: rotate(180deg) scale(0.88); }
+  100% { transform: rotate(360deg) scale(1); }
+}
+
+html#ariaRoot .rank-loading::before,
+html#ariaRoot .ai-models-loading::before,
+html#ariaRoot .diag-loading::before {
+  content: '';
+  display: inline-block;
+  width: 18px;
+  height: 18px;
+  margin-right: 8px;
+  vertical-align: -3px;
+  background: var(--md-sys-color-primary);
+  -webkit-mask-image: var(--m3e-shape-burst);
+  mask-image: var(--m3e-shape-burst);
+  -webkit-mask-size: 100% 100%;
+  mask-size: 100% 100%;
+  animation: m3eBadgeSpin 1.8s var(--md-spring-spatial-slow) infinite;
+}
+
+/* === 全站主文字色（on-surface）彻底覆盖，零浅色白字漏网 === */
+html#ariaRoot .setting-label,
+html#ariaRoot .sm-card-name,
+html#ariaRoot .sm-title,
+html#ariaRoot .sm-detail-title,
+html#ariaRoot .font-card-title,
+html#ariaRoot .adv-font-lang,
+html#ariaRoot .font-upload-text,
+html#ariaRoot .about-content h3,
+html#ariaRoot .about-feature b,
+html#ariaRoot .about-project-card,
+html#ariaRoot .apc-text b,
+html#ariaRoot .hp-card-title,
+html#ariaRoot .hp-detail-title,
+html#ariaRoot .hp-state-title,
+html#ariaRoot .pl-section-title,
+html#ariaRoot .pl-cloud-card-name,
+html#ariaRoot .playlist-name,
+html#ariaRoot .add-to-playlist-name,
+html#ariaRoot .local-music-upload-title,
+html#ariaRoot .result-title,
+html#ariaRoot .artist-name,
+html#ariaRoot .artist-album-name,
+html#ariaRoot .artist-card-name,
+html#ariaRoot .mv-card-name,
+html#ariaRoot .mm-card-title,
+html#ariaRoot .mm-schema-row,
+html#ariaRoot .mm-schema-row label,
+html#ariaRoot .mm-schema-row span,
+html#ariaRoot .roam-banner-title,
+html#ariaRoot .roam-section-title,
+html#ariaRoot .roam-card-name,
+html#ariaRoot .roam-queue-title,
+html#ariaRoot .roam-stat-item b,
+html#ariaRoot .rank-card-title,
+html#ariaRoot .rank-board-name,
+html#ariaRoot .rank-nav-title,
+html#ariaRoot .stats-empty-title,
+html#ariaRoot .stats-persona-title,
+html#ariaRoot .stats-spot-title,
+html#ariaRoot .stats-block-title,
+html#ariaRoot .stats-mood-empty-h,
+html#ariaRoot .stats-row-title,
+html#ariaRoot .stats-kpi .v,
+html#ariaRoot .stats-spot-stat strong,
+html#ariaRoot .rec-hero-title,
+html#ariaRoot .rec-src-title,
+html#ariaRoot .ls-song,
+html#ariaRoot .ls-line,
+html#ariaRoot .ls-state-title,
+html#ariaRoot .aria-empty-title,
+html#ariaRoot .search-feedback-title,
+html#ariaRoot .search-shelf-title,
+html#ariaRoot .search-history .suggest-item,
+html#ariaRoot .ai-status-title,
+html#ariaRoot .ai-models-title,
+html#ariaRoot .ai-model-item-name,
+html#ariaRoot .lyric-source-name,
+html#ariaRoot .lyric-download-step,
+html#ariaRoot .lyric-download-format-name,
+html#ariaRoot .view-mode-name,
+html#ariaRoot .vr-name,
+html#ariaRoot .vr-block-title,
+html#ariaRoot .diag-section-title,
+html#ariaRoot .diag-v,
+html#ariaRoot .next-up-bar,
+html#ariaRoot .next-up-panel-title,
+html#ariaRoot .next-up-item,
+html#ariaRoot .lp-studio-title,
+html#ariaRoot .lp-section-label,
+html#ariaRoot .lp-style-card,
+html#ariaRoot .lp-line-item,
+html#ariaRoot .welcome-card {
+  color: var(--md-sys-color-on-surface) !important;
+}
+
+/* M3E Emphasized 区块/卡片/大数字粗体排版层级 */
+html#ariaRoot .setting-label,
+html#ariaRoot .hp-card-title,
+html#ariaRoot .mm-card-title,
+html#ariaRoot .result-title,
+html#ariaRoot .rank-board-name,
+html#ariaRoot .pl-section-title,
+html#ariaRoot .roam-section-title,
+html#ariaRoot .stats-block-title {
+  font-weight: 700 !important;
+  letter-spacing: -0.015em;
+}
+
+html#ariaRoot .artist-name,
+html#ariaRoot .roam-banner-title,
+html#ariaRoot .hp-detail-title,
+html#ariaRoot .stats-persona-title,
+html#ariaRoot .stats-kpi .v {
+  font-weight: 800 !important;
+  letter-spacing: -0.03em !important;
+  font-variant-numeric: tabular-nums;
+}
+
+/* === 全站次级文字色（on-surface-variant）彻底覆盖 === */
+html#ariaRoot .setting-desc,
+html#ariaRoot .setting-value,
+html#ariaRoot .settings-hw-label,
+html#ariaRoot .settings-effects-box,
+html#ariaRoot .adv-font-preview,
+html#ariaRoot .font-card-size,
+html#ariaRoot .font-cat-count,
+html#ariaRoot .font-cat-arrow,
+html#ariaRoot .font-upload-icon,
+html#ariaRoot .font-upload-hint,
+html#ariaRoot .sm-sub,
+html#ariaRoot .sm-card-status,
+html#ariaRoot .sm-notes,
+html#ariaRoot .sm-field label,
+html#ariaRoot .about-content,
+html#ariaRoot .about-content p,
+html#ariaRoot .about-tagline,
+html#ariaRoot .about-feature span,
+html#ariaRoot .apc-text small,
+html#ariaRoot .apc-arrow,
+html#ariaRoot .about-fine,
+html#ariaRoot .hp-card-sub,
+html#ariaRoot .hp-card-ph,
+html#ariaRoot .hp-detail-meta,
+html#ariaRoot .hp-detail-desc,
+html#ariaRoot .hp-state-box,
+html#ariaRoot .hp-state-sub,
+html#ariaRoot .pl-section-sub,
+html#ariaRoot .pl-sub-label,
+html#ariaRoot .pl-cloud-card-meta,
+html#ariaRoot .pl-mine-empty,
+html#ariaRoot .pl-plat-chevron,
+html#ariaRoot .playlist-meta,
+html#ariaRoot .playlist-cover-fallback,
+html#ariaRoot .add-to-playlist-count,
+html#ariaRoot .local-music-upload-sub,
+html#ariaRoot .local-music-progress-text,
+html#ariaRoot .import-progress-text,
+html#ariaRoot .result-artist,
+html#ariaRoot .result-meta-col,
+html#ariaRoot .result-action-btn,
+html#ariaRoot .result-status,
+html#ariaRoot .aria-src-badge .aria-src-ico-local,
+html#ariaRoot .rank-card-no,
+html#ariaRoot .rank-card-artist,
+html#ariaRoot .rank-card-src,
+html#ariaRoot .rank-head-meta,
+html#ariaRoot .rank-list-head > .rank-head-spacer,
+html#ariaRoot .rank-sno,
+html#ariaRoot .rank-empty,
+html#ariaRoot .rank-loading,
+html#ariaRoot .rank-nav-count,
+html#ariaRoot .rank-board-count,
+html#ariaRoot #recentList .result-item .rank-del,
+html#ariaRoot .artist-sub,
+html#ariaRoot .artist-desc,
+html#ariaRoot .artist-album-year,
+html#ariaRoot .artist-empty,
+html#ariaRoot .artist-card-sub,
+html#ariaRoot .mv-card-singer,
+html#ariaRoot .mm-card-desc,
+html#ariaRoot .mm-card-meta,
+html#ariaRoot .roam-banner-kicker,
+html#ariaRoot .roam-banner-sub,
+html#ariaRoot .roam-card-desc,
+html#ariaRoot .roam-section-sub,
+html#ariaRoot .roam-queue-sub,
+html#ariaRoot .roam-taste-lbl,
+html#ariaRoot .roam-stat-row,
+html#ariaRoot .stats-empty-desc,
+html#ariaRoot .stats-empty,
+html#ariaRoot .stats-kicker,
+html#ariaRoot .stats-persona-quote,
+html#ariaRoot .stats-spot-artist,
+html#ariaRoot .stats-spot-stat,
+html#ariaRoot .stats-kpi .l,
+html#ariaRoot .stats-kpi .v .u,
+html#ariaRoot .stats-mood-empty-copy p,
+html#ariaRoot .stats-sub-caption,
+html#ariaRoot .stats-hour-col,
+html#ariaRoot .stats-day-col,
+html#ariaRoot .stats-hour-tick,
+html#ariaRoot .stats-day-tick,
+html#ariaRoot .stats-rank-no,
+html#ariaRoot .stats-row-artist,
+html#ariaRoot .stats-row-count,
+html#ariaRoot .stats-row-dur,
+html#ariaRoot .stats-footer-note,
+html#ariaRoot .rec-hero-artist,
+html#ariaRoot .rec-src-sub,
+html#ariaRoot .rec-instruction-text,
+html#ariaRoot .rec-status-msg,
+html#ariaRoot .rec-sources-header,
+html#ariaRoot .ls-status,
+html#ariaRoot .ls-num,
+html#ariaRoot .ls-sum,
+html#ariaRoot .ls-artist,
+html#ariaRoot .ls-context,
+html#ariaRoot .ls-time,
+html#ariaRoot .ls-state-box,
+html#ariaRoot .ls-state-desc,
+html#ariaRoot .ls-state-sub,
+html#ariaRoot .ls-scopes,
+html#ariaRoot .ls-clear,
+html#ariaRoot .ls-close,
+html#ariaRoot .aria-empty-sub,
+html#ariaRoot .search-count,
+html#ariaRoot .search-feedback-sub,
+html#ariaRoot .search-shelf-note,
+html#ariaRoot .search-shelf-empty,
+html#ariaRoot .search-history .search-history-label,
+html#ariaRoot .search-history .search-history-clear,
+html#ariaRoot .search-history .history-chip-del,
+html#ariaRoot .search-history .suggest-icon,
+html#ariaRoot .search-pagination .page-info,
+html#ariaRoot .search-close,
+html#ariaRoot .search-clear-btn,
+html#ariaRoot .ai-status-close,
+html#ariaRoot .ai-status-detail,
+html#ariaRoot .ai-models-loading,
+html#ariaRoot .ai-model-item-tag.other,
+html#ariaRoot .ai-color-more-badge,
+html#ariaRoot .lyric-source-close,
+html#ariaRoot .lyric-source-desc,
+html#ariaRoot .lyric-download-format-desc,
+html#ariaRoot .view-mode-close,
+html#ariaRoot .view-mode-desc,
+html#ariaRoot .st-close,
+html#ariaRoot .st-status,
+html#ariaRoot .st-preset-unit,
+html#ariaRoot .st-fade-note,
+html#ariaRoot .eq-band-value,
+html#ariaRoot .eq-band-label,
+html#ariaRoot .plm-count,
+html#ariaRoot .plm-empty,
+html#ariaRoot .plm-dur,
+html#ariaRoot .plm-rank,
+html#ariaRoot .vr-close,
+html#ariaRoot .vr-count,
+html#ariaRoot .vr-meta,
+html#ariaRoot .vr-note,
+html#ariaRoot .vr-li .setting-desc,
+html#ariaRoot .diag-k,
+html#ariaRoot .diag-scope,
+html#ariaRoot .diag-loading,
+html#ariaRoot .next-up-artist,
+html#ariaRoot .next-up-note,
+html#ariaRoot .next-up-count,
+html#ariaRoot .next-up-dismiss,
+html#ariaRoot .next-up-item-no,
+html#ariaRoot .next-up-item-artist,
+html#ariaRoot .osd-label,
+html#ariaRoot .osd-sub,
+html#ariaRoot .lp-studio-subtitle,
+html#ariaRoot .lp-preview-status,
+html#ariaRoot .lp-preview-meta,
+html#ariaRoot .lp-section-hint,
+html#ariaRoot .lp-style-desc,
+html#ariaRoot .lp-line-trans,
+html#ariaRoot .lp-empty-lines,
+html#ariaRoot .welcome-desc,
+html#ariaRoot .fav-item-delete,
+html#ariaRoot .aria-stage-menu-speed-head,
+html#ariaRoot .aria-stage-menu-badge {
+  color: var(--md-sys-color-on-surface-variant) !important;
+}
+
+html#ariaRoot .result-action-btn:hover,
+html#ariaRoot .search-close:hover,
+html#ariaRoot .search-clear-btn:hover,
+html#ariaRoot .lyric-source-close:hover,
+html#ariaRoot .view-mode-close:hover,
+html#ariaRoot .st-close:hover,
+html#ariaRoot .ls-close:hover,
+html#ariaRoot .vr-close:hover,
+html#ariaRoot .ai-status-close:hover,
+html#ariaRoot #recentList .result-item:hover .rank-del {
+  color: var(--md-sys-color-on-surface) !important;
+  background: var(--md-state-hover) !important;
+}
+
+html#ariaRoot .stats-kpi {
+  background: var(--md-sys-color-surface-container-high) !important;
+  border: none !important;
+  border-radius: 20px !important;
+}
+
+html#ariaRoot .rank-list-head {
+  border-bottom-color: var(--md-sys-color-outline-variant) !important;
+}
+
+html#ariaRoot .result-item,
+html#ariaRoot .playlist-item {
+  border-radius: 16px !important;
+  transition: background-color 160ms var(--md-spring-effects-fast), transform var(--md-dur-fast) var(--md-spring-spatial-fast);
+}
+
+html#ariaRoot .result-item:hover,
+html#ariaRoot .playlist-item:hover,
+html#ariaRoot body.aria-ws-ready #favoritesOverlay .result-item:hover,
+html#ariaRoot body.aria-ws-ready #playlistsOverlay .result-item:hover,
+html#ariaRoot body.aria-ws-ready #recentOverlay .result-item:hover,
+html#ariaRoot body.aria-ws-ready #searchOverlay .result-item:hover,
+html#ariaRoot body.aria-ws-ready #rankingsOverlay .result-item:hover,
+html#ariaRoot body.aria-ws-ready #hotPlaylistsOverlay .result-item:hover,
+html#ariaRoot body.aria-ws-ready #artistOverlay .result-item:hover {
+  background: var(--md-sys-color-surface-container-high) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html#ariaRoot .empty-hint,
+html#ariaRoot .status-hint,
+html#ariaRoot .lyric-source-hint,
+html#ariaRoot .ps-hint,
+html#ariaRoot .local-music-upload-banner,
+html#ariaRoot .lyric-custom-upload-btn,
+html#ariaRoot body.aria-ws-ready #favoritesList > .empty-hint,
+html#ariaRoot body.aria-ws-ready #recentList > .rank-empty {
+  background: var(--md-sys-color-surface-container) !important;
+  border: none !important;
+  border-radius: 22px !important;
+  color: var(--md-sys-color-on-surface-variant) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: none !important;
+}
+
+html#ariaRoot .lyric-custom-upload-btn {
+  border: 2px dashed var(--md-sys-color-outline) !important;
+  color: var(--md-sys-color-on-surface) !important;
+}
+
+/* Light Mode 平台/得分徽章高对比加强 */
+html#ariaRoot[data-aria-mod-mode="light"] .lyric-badge.score-high { color: #146c2e !important; background: rgba(20, 108, 46, 0.14) !important; border-color: transparent !important; }
+html#ariaRoot[data-aria-mod-mode="light"] .lyric-badge.score-med  { color: #0b57d0 !important; background: rgba(11, 87, 208, 0.12) !important; border-color: transparent !important; }
+html#ariaRoot[data-aria-mod-mode="light"] .lyric-badge.score-low  { color: #9a5200 !important; background: rgba(154, 82, 0, 0.14) !important; border-color: transparent !important; }
+html#ariaRoot[data-aria-mod-mode="light"] .lyric-badge.feat-word  { color: #6750a4 !important; background: rgba(103, 80, 164, 0.14) !important; border-color: transparent !important; }
+html#ariaRoot[data-aria-mod-mode="light"] .lyric-badge.feat-trans { color: #006874 !important; background: rgba(0, 104, 116, 0.14) !important; border-color: transparent !important; }
+html#ariaRoot[data-aria-mod-mode="light"] .rec-platform-tencent { color: #0f766e !important; background: rgba(15, 118, 110, 0.12) !important; border-color: transparent !important; }
+html#ariaRoot[data-aria-mod-mode="light"] .rec-platform-netease { color: #b3261e !important; background: rgba(179, 38, 30, 0.12) !important; border-color: transparent !important; }
+html#ariaRoot[data-aria-mod-mode="light"] .rec-platform-kugou   { color: #0b57d0 !important; background: rgba(11, 87, 208, 0.12) !important; border-color: transparent !important; }
+
+/* 听歌识曲 / 哼唱识曲 Material 3 Expressive 全量适配（零模糊、全色板 WCAG-AA 对比） */
+html#ariaRoot #audioRecognizeOverlay {
+  --rec-ink-1: var(--md-sys-color-on-surface);
+  --rec-ink-2: var(--md-sys-color-on-surface-variant);
+  --rec-ink-3: var(--md-sys-color-on-surface-muted);
+  --rec-surface: var(--md-sys-color-surface-container);
+  --rec-surface-hi: var(--md-sys-color-surface-container-high);
+  --rec-well: var(--md-sys-color-surface-container-low);
+  --rec-border: var(--md-sys-color-outline-variant);
+  --rec-border-strong: var(--md-sys-color-outline);
+  --rec-accent: var(--md-sys-color-primary);
+  --rec-on-accent: var(--md-sys-color-on-primary);
+  --rec-wave-idle: var(--md-sys-color-outline);
+  --rec-ready-bg: var(--md-sys-color-tertiary-container);
+  --rec-ready-fg: var(--md-sys-color-on-tertiary-container);
+  --rec-ready-border: transparent;
+  --rec-danger-bg: var(--md-sys-color-error-container);
+  --rec-danger-fg: var(--md-sys-color-on-error-container);
+  --rec-danger-border: transparent;
+}
+
+html#ariaRoot body.aria-ws-ready #audioRecognizeOverlay > .audio-recognize-modal {
+  width: 100% !important;
+  height: 100% !important;
+  max-width: none !important;
+}
+
+html#ariaRoot body.aria-ws-ready #audioRecognizeOverlay .rec-scroll-shell {
+  width: 100%;
+  max-width: 780px;
+  margin: 0 auto;
+  padding: 24px 28px 136px !important;
+  scroll-padding-bottom: 136px !important;
+}
+
+html#ariaRoot #audioRecognizeOverlay .rec-visualizer-container,
+html#ariaRoot #audioRecognizeOverlay .rec-acr-drawer,
+html#ariaRoot #audioRecognizeOverlay .rec-dropzone {
+  background: var(--md-sys-color-surface-container-low) !important;
+  border-radius: var(--md-shape-lg) !important;
+}
+
+html#ariaRoot #audioRecognizeOverlay .rec-toggle-btn {
+  border: none !important;
+  border-radius: 26px !important;
+  background: var(--md-sys-color-primary-container) !important;
+  color: var(--md-sys-color-on-primary-container) !important;
+  box-shadow: var(--md-elev-2) !important;
+}
+
+html#ariaRoot #audioRecognizeOverlay .rec-toggle-btn.recording {
+  border-radius: 50% !important;
+  background: var(--md-sys-color-primary) !important;
+  color: var(--md-sys-color-on-primary) !important;
+}
+
+html#ariaRoot #audioRecognizeOverlay .rec-primary-btn {
+  background: var(--md-sys-color-primary) !important;
+  color: var(--md-sys-color-on-primary) !important;
+  border-radius: var(--md-shape-full) !important;
+}
+
+html#ariaRoot #audioRecognizeOverlay .rec-action-chip,
+html#ariaRoot #audioRecognizeOverlay .rec-ghost-pill,
+html#ariaRoot #audioRecognizeOverlay .rec-cand-chip {
+  background: var(--md-sys-color-secondary-container) !important;
+  color: var(--md-sys-color-on-secondary-container) !important;
+  border: none !important;
+  border-radius: var(--md-shape-full) !important;
+}
+
+html#ariaRoot #audioRecognizeOverlay .rec-cand-chip.is-active {
+  background: var(--md-sys-color-primary) !important;
+  color: var(--md-sys-color-on-primary) !important;
+}
+
+html#ariaRoot #audioRecognizeOverlay .rec-input {
+  background: var(--md-sys-color-surface-container-highest) !important;
+  color: var(--md-sys-color-on-surface) !important;
+  border: 1px solid var(--md-sys-color-outline-variant) !important;
+  border-radius: var(--md-shape-md) !important;
+}
+
+html#ariaRoot #audioRecognizeOverlay .rec-stage-title {
+  color: var(--md-sys-color-on-surface) !important;
+  font-size: 18px !important;
+  font-weight: 800 !important;
+}
+
+/* 防止窗口缩放压缩圆形/方圆播控按钮为椭圆或长方形 */
+html#ariaRoot .play-button,
+html#ariaRoot .bottom-play-btn,
+html#ariaRoot .control-button,
+html#ariaRoot .aria-ws-ctrl-btn,
+html#ariaRoot .aria-ws-ctrl-btn.is-play,
+html#ariaRoot .aria-tb-nav-btn,
+html#ariaRoot .icon-action-btn,
+html#ariaRoot .rec-toggle-btn,
+html#ariaRoot .preview-play-btn {
+  flex: 0 0 auto !important;
+  flex-shrink: 0 !important;
+  aspect-ratio: 1 / 1 !important;
+  box-sizing: border-box !important;
+}
+
+/* 外观设置预览框进度条与播控栏跟随 Material 3 Expressive 鲜活工具栏 + 竖向滑柄 */
+html#ariaRoot #lyricPreviewContainer .preview-controls-bar {
+  background: var(--md-dock-bg) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border-top: none !important;
+  box-shadow: var(--md-elev-2) !important;
+  color: var(--md-dock-fg) !important;
+}
+
+html#ariaRoot #lyricPreviewContainer .preview-ctrl-btn {
+  color: var(--md-dock-fg) !important;
+}
+
+html#ariaRoot #lyricPreviewContainer .preview-play-btn {
+  border-radius: 12px !important;
+  background: var(--md-dock-fab-bg) !important;
+  color: var(--md-dock-fab-fg) !important;
+  box-shadow: var(--md-elev-1) !important;
+}
+
+html#ariaRoot #lyricPreviewContainer .preview-play-btn:hover {
+  border-radius: 18px !important;
+  background: var(--md-dock-fab-hover) !important;
+}
+
+html#ariaRoot #lyricPreviewContainer .preview-progress-bar {
+  height: 7px !important;
+  border-radius: var(--md-shape-full) !important;
+  background: var(--md-dock-track) !important;
+  overflow: visible !important;
+}
+
+html#ariaRoot #lyricPreviewContainer .preview-progress-fill {
+  height: 100% !important;
+  border-radius: var(--md-shape-full) !important;
+  background: var(--md-sys-color-primary) !important;
+}
+
+html#ariaRoot #lyricPreviewContainer .preview-progress-thumb {
+  width: 4px !important;
+  height: 18px !important;
+  border-radius: var(--md-shape-full) !important;
+  background: var(--md-sys-color-primary) !important;
+  box-shadow: 0 0 0 2px var(--md-dock-bg) !important;
+}
+
+html#ariaRoot #lyricPreviewContainer .preview-time {
+  color: var(--md-dock-muted) !important;
+  font-weight: 700 !important;
+  font-variant-numeric: tabular-nums;
+}
+html#ariaRoot[data-aria-mod-mode="light"] .ps-log .row { background: var(--md-sys-color-surface-container) !important; color: var(--md-sys-color-on-surface) !important; }
+
+/* ==================== 12. 弹窗 / 菜单 / 队列弹簧 FAB / 反色 Snackbar & Tooltip ==================== */
+html#ariaRoot .search-overlay::before,
+html#ariaRoot .view-mode-overlay::before,
+html#ariaRoot .lyric-source-overlay::before,
+html#ariaRoot .color-picker-overlay::before,
+html#ariaRoot .aria-dialog-overlay::before,
+html#ariaRoot .settings-overlay::before {
+  background: var(--md-sys-color-scrim) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* M3E Dialogs：32px 大圆角无边框 Surface Container High + Level 3 阴影 */
+html#ariaRoot .search-modal,
+html#ariaRoot .view-mode-modal,
+html#ariaRoot .aria-dialog,
+html#ariaRoot .lyric-source-panel,
+html#ariaRoot .play-source-panel,
+html#ariaRoot .color-picker-panel,
+html#ariaRoot .sleep-timer-panel,
+html#ariaRoot .diagnostics-panel,
+html#ariaRoot .eq-panel,
+html#ariaRoot .vfx-recipe-modal,
+html#ariaRoot .lyric-search-modal,
+html#ariaRoot .ai-models-modal,
+html#ariaRoot .ai-status-panel,
+html#ariaRoot .aria-oobe-card.win11-oobe {
+  background: var(--md-sys-color-surface-container-high) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border: none !important;
+  border-radius: var(--md-shape-xl) !important;
+  box-shadow: var(--md-elev-3) !important;
+  color: var(--md-sys-color-on-surface) !important;
+}
+
+html#ariaRoot .aria-oobe-app-name,
+html#ariaRoot .aria-oobe-hero-title,
+html#ariaRoot .aria-oobe-title {
+  color: var(--md-sys-color-on-surface) !important;
+}
+
+html#ariaRoot .aria-oobe-hero-sub,
+html#ariaRoot .aria-oobe-desc,
+html#ariaRoot .aria-oobe-btn.ghost {
+  color: var(--md-sys-color-on-surface-variant) !important;
+}
+
+html#ariaRoot .aria-oobe-card-item {
+  background: var(--md-sys-color-surface-container) !important;
+  border: 1.5px solid var(--md-sys-color-outline-variant) !important;
+  border-radius: 20px !important;
+}
+
+html#ariaRoot .aria-oobe-card-item.sel {
+  background: var(--md-sys-color-secondary-container) !important;
+  border-color: var(--md-sys-color-primary) !important;
+}
+
+html#ariaRoot .aria-oobe-btn.primary {
+  border-radius: var(--md-shape-full) !important;
+  background: var(--md-sys-color-primary) !important;
+  color: var(--md-sys-color-on-primary) !important;
+  font-weight: 700 !important;
+}
+
+html#ariaRoot .view-mode-title,
+html#ariaRoot .aria-dialog-title,
+html#ariaRoot .lyric-source-title,
+html#ariaRoot .color-picker-title,
+html#ariaRoot .st-title,
+html#ariaRoot .eq-title,
+html#ariaRoot .vr-title {
+  color: var(--md-sys-color-on-surface) !important;
+  font-weight: 800 !important;
+  font-size: 22px;
+  letter-spacing: -0.025em;
+}
+
+html#ariaRoot .aria-dialog-desc {
+  color: var(--md-sys-color-on-surface-variant) !important;
+}
+
+html#ariaRoot .aria-dialog-btn {
+  border-radius: var(--md-shape-full) !important;
+  background: transparent !important;
+  border: none !important;
+  color: var(--md-sys-color-primary) !important;
+  font-weight: 700 !important;
+  padding: 10px 20px;
+}
+
+html#ariaRoot .aria-dialog-btn:hover {
+  background: var(--md-state-primary-hover) !important;
+}
+
+html#ariaRoot .aria-dialog-btn.primary {
+  background: var(--md-sys-color-primary) !important;
+  color: var(--md-sys-color-on-primary) !important;
+  font-weight: 700 !important;
+}
+
+html#ariaRoot .aria-dialog-btn.danger {
+  background: var(--md-sys-color-error-container) !important;
+  color: var(--md-sys-color-on-error-container) !important;
+}
+
+html#ariaRoot .view-mode-card,
+html#ariaRoot .lyric-source-option,
+html#ariaRoot .lyric-download-format-section,
+html#ariaRoot .lyric-download-format,
+html#ariaRoot .st-preset,
+html#ariaRoot .vr-row,
+html#ariaRoot .diag-section,
+html#ariaRoot .diag-hint {
+  background: var(--md-sys-color-surface-container) !important;
+  border: none !important;
+  border-radius: 20px !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  color: var(--md-sys-color-on-surface) !important;
+}
+
+html#ariaRoot .view-mode-card.active,
+html#ariaRoot .lyric-source-option.active,
+html#ariaRoot .st-preset.active {
+  background: var(--md-sys-color-secondary-container) !important;
+  color: var(--md-sys-color-on-secondary-container) !important;
+}
+
+html#ariaRoot .view-mode-card.active .view-mode-name,
+html#ariaRoot .view-mode-card.active .view-mode-desc,
+html#ariaRoot .lyric-source-option.active .lyric-source-name,
+html#ariaRoot .lyric-source-option.active .lyric-source-desc,
+html#ariaRoot .st-preset.active .st-preset-unit {
+  color: var(--md-sys-color-on-secondary-container) !important;
+}
+
+html#ariaRoot .ctx-menu,
+html#ariaRoot .speed-submenu,
+html#ariaRoot .volume-slider-popup,
+html#ariaRoot .more-submenu,
+html#ariaRoot #ariaStageMoreMenu.aria-stage-more-menu,
+html#ariaRoot .roam-channel-popover {
+  background: var(--md-sys-color-surface-container-high) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border: none !important;
+  border-radius: 22px !important;
+  box-shadow: var(--md-elev-3) !important;
+}
+
+html#ariaRoot .ctx-item,
+html#ariaRoot .speed-option,
+html#ariaRoot .more-item,
+html#ariaRoot .aria-stage-menu-item,
+html#ariaRoot .aria-stage-speed-pill {
+  border-radius: 12px !important;
+  color: var(--md-sys-color-on-surface) !important;
+  text-shadow: none !important;
+}
+
+html#ariaRoot .aria-stage-speed-pill {
+  background: var(--md-sys-color-surface-container) !important;
+  border: none !important;
+  font-weight: 600 !important;
+}
+
+html#ariaRoot .ctx-item:hover,
+html#ariaRoot .speed-option:hover,
+html#ariaRoot .more-item:hover,
+html#ariaRoot .aria-stage-menu-item:hover,
+html#ariaRoot .aria-stage-speed-pill:hover {
+  background: var(--md-state-hover) !important;
+  color: var(--md-sys-color-on-surface) !important;
+}
+
+html#ariaRoot .ctx-item.active-rate,
+html#ariaRoot .ctx-item.is-on,
+html#ariaRoot .more-item.is-on,
+html#ariaRoot .speed-option.active,
+html#ariaRoot .aria-stage-menu-item.is-on,
+html#ariaRoot .aria-stage-speed-pill.is-on {
+  background: var(--md-sys-color-secondary-container) !important;
+  color: var(--md-sys-color-on-secondary-container) !important;
+  border-radius: var(--md-shape-full) !important;
+  font-weight: 700 !important;
+}
+
+/* 队列 FAB：M3E 弹簧形变 FAB（20px 方圆 ↔ 28px 全圆 + 按压 12px） */
+html#ariaRoot .plm-toggle {
+  border-radius: 20px !important;
+  background: var(--md-sys-color-tertiary-container) !important;
+  border: none !important;
+  color: var(--md-sys-color-on-tertiary-container) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: var(--md-elev-3) !important;
+  transition:
+    border-radius var(--md-dur-default) var(--md-spring-spatial-default),
+    transform var(--md-dur-fast) var(--md-spring-spatial-fast),
+    box-shadow 180ms var(--md-spring-effects-fast) !important;
+}
+
+html#ariaRoot .plm-toggle:hover {
+  border-radius: 28px !important;
+  transform: scale(1.08);
+}
+
+html#ariaRoot .plm-toggle:active {
+  transform: scale(0.93);
+}
+
+html#ariaRoot .plm-panel {
+  background: var(--md-sys-color-surface-container) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border: none !important;
+  border-radius: var(--md-shape-sheet) !important;
+  box-shadow: var(--md-elev-4) !important;
+  color: var(--md-sys-color-on-surface) !important;
+}
+
+html#ariaRoot .plm-header {
+  border-bottom-color: var(--md-sys-color-outline-variant) !important;
+}
+
+/* M3E Inverse Snackbar & Plain Tooltip */
+html#ariaRoot .global-floating-toast {
+  background: var(--md-sys-color-inverse-surface) !important;
+  color: var(--md-sys-color-inverse-on-surface) !important;
+  border-radius: 16px !important;
+  border: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: var(--md-elev-3) !important;
+  font-weight: 600 !important;
+}
+
+html#ariaRoot #aria-tip {
+  background: var(--md-sys-color-inverse-surface) !important;
+  color: var(--md-sys-color-inverse-on-surface) !important;
+  border: none !important;
+  border-radius: 8px !important;
+  font-weight: 600 !important;
+  box-shadow: var(--md-elev-2) !important;
+}
+
+html#ariaRoot .osd-card {
+  background: var(--md-sys-color-surface-container-high) !important;
+  border: none !important;
+  border-radius: var(--md-shape-sheet) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: var(--md-elev-3) !important;
+  color: var(--md-sys-color-on-surface) !important;
+}
+
+html#ariaRoot .osd-value {
+  color: var(--md-sys-color-on-surface) !important;
+  font-weight: 800 !important;
+  text-shadow: none !important;
+}
+
+html#ariaRoot .osd-meter {
+  background: var(--md-sys-color-secondary-container) !important;
+}
+
+html#ariaRoot .osd-meter-fill {
+  background: var(--md-sys-color-primary) !important;
+}
+
+/* 桌面小组件中心跟随 Material 3 Expressive 色彩角色与曲面圆角 */
+html#ariaRoot #desktopWidgetsOverlay {
+  --dw-ink-1: var(--md-sys-color-on-surface);
+  --dw-ink-2: var(--md-sys-color-on-surface-variant);
+  --dw-ink-3: var(--md-sys-color-outline);
+  --dw-surface: var(--md-sys-color-surface-container-low);
+  --dw-surface-hi: var(--md-sys-color-surface-container-highest);
+  --dw-border: var(--md-sys-color-outline-variant);
+  --dw-border-hi: var(--md-sys-color-outline);
+  --dw-accent: var(--md-sys-color-primary);
+  --dw-on-accent: var(--md-sys-color-on-primary);
+}
+
+html#ariaRoot #desktopWidgetsOverlay .dw-modal {
+  background: var(--md-sys-color-surface-container-high) !important;
+  border: none !important;
+  border-radius: 28px !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: var(--md-elev-4) !important;
+}
+
+/* 多音轨混音台与 3D 空间乐器舞台跟随 Material 3 Expressive 色彩角色 */
+html#ariaRoot #ariaStemMixerPanel.stem-panel {
+  --st-ink-1: var(--md-sys-color-on-surface);
+  --st-ink-2: var(--md-sys-color-on-surface-variant);
+  --st-ink-3: var(--md-sys-color-outline);
+  --st-surface: var(--md-sys-color-surface-container-low);
+  --st-surface-hi: var(--md-sys-color-surface-container-highest);
+  --st-border: var(--md-sys-color-outline-variant);
+  --st-accent: var(--md-sys-color-primary);
+  --st-on-accent: var(--md-sys-color-on-primary);
+  background: var(--md-sys-color-surface-container-high) !important;
+  border: none !important;
+  border-radius: 26px !important;
+  box-shadow: var(--md-elev-4) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html#ariaRoot ::-webkit-scrollbar-thumb {
+  background: var(--md-sys-color-outline-variant) !important;
+  border-radius: var(--md-shape-full) !important;
+}
+
+html#ariaRoot ::-webkit-scrollbar-thumb:hover {
+  background: var(--md-sys-color-outline) !important;
+}
+
+/* 减少动效无障碍遵从 */
+@media (prefers-reduced-motion: reduce) {
+  html#ariaRoot {
+    --md-spring-spatial-fast: ease;
+    --md-spring-spatial-default: ease;
+    --md-spring-spatial-slow: ease;
+  }
+  html#ariaRoot .m3e-wave-layer,
+  html#ariaRoot .cover-area::before,
+  html#ariaRoot .rank-loading::before,
+  html#ariaRoot .ai-models-loading::before,
+  html#ariaRoot .diag-loading::before {
+    animation: none !important;
+  }
+}
+
+/* 窄屏适配 */
+@media (max-width: 820px) {
+  html#ariaRoot body.aria-ws-ready #rankingsOverlay,
+  html#ariaRoot body.aria-ws-ready #hotPlaylistsOverlay,
+  html#ariaRoot body.aria-ws-ready #modMarketplaceOverlay,
+  html#ariaRoot body.aria-ws-ready #roamingOverlay,
+  html#ariaRoot body.aria-ws-ready #playlistsOverlay,
+  html#ariaRoot body.aria-ws-ready #favoritesOverlay,
+  html#ariaRoot body.aria-ws-ready #recentOverlay,
+  html#ariaRoot body.aria-ws-ready #statsOverlay,
+  html#ariaRoot body.aria-ws-ready #searchOverlay,
+  html#ariaRoot body.aria-ws-ready #artistOverlay,
+  html#ariaRoot body.aria-ws-ready #audioRecognizeOverlay,
+  html#ariaRoot body.aria-ws-ready #lyricSearchOverlay,
+  html#ariaRoot body.aria-ws-ready #settingsOverlay {
+    left: 8px !important;
+    right: 8px !important;
+  }
+  html#ariaRoot #ariaWsBottomBar.aria-ws-bottombar {
+    left: 8px !important;
+    right: 8px !important;
+  }
+}

@@ -34,8 +34,11 @@ if (typeof Aria !== 'undefined' && typeof Aria.resolveSearchSource === 'function
     Aria.resolveSearchSource(currentSource);
 }
 const src = (globalThis.searchSource) || 'tencent';
-sourceBtns.forEach(b => b.classList.toggle('active', b.dataset.source === src));
-searchInput.value = lastSearchKeyword[src] || '';
+const liveSourceBtns = searchOverlay ? searchOverlay.querySelectorAll('.source-toggle .source-btn') : sourceBtns;
+liveSourceBtns.forEach(b => b.classList.toggle('active', b.dataset.source === src));
+const globalSearchEl = typeof document !== 'undefined' ? document.getElementById('ariaGlobalSearchInput') : null;
+const globalWord = globalSearchEl && 'value' in globalSearchEl ? String(globalSearchEl.value || '').trim() : '';
+searchInput.value = globalWord || lastSearchKeyword[src] || '';
 /* ★ 占位文案不再在这里手写第二份：单一真相是 150 的 sourcePlaceholder，
    上面的 Aria.resolveSearchSource 已经通过 syncSearchSourceUI 设好了。
    （此前这里维护着另一张表，出现过「停在酷我页签却显示网易文案」的漂移。） */

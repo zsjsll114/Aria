@@ -23,11 +23,13 @@ function containerElFix(container) {
 }
 
 let engine = null;
+let _sonnetGen = 0;
 let rafId = null;
 let suspended = false;
 let lastLyricsRef = null;   /* 引用比较：切歌/重解析时自动重编译 program */
 let lastEmotionRef = null;  /* 引用比较：AI 情感词更新时刷新 wordColors */
 let lastFontKey = null;     /* 引用比较：全局字体设置变更时热切换（Pixi 字体烘焙进 TextStyle，CSS 变量无效） */
+let fontCheckTick = 0;      /* 节流计数器：避免每帧 300Hz 重复执行 resolveFontFamily/正则清洗 */
 let freqBuf = null;         /* 音频驱动用的可复用频谱缓冲（按 analyser.frequencyBinCount 尺寸，见 pushAudioLevels） */
 let clockInited = false;
 let clockRawSec = 0;
@@ -124,8 +126,8 @@ function audioTime() {
         clockRawSec = rawSec;
         est += Math.max(-0.015, Math.min(0.015, (rawSec - est) * 0.25));
     }
-    /* 上限防超前冻结：外推最多超前最新音频采样 45ms，且严格单调不回退 */
-    if (est > clockRawSec + 0.045) est = clockRawSec + 0.045;
+    /* 上限防超前冻结：外推最多超前最新音频采样 300ms（兼容虚拟机 ~250ms 虚拟声卡缓冲），且严格单调不回退 */
+    if (est > clockRawSec + 0.30) est = clockRawSec + 0.30;
     if (est < clockSmoothSec) est = clockSmoothSec;
 
     clockSmoothSec = est;
@@ -229,24 +231,23 @@ function tickBody() {
             engine.theme.wordColors = emotionWordsToColors(emotion);
             engine.invalidateScenes();
         }
-        /* ★ 全局字体热跟随（2026-09-30 二修）：每帧比对「解析出的真字体栈」而非 key——
-           自定义字体走 IndexedDB 异步注册，注册完成前 resolveFontFamily 回退默认栈，
-           仅监听 key 变化会永远停在回退栈（用户实测「不能跟随全局字体」的根因）。
-           栈变化（含注册完成、用户换字体）即重烘焙。 */
-        try {
-            const pvFont = globalThis.appSettings?.modeSettings?.pv?.fontFamily;
-            const explicitPvFont = pvFont && pvFont !== 'default' && pvFont !== 'inherit';
-            if (!explicitPvFont) {
-                const stack = currentFontStack();
-                if (stack && stack !== lastFontKey) {
-                    lastFontKey = stack;
-                    if (stack !== engine.fontFamily) {
-                        engine.fontFamily = stack;
-                        engine.invalidateScenes();
+        /* ★ 全局字体热跟随（降频至每 60 帧检查一次，避免 300fps 热路径高频跑字体解析与正则清洗） */
+        if ((++fontCheckTick % 60) === 1) {
+            try {
+                const pvFont = globalThis.appSettings?.modeSettings?.pv?.fontFamily;
+                const explicitPvFont = pvFont && pvFont !== 'default' && pvFont !== 'inherit';
+                if (!explicitPvFont) {
+                    const stack = currentFontStack();
+                    if (stack && stack !== lastFontKey) {
+                        lastFontKey = stack;
+                        if (stack !== engine.fontFamily) {
+                            engine.fontFamily = stack;
+                            engine.invalidateScenes();
+                        }
                     }
                 }
-            }
-        } catch { /* 字体管理器未就绪 */ }
+            } catch { /* 字体管理器未就绪 */ }
+        }
         /* 音频驱动：必须在 update 之前灌，本帧的 MG 才能拿到当前响度 */
         pushAudioLevels();
         engine.update(audioTime());
@@ -302,9 +303,11 @@ export async function ensureSonnetEngine(container) {
         window.__sonnetSuspend = suspendRaf;
         window.__sonnetCtrl = { isRunning: isSonnetRunning, pause: suspendSonnetEngine, resume: resumeSonnetEngine };
     }
+    const myGen = ++_sonnetGen;
     containerElFix(container);
     if (!engine) {
-        engine = new SonnetEngine(container);
+        const created = new SonnetEngine(container);
+        engine = created;
         /* ★ 色板对齐 folia Midnight Default（baseThemes.ts）：zinc-950 底 / zinc-100 主字 /
            zinc-500 副色。accent 用 Aria 主题色做点缀（上游 accent=zinc-100，Aria 保留品牌色）。
            之前用专辑取色当主字色——彩色大字 + 彩色 CA 是「不像 folia」的另一主因。 */
@@ -340,7 +343,13 @@ export async function ensureSonnetEngine(container) {
            设置项「基础字号」。本地曾把它硬提到 1.25×→1.4×，等于整体放大字号。 */
         engine.lyricsFontScale = 1;
         applyStoredModeSettings();
-        await engine.init();
+        await created.init();
+        /* ★ 竞态守卫：异步 init 期间若用户已切离诗镜模式，立即销毁刚创建的 WebGL2 上下文防泄漏 */
+        if (myGen !== _sonnetGen) {
+            try { created.destroy(); } catch { /* 竞态取消销毁 */ }
+            if (engine === created) engine = null;
+            return null;
+        }
     } else {
         container.appendChild(engine.canvas);
     }
@@ -407,10 +416,18 @@ export function isSonnetRunning() {
     return !!(engine && !suspended);
 }
 
-/** 真正销毁（页面卸载/内存回收） */
+/** 真正销毁（页面卸载/切离模式内存回收） */
 export function destroySonnetEngine() {
+    _sonnetGen++;
     resetAudioClock();
     lastFontKey = null;
+    lastLyricsRef = null;
+    lastEmotionRef = null;
+    suspended = false;
+    if (typeof window !== 'undefined') {
+        window.__sonnetEngineReady = false;
+        window.__sonnetProbe = null;
+    }
     if (rafId !== null) {
         cancelAnimationFrame(rafId);
         rafId = null;

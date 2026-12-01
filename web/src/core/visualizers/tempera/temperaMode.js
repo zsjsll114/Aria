@@ -43,8 +43,11 @@ const DEFAULT_TEMPERA_TUNING = {
 };
 
 let runtime = null;
+let _temperaGen = 0;
 let rafId = null;
 let paused = false;
+let hubOccluded = false;
+let hubObserver = null;
 let lastLyricsRef = null;
 let lastEmotionRef = null;
 let swapping = false;
@@ -60,7 +63,9 @@ const currentTimeBox = {
 
 function audioTime() {
     const audio = document.getElementById('audioPlayer');
-    const baseMs = (audio ? audio.currentTime : 0) * 1000;
+    /* ★ 复用 70-audio-engine 的单调平滑时钟，避免虚拟机 4Hz 虚拟声卡导致版画动效步进卡顿 */
+    const playing = Boolean(audio && !audio.paused && typeof globalThis.currentTime === 'number' && globalThis.currentTime > 0);
+    const baseMs = playing ? globalThis.currentTime : ((audio ? audio.currentTime : 0) * 1000);
     const offset = typeof globalThis.lyricOffset === 'number' ? globalThis.lyricOffset : 0;
     return (baseMs + offset) / 1000;
 }
@@ -137,18 +142,13 @@ function buildTheme() {
         const ch = (shift) => Math.round(((n >> shift) & 0xff) * (1 - ratio));
         return '#' + [16, 8, 0].map(shift => ch(shift).toString(16).padStart(2, '0')).join('');
     };
-    const backgroundColor = mixToBlack(cover.primary || '#111114', 0.78);
-    /* ★ 2026-10-02（用户实测「有的歌词与背景区分不开」）：情感词直涂绕过反色滤镜，
-       明度贴近背景即隐身——按背景明度把词色推开 ≥96（保色相）。 */
+    const backgroundColor = mixToBlack(cover.primary || '#111114', 0.84);
+    /* ★ 情感词直涂绕过反色滤镜，按背景明度把词色推开 ≥140（保色相），配合 temperaTextView 描边在亮块上也清晰分离 */
     const bgLum = luminanceOfColor(backgroundColor);
     return {
-        /* ★ 2026-10-11 修正非法枚举值：上游 `Theme.animationIntensity` 只有
-           calm | normal | chaotic（见 src/types.ts）。此前写的是 'standard' ——
-           它落不进任何一个分支，于是 multiply 恒为 1（效果上等于 normal，但值是错的，
-           一旦以后有人按枚举做校验/序列化就会出问题）。 */
         animationIntensity: 'normal',
         backgroundColor,
-        primaryColor: '#f4f4f5',
+        primaryColor: '#fafafb',
         /* ★ 2026-10-01 夜修「背景变黑白灰」：settings 面板的 highlightColor 默认值
            是 '#ffffff'（defaults 合并后必存在），直接覆盖会把 accent/blockA/tone ladder
            全部去饱和（palette.blockA = mix(paper, accent, 0.55)）——封面彩色全丢。
@@ -271,6 +271,10 @@ export async function ensureTemperaRuntime(container) {
     const meta = (typeof globalThis !== 'undefined' && globalThis.currentSongData) || {};
     const context = buildSongContext();
     const tuning = { ...DEFAULT_TEMPERA_TUNING };
+    const isSw = Boolean(
+        (typeof window !== 'undefined' && window.__isSoftwareRenderer)
+        || (typeof document !== 'undefined' && document.documentElement && document.documentElement.classList.contains('is-software-renderer'))
+    );
     if (temperaSettings) {
         ['textInversion', 'showBlocks', 'showDecor', 'showCornerMarks', 'enableTransitions'].forEach(k => {
             if (temperaSettings[k] !== undefined) tuning[k] = temperaSettings[k] !== false;
@@ -280,7 +284,15 @@ export async function ensureTemperaRuntime(container) {
             if (!Number.isNaN(v)) tuning[k] = v;
         });
     }
-    runtime = await TemperaPixiRuntime.create({
+    if (isSw) {
+        /* ★ 虚拟机/纯 CPU 软件渲染：关闭全屏后处理着色器与回读反色滤镜，降采样至 0.65 稳 60fps+ */
+        tuning.textureResolution = 0.65;
+        tuning.postProcessEnabled = false;
+        tuning.textInversion = false;
+    }
+    const myGen = ++_temperaGen;
+    if (typeof window !== 'undefined') window.__temperaActive = true;
+    const created = await TemperaPixiRuntime.create({
         host: container,
         songSeed: context.seed,
         program: context.program,
@@ -294,6 +306,12 @@ export async function ensureTemperaRuntime(container) {
         songArtist: meta.singer || meta.artist || null,
         songAlbum: meta.album || null,
     });
+    /* ★ 竞态守卫：异步 create 期间若用户已切离凝彩模式，立即销毁刚创建的 WebGL2 上下文防泄漏 */
+    if (myGen !== _temperaGen) {
+        try { created.destroy(); } catch { /* 竞态取消销毁 */ }
+        return null;
+    }
+    runtime = created;
     lastLyricsRef = currentLyrics();
     lastEmotionRef = globalThis.aiEmotionWords || null;
     if (typeof window !== 'undefined') {
@@ -342,6 +360,26 @@ export async function ensureTemperaRuntime(container) {
         };
     }
     startTicker();
+    if (typeof document !== 'undefined' && typeof MutationObserver !== 'undefined' && document.body && !hubObserver) {
+        const syncHubPause = () => {
+            if (!runtime || paused) return;
+            const occ = Boolean(document.hidden || document.body.classList.contains('aria-hub-open'));
+            if (occ === hubOccluded) return;
+            hubOccluded = occ;
+            try { runtime.setPaused(occ); } catch { /* ignore */ }
+            if (occ) {
+                if (rafId !== null) {
+                    try { cancelAnimationFrame(rafId); } catch { /* ignore */ }
+                    rafId = null;
+                }
+            } else {
+                startTicker();
+            }
+        };
+        hubObserver = new MutationObserver(syncHubPause);
+        hubObserver.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+        syncHubPause();
+    }
     if (typeof window !== 'undefined') {
         window.__temperaCtrl = { isRunning: isTemperaRunning, pause: suspendTemperaRuntime, resume: resumeTemperaRuntime };
     }
@@ -428,8 +466,18 @@ export function isTemperaRunning() {
     return !!(runtime && !paused);
 }
 
-/** 真正销毁（页面卸载/内存回收） */
+/** 真正销毁（页面卸载/切离模式内存回收） */
 export function destroyTemperaRuntime() {
+    _temperaGen++;
+    if (hubObserver) {
+        try { hubObserver.disconnect(); } catch { /* ignore */ }
+        hubObserver = null;
+    }
+    hubOccluded = false;
+    paused = false;
+    lastLyricsRef = null;
+    lastEmotionRef = null;
+    if (typeof window !== 'undefined') window.__temperaActive = false;
     if (rafId !== null) {
         cancelAnimationFrame(rafId);
         rafId = null;

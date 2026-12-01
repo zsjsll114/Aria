@@ -15,6 +15,7 @@ function getDuration() {
         }
 
 /* ========== 飞入模式：更新底部翻译/罗马音区域 ========== */
+let _flyinTransTimer = 0;
 function updateFlyinTranslation(lineIndex) {
             const flyinArea = typeof document !== 'undefined' ? document.getElementById('flyinTranslationArea') : null;
             if (!flyinArea) return;
@@ -28,16 +29,29 @@ function updateFlyinTranslation(lineIndex) {
                showRomaji），只要有译文/罗马音就无脑塞——bilingualCycleBtn（285）切
                「只看原文」时底栏上方的翻译/罗马音区纹丝不动，用户报「按钮没用」。
                现与主歌词行（20-lyrics-render:383/390 读同一组键）保持同判定。
-               两类内容都被关掉时整个区域淡出，不留空占位。 */
+               两类内容都被关掉时整个区域淡出，不留空占位。
+               ★ 2026-11-28：快速切到拆句后半段时取消上一次延迟定时器，且若译文与罗马音未变则直接保持常显零闪烁。 */
+            const ly = (globalThis.appSettings && globalThis.appSettings.lyrics) || {};
+            const nextTrans = (!!ly.showTranslation && !!(line.translation && line.translation.trim() !== '//')) ? line.translation : '';
+            const nextRoma = (!!ly.showRomaji && !!(line.romaji && line.romaji.trim())) ? line.romaji : '';
+            if (flyinTrans && flyinRoma && flyinTrans.textContent === nextTrans && flyinRoma.textContent === nextRoma && (nextTrans || nextRoma)) {
+                flyinArea.style.opacity = '1';
+                return;
+            }
+            if (_flyinTransTimer) {
+                clearTimeout(_flyinTransTimer);
+                _flyinTransTimer = 0;
+            }
             flyinArea.style.opacity = '0';
-            setTimeout(() => {
-                const ly = (globalThis.appSettings && globalThis.appSettings.lyrics) || {};
-                const hasTrans = !!ly.showTranslation && !!(line.translation && line.translation.trim() !== '//');
-                const hasRoma = !!ly.showRomaji && !!(line.romaji && line.romaji.trim());
+            _flyinTransTimer = setTimeout(() => {
+                _flyinTransTimer = 0;
+                const lyNow = (globalThis.appSettings && globalThis.appSettings.lyrics) || {};
+                const hasTrans = !!lyNow.showTranslation && !!(line.translation && line.translation.trim() !== '//');
+                const hasRoma = !!lyNow.showRomaji && !!(line.romaji && line.romaji.trim());
                 if (flyinTrans) flyinTrans.textContent = hasTrans ? line.translation : '';
                 if (flyinRoma) flyinRoma.textContent = hasRoma ? line.romaji : '';
                 flyinArea.style.opacity = (hasTrans || hasRoma) ? '1' : '0';
-            }, 300);
+            }, 220);
         }
 
 /* ========== 飞入模式：动态缩放字体以适配可用高度 ========== */
@@ -223,10 +237,13 @@ function layoutWordCloud() {
                 lineEl.style.top = '0px';
             }
 
-            /* 阶段 2：单次同步读取全部行包围盒（零 Layout Thrashing） */
+            /* 阶段 2：仅单次同步读取全部行包围盒（120 行）；逐词偏移改为切到该行时按需惰性测量
+               （从切入词云时同步遍历 2280 词 offsetLeft/offsetParent 压降至仅测当前 19 词，切换提速 4×+） */
             const dims = new Array(lineCount);
             for (let i = 0; i < lineCount; i++) {
-                dims[i] = { w: lineElements[i].offsetWidth, h: lineElements[i].offsetHeight };
+                const lineEl = lineElements[i];
+                dims[i] = { w: lineEl.offsetWidth, h: lineEl.offsetHeight };
+                lineEl._wcWordsMeasured = false;
             }
 
             /* 阶段 3：叙事星轨螺旋放置 —— 相邻歌词行沿黄金角自然延续，
@@ -312,22 +329,6 @@ function layoutWordCloud() {
                 placed.push({ idx: i, x: px, y: py, w, h, cx, cy, ax, ay });
                 prevCx = cx;
                 prevCy = cy;
-            }
-
-            /* ★ 阶段 3.5：单次批量采集每个逐字元素相对其行的局部偏移（静态常量，播放期零回流） */
-            for (let i = 0; i < placed.length; i++) {
-                const pt = placed[i];
-                const words = (typeof wordElementsByLine !== 'undefined' && wordElementsByLine[pt.idx]) || [];
-                for (let j = 0; j < words.length; j++) {
-                    const wEl = words[j];
-                    if (!wEl) continue;
-                    const ox = wEl.offsetLeft + wEl.offsetWidth * 0.5;
-                    const oy = wEl.offsetTop + wEl.offsetHeight * 0.5;
-                    wEl._wcPos = {
-                        wx: pt.x + (ox > 0 ? ox : pt.w * 0.5),
-                        wy: pt.y + (oy > 0 ? oy : pt.h * 0.5),
-                    };
-                }
             }
 
             /* 阶段 4：生成轻盈的星轨连线与星尘坐标 SVG（挂在 #wcZoom 底层，随镜头同步缩放平移）

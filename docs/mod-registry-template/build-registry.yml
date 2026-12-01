@@ -1,0 +1,66 @@
+name: Build & Publish Aria Mod Registry
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  schedule:
+    - cron: '0 4 * * *' # 每日自动刷新各模组仓库 Stars
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  validate-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Validate submissions & build registry.json
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const dir = "submissions";
+            const mods = [];
+            const idRe = /^[a-z0-9][a-z0-9_-]{1,48}$/;
+            if (fs.existsSync(dir)) {
+              for (const f of fs.readdirSync(dir).filter(x => x.endsWith(".json")).sort()) {
+                const item = JSON.parse(fs.readFileSync(path.join(dir, f), "utf8"));
+                if (!idRe.test(item.id || "")) throw new Error("Invalid id in " + f);
+                if (!/^https:\/\//.test(item.downloadUrl || "")) throw new Error("downloadUrl must be https in " + f);
+                if (!/^[a-f0-9]{64}$/i.test(item.sha256 || "")) throw new Error("sha256 must be 64 hex chars in " + f);
+                mods.push(item);
+              }
+            }
+            fs.mkdirSync("public", { recursive: true });
+            fs.writeFileSync("public/registry.json", JSON.stringify({
+              schemaVersion: 1,
+              registryName: "Aria Community Mod Registry",
+              updatedAt: new Date().toISOString(),
+              mods,
+            }, null, 2));
+            console.log("Built registry.json with", mods.length, "mods");
+          '
+
+      - name: Upload Pages artifact
+        if: github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: validate-and-build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

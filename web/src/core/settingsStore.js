@@ -67,6 +67,7 @@ export const SETTING_PATH_MAP = {
     neteaseDownloadQuality: { path: 'quality.neteaseDownload', fallback: 'lossless' },
     kugouPlaybackQuality: { path: 'quality.kugouPlayback', fallback: '320' },
     kugouDownloadQuality: { path: 'quality.kugouDownload', fallback: 'flac' },
+    extraPlaybackQuality: { path: 'quality.extraPlayback', fallback: 'lossless' },
     mvUpscaleTier: { path: 'background.mvUpscaleTier', fallback: 'S' },
 };
 

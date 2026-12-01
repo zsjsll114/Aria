@@ -62,6 +62,7 @@ const attemptFlowLayout = (
     chipGap,
     lineGap,
     seed,
+    isLatin = false,
 ) => {
     const items = partitionFlowItems(boxes);
     const placements = [];
@@ -113,8 +114,9 @@ const attemptFlowLayout = (
                 if (line.length === 0) return;
                 const lineV = Math.max(...line.map(chip => chip.vSize * chip.shrink));
                 const leftover = capacity - lineUsedU;
+                const spreadCap = chipGap * (isLatin ? 0.55 : 2.5);
                 const spread = line.length > 1 && leftover > 0
-                    ? Math.min(leftover / (line.length - 1), chipGap * 2.5)
+                    ? Math.min(leftover / (line.length - 1), spreadCap)
                     : 0;
                 let uCursor = uStart;
                 line.forEach(chip => {
@@ -205,11 +207,14 @@ export const layoutSonnetPosterBlocks = (
     height,
     baseFontSize,
     seed = 0,
+    isLatin = false,
 ) => {
     if (boxes.length === 0) return { placements: [], width: 0, height: 0, gap: 0 };
-    const gap = clamp(baseFontSize * 0.35, 16, 40);
+    const gap = isLatin
+        ? clamp(baseFontSize * 0.22, 9, 22)
+        : clamp(baseFontSize * 0.35, 16, 40);
     const chipGap = gap;
-    const lineGap = gap * 1.15;
+    const lineGap = Math.max(isLatin ? 16 : 20, gap * 1.15);
     // Canvas stays inside the stage even at the poster camera's max zoom (~1.18),
     // but is large enough that fallback compositions keep a readable font size.
     const canvas = {
@@ -226,10 +231,10 @@ export const layoutSonnetPosterBlocks = (
         : { orientation, u: canvas.height, v: canvas.width };
 
     // Supports are never upscaled beyond their role size; global retries only shrink.
-    let attempt = attemptFlowLayout(boxes, space, 1, chipGap, lineGap, seed);
+    let attempt = attemptFlowLayout(boxes, space, 1, chipGap, lineGap, seed, isLatin);
     for (const globalScale of [0.92, 0.84, 0.76, 0.68, 0.6, 0.52]) {
         if (attempt.vTotal <= space.v + 0.5) break;
-        attempt = attemptFlowLayout(boxes, space, globalScale, chipGap, lineGap, seed);
+        attempt = attemptFlowLayout(boxes, space, globalScale, chipGap, lineGap, seed, isLatin);
     }
     // Emergency uniform fit: even when every ladder rung overflows, shrink the
     // whole composition into the canvas instead of leaving boxes at the origin.

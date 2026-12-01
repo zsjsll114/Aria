@@ -591,6 +591,42 @@
           "markdownDescription": "Enables the desktop_lyrics_start_drag command without any pre-configured scope."
         },
         {
+          "description": "Enables the desktop_widget_click_through command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-desktop-widget-click-through",
+          "markdownDescription": "Enables the desktop_widget_click_through command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the desktop_widget_close command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-desktop-widget-close",
+          "markdownDescription": "Enables the desktop_widget_close command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the desktop_widget_focus_main command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-desktop-widget-focus-main",
+          "markdownDescription": "Enables the desktop_widget_focus_main command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the desktop_widget_open command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-desktop-widget-open",
+          "markdownDescription": "Enables the desktop_widget_open command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the desktop_widget_resize command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-desktop-widget-resize",
+          "markdownDescription": "Enables the desktop_widget_resize command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the desktop_widget_set_top command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-desktop-widget-set-top",
+          "markdownDescription": "Enables the desktop_widget_set_top command without any pre-configured scope."
+        },
+        {
           "description": "Enables the native_audio_check_exclusive command without any pre-configured scope.",
           "type": "string",
           "const": "allow-native-audio-check-exclusive",
@@ -675,10 +711,22 @@
           "markdownDescription": "Enables the native_audio_status command without any pre-configured scope."
         },
         {
+          "description": "Enables the open_mic_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-open-mic-settings",
+          "markdownDescription": "Enables the open_mic_settings command without any pre-configured scope."
+        },
+        {
           "description": "Enables the page_loaded command without any pre-configured scope.",
           "type": "string",
           "const": "allow-page-loaded",
           "markdownDescription": "Enables the page_loaded command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the reset_mic_permission command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-reset-mic-permission",
+          "markdownDescription": "Enables the reset_mic_permission command without any pre-configured scope."
         },
         {
           "description": "Enables the sidecar_start command without any pre-configured scope.",
@@ -733,6 +781,42 @@
           "type": "string",
           "const": "deny-desktop-lyrics-start-drag",
           "markdownDescription": "Denies the desktop_lyrics_start_drag command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the desktop_widget_click_through command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-desktop-widget-click-through",
+          "markdownDescription": "Denies the desktop_widget_click_through command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the desktop_widget_close command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-desktop-widget-close",
+          "markdownDescription": "Denies the desktop_widget_close command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the desktop_widget_focus_main command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-desktop-widget-focus-main",
+          "markdownDescription": "Denies the desktop_widget_focus_main command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the desktop_widget_open command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-desktop-widget-open",
+          "markdownDescription": "Denies the desktop_widget_open command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the desktop_widget_resize command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-desktop-widget-resize",
+          "markdownDescription": "Denies the desktop_widget_resize command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the desktop_widget_set_top command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-desktop-widget-set-top",
+          "markdownDescription": "Denies the desktop_widget_set_top command without any pre-configured scope."
         },
         {
           "description": "Denies the native_audio_check_exclusive command without any pre-configured scope.",
@@ -819,10 +903,22 @@
           "markdownDescription": "Denies the native_audio_status command without any pre-configured scope."
         },
         {
+          "description": "Denies the open_mic_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-open-mic-settings",
+          "markdownDescription": "Denies the open_mic_settings command without any pre-configured scope."
+        },
+        {
           "description": "Denies the page_loaded command without any pre-configured scope.",
           "type": "string",
           "const": "deny-page-loaded",
           "markdownDescription": "Denies the page_loaded command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the reset_mic_permission command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-reset-mic-permission",
+          "markdownDescription": "Denies the reset_mic_permission command without any pre-configured scope."
         },
         {
           "description": "Denies the sidecar_start command without any pre-configured scope.",

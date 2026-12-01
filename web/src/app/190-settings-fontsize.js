@@ -21,6 +21,8 @@ import { getLanguage, setLanguage } from '../core/i18n.js';
 import { readFlatSettingValue, writeFlatSettingValue } from '../core/settingsStore.js';
 import { logInfo, logWarn, logError, logCatch } from '../services/log.js';
 
+let _lyricsDomDirty = false;
+
 /* 应用所有设置到播放器 */
 function applyAllSettings() {
             const p = appSettings.playback;
@@ -87,6 +89,30 @@ const FONT_BASE_ORIGINAL = 36;
 
 /* medium 档位翻译/罗马音基准 px */
 const FONT_BASE_SUB = 24;
+/* ★ 2026-11-29 样式表与根变量写入防抖：相同文本/属性值绝不重复改写 CSSOM，
+   消除切换 18 种歌词模式时 4 次全文档样式失效（14,000+ DOM 节点 RecalcStyle）。 */
+function _writeStyleIfChanged(id, css) {
+            let style = document.getElementById(id);
+            if (!style) {
+                style = document.createElement('style');
+                style.id = id;
+                document.head.appendChild(style);
+            }
+            if (style.textContent !== css) {
+                style.textContent = css;
+            }
+            return style;
+        }
+function _setRootVarIfChanged(root, prop, val) {
+            const s = String(val);
+            if (root.style.getPropertyValue(prop) !== s) {
+                root.style.setProperty(prop, s);
+                return true;
+            }
+            return false;
+        }
+let _lastThemeColorApplied = '';
+
 function applyLyricFontSize(size) {
             /* 兼容旧格式：档位关键字 small/medium/large/xlarge → 倍率 */
             let scale;
@@ -101,36 +127,26 @@ function applyLyricFontSize(size) {
             }
             const originalSize = (FONT_BASE_ORIGINAL * scale) + 'px';
             const subSize = (FONT_BASE_SUB * scale) + 'px';
-            let style = document.getElementById('lyric-font-style');
-            if (!style) {
-                style = document.createElement('style');
-                style.id = 'lyric-font-style';
-                document.head.appendChild(style);
-            }
             /* ★ 仅作用于主播放器，不污染预览引擎 (.preview-player)；排除词云/飞入模式（由各自 JS 缩放逻辑设置字号） */
-            style.textContent = `
+            _writeStyleIfChanged('lyric-font-style', `
                 .player-container:not(.preview-player):not(.view-wordcloud):not(.view-flyin) .lrc-original { --font-size: ${originalSize} !important; font-size: ${originalSize} !important; }
                 .player-container:not(.preview-player):not(.view-wordcloud) .lrc-romaji,
                 .player-container:not(.preview-player):not(.view-wordcloud) .lrc-translation { --font-size: ${subSize} !important; font-size: ${subSize} !important; }
-            `;
+            `);
         }
 
 function applyLyricBlurLevel(level) {
-            let style = document.getElementById('lyric-blur-style');
-            if (!style) {
-                style = document.createElement('style');
-                style.id = 'lyric-blur-style';
-                document.head.appendChild(style);
-            }
             const blurSteps = [0, 1.5, 3, 4.5, 6, 7.5, 9, 10.5, 12];
             const opacitySteps = [1, 0.55, 0.45, 0.38, 0.32, 0.28, 0.24, 0.22, 0.20];
             let css = '';
             for (let d = 0; d <= 8; d++) {
-                const bl = (d <= level) ? blurSteps[d] : blurSteps[Math.min(level, 8)];
+                /* 远端行(d>=4)统一封顶在 d=4 档模糊半径，避免每次切行对 20+ 远端行重复重栅格化高斯滤波 */
+                const effD = d >= 4 ? Math.min(level, 4) : Math.min(d, level);
+                const bl = blurSteps[Math.max(0, Math.min(effD, 8))];
                 const op = (d <= level) ? opacitySteps[d] : opacitySteps[Math.min(level, 8)];
                 css += `.line.blur-d${d} { opacity: ${op}; filter: blur(${bl}px); }\n`;
             }
-            style.textContent = css;
+            _writeStyleIfChanged('lyric-blur-style', css);
         }
 
 function applyHighlightColor(color) {
@@ -139,47 +155,23 @@ function applyHighlightColor(color) {
             const highlightInactiveColor = l.highlightInactiveColor || 'rgba(255,255,255,0.6)';
             const inactiveColor = l.inactiveColor || '#ffffff';
             const align = l.align || 'left';
-            if (typeof document !== 'undefined') {
-                document.documentElement.style.setProperty('--highlight-color', highlightColor);
-                document.documentElement.style.setProperty('--highlight-inactive-color', highlightInactiveColor);
-            }
             /* 缩放原点跟随对齐方向，避免溢出 */
             const transformOrigin = align === 'left' ? 'left center'
                                   : align === 'right' ? 'right center'
                                   : 'center center';
-            /* ★ 2026-10-05：把「行缩放原点」升格为设计令牌，收敛为**唯一来源**。
-               起因（用户实测）：默认模式左对齐正常（左端不动），但右对齐"右端都没对齐"；
-               歌词模式连左对齐都不对。
-               机制：每一行的缩放比各不相同（57-wordcloud-camera.js:454 —— 激活行 1.05、
-               按与激活行的距离衰减到 0.92），所以**缩放原点必须与该行的对齐侧一致**，
-               否则被缩放的那一侧会随缩放比各飘各的。
-               而此前原点有**三个写入者**，且相机的判定是错的：
-                 · base.css 的 `.line{transform-origin:left center}` + `.view-lyrics .line{center center}`
-                 · 本文件 `.line.active .lrc-original`（这份是对的）
-                 · 57-wordcloud-camera.js 每帧给每行**内联**写 `.line` 的原点，判定却是
-                   「非居中一律算左对齐」+「view-lyrics 一律算居中」→ 右对齐拿到左原点、
-                   歌词模式拿到居中原点，两个症状完全对上。
-               现在：本变量是唯一来源（CSS 消费，相机不再写内联），值恒与对齐侧一致。 */
             if (typeof document !== 'undefined') {
-                document.documentElement.style.setProperty('--aria-lyric-origin', transformOrigin);
+                const root = document.documentElement;
+                _setRootVarIfChanged(root, '--highlight-color', highlightColor);
+                _setRootVarIfChanged(root, '--highlight-inactive-color', highlightInactiveColor);
+                /* ★ 2026-10-05：把「行缩放原点」升格为设计令牌，收敛为**唯一来源**（详见历史注释） */
+                _setRootVarIfChanged(root, '--aria-lyric-origin', transformOrigin);
             }
             /* 时间标签位置：右对齐时在左侧，左/居中对齐时在右侧 */
             const timePosition = align === 'right'
                 ? '.line .line-time { left: 15px; right: auto; }'
                 : '.line .line-time { right: 15px; left: auto; }';
-            let style = document.getElementById('lyric-highlight-style');
-            if (!style) {
-                style = document.createElement('style');
-                style.id = 'lyric-highlight-style';
-                document.head.appendChild(style);
-            }
-            /* 逐字高亮 + 纯LRC高亮行颜色（无逐字数据时 .lrc-original 直接显示高亮色）
-               高亮行未高亮部分（.word 非高亮状态、.lrc-original 在无逐字时的底色）
-               非高亮行的 .lrc-original 颜色
-               歌词对齐方式
-               高亮行文字缩放（仅缩放文字，不缩放容器，避免溢出）
-               时间标签位置 */
-            style.textContent = `
+            /* 逐字高亮 + 纯LRC高亮行颜色 / 对齐 / 缩放 / 时间标签位置 */
+            _writeStyleIfChanged('lyric-highlight-style', `
                 .word-highlight { color: ${highlightColor} !important; }
                 .line.active .lrc-original { color: ${highlightColor} !important; }
                 .line .word { color: ${highlightInactiveColor}; }
@@ -204,7 +196,7 @@ function applyHighlightColor(color) {
                 /* ★ 防止高亮行缩放导致文字溢出容器（clip 不影响滚动） */
                 .line.active { overflow-x: clip; }
                 ${timePosition}
-            `;
+            `);
         }
 
 function applyLyricAlign(align) {
@@ -233,15 +225,19 @@ function applyModeSettings(mode) {
                     prism: { fontSize: 1.0, highlightColor: '#7ce8ff', showTranslation: true, showRomaji: true, fontFamily: 'default', prismPreset: 'auto', prismCutRate: 'phrase', prismRefraction: 0.75, prismDispersion: 0.68, prismCaustics: 0.72, prismCamera: 0.85, prismHud: true },
                     astrolabe: { fontSize: 1.0, highlightColor: '#f5efe4', showTranslation: true, showRomaji: true, fontFamily: 'default', astrolabePreset: 'auto', astrolabeCutRate: 'phrase', astrolabeInversion: true, astrolabeHatch: 0.75, astrolabeContrast: 0.80, astrolabeCamera: 0.85, astrolabeCropMarks: true, astrolabeGrain: true, astrolabePrintLevel: 'balanced' },
                     vitrail: { fontSize: 1.0, highlightColor: '#f3d58b', showTranslation: true, showRomaji: true, fontFamily: 'default', vitrailPreset: 'auto', vitrailArchitecture: 'auto', vitrailCamera: 0.85, vitrailLighting: 0.90, vitrailReflection: true, vitrailParticles: true, vitrailParallax: true, vitrailQuality: 'auto' },
-                    focalcut: { fontSize: 1.0, highlightColor: '', showTranslation: true, showRomaji: true, fontFamily: 'default', focalcutPolarity: 'auto', focalcutCutRate: 'normal', focalcutSplitLens: true, focalcutCamera: 0.90, focalcutGuides: true, focalcutRackFocus: true }
+                    focalcut: { fontSize: 1.0, highlightColor: '', showTranslation: true, showRomaji: true, fontFamily: 'default', focalcutPolarity: 'auto', focalcutCutRate: 'normal', focalcutSplitLens: true, focalcutCamera: 0.90, focalcutGuides: true, focalcutRackFocus: true },
+                    sumi: { fontSize: 1.0, highlightColor: '', showTranslation: true, showRomaji: true, fontFamily: 'default', emotionGlow: 10, sumiPalette: 'auto', sumiLayout: 'auto', sumiBleed: 0.75, sumiGold: 0.72, sumiLandscape: true, sumiSeal: true },
+                    abyss: { fontSize: 1.0, highlightColor: '', showTranslation: true, showRomaji: true, fontFamily: 'default', emotionGlow: 12, abyssWorld: 'auto', abyssIntensity: 1.0, abyssReactive: 1.0, abyssDof: true, abyssParticles: true },
+                    automaton: { fontSize: 1.0, highlightColor: '', showTranslation: true, showRomaji: true, fontFamily: 'default', emotionGlow: 10, automatonTheme: 'auto', automatonFlapSpeed: 1.0, automatonGears: 1.0, automatonLens: true, automatonTelemetry: true },
+                    hakoniwa: { fontSize: 1.0, highlightColor: '', showTranslation: true, showRomaji: true, fontFamily: 'default', emotionGlow: 10, hakoniwaScene: 'auto', hakoniwaCamera: 'narrative', hakoniwaStyle: 'auto', hakoniwaDensity: 'ultra', hakoniwaDiegetic: true, hakoniwaLyricPos: 'top-left' }
                 };
             }
             const s = appSettings.modeSettings[mode] || appSettings.modeSettings.cover;
             if (!s) return;
             let needRender = false;
 
-            /* 对齐 */
-            if (s.align !== undefined) { appSettings.lyrics.align = s.align; applyLyricAlign(s.align); }
+            /* 对齐（直接落值，交由下方唯一一次 applyHighlightColor 统一写 CSSOM，避免双次全文档样式失效） */
+            if (s.align !== undefined) { appSettings.lyrics.align = s.align; }
             /* 模糊度 */
             if (s.blurLevel !== undefined) { appSettings.lyrics.blurLevel = parseInt(s.blurLevel); applyLyricBlurLevel(appSettings.lyrics.blurLevel); }
             /* 颜色 */
@@ -252,18 +248,7 @@ function applyModeSettings(mode) {
             /* 翻译与罗马音 */
             if (s.showTranslation !== undefined && appSettings.lyrics.showTranslation !== s.showTranslation) { appSettings.lyrics.showTranslation = s.showTranslation; needRender = true; }
             if (s.showRomaji !== undefined && appSettings.lyrics.showRomaji !== s.showRomaji) { appSettings.lyrics.showRomaji = s.showRomaji; needRender = true; }
-            /* 字号 —— ★ 2026-10-05 修「从词云切回默认/歌词后，歌词字号变成词云大小」。
-               两个叠加的缺陷，缺一个都修不干净：
-               ① 原实现**只在** s.fontSize !== undefined 时才重写 #lyric-font-style，
-                  于是"目标模式没有自己的 fontSize"时，这条 style 会**留着上一个模式的档位**
-                  （词云写的是 rem 级大字号），字号就此跨模式残留；
-               ② 更隐蔽：模式字号被写进了**共享**的 appSettings.lyrics.fontSize ——
-                  而那是"全局歌词字号"，由设置页全局滑杆（202:52-57 / 200:621-624）拥有。
-                  模式字号写进去 = 污染全局，于是即使回落也落到被污染的值，症状照旧。
-               现在：本模式有值用本模式的，否则回落到**未被污染**的全局值；且**总是**重写
-               style（不留残留）；模式字号只留在 modeSettings，不再回写全局字段。
-               ⚠ 优先级刻意不改（模式值仍然优先）——改优先级会让"全局滑杆在该模式失效"，
-               那是另一个 bug。这里只修残留与污染。 */
+            /* 字号 —— 本模式有值用本模式的，否则回落到全局值（不污染 appSettings.lyrics.fontSize） */
             {
                 const raw = (s.fontSize !== undefined) ? s.fontSize : appSettings.lyrics.fontSize;
                 let fsVal = (raw === undefined || raw === null || raw === '') ? 1 : raw;
@@ -278,37 +263,35 @@ function applyModeSettings(mode) {
             /* 全局主题色：控制全局控件/按钮/强调色 */
             const effectiveThemeColor = appSettings.interface.themeColor || DEFAULT_ACCENT;
             applyThemeColor(effectiveThemeColor);
-            /* 背景设置（模糊度、亮度、摇摆）：不再污染全局 appSettings.background.*，按本模式覆写传给 applyBackgroundSettings */
-            applyBackgroundSettings(s);
-            /* 字体 — ★ 每个模式独立字体设置
-               「跟随字体设置」(default/inherit)：应用全局字体，不覆盖 interface.fontFamily
-               设置具体字体(宋体/楷体/黑体/仿宋/等宽/自定义)：该模式内独立生效 */
-            /* 字体 —— ★ 2026-10-05 改为**作用域**应用（见 210 的 applyModeFontFamily）：
-               模式字体只写播放器容器，不再写根节点。此前它写根节点，等于"在歌曲模式里
-               改字体就改了全局字体（设置页字体跟着变）"，且每次切模式都覆盖根变量
-               → "切了突然又变回去"。"跟随字体设置"(default/inherit) 现在只清容器覆盖。 */
+            /* 背景设置（模糊度、亮度、摇摆）：全屏自绘不透明模式隐藏底层模糊层，跳过无谓背景重绘与样式失效 */
+            const isOpaqueBgMode = typeof document !== 'undefined' && document.body
+                && document.body.classList.contains('vis-opaque-bg')
+                && !document.body.classList.contains('mv-bg-on');
+            if (!isOpaqueBgMode) {
+                applyBackgroundSettings(s);
+            }
+            /* 字体 — 作用域应用到播放器容器，不污染全局字体 */
             applyModeFontFamily(s.fontFamily);
 
-            /* 各模式专有变量导出到根 CSS 变量 */
+            /* 各模式专有变量导出到根 CSS 变量（仅值变更时才写，避免脏化 :root 触发全页样式重算） */
             if (typeof document !== 'undefined') {
                 const root = document.documentElement;
-                if (s.graphicColor !== undefined) root.style.setProperty('--graphic-color', s.graphicColor);
-                if (s.bgColor !== undefined) root.style.setProperty('--bg-color', s.bgColor);
-                if (s.flyinTranslateY !== undefined) root.style.setProperty('--flyin-translateY', s.flyinTranslateY + 'px');
-                if (s.flyinScale !== undefined) root.style.setProperty('--flyin-scale', s.flyinScale);
-                if (s.flyinGlow !== undefined) root.style.setProperty('--flyin-glow', s.flyinGlow + 'px');
-                if (s.flyinTransSize !== undefined) root.style.setProperty('--flyin-trans-size', s.flyinTransSize + 'px');
-                if (s.flyinTransBottom !== undefined) root.style.setProperty('--flyin-trans-bottom', s.flyinTransBottom + 'px');
-                if (s.wcFontMin !== undefined) root.style.setProperty('--wc-font-min', s.wcFontMin + 'rem');
-                if (s.wcFontMax !== undefined) root.style.setProperty('--wc-font-max', s.wcFontMax + 'rem');
-                if (s.wcDensity !== undefined) root.style.setProperty('--wc-density', s.wcDensity + 'px');
-                if (s.wcDimBlur !== undefined) root.style.setProperty('--wc-dim-blur', s.wcDimBlur + 'px');
-                if (s.wcDimOpacity !== undefined) root.style.setProperty('--wc-dim-opacity', s.wcDimOpacity);
+                if (s.graphicColor !== undefined) _setRootVarIfChanged(root, '--graphic-color', s.graphicColor);
+                if (s.bgColor !== undefined) _setRootVarIfChanged(root, '--bg-color', s.bgColor);
+                if (s.flyinTranslateY !== undefined) _setRootVarIfChanged(root, '--flyin-translateY', s.flyinTranslateY + 'px');
+                if (s.flyinScale !== undefined) _setRootVarIfChanged(root, '--flyin-scale', s.flyinScale);
+                if (s.flyinGlow !== undefined) _setRootVarIfChanged(root, '--flyin-glow', s.flyinGlow + 'px');
+                if (s.flyinTransSize !== undefined) _setRootVarIfChanged(root, '--flyin-trans-size', s.flyinTransSize + 'px');
+                if (s.flyinTransBottom !== undefined) _setRootVarIfChanged(root, '--flyin-trans-bottom', s.flyinTransBottom + 'px');
+                if (s.wcFontMin !== undefined) _setRootVarIfChanged(root, '--wc-font-min', s.wcFontMin + 'rem');
+                if (s.wcFontMax !== undefined) _setRootVarIfChanged(root, '--wc-font-max', s.wcFontMax + 'rem');
+                if (s.wcDensity !== undefined) _setRootVarIfChanged(root, '--wc-density', s.wcDensity + 'px');
+                if (s.wcDimBlur !== undefined) _setRootVarIfChanged(root, '--wc-dim-blur', s.wcDimBlur + 'px');
+                if (s.wcDimOpacity !== undefined) _setRootVarIfChanged(root, '--wc-dim-opacity', s.wcDimOpacity);
                 /* ★ 情感词发光强度（每个模式独立） */
                 if (s.emotionGlow !== undefined) {
-                    root.style.setProperty('--emotion-glow', (parseFloat(s.emotionGlow) || 10) + 'px');
-                    /* 重新应用情感词，使发光强度实时变化 */
-                    if (typeof applyEmotionWordColors === 'function' && aiEmotionWords && aiEmotionWords.length > 0) {
+                    const glowChanged = _setRootVarIfChanged(root, '--emotion-glow', (parseFloat(s.emotionGlow) || 10) + 'px');
+                    if (glowChanged && typeof applyEmotionWordColors === 'function' && aiEmotionWords && aiEmotionWords.length > 0) {
                         try { applyEmotionWordColors(); } catch (e) { logCatch('settingsFontsize', e); }
                     }
                 }
@@ -317,15 +300,11 @@ function applyModeSettings(mode) {
             if (mode === 'pv' && pvEngineInstance) {
                 pvEngineInstance.applySettings(s);
             }
-            /* ★ 2026-09-29：PV 引擎已替换为 folia sonnet——设置同路下发 */
-            /* ★ 2026-10-03 就绪判断改用 __sonnetEngineReady：此前依赖调试探针名，
-              探针一被清理设置下发就整条断掉（verse 设置项「调了没用」的隐患） */
             if (mode === 'pv' && typeof window !== 'undefined' && (window.__sonnetEngineReady || window.__sonnetProbe)) {
                 import('../core/visualizers/sonnet/sonnetMode.js').then(m => {
                     m.applySonnetSettings(s);
                 }).catch(e => logCatch('settingsFontsize', e));
             }
-            /* ★ 2026-10-01：凝彩设置下发（设置面板 tempera 区块） */
             if (mode === 'tempera') {
                 import('../core/visualizers/tempera/temperaMode.js').then(m => {
                     m.applyTemperaSettings(s);
@@ -337,35 +316,39 @@ function applyModeSettings(mode) {
             if (mainVisManager && mainVisManager.has(mode)) {
                 mainVisManager.applySettings(s);
             }
-            if (needRender && typeof lyrics !== 'undefined' && lyrics.length > 0) renderLyrics(lyrics);
+            /* ★ 2026-11-29 切入全屏自绘视觉器时 #lyricsScroll 已 display:none：
+               禁止在切换热路径上白白重建 2280 个歌词 span（此前导致每次切模式触发 buildWordsInto + 回流），
+               仅标脏待切回 DOM 歌词模式时一次性补渲 */
+            const isNonDomVisMode = isOpaqueBgMode
+                || Boolean(mainVisManager && mainVisManager.has(mode))
+                || mode === 'pv' || mode === 'tempera' || mode === 'tunnel';
+            if (isNonDomVisMode) {
+                if (needRender) _lyricsDomDirty = true;
+            } else if ((needRender || _lyricsDomDirty) && typeof lyrics !== 'undefined' && lyrics.length > 0) {
+                _lyricsDomDirty = false;
+                renderLyrics(lyrics);
+            }
         }
 
 function applyThemeColor(color) {
             if (!color || typeof document === 'undefined') return;
             const root = document.documentElement;
-            /* ★ P1（2026-10-05）：写入口统一到 --aria-accent。
-               不能再写 --theme-color —— 它在 tokens.css 里已退化为
-               var(--aria-accent) 的别名；这里再写一次行内值会盖掉别名，
-               未来社区 mod 覆盖 --aria-accent 时会被这行行内值顶掉（mod 静默失效）。
-               ⚠ 同步约束：PVEngine.js 读的是**行内** --aria-accent
-               （.style.getPropertyValue，不是 getComputedStyle），改这里的键名
-               必须与那边同步，否则主题色会静默丢失。 */
-            root.style.setProperty('--aria-accent', color);
+            if (_lastThemeColorApplied === color && root.style.getPropertyValue('--aria-accent') === color) {
+                return;
+            }
+            _lastThemeColorApplied = color;
+            /* ★ P1（2026-10-05）：写入口统一到 --aria-accent（勿写 --theme-color） */
+            _setRootVarIfChanged(root, '--aria-accent', color);
             let hex = color.replace('#', '');
             if (hex.length === 3) hex = hex.split('').map(c => c + c).join('');
             if (hex.length === 6) {
                 const r = parseInt(hex.slice(0, 2), 16);
                 const g = parseInt(hex.slice(2, 4), 16);
                 const b = parseInt(hex.slice(4, 6), 16);
-                root.style.setProperty('--aria-accent-rgb', `${r}, ${g}, ${b}`);
+                _setRootVarIfChanged(root, '--aria-accent-rgb', `${r}, ${g}, ${b}`);
             }
-            /* ★ 不再碰 --dim-highlight-color（2026-09-26）：这是 dimension（穿行）专属的
-               文字高亮变量，应由 modeSettings.dimension.highlightColor 经
-               DimensionVisualizer.applySettings 全权管理。原先在这里强制 = 全局主题色，
-               每次改主题色/切模式都会把用户选的高亮色冲掉（用户反馈「穿行高亮颜色
-               改了没用，必须跟随背景颜色」的直接根因之一）。 */
-            root.style.setProperty('--vis-theme-color', color);
-            root.style.setProperty('--pv-emotion-color', color);
+            _setRootVarIfChanged(root, '--vis-theme-color', color);
+            _setRootVarIfChanged(root, '--pv-emotion-color', color);
         }
 
 function applyBackgroundSettings(modeOverride = null) {
@@ -388,30 +371,65 @@ function applyBackgroundSettings(modeOverride = null) {
             playerConfig.enableBlurBackground = b.dynamicBg;
 
             const usePrebaked = typeof shouldUsePrebakedBlur === 'function' && shouldUsePrebakedBlur();
+            const wantBake = usePrebaked || b.blur >= 18;
 
             if (b.dynamicBg) {
-                layers.forEach(bg => {
-                    bg.style.filter = usePrebaked ? 'none' : `blur(${b.blur}px) brightness(${b.brightness})`;
-                    /* 仅当前活动层保持可见，非活动层保持隐藏 */
-                });
                 const active = getActiveBgLayer();
-                active.classList.add('visible');
-                /* 若启用了预烘焙且当前活动层尚未烘焙，则从当前背景图片地址异步生成一次 */
-                if (usePrebaked && typeof generatePrebakedBlurBackground === 'function') {
-                    const rawUrlMatch = (active.style.backgroundImage || '').match(/url\(["']?(.+?)["']?\)/);
-                    const curUrl = rawUrlMatch ? rawUrlMatch[1] : '';
-                    if (curUrl && !curUrl.startsWith('data:image')) {
-                        generatePrebakedBlurBackground(curUrl, b.blur, b.brightness).then(baked => {
-                            if (baked && baked !== curUrl) {
+                if (!active.classList.contains('visible')) active.classList.add('visible');
+                const rawUrlMatch = (active.style.backgroundImage || '').match(/url\(["']?(.+?)["']?\)/);
+                const curBgUrl = rawUrlMatch ? rawUrlMatch[1] : '';
+                const sourceUrl = active.dataset.rawBgUrl || (curBgUrl && !curBgUrl.startsWith('data:image') && !curBgUrl.startsWith('blob:') ? curBgUrl : '');
+                const alreadyBaked = curBgUrl.startsWith('data:image') || curBgUrl.startsWith('blob:') || active.classList.contains('is-prebaked');
+
+                /* ★ 2026-11-29 GPU 减负：全档位在 blur >= 18 时保持预烘焙位图 + filter: none */
+                if (wantBake && typeof generatePrebakedBlurBackground === 'function') {
+                    const bakeSize = usePrebaked ? 160 : 256;
+                    const bakeSig = `${sourceUrl}|${b.blur}|${b.brightness}|${bakeSize}`;
+                    if (sourceUrl && active.dataset.bakedSig === bakeSig && alreadyBaked) {
+                        if (active.style.filter !== 'none') active.style.filter = 'none';
+                    } else if (sourceUrl) {
+                        layers.forEach(bg => {
+                            if ((bg.style.backgroundImage || '').includes('data:image') || (bg.style.backgroundImage || '').includes('blob:')) {
+                                if (bg.style.filter !== 'none') bg.style.filter = 'none';
+                            }
+                        });
+                        generatePrebakedBlurBackground(sourceUrl, b.blur, b.brightness, bakeSize).then(baked => {
+                            if (baked && typeof baked === 'string' && (baked.startsWith('data:') || baked.startsWith('blob:'))) {
+                                active.classList.add('is-prebaked');
+                                active.dataset.bakedSig = bakeSig;
                                 active.style.backgroundImage = `url("${baked}")`;
                                 active.style.filter = 'none';
+                            } else {
+                                active.classList.remove('is-prebaked');
+                                const fStr = `blur(${Math.max(36, b.blur)}px) brightness(${b.brightness})`;
+                                if (active.style.filter !== fStr) active.style.filter = fStr;
                             }
                         }).catch((e) => logCatch('settingsFontsize', e));
+                    } else if (alreadyBaked) {
+                        layers.forEach(bg => {
+                            if (!bg.classList.contains('is-prebaked')) bg.classList.add('is-prebaked');
+                            if (bg.style.filter !== 'none') bg.style.filter = 'none';
+                        });
+                    } else {
+                        const fStr = `blur(${Math.max(36, b.blur)}px) brightness(${b.brightness})`;
+                        layers.forEach(bg => {
+                            bg.classList.remove('is-prebaked');
+                            if (bg.style.filter !== fStr) bg.style.filter = fStr;
+                        });
                     }
+                } else {
+                    const fStr = `blur(${b.blur}px) brightness(${b.brightness})`;
+                    layers.forEach(bg => {
+                        bg.classList.remove('is-prebaked');
+                        if (bg.dataset.rawBgUrl && ((bg.style.backgroundImage || '').includes('data:image') || (bg.style.backgroundImage || '').includes('blob:'))) {
+                            bg.style.backgroundImage = `url("${bg.dataset.rawBgUrl}")`;
+                        }
+                        if (bg.style.filter !== fStr) bg.style.filter = fStr;
+                    });
                 }
             } else {
                 layers.forEach(bg => {
-                    bg.style.filter = 'none';
+                    if (bg.style.filter !== 'none') bg.style.filter = 'none';
                 });
                 getActiveBgLayer().classList.add('visible');
                 applyColorOverlay(0, 0, 0, 0.8);
@@ -423,17 +441,11 @@ function applyBackgroundSettings(modeOverride = null) {
             const animStr = (b.swayEnabled && !isMinimal && !isSw)
                 ? `bgSway ${b.swayDuration}s ease-in-out infinite`
                 : 'none';
-            layers.forEach(bg => { bg.style.animation = animStr; });
+            layers.forEach(bg => { if (bg.style.animation !== animStr) bg.style.animation = animStr; });
 
             if (b.swayEnabled && !isMinimal && !isSw) {
-                /* 动态注入摇摆幅度 */
-                let style = document.getElementById('bg-sway-style');
-                if (!style) {
-                    style = document.createElement('style');
-                    style.id = 'bg-sway-style';
-                    document.head.appendChild(style);
-                }
-                style.textContent = `@keyframes bgSway { 0%,100% { transform: rotate(-${b.swayAmp}deg) scale(1.1); } 50% { transform: rotate(${b.swayAmp}deg) scale(1.1); } }`;
+                /* 动态注入摇摆幅度（相同规则跳过 CSSOM 写入） */
+                _writeStyleIfChanged('bg-sway-style', `@keyframes bgSway { 0%,100% { transform: rotate(-${b.swayAmp}deg) scale(1.1); } 50% { transform: rotate(${b.swayAmp}deg) scale(1.1); } }`);
             }
         }
 
@@ -442,20 +454,7 @@ function applyInterfaceSettings() {
             applyThemeColor(i.themeColor);
             applyGlassStrength(i.glassStrength);
             applyFontFamily(i.fontFamily);
-            /* ★ 外观令牌（2026-10-06）：配方/外观 mod 的 `tokens` 段落在这里统一落地。
-               这是**唯一的受管写入口** —— 白名单（vfxRecipe.TOKEN_FIELDS）只收
-               「没有其它写入者」的令牌（圆角 / 毛玻璃 / 文字三档色 / 间距字号 /
-               焦点环 / 语义色），所以不会与 applyThemeColor、ui/overlay 的层级、
-               250 推送的桌面歌词色打架。
-               存储位置是 interface.appearanceTokens：interface 下的额外键会被
-               loadSettings 全量展开，而新开顶层键会被静默丢掉（AGENTS 记过这个坑）。 */
             try { applyAppearanceTokens(i.appearanceTokens); } catch (e) { logCatch('settingsFontsize', e); }
-            let style = document.getElementById('interface-style');
-            if (!style) {
-                style = document.createElement('style');
-                style.id = 'interface-style';
-                document.head.appendChild(style);
-            }
             let css = '';
             if (i.compactMode) {
                 css += `
@@ -467,7 +466,7 @@ function applyInterfaceSettings() {
                     .progress-container { margin-top: 6px !important; }
                 `;
             }
-            style.textContent = css;
+            _writeStyleIfChanged('interface-style', css);
         }
 
 /* ========== 设置面板交互 ========== */

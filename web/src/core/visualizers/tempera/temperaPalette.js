@@ -12,8 +12,8 @@ import { colorWithAlpha, mixColors, parseColorChannels } from '../../../utils/co
 // Derives Tempera's block palette from the active DualTheme side; mono mode collapses
 // every derived step to a grayscale ink↔paper ladder so hue never leaks through.
 
-/** Fixed paper -> ink mix positions; the screentone layer maps tone index to hatch density. */
-export const TEMPERA_TONE_STOPS = [0.12, 0.3, 0.52, 0.72];
+/** Fixed paper -> ink mix positions; pull away from muddy 0.5 mid-tone so inverted text pops crisply. */
+export const TEMPERA_TONE_STOPS = [0.10, 0.24, 0.40, 0.80];
 
 const luminanceOf = (color) => {
     const channels = parseColorChannels(color);
@@ -31,7 +31,7 @@ const toGray = (color, fallback) => {
 
 const grayLevel = (color) => parseColorChannels(color)?.r ?? 128;
 
-const MIN_INK_CONTRAST = 96;
+const MIN_INK_CONTRAST = 148;
 
 /**
  * Guarantees the ink/paper pair actually contrasts. `theme.primaryColor` carries no such
@@ -106,13 +106,13 @@ const buildGradientRamp = (paper, ink, sources) => {
  */
 const enforceReadable = (paper, color) => {
     const paperLuminance = luminanceOf(paper);
-    if (Math.abs(luminanceOf(color) - paperLuminance) >= 88) return color;
+    if (Math.abs(luminanceOf(color) - paperLuminance) >= 132) return color;
     const away = paperLuminance < 128 ? '#ffffff' : '#101010';
-    for (let step = 1; step <= 5; step += 1) {
-        const pushed = mixColors(color, away, step * 0.16);
-        if (Math.abs(luminanceOf(pushed) - paperLuminance) >= 88) return pushed;
+    for (let step = 1; step <= 6; step += 1) {
+        const pushed = mixColors(color, away, step * 0.15);
+        if (Math.abs(luminanceOf(pushed) - paperLuminance) >= 132) return pushed;
     }
-    return mixColors(color, away, 0.8);
+    return mixColors(color, away, 0.88);
 };
 
 /**
@@ -190,9 +190,9 @@ export const resolveTemperaPalette = (
     return {
         paper,
         ink,
-        blockA: mixColors(paper, theme.accentColor, 0.55),
-        blockB: mixColors(paper, theme.secondaryColor, 0.6),
-        blockC: mixColors(paper, ink, 0.78),
+        blockA: mixColors(paper, theme.accentColor, 0.40),
+        blockB: mixColors(paper, theme.secondaryColor, 0.34),
+        blockC: mixColors(paper, ink, 0.84),
         accent: theme.accentColor,
         line: colorWithAlpha(mixColors(paper, ink, 0.6), 0.5),
         shadow: colorWithAlpha(mixColors(paper, ink, 0.8), 0.32),
@@ -208,7 +208,7 @@ export const resolveTemperaPalette = (
    wordColoring 直涂路径、opt out 反色滤镜（temperaSceneBuilder 369-371 注释），
    颜色与封面背景明度接近时直接隐身。此辅助把词色明度推离背景 ≥minContrast
    （保色相按通道缩放；推不动就落到黑白端点），只用于直涂路径，滤镜路径不受影响。 */
-export const ensureWordColorContrast = (color, backdropLuminance, minContrast = 96) => {
+export const ensureWordColorContrast = (color, backdropLuminance, minContrast = 136) => {
     const channels = parseColorChannels(color);
     if (!channels) return color;
     const lum = channels.r * 0.2126 + channels.g * 0.7152 + channels.b * 0.0722;

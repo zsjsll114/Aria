@@ -121,8 +121,8 @@ export function extractMainColor(imgUrl) {
         img.onload = () => {
             try {
                 const canvas = document.createElement('canvas');
-                const ctx = /** @type {CanvasRenderingContext2D} */ (canvas.getContext('2d'));
-                const w = 50, h = 50;
+                const ctx = /** @type {CanvasRenderingContext2D} */ (canvas.getContext('2d', { willReadFrequently: true }));
+                const w = 32, h = 32;
                 canvas.width = w; canvas.height = h;
                 ctx.drawImage(img, 0, 0, w, h);
                 const data = ctx.getImageData(0, 0, w, h).data;

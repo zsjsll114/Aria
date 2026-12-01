@@ -20,7 +20,7 @@ import { compileSonnetProgram, findSonnetParagraphIndexAtTime } from './sonnetPr
 /* ★ 2026-09-29 高保真切换：排版/文字视图从「近似重写版」切到上游机械移植版
    （sonnetTypographyLayout/sonnetTextViewBuilder + pretext 排版 + 全套 flowLayouts）。
    近似版（sonnetTypography.js/sonnetTextView.js）保留不再被 Engine 引用。 */
-import { resolveSonnetTypographyLayout } from './sonnetTypographyLayout.js';
+import { isSonnetLayoutSegment, resolveSonnetTypographyLayout } from './sonnetTypographyLayout.js';
 import { buildSonnetTextView } from './sonnetTextViewBuilder.js';
 /* ★ 2026-09-30 MG 全量切换（上游 814 行 100 变体，简化版 sonnetShotMg.js 退役） */
 import { buildSonnetShotMg } from './sonnetShotMgFull.js';
@@ -148,16 +148,29 @@ export class SonnetEngine {
         this._onResize = this.handleResize.bind(this);
     }
 
+    _isSwRenderer() {
+        return Boolean(
+            (typeof window !== 'undefined' && window.__isSoftwareRenderer)
+            || (typeof document !== 'undefined' && document.documentElement && document.documentElement.classList.contains('is-software-renderer'))
+        );
+    }
+
     async init() {
+        const isSw = this._isSwRenderer();
         this.app = new Application();
         await this.app.init({
             backgroundAlpha: 0,
-            antialias: true,
-            resolution: Math.min(window.devicePixelRatio || 1, 2),
+            antialias: !isSw,
+            resolution: isSw ? 0.65 : Math.min(window.devicePixelRatio || 1, 2),
             autoDensity: true,
             resizeTo: this.container,
-            powerPreference: 'high-performance',
+            powerPreference: isSw ? 'low-power' : 'high-performance',
         });
+        if (isSw) {
+            this.tuning.textureResolution = 0.75;
+            this.tuning.postProcessEnabled = false;
+            this.tuning.mgDensity = Math.min(this.tuning.mgDensity, 0.45);
+        }
         if (this.destroyed) {
             this.app.destroy(false, { children: true });
             this.app = null;
@@ -192,6 +205,35 @@ export class SonnetEngine {
         this.app.stage.addChild(this.sceneRoot, this.creditsLayer, this.overlayLayer);
         this.app.ticker.add(this._tick);
         window.addEventListener('resize', this._onResize);
+        this._hubOccluded = false;
+        this._hubMo = null;
+        const isPreviewHost = Boolean(this.container && typeof this.container.closest === 'function' && this.container.closest('.preview-player'));
+        if (!isPreviewHost) {
+            this.app.ticker.add(() => {
+                if (this.destroyed || this.paused || !this.canvas) return;
+                if (typeof document !== 'undefined' && document.documentElement.hasAttribute('data-aria-mod-stage-tap')) {
+                    document.dispatchEvent(new CustomEvent('aria:stage-frame', { detail: this.canvas }));
+                }
+            }, null, -50);
+        }
+        if (!isPreviewHost && typeof document !== 'undefined' && typeof MutationObserver !== 'undefined' && document.body) {
+            const syncHubOcc = () => {
+                if (!this.app || this.destroyed) return;
+                const occ = Boolean(document.hidden || document.body.classList.contains('aria-hub-open'));
+                if (occ === this._hubOccluded) return;
+                this._hubOccluded = occ;
+                if (occ) {
+                    this.app.stop();
+                } else if (!this.paused && !this.app.ticker.started) {
+                    this.app.start();
+                }
+            };
+            this._hubMo = new MutationObserver(syncHubOcc);
+            this._hubMo.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+            this._onVisChange = syncHubOcc;
+            document.addEventListener('visibilitychange', syncHubOcc);
+            syncHubOcc();
+        }
         if (this.lines.length > 0) this._rebuildProgram();
     }
 
@@ -421,7 +463,7 @@ export class SonnetEngine {
            烧 GPU，挤占歌词逐字高亮的帧预算。这里真正停/启 ticker；_tickInner 的
            flag 判断保留作双保险。 */
         if (!this.app) return;
-        if (this.paused) {
+        if (this.paused || this._hubOccluded) {
             this.app.stop();
         } else if (!this.app.ticker.started) {
             this.app.start();
@@ -431,14 +473,32 @@ export class SonnetEngine {
     destroy() {
         this.destroyed = true;
         window.removeEventListener('resize', this._onResize);
+        if (this._hubMo) {
+            this._hubMo.disconnect();
+            this._hubMo = null;
+        }
+        if (this._onVisChange && typeof document !== 'undefined') {
+            document.removeEventListener('visibilitychange', this._onVisChange);
+            this._onVisChange = null;
+        }
         if (this.app) {
             this.app.ticker.remove(this._tick);
             this.scenes.forEach(scene => this._destroyScene(scene));
             this.scenes.clear();
-            this.app.destroy(false, { children: true });
+            let gl = null;
+            try { gl = this.app.renderer?.gl || this.canvas?.getContext?.('webgl2') || this.canvas?.getContext?.('webgl'); } catch (_e) { /* ignore */ }
+            this.app.destroy(false, { children: true, texture: true });
+            try {
+                const ext = gl && typeof gl.getExtension === 'function' ? gl.getExtension('WEBGL_lose_context') : null;
+                if (ext) ext.loseContext();
+            } catch (_e) { /* ignore */ }
             this.app = null;
         }
-        if (this.canvas && this.canvas.parentNode) this.canvas.parentNode.removeChild(this.canvas);
+        if (this.canvas) {
+            this.canvas.width = 0;
+            this.canvas.height = 0;
+            if (this.canvas.parentNode) this.canvas.parentNode.removeChild(this.canvas);
+        }
         /* ★ 2026-10-11 撤掉自有的宿主底色层（见 _syncHostBackground 的说明） */
         if (this.bgEl && this.bgEl.parentNode) this.bgEl.parentNode.removeChild(this.bgEl);
         this.bgEl = null;
@@ -705,24 +765,33 @@ export class SonnetEngine {
         }
 
         /* ★ 后期滤镜链（lens→noise→contrast→print，上游 applySonnetScenePostProcess）
-           与转场 blur 并存：container.filters = [blur, ...post] */
-        const blurFilter = new BlurFilter({ strength: 0, quality: 2 });
-        blurFilter.enabled = false;
-        const profile = resolveSonnetPostProcessProfile(this.theme, this.tuning, false);
-        const postFilters = applySonnetScenePostProcess(
-            { Container, Graphics, Text, TextStyle, BlurFilter, Color, Filter, GlProgram, UniformGroup, NoiseFilter, ColorMatrixFilter, Texture },
-            container, profile, sceneSeed,
-        );
-        /* ★ mono-glitch 专用 shader（上游 transitionGlitchEffect 同款）：转场撕裂 */
-        const transitionGlitchEffect = createSonnetGlitchEffect(
-            { Filter, GlProgram, UniformGroup, Texture },
-            container,
-        );
-        if (transitionGlitchEffect && transitionGlitchEffect.filter) {
-            transitionGlitchEffect.filter.enabled = false;
-            postFilters.push(transitionGlitchEffect.filter);
+           与转场 blur 并存：container.filters = [blur, ...post]
+           ★ 虚拟机/CPU 软渲染：跳过全屏 WebGL Filter FBO 分配（BlurFilter/GlitchFilter/Post），
+             改用纯 alpha/transform 转场，确保 SwiftShader 下同样稳 60fps+ */
+        const isSw = this._isSwRenderer();
+        let blurFilter = null;
+        let transitionGlitchEffect = null;
+        const profile = resolveSonnetPostProcessProfile(this.theme, this.tuning, isSw);
+        if (!isSw) {
+            blurFilter = new BlurFilter({ strength: 0, quality: 2 });
+            blurFilter.enabled = false;
+            const postFilters = applySonnetScenePostProcess(
+                { Container, Graphics, Text, TextStyle, BlurFilter, Color, Filter, GlProgram, UniformGroup, NoiseFilter, ColorMatrixFilter, Texture },
+                container, profile, sceneSeed,
+            );
+            /* ★ mono-glitch 专用 shader（上游 transitionGlitchEffect 同款）：转场撕裂 */
+            transitionGlitchEffect = createSonnetGlitchEffect(
+                { Filter, GlProgram, UniformGroup, Texture },
+                container,
+            );
+            if (transitionGlitchEffect && transitionGlitchEffect.filter) {
+                transitionGlitchEffect.filter.enabled = false;
+                postFilters.push(transitionGlitchEffect.filter);
+            }
+            container.filters = [blurFilter, ...postFilters];
+        } else {
+            container.filters = null;
         }
-        container.filters = [blurFilter, ...postFilters];
 
         /* ★ 2026-10-11 片尾海报**不再**建在场景里：它挂独立的 `this.creditsLayer`
            （见 _ensureCreditsLayer 与 init 处的说明）。建在场景容器里会被片尾的
@@ -744,7 +813,11 @@ export class SonnetEngine {
         scene.transitionGlitchEffect = transitionGlitchEffect;
 
         paragraph.shots.forEach((shot, shotIndex) => {
-            const lineGroups = shot.lineIndices.map(sourceIndex => paragraph.lines[sourceIndex].segments);
+            /* ★ 过滤纯空白段（如英文词间空格 segment）：布局引擎本身会插 flowGap/chipGap，
+               保留空白段会导致「flowGap + spaceWidth + flowGap」双重空隙与散落空槽 */
+            const lineGroups = shot.lineIndices
+                .map(sourceIndex => paragraph.lines[sourceIndex].segments.filter(isSonnetLayoutSegment))
+                .filter(segs => segs.length > 0);
             const flatSegments = lineGroups.flat();
             /* ★ 字号公式（上游 sonnetSceneBuilder.ts:181 一比一）：
                `Math.max(24, Math.min(112, (width / Math.max(7, wordCount * 2.15)) * heroScale * lyricsFontScale))`
@@ -952,8 +1025,10 @@ export class SonnetEngine {
         scene.container.position.set(width / 2 + tf.x * width, height / 2 + tf.y * height);
         scene.container.scale.set(tf.scale);
         scene.container.rotation = tf.rotation;
-        scene.blurFilter.blur = tf.blur;
-        scene.blurFilter.enabled = tf.blur > 0.01;
+        if (scene.blurFilter) {
+            scene.blurFilter.blur = tf.blur;
+            scene.blurFilter.enabled = tf.blur > 0.01;
+        }
         if (scene.transitionGlitchEffect && scene.transitionGlitchEffect.filter) {
             scene.transitionGlitchEffect.update(tf.glitch, tf.glitchSeed);
             scene.transitionGlitchEffect.filter.enabled = tf.glitch > 0.01;

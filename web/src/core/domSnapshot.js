@@ -256,7 +256,7 @@ function _plan(src, clone, out, hiddenSet, rootRef, gcs) {
 		const inKeep = Boolean(out.keepSet && out.keepSet.has(src));
 		const clsId = `${src.id || ''} ${typeof src.className === 'string' ? src.className : ''}`;
 		const inVisualStage = Boolean(out.onlyRoot && out.onlyRoot !== src && out.onlyRoot.contains(src)
-			&& (src.tagName === 'CANVAS' || /stage|layer|canvas|backdrop|wireframe|visual|prism|tunnel|vitrail|tempera|sonnet|dim|jizura|astrolabe|letterpress/i.test(clsId)));
+			&& (src.tagName === 'CANVAS' || /stage|layer|canvas|backdrop|wireframe|visual|prism|tunnel|vitrail|tempera|sonnet|dim|jizura|astrolabe|letterpress|sumi|abyss|automaton|auto-|hakoniwa|hako-/i.test(clsId)));
 		if (!inKeep && !inVisualStage && String(getComputedStyle(src).getPropertyValue('position') || '').trim() === 'fixed') {
 			out.fixed.push(src);
 		}

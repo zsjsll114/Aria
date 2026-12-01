@@ -10,11 +10,20 @@ import { logCatch } from '../../services/log.js';
  *   会暂存在管理器状态上，模块落地后按当前播放时刻无缝挂载；若加载完成前已切走或
  *   destroy，则通过代际号 _switchGen 丢弃过期回调，杜绝重影与泄漏。
  */
+const WEBGL_MODES = new Set(['vitrail', 'hakoniwa', 'abyss', 'sumi', 'dimension']);
+const CONTAINER_MODE_HELPER_CLASSES = ['hako-light-scene', 'auto-light-dial', 'sumi-light-paper'];
+/* ★ 严格内存预算：不保留重型 WebGL/Canvas 待机实例（此前 6 实例/4 WebGL 常驻会吃掉 770MB+ GPU 进程与 350MB+ 渲染内存），
+   仅保留 this.registry 的已加载 ES 模块类缓存（<2MB），兼顾低内存与切入免重拉代码。 */
+const MAX_STANDBY_INSTANCES = 0;
+const MAX_WEBGL_STANDBY = 0;
+
 export class VisualizerManager {
   constructor() {
     this.registry = new Map();
     this.loaders = new Map();
     this._loadingPromises = new Map();
+    /** @type {Map<string, { instance: any, linesRef: any, aiDataRef: any, settingsRef: any, helperClasses: string[], width: number, height: number }>} */
+    this._standby = new Map();
     this._switchGen = 0;
     this._lastTimeSec = 0;
     this._stopped = false;
@@ -24,8 +33,95 @@ export class VisualizerManager {
     this.lines = [];
     this.aiData = {};
     this.settings = {};
+    this._modeSettingsMap = new Map();
 
     this._registerBuiltins();
+  }
+
+  _isPreviewContainer(container) {
+    const c = container || this.container;
+    return Boolean(c && c.classList && c.classList.contains('preview-player'));
+  }
+
+  _evictStandby(modeId) {
+    const entry = this._standby.get(modeId);
+    if (!entry) return;
+    this._standby.delete(modeId);
+    try {
+      entry.instance.destroy();
+    } catch (e) {
+      logCatch('visManager', e);
+    }
+  }
+
+  _enforceStandbyLimits() {
+    let webglCount = 0;
+    for (const k of this._standby.keys()) {
+      if (WEBGL_MODES.has(k)) webglCount++;
+    }
+    while (webglCount > MAX_WEBGL_STANDBY) {
+      let victim = null;
+      for (const k of this._standby.keys()) {
+        if (WEBGL_MODES.has(k)) { victim = k; break; }
+      }
+      if (!victim) break;
+      this._evictStandby(victim);
+      webglCount--;
+    }
+    while (this._standby.size > MAX_STANDBY_INSTANCES) {
+      const firstKey = this._standby.keys().next().value;
+      if (!firstKey) break;
+      this._evictStandby(firstKey);
+    }
+  }
+
+  /** 将当前活跃视觉实例停帧并销毁释放 GPU/WebGL/Canvas 内存（仅当 MAX_STANDBY_INSTANCES > 0 时才泊入待机池） */
+  _parkActiveInstance() {
+    if (!this.activeInstance) return;
+    const modeId = this.currentMode;
+    const inst = this.activeInstance;
+    this.activeInstance = null;
+
+    if (this.container && this.container.classList) {
+      for (let i = 0; i < CONTAINER_MODE_HELPER_CLASSES.length; i++) {
+        this.container.classList.remove(CONTAINER_MODE_HELPER_CLASSES[i]);
+      }
+    }
+
+    if (MAX_STANDBY_INSTANCES <= 0 || !modeId || this._isPreviewContainer(this.container) || !inst.viewContainer) {
+      try { inst.destroy(); } catch (e) { logCatch('visManager', e); }
+      return;
+    }
+
+    try {
+      if (typeof inst.stop === 'function') inst.stop();
+    } catch (e) {
+      logCatch('visManager', e);
+    }
+
+    const helperClasses = [];
+    if (inst.viewContainer && inst.viewContainer.style) {
+      inst.viewContainer.style.display = 'none';
+    }
+
+    this._standby.delete(modeId);
+    this._standby.set(modeId, {
+      instance: inst,
+      linesRef: this.lines,
+      aiDataRef: this.aiData,
+      settingsRef: this._modeSettingsMap.get(modeId) || this.settings,
+      helperClasses,
+      width: this.container ? this.container.clientWidth : 0,
+      height: this.container ? this.container.clientHeight : 0,
+    });
+    this._enforceStandbyLimits();
+  }
+
+  /** 挂起当前视觉实例（切回经典/歌词/PV 等非管理器模式时保留温热缓存） */
+  suspend() {
+    this._switchGen++;
+    this._parkActiveInstance();
+    this.currentMode = null;
   }
 
   _registerBuiltins() {
@@ -53,6 +149,18 @@ export class VisualizerManager {
     this.registerLazy('focalcut', () =>
       import('./FocalCutVisualizer.js').then((m) => m.FocalCutVisualizer)
     );
+    this.registerLazy('sumi', () =>
+      import('./SumiVisualizer.js').then((m) => m.SumiVisualizer)
+    );
+    this.registerLazy('abyss', () =>
+      import('./AbyssVisualizer.js').then((m) => m.AbyssVisualizer)
+    );
+    this.registerLazy('automaton', () =>
+      import('./AutomatonVisualizer.js').then((m) => m.AutomatonVisualizer)
+    );
+    this.registerLazy('hakoniwa', () =>
+      import('./HakoniwaVisualizer.js').then((m) => m.HakoniwaVisualizer)
+    );
   }
 
   register(modeId, visualizerClass) {
@@ -61,6 +169,19 @@ export class VisualizerManager {
 
   registerLazy(modeId, loader) {
     this.loaders.set(modeId, loader);
+  }
+
+  unregister(modeId) {
+    this._evictStandby(modeId);
+    if (this.currentMode === modeId && this.activeInstance) {
+      this.activeInstance.destroy();
+      this.activeInstance = null;
+      this.currentMode = null;
+    }
+    this.registry.delete(modeId);
+    this.loaders.delete(modeId);
+    this._loadingPromises.delete(modeId);
+    this._modeSettingsMap.delete(modeId);
   }
 
   has(modeId) {
@@ -122,9 +243,14 @@ export class VisualizerManager {
     if (this.lines && this.lines.length > 0) {
       this.activeInstance.setLyrics(this.lines, this.aiData);
     }
-    if (this.settings) {
-      this.activeInstance.applySettings(this.settings);
+    const modeSet = (this.currentMode && this._modeSettingsMap.get(this.currentMode)) || this.settings;
+    if (modeSet) {
+      this.activeInstance.applySettings(modeSet);
     }
+    this._activeMeta = {
+      linesRef: this.lines,
+      aiDataRef: this.aiData,
+    };
     if (this._lastTimeSec > 0 && typeof this.activeInstance.update === 'function') {
       this.activeInstance.update(this._lastTimeSec);
     }
@@ -140,18 +266,67 @@ export class VisualizerManager {
    * @param {HTMLElement} container 挂载容器
    */
   switchMode(modeId, container) {
-    const gen = ++this._switchGen;
-    if (this.activeInstance) {
-      this.activeInstance.destroy();
-      this.activeInstance = null;
+    const targetContainer = container || this.container;
+    if (this.currentMode === modeId && this.activeInstance && targetContainer === this.container) {
+      this._stopped = false;
+      if (this.activeInstance.viewContainer && this.activeInstance.viewContainer.style) {
+        this.activeInstance.viewContainer.style.display = '';
+      }
+      if (typeof this.activeInstance.start === 'function') {
+        try { this.activeInstance.start(); } catch (e) { logCatch('visManager', e); }
+      }
+      return this.activeInstance;
     }
 
+    const gen = ++this._switchGen;
+    this._parkActiveInstance();
+
     this.currentMode = modeId;
-    this.container = container || this.container;
+    this.container = targetContainer;
     this._stopped = false;
 
     if (!this.has(modeId)) {
       return null;
+    }
+
+    /* ★ 命中温热待机池：毫秒级恢复原实例与 WebGL/DOM 上下文，零着色器编译与场景重建 */
+    const standby = this._standby.get(modeId);
+    if (standby && standby.instance && standby.instance.viewContainer
+        && standby.instance.viewContainer.isConnected
+        && standby.instance.container === this.container
+        && !this._isPreviewContainer(this.container)) {
+      this._standby.delete(modeId);
+      const inst = standby.instance;
+      this.activeInstance = inst;
+      if (inst.viewContainer.style) {
+        inst.viewContainer.style.display = '';
+      }
+      if (this.container && this.container.classList && Array.isArray(standby.helperClasses)) {
+        for (let i = 0; i < standby.helperClasses.length; i++) {
+          this.container.classList.add(standby.helperClasses[i]);
+        }
+      }
+      if (standby.linesRef !== this.lines || standby.aiDataRef !== this.aiData) {
+        if (this.lines && this.lines.length > 0 && typeof inst.setLyrics === 'function') {
+          inst.setLyrics(this.lines, this.aiData);
+        }
+      }
+      this._activeMeta = {
+        linesRef: this.lines,
+        aiDataRef: this.aiData,
+      };
+      const curW = this.container ? this.container.clientWidth : 0;
+      const curH = this.container ? this.container.clientHeight : 0;
+      if ((curW !== standby.width || curH !== standby.height) && typeof inst.handleResize === 'function') {
+        inst.handleResize();
+      }
+      if (this._lastTimeSec > 0 && typeof inst.update === 'function') {
+        inst.update(this._lastTimeSec);
+      }
+      if (!this._stopped && typeof inst.start === 'function') {
+        inst.start();
+      }
+      return inst;
     }
 
     if (this.registry.has(modeId)) {
@@ -171,6 +346,10 @@ export class VisualizerManager {
     this.lines = lines;
     this.aiData = aiData;
     if (this.activeInstance) {
+      if (this._activeMeta && this._activeMeta.linesRef === lines && this._activeMeta.aiDataRef === aiData) {
+        return;
+      }
+      this._activeMeta = { linesRef: lines, aiDataRef: aiData };
       this.activeInstance.setLyrics(lines, aiData);
     }
   }
@@ -184,6 +363,9 @@ export class VisualizerManager {
 
   applySettings(settings = {}) {
     this.settings = Object.assign({}, this.settings, settings);
+    if (this.currentMode) {
+      this._modeSettingsMap.set(this.currentMode, Object.assign({}, this._modeSettingsMap.get(this.currentMode), settings));
+    }
     if (this.activeInstance) {
       this.activeInstance.applySettings(settings);
     }
@@ -254,6 +436,13 @@ export class VisualizerManager {
       this.activeInstance.destroy();
       this.activeInstance = null;
     }
+    if (this._standby && this._standby.size > 0) {
+      for (const entry of this._standby.values()) {
+        try { entry.instance.destroy(); } catch (e) { logCatch('visManager', e); }
+      }
+      this._standby.clear();
+    }
+    this._activeMeta = null;
     this.currentMode = null;
   }
 }

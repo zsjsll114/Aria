@@ -614,6 +614,22 @@ function doImportModFile(file) {
     });
 }
 
+/* 供模组市场应用 L1 .aria-theme.json 视觉配方（与文件导入走同一条白名单校验链） */
+if (typeof Aria !== 'undefined') {
+    Aria.__applyThemeModObject = (rawObj) => {
+        try {
+            const text = typeof rawObj === 'string' ? rawObj : JSON.stringify(rawObj);
+            const res = parseThemeMod(text);
+            if (!res.ok) return { ok: false, errors: res.errors };
+            const r = applyRecipe(res.recipe);
+            return { ok: Boolean(r && r.ok), counts: r && r.counts };
+        } catch (e) {
+            logCatch(TAG, e);
+            return { ok: false, errors: [] };
+        }
+    };
+}
+
 /** 把当前外观导出成 .aria-theme.json mod 文件 */
 function doExportMod() {
     const recipe = captureCurrent();

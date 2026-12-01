@@ -445,8 +445,7 @@
             color: rgba(255, 255, 255, 0.85);
         }
         .view-flyin .view-flyin-wireframes,
-        .player-container.view-flyin ~ .view-flyin-wireframes,
-        body:has(.player-container.view-flyin) .view-flyin-wireframes {
+        .player-container.view-flyin ~ .view-flyin-wireframes {
             display: block;
         }
 
@@ -604,17 +603,17 @@
             contain: none !important;
         }
         /* 唱完的情感词：超微柔和光 */
-        .view-flyin .line.active .word.word-emotion.active:has(.word-highlight.done) > span:last-child {
+        .view-flyin .line.active .word.word-emotion.active.word-done > span:last-child {
             text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85),
                          0 0 calc(var(--emotion-glow, 10px) * 0.6) color-mix(in srgb, var(--emotion-color, rgba(var(--aria-accent-rgb), 0.8)) 25%, transparent) !important;
         }
-        .view-flyin .line.active .word.word-emotion.active:has(.word-highlight.done) .word-highlight {
+        .view-flyin .line.active .word.word-emotion.active.word-done .word-highlight {
             color: var(--emotion-color) !important;
             text-shadow: none !important;
             contain: none !important;
         }
         /* 唱完的普通字：无发光 */
-        .view-flyin .line.active .word.active:has(.word-highlight.done) {
+        .view-flyin .line.active .word.active.word-done {
             filter: none;
         }
         /* 高亮覆盖层 */
@@ -624,7 +623,7 @@
 
 
         /* ===== 纯文本歌词行（无逐字数据）：整行飞入 + 居中 ===== */
-        .view-flyin .line.active .lrc-original:not(:has(.words-container)) {
+        .view-flyin .line.active .lrc-original.no-words {
             animation: view-flyin-line 0.5s var(--e-enter-soft) forwards;
             text-align: center !important;
         }

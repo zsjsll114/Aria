@@ -122,6 +122,11 @@ function resetMobileLyricPreview(loadingText = '加载中...') {
 
 function updateMobileLyricPreview(force = false) {
     if (!mobilePreviewEl) return;
+    /* ★ 桌面宽屏下 #mobileLyricPreview 恒隐藏：跳过 DOM 重建与 rAF 里的 offsetParent 同步强制回流 */
+    if (mobilePageMq && !mobilePageMq.matches) {
+        if (_mlpRafId) stopMobileLyricProgress();
+        return;
+    }
     const origEl = mobilePreviewEl.querySelector('.mlp-original');
     const transEl = mobilePreviewEl.querySelector('.mlp-translation');
     let line = null;

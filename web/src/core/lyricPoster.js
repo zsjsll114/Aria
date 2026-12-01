@@ -90,7 +90,7 @@ export function posterFrameFor(id) {
  * ★ 反过来，歌词 / 飞白 / 词云的整行文字横跨画面宽度，裁一下就切字 —— 必须内嵌。
  */
 export const FULL_BLEED_MODES = new Set([
-    'cover', 'pv', 'tempera', 'tunnel', 'dimension', 'letterpress', 'neon', 'jizura', 'prism', 'astrolabe', 'vitrail', 'focalcut',
+    'cover', 'pv', 'tempera', 'tunnel', 'dimension', 'letterpress', 'neon', 'jizura', 'prism', 'astrolabe', 'vitrail', 'focalcut', 'sumi', 'abyss', 'automaton', 'hakoniwa',
 ]);
 
 /** 存在横向整行排版的模式：在 safe 适配下优先保持完整画宽，不切掉首尾字符 */

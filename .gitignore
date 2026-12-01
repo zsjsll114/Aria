@@ -128,3 +128,12 @@ web/src/font/宋体*
 # ---------- 本地挽救/AI 协作产物（2026-09-27 提交时补） ----------
 .workbuddy-ai/
 aria-salvaged-history.bundle
+
+# ---------- 本地录屏 / 临时截图与演示大文件（2026-12-01 排除防污染仓库） ----------
+bc_*.db
+docs/videos/
+docs/*.mp4
+vibe_images/
+web/_aria_shot.html
+web/_promo_audio.flac
+web/_shot_cover.png

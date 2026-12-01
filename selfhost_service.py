@@ -113,11 +113,40 @@ _PERSIST_PATH = (
 _CONFIG_PERSIST_PATH = os.path.join(os.path.dirname(_PERSIST_PATH), 'selfhost_config.json')
 
 _DEFAULT_SERVICE_CONFIG = {
-    'kugou': {'platform': 'lite', 'proxy': ''},
-    'qq': {'fallbackMode': True, 'useGlobalCookie': False},
-    'netease': {'proxy': ''},
+    'kugou': {'platform': 'lite', 'proxy': '', 'enabled': True},
+    'qq': {'fallbackMode': True, 'useGlobalCookie': False, 'enabled': True},
+    'netease': {'proxy': '', 'enabled': True},
 }
 _SERVICE_CONFIG = {k: dict(v) for k, v in _DEFAULT_SERVICE_CONFIG.items()}
+
+
+def is_platform_enabled(name):
+    """查询核心三平台是否允许后台运行（停用时禁止自动拉起，释放内存/CPU）。"""
+    if name not in _SERVICES:
+        return False
+    cfg = _SERVICE_CONFIG.get(name) or {}
+    return bool(cfg.get('enabled', True))
+
+
+def set_platform_enabled(name, enabled):
+    """真正开关平台进程：关闭立即停进程树，开启立即异步/同步恢复。"""
+    if name not in _SERVICES:
+        return {'ok': False, 'err': '未知平台'}
+    en = bool(enabled)
+    cur = dict(_DEFAULT_SERVICE_CONFIG.get(name, {}))
+    cur.update(_SERVICE_CONFIG.get(name, {}))
+    cur['enabled'] = en
+    _SERVICE_CONFIG[name] = cur
+    _save_service_config()
+    if not en:
+        stop_service(name)
+        _STATE[name].err = ''
+        return {'ok': True, 'enabled': False, 'alive': False, 'err': ''}
+    if not os.path.isdir(_SERVICES[name]['dir']):
+        return {'ok': True, 'enabled': True, 'alive': False, 'err': f'缺少源码目录：{_SERVICES[name]["dir"]}'}
+    _STATE[name].err = ''
+    ok = ensure_running(name)
+    return {'ok': True, 'enabled': True, 'alive': bool(ok), 'err': '' if ok else _STATE[name].err}
 
 
 def _load_service_config():
@@ -375,13 +404,29 @@ def ensure_running(name):
             #   冷启动全体秒崩（症状：设置页一直「自建服务未启动」+「已登录 uid 为空」）。
             #   spawn 的 cwd 已是 vendor 目录（_eval/<vendor>/），上两级即项目根 scripts/。
             _guard_abs = os.path.join(PROJECT_DIR, 'scripts', 'vendor-loopback-guard.cjs')
+            _node_opts = [env.get('NODE_OPTIONS', '').strip()]
+            _heap_cap = '128' if name == 'qq' else '96'
+            if '--max-old-space-size' not in _node_opts[0]:
+                _node_opts.append(f'--max-old-space-size={_heap_cap}')
             if os.path.isfile(_guard_abs) and env.get('ARIA_VENDOR_HOST', '127.0.0.1') != 'off':
-                _prev = env.get('NODE_OPTIONS', '')
-                env['NODE_OPTIONS'] = f'{_prev} --require ../../scripts/vendor-loopback-guard.cjs'.strip()
+                _node_opts.append('--require ../../scripts/vendor-loopback-guard.cjs')
+            env['NODE_OPTIONS'] = ' '.join(p for p in _node_opts if p)
             _kill_proc_tree(svc.proc)
+            # ★ 直接拉起 node（避免 shell=True 额外派生 cmd.exe 与 npx 包装进程，削减 4+ 僵尸壳进程与内存开销）
+            _cmd = None
+            _use_shell = False
+            if cfg['start'] == 'node app.js':
+                _cmd = [node, 'app.js']
+            elif cfg['start'] == 'npx tsx src/app.ts':
+                _tsx_cli = os.path.join(cfg['dir'], 'node_modules', 'tsx', 'dist', 'cli.mjs')
+                if os.path.isfile(_tsx_cli):
+                    _cmd = [node, _tsx_cli, 'src/app.ts']
+            if _cmd is None:
+                _cmd = cfg['start']
+                _use_shell = True
             try:
                 svc.proc = subprocess.Popen(
-                    cfg['start'], cwd=cfg['dir'], shell=True,
+                    _cmd, cwd=cfg['dir'], shell=_use_shell,
                     env=env,
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
@@ -519,6 +564,8 @@ def _encode_path_ascii(path_and_query):
 
 def _proxy_raw(name, method, path_and_query, body=None, headers=None):
     """代理底层：多返回一个 set-cookie 列表（netease 扫码登录用）。"""
+    if not is_platform_enabled(name):
+        return (503, {'error': f'{_SERVICES[name]["label"]} 平台已停用'}, b'', [])
     if not ensure_running(name):
         return (502, {'error': f'{_SERVICES[name]["label"]} 副进程未运行'}, b'', [])
     cfg = _SERVICES[name]
@@ -1227,47 +1274,43 @@ def _verify_login(name):
 
 
 def status_all():
-    """快速返回四平台状态（仅探测端口，不阻塞拉起）；未启动的副进程异步后台拉起。"""
+    """快速返回三平台状态（仅探测端口，不阻塞拉起）；仅对已启用且有源码的平台后台拉起。"""
     out = {}
     for name, cfg in _SERVICES.items():
         svc = _STATE[name]
+        enabled = is_platform_enabled(name)
         has_source = os.path.isdir(cfg['dir'])
-        # ★ 冷启动（proc=None 且 alive=False 且非 starting）→ 不探测，直接 alive=False
-        #   已有进程在跑或正在拉起 → 探测端口确认（最多 1s）
+        # ★ 冷启动或已停用 → 不探测、不拉起，直接 alive=False
         alive = False
-        if has_source and (svc.proc is not None or svc.alive or svc.starting):
+        if enabled and has_source and (svc.proc is not None or svc.alive or svc.starting):
             alive = _probe_alive(name)
         if alive:
             svc.alive = True
             svc.err = ''
         else:
             svc.alive = False
-        # 未启动但有源码（且尚未失败报错）→ 后台异步拉起，下次轮询即可就绪
-        if has_source and not alive and not svc.starting and not svc.err:
+        # 仅当平台处于启用态且有源码（且尚未失败报错）时才异步拉起
+        if enabled and has_source and not alive and not svc.starting and not svc.err:
             _ensure_running_async(name)
         uid = _resolve_uid(name) if alive and svc.cookie else ''
         logged_in = bool(svc.cookie)
         if alive and svc.cookie and uid:
-            # ★ 有 cookie + uid 也做真实校验（TTL 30min 缓存，不阻塞）：
-            #   酷狗 token / 网易云 cookie 会过期，仅凭"cookie 非空"会永远假"已登录"
             logged_in = _verify_login(name)
         elif name == 'netease' and alive and svc.cookie and not uid:
-            # ★ cookie 在但 uid 解析不出 → 视为登录态失效，提示重新登录而非“缺少账号 uid”
             uid = _probe_netease_login(name)
             logged_in = bool(uid)
         out[name] = {
             'label': cfg['label'],
             'port': cfg['port'],
+            'enabled': enabled,
             'alive': alive,
-            'starting': bool(svc.starting) if not alive else False,
-            'error': '' if alive else (svc.err or ''),
+            'starting': bool(svc.starting) if (enabled and not alive) else False,
+            'error': '' if (alive or not enabled) else (svc.err or ''),
             'loggedIn': logged_in,
             'hasSource': has_source,
             'uid': uid,
             'nickname': svc.nickname if logged_in else '',
             'vip': svc.vip if logged_in else '',
-            # 暴露面黑盒探针（带缓存，见 _exposed_cached）：True 表示该 vendor 仍可从
-            # 本机局域网地址连上，即回环收口没生效。前端/诊断页据此报警。
             'exposed': _exposed_cached(name) if alive else False,
             'config': get_service_config(name),
         }

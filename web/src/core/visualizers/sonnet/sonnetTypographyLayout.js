@@ -112,12 +112,30 @@ export const resolveSonnetTypographyLayout = ({
     fontFamily,
     fontWeight,
 }) => {
-    const segments = lines.flat();
+    /* 兜底过滤空白 segment 并保留原始平坦索引，防止英文空格变成独立排版盒子拉大词间距 */
+    const filteredLines = [];
+    const origSegmentIndices = [];
+    let rawOffset = 0;
+    for (const lineSegs of lines) {
+        const kept = [];
+        for (let k = 0; k < lineSegs.length; k++) {
+            const seg = lineSegs[k];
+            if (isSonnetLayoutSegment(seg)) {
+                kept.push(seg);
+                origSegmentIndices.push(rawOffset + k);
+            }
+        }
+        if (kept.length > 0) filteredLines.push(kept);
+        rawOffset += lineSegs.length;
+    }
+    const segments = filteredLines.flat();
+    if (segments.length === 0) return [];
+    const isLatinDominant = segments.every(seg => !CJK_TEXT.test(seg.text));
 
     let offset = 0;
     const heroIndices = [];
     const semiHeroIndices = [];
-    lines.forEach(lineSegs => {
+    filteredLines.forEach(lineSegs => {
         const localHero = findSonnetHeroSegmentIndex(lineSegs);
         const globalHero = offset + localHero;
         const localSemiHeroes = findSonnetSemiHeroSegmentIndices(lineSegs, localHero);
@@ -344,9 +362,9 @@ export const resolveSonnetTypographyLayout = ({
     const heroBox = boxes[heroIndex];
     if (heroBox) {
         if (shotKind === 'poster-blocks') {
-            layoutSonnetPosterBlocks(boxes, width, height, baseFontSize, posterLayoutSeed);
+            layoutSonnetPosterBlocks(boxes, width, height, baseFontSize, posterLayoutSeed, isLatinDominant);
         } else {
-            const { flowGap, stackGap } = resolveSonnetFlowGaps(baseFontSize);
+            const { flowGap, stackGap } = resolveSonnetFlowGaps(baseFontSize, isLatinDominant);
             const flowCtx = { boxes, heroIndex, width, height, flowGap, stackGap };
             if (shotKind === 'quiet-tableau') layoutQuietTableau(flowCtx, tableauVariant);
             else if (shotKind === 'tracking-ribbon') layoutTrackingRibbon(flowCtx, ribbonVariant);
@@ -429,7 +447,7 @@ export const resolveSonnetTypographyLayout = ({
     }
 
     return boxes.map(box => ({
-        segmentIndex: box.index,
+        segmentIndex: origSegmentIndices[box.index] ?? box.index,
         displayText: box.displayText,
         role: box.role || (box.isHero ? 'hero' : box.isSemiHero ? 'semi-hero' : 'support'),
         fontScale: box.fontScale,

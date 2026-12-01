@@ -127,96 +127,164 @@ export class DimensionShapes {
 
     /**
      * 渲染各歌词实体对应的所有小巧点阵几何体
+     * ★ 2026-11-29 矩阵预计算 + 零对象分配 + 分桶合批渲染 + 去除每点 shadowBlur：
+     *   消除每帧 ~8000 个临时对象与 14000 次三角函数，以及 200+ 次 Canvas2D shadowBlur 高斯模糊开销。
      */
     render(ctx, width, height, dt, audioData = {}, entities = [], camera = { x: 0, y: 0, z: 0, rx: 0, ry: 0, rz: 0 }, themeColor = '#E8BE6A') {
         const cx = width * 0.5;
         const cy = height * 0.5;
         const fov = this.fov;
-        const freqData = audioData.freqData || new Uint8Array(64);
+        const freqData = audioData.freqData || this._emptyFreq || (this._emptyFreq = new Uint8Array(64));
         const bass = audioData.bass || 0;
         const overall = audioData.overall || 0;
         this._time = (this._time || 0) + dt;
         const spin = this._time * (0.12 + overall * 0.45);
+        const stride = this._stride || 1;
+        const dispMul = 26 * (0.5 + bass * 0.75);
 
-        const renderDots = [];
+        // 1. 每帧仅算一次摄像机 3×3 旋转矩阵 (R = Rz * Rx * Ry)
+        const deg2rad = Math.PI / 180;
+        const radY = -camera.ry * deg2rad;
+        const radX = -camera.rx * deg2rad;
+        const radZ = -camera.rz * deg2rad;
+        const cyC = Math.cos(radY), syC = Math.sin(radY);
+        const cxC = Math.cos(radX), sxC = Math.sin(radX);
+        const czC = Math.cos(radZ), szC = Math.sin(radZ);
 
-        for (const ent of entities) {
+        // 先组合 M1 = Rx * Ry，再左乘 Rz
+        const m10 = cyC, m11 = 0, m12 = syC;
+        const m20 = sxC * syC, m21 = cxC, m22 = -sxC * cyC;
+        const m30 = -cxC * syC, m31 = sxC, m32 = cxC * cyC;
+        const c00 = czC * m10 - szC * m20, c01 = czC * m11 - szC * m21, c02 = czC * m12 - szC * m22;
+        const c10 = szC * m10 + czC * m20, c11 = szC * m11 + czC * m21, c12 = szC * m12 + czC * m22;
+        const c20 = m30, c21 = m31, c22 = m32;
+
+        const camX = camera.x;
+        const camY = camera.y;
+        const camZ = camera.z;
+
+        // 复用 4 个透明度分桶 + 1 个高亮分桶（扁平数组 [x, y, r, ...] 零对象分配）
+        if (!this._buckets) {
+            this._buckets = [[], [], [], []];
+            this._accentDots = [];
+        }
+        const b0 = this._buckets[0]; b0.length = 0;
+        const b1 = this._buckets[1]; b1.length = 0;
+        const b2 = this._buckets[2]; b2.length = 0;
+        const b3 = this._buckets[3]; b3.length = 0;
+        const acc = this._accentDots; acc.length = 0;
+
+        for (let ei = 0; ei < entities.length; ei++) {
+            const ent = entities[ei];
             if (!ent || !ent.shapes || ent.opacity <= 0.01) continue;
-
             const baseAlpha = ent.opacity;
+            const shapes = ent.shapes;
 
-            // 遍历该行歌词绑定的多个小巧伴随几何体 (星群)
-            for (const shapeObj of ent.shapes) {
+            for (let si = 0; si < shapes.length; si++) {
+                const shapeObj = shapes[si];
                 const geom = shapeObj.geom;
-                const pos = shapeObj.worldPos; // 3D 世界坐标
+                const pos = shapeObj.worldPos;
                 const rot = shapeObj.fixedRot || [0.2, 0.35, 0.1];
                 const rotY = rot[1] + spin + pos.x * 0.004;
                 const scale = shapeObj.scale || 1.0;
 
-                for (let pi = 0; pi < geom.points.length; pi += (this._stride || 1)) {
-                    const pt = geom.points[pi];
-                    // ★ 每一个点对应频谱中的一个频率，计算专属起伏振幅
-                    const fVal = (freqData[pt.freqIdx] || 0) / 255;
-                    // 粒子沿法线向外起伏位移
-                    const disp = fVal * 26 * (0.5 + bass * 0.75);
+                // 2. 每个几何体仅算一次局部 3×3 旋转矩阵 (Rz * Ry * Rx)
+                const cxS = Math.cos(rot[0]), sxS = Math.sin(rot[0]);
+                const cyS = Math.cos(rotY), syS = Math.sin(rotY);
+                const czS = Math.cos(rot[2]), szS = Math.sin(rot[2]);
+                const r00 = czS * cyS;
+                const r01 = czS * syS * sxS - szS * cxS;
+                const r02 = czS * syS * cxS + szS * sxS;
+                const r10 = szS * cyS;
+                const r11 = szS * syS * sxS + czS * cxS;
+                const r12 = szS * syS * cxS - czS * sxS;
+                const r20 = -syS;
+                const r21 = cyS * sxS;
+                const r22 = cyS * cxS;
 
+                const oxBase = pos.x - camX;
+                const oyBase = pos.y - camY;
+                const ozBase = pos.z - camZ;
+                const pts = geom.points;
+
+                for (let pi = 0; pi < pts.length; pi += stride) {
+                    const pt = pts[pi];
+                    const fVal = (freqData[pt.freqIdx] || 0) * (1 / 255);
+                    const disp = fVal * dispMul;
                     const px = (pt.ox + pt.nx * disp) * scale;
                     const py = (pt.oy + pt.ny * disp) * scale;
                     const pz = (pt.oz + pt.nz * disp) * scale;
 
-                    // 几何体自身的世界空间姿态旋转
-                    let lPt = this.rotateX(px, py, pz, rot[0]);
-                    lPt = this.rotateY(lPt.x, lPt.y, lPt.z, rotY);
-                    lPt = this.rotateZ(lPt.x, lPt.y, lPt.z, rot[2]);
+                    const wx = oxBase + r00 * px + r01 * py + r02 * pz;
+                    const wy = oyBase + r10 * px + r11 * py + r12 * pz;
+                    const wz = ozBase + r20 * px + r21 * py + r22 * pz;
 
-                    // 转换至 3D 摄像机视口空间
-                    const cPt = this.transformToCamera(pos.x + lPt.x, pos.y + lPt.y, pos.z + lPt.z, camera);
-                    const depth = -cPt.z;
-
-                    // 视口近平面裁剪
+                    const cz = c20 * wx + c21 * wy + c22 * wz;
+                    const depth = -cz;
                     if (depth <= -fov + 80) continue;
 
                     const sc = fov / (fov + depth);
-                    const sx = cx + cPt.x * sc;
-                    const sy = cy + cPt.y * sc;
-
-                    // 屏幕外粗筛
+                    const sx = cx + (c00 * wx + c01 * wy + c02 * wz) * sc;
+                    const sy = cy + (c10 * wx + c11 * wy + c12 * wz) * sc;
                     if (sx < -40 || sx > width + 40 || sy < -40 || sy > height + 40) continue;
 
                     const alpha = Math.max(0.04, Math.min(0.95, baseAlpha * (0.55 + fVal * 0.65)));
                     const isAccent = (pt.freqIdx % 7 === 0 || pt.isCorner);
+                    const sz = Math.max(0.6, ((pt.isCorner ? 3.6 : (isAccent ? 3.0 : 2.2)) + fVal * 2.2) * Math.max(0.25, sc));
 
-                    renderDots.push({
-                        sx, sy, depth,
-                        size: (pt.isCorner ? 3.6 : (isAccent ? 3.0 : 2.2) + fVal * 2.2) * Math.max(0.25, sc),
-                        alpha,
-                        isAccent,
-                        fVal
-                    });
+                    if (isAccent) {
+                        acc.push(sx, sy, sz, alpha);
+                    } else if (alpha < 0.25) {
+                        b0.push(sx, sy, sz);
+                    } else if (alpha < 0.50) {
+                        b1.push(sx, sy, sz);
+                    } else if (alpha < 0.75) {
+                        b2.push(sx, sy, sz);
+                    } else {
+                        b3.push(sx, sy, sz);
+                    }
                 }
             }
         }
 
-        // 深度排序（由远及近绘制）
-        renderDots.sort((a, b) => b.depth - a.depth);
-
-        // 执行纯点阵绘制（无任何线条描边）
+        // 3. 分桶合批绘制（4 次普通点阵 fill + 2 次柔光/实心主题色点阵 fill，零 shadowBlur）
+        const TWO_PI = Math.PI * 2;
         ctx.save();
-        for (const dot of renderDots) {
+        const bucketAlphas = [0.16, 0.38, 0.62, 0.86];
+        ctx.fillStyle = 'rgb(235, 245, 255)';
+        for (let bi = 0; bi < 4; bi++) {
+            const arr = this._buckets[bi];
+            if (arr.length === 0) continue;
+            ctx.globalAlpha = bucketAlphas[bi];
             ctx.beginPath();
-            ctx.arc(dot.sx, dot.sy, Math.max(0.6, dot.size), 0, Math.PI * 2);
-
-            if (dot.isAccent) {
-                ctx.fillStyle = themeColor || '#E8BE6A';
-                ctx.shadowColor = themeColor || '#E8BE6A';
-                ctx.shadowBlur = this._shadowBlur || 0;
-            } else {
-                ctx.fillStyle = `rgba(235, 245, 255, ${dot.alpha})`;
-                ctx.shadowColor = 'transparent';
-                ctx.shadowBlur = 0;
+            for (let i = 0; i < arr.length; i += 3) {
+                const x = arr[i], y = arr[i + 1], r = arr[i + 2];
+                ctx.moveTo(x + r, y);
+                ctx.arc(x, y, r, 0, TWO_PI);
             }
+            ctx.fill();
+        }
 
-            ctx.globalAlpha = dot.alpha;
+        if (acc.length > 0) {
+            ctx.fillStyle = themeColor || '#E8BE6A';
+            if ((this._shadowBlur ?? 6) > 0) {
+                // 轻量 2.1× 柔光外晕替代高代价 ctx.shadowBlur 高斯模糊
+                ctx.globalAlpha = 0.22;
+                ctx.beginPath();
+                for (let i = 0; i < acc.length; i += 4) {
+                    const x = acc[i], y = acc[i + 1], r = acc[i + 2] * 2.1;
+                    ctx.moveTo(x + r, y);
+                    ctx.arc(x, y, r, 0, TWO_PI);
+                }
+                ctx.fill();
+            }
+            ctx.globalAlpha = 0.88;
+            ctx.beginPath();
+            for (let i = 0; i < acc.length; i += 4) {
+                const x = acc[i], y = acc[i + 1], r = acc[i + 2];
+                ctx.moveTo(x + r, y);
+                ctx.arc(x, y, r, 0, TWO_PI);
+            }
             ctx.fill();
         }
         ctx.restore();

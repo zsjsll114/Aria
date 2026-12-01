@@ -25,16 +25,20 @@
             -webkit-backdrop-filter: saturate(var(--aria-glass-saturate)) blur(var(--aria-glass-blur));
         }
         /* ★ 全屏模式：所有设置页签默认铺满整个窗口 */
-        .settings-overlay:has(.settings-panel.fullscreen-mode) {
+        .settings-overlay:has(> .settings-panel.fullscreen-mode) {
             padding: 0;
             background: transparent;
             backdrop-filter: none;
             -webkit-backdrop-filter: none;
         }
-        .settings-overlay:has(.settings-panel.fullscreen-mode)::before {
+        .settings-overlay:has(> .settings-panel.fullscreen-mode)::before {
             background: rgba(12, 14, 20, 0.62);
             backdrop-filter: blur(56px) saturate(190%);
             -webkit-backdrop-filter: blur(56px) saturate(190%);
+        }
+        .settings-overlay:not(.visible)::before {
+            backdrop-filter: none;
+            -webkit-backdrop-filter: none;
         }
         .settings-panel {
             width: 100vw;
@@ -58,7 +62,7 @@
         .settings-nav {
             grid-row: 2; grid-column: 1;
             display: flex; flex-direction: column; gap: 2px;
-            padding: 10px 8px;
+            padding: 10px 8px 40px;
             overflow-y: auto;
             border-right: 1px solid rgba(255, 255, 255, 0.08);
             scrollbar-width: none;
@@ -116,7 +120,36 @@
             white-space: nowrap;
         }
         /* ★ 阶段 2 收尾：节内锚点（长区块的二级导航，由 refreshSectionAnchors 派生）。
-           挂在激活节下面、缩进 + 左侧细线，与一级节明确分层。 */
+           外层 .settings-nav-anchors-wrap 采用 grid-template-rows 0fr ↔ 1fr 高度手风琴动画，
+           让下方一级导航项顺滑下移/上收，彻底消除展开瞬间跳变。 */
+        .settings-nav-anchors-wrap {
+            display: grid;
+            grid-template-rows: 0fr;
+            opacity: 0;
+            transition:
+                grid-template-rows var(--d-slow) var(--e-enter),
+                opacity var(--d-base) var(--e-enter-soft);
+        }
+        .settings-nav-anchors-wrap.is-open {
+            grid-template-rows: 1fr;
+            opacity: 1;
+        }
+        .settings-nav-anchors-wrap > .settings-nav-anchors {
+            overflow: hidden;
+            min-height: 0;
+            margin: 0 0 0 12px;
+            padding-top: 0;
+            padding-bottom: 0;
+            transform: translateY(-4px);
+            transition:
+                margin-top var(--d-base) var(--e-enter),
+                margin-bottom var(--d-base) var(--e-enter),
+                transform var(--d-slow) var(--e-enter);
+        }
+        .settings-nav-anchors-wrap.is-open > .settings-nav-anchors {
+            margin: 2px 0 4px 12px;
+            transform: none;
+        }
         .settings-nav-anchors {
             display: flex;
             flex-direction: column;
@@ -124,6 +157,13 @@
             margin: 2px 0 4px 12px;
             padding-left: 8px;
             border-left: 1px solid rgba(255, 255, 255, 0.1);
+            transform-origin: top left;
+        }
+        @media (prefers-reduced-motion: reduce) {
+            .settings-nav-anchors-wrap,
+            .settings-nav-anchors-wrap > .settings-nav-anchors {
+                transition-duration: 1ms;
+            }
         }
         .settings-nav-anchor {
             background: none;
@@ -264,7 +304,7 @@
             max-width: 760px;
             margin: 0 auto;
             width: 100%;
-            padding: 20px 24px 48px;
+            padding: 20px 24px 72px;
             box-sizing: border-box;
         }
         .settings-body::-webkit-scrollbar { width: 6px; }
@@ -291,11 +331,9 @@
             inset: 0;
             z-index: -1;
             border-radius: inherit;
-            background: rgba(14, 16, 22, 0.44);
-            border: 1px solid rgba(255, 255, 255, 0.10);
-            box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.08);
-            backdrop-filter: blur(20px) saturate(150%);
-            -webkit-backdrop-filter: blur(20px) saturate(150%);
+            background: rgba(18, 21, 30, 0.56);
+            border: 1px solid rgba(255, 255, 255, 0.09);
+            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.06);
             pointer-events: none;
             transition: border-color 0.2s ease;
         }
@@ -543,12 +581,18 @@
             overflow: hidden;
             max-height: 0;
             opacity: 0;
-            transition: max-height 0.3s ease, opacity 0.3s ease, margin 0.3s ease;
+            transform: translateY(-4px);
+            transition:
+                max-height var(--d-slow) var(--e-enter),
+                opacity var(--d-base) var(--e-enter-soft),
+                transform var(--d-base) var(--e-enter-soft),
+                margin var(--d-slow) var(--e-enter);
             margin: 0;
         }
         .advanced-fonts-section.open {
             max-height: 2000px;
             opacity: 1;
+            transform: none;
             margin: 8px 0 4px 0;
         }
         /* 展开完成后允许溢出，使下拉菜单不被裁切 */
@@ -1849,15 +1893,66 @@
             border-radius: 4px;
         }
 
-        /* ========== 全模式低性能/极简/纯 CPU 虚拟机强力降级渲染规则 (减负减压) ==========
-           ★ 纯 CPU 渲染极致优化：在无独显/虚拟机（如 VMware SVGA / VirtualBox / SwiftShader）
-           环境下，CPU 软件光栅化无法承受每帧对半透明图层执行的高斯卷积。
-           彻底禁用全项目 backdrop-filter、text-shadow 与连续高斯模糊，面板采用高不透明度实色保底。 */
-        /* ★ 选择器必须锚在 #ariaRoot（<html> 的 id）上：ID 特异性 (1,0,0) 才顶得住组件里
-           .search-overlay .search-modal / .speed-submenu 这类 (0,2,0)+ 且带 !important 的
-           backdrop-filter。纯类选择器的降级规则（.is-software-renderer * 只有 (0,1,0)）
-           会被它们按「同重要度先比特异性、再比顺序」顶掉——实测残留 62 个元素仍在跑实时高斯。 */
-        html#ariaRoot body.perf-low *,
+        /* ========== 中配机（perf-medium）稳 60fps 专项优化（核显轻薄本 / 入门独显） ==========
+           保留玻璃质感与顺滑动画，只精准移除 3 个核显掉帧元凶：
+           1. 逐行歌词实时 filter:blur（每滚一帧触发 15+ 层独立高斯合成）→ 改由透明度纵深替代；
+           2. 巨型 70px 流体光斑 & 预烘焙背景免去二次实时卷积；
+           3. 毛玻璃半径收敛至 14px（GPU 填充率降 6 倍，肉眼依然通透磨砂）。 */
+        html#ariaRoot body.perf-medium {
+            --aria-glass-blur: 14px;
+            --lg-blur: 14px;
+        }
+        html#ariaRoot body.perf-medium .line {
+            filter: none !important;
+            contain: layout style;
+        }
+        html#ariaRoot body.perf-medium .blur-background.is-prebaked {
+            filter: none !important;
+            -webkit-filter: none !important;
+        }
+        html#ariaRoot body.perf-medium .pv-fluid-blob {
+            display: none !important;
+        }
+        html#ariaRoot body.perf-medium .result-item,
+        html#ariaRoot body.perf-medium .playlist-item,
+        html#ariaRoot body.perf-medium .rank-item,
+        html#ariaRoot body.perf-medium .setting-row,
+        html#ariaRoot body.perf-medium .hp-card,
+        html#ariaRoot body.perf-low .result-item,
+        html#ariaRoot body.perf-low .playlist-item,
+        html#ariaRoot body.perf-low .rank-item,
+        html#ariaRoot body.perf-low .setting-row,
+        html#ariaRoot body.perf-low .hp-card,
+        html#ariaRoot body.perf-minimal .result-item,
+        html#ariaRoot body.perf-minimal .playlist-item,
+        html#ariaRoot body.perf-minimal .rank-item,
+        html#ariaRoot body.perf-minimal .setting-row,
+        html#ariaRoot body.perf-minimal .hp-card,
+        html#ariaRoot.is-software-renderer .result-item,
+        html#ariaRoot.is-software-renderer .playlist-item,
+        html#ariaRoot.is-software-renderer .rank-item,
+        html#ariaRoot.is-software-renderer .setting-row,
+        html#ariaRoot.is-software-renderer .hp-card {
+            content-visibility: auto;
+            contain-intrinsic-size: auto 60px;
+        }
+        html#ariaRoot body.perf-medium .lyrics-container,
+        html#ariaRoot body.perf-low .lyrics-container,
+        html#ariaRoot body.perf-minimal .lyrics-container,
+        html#ariaRoot.is-software-renderer .lyrics-container {
+            contain: layout style;
+        }
+
+        /* ========== 全模式低性能/极简/纯 CPU 虚拟机降级渲染规则（高帧率 + 与极致一致的高级视觉层级） ==========
+           ★ 2026-11-29 升级：彻底关闭全项目高开销实时 backdrop-filter 与每帧高斯卷积，
+           但用「预烘焙柔和氛围背景 + 缎面通透分层渐变 + 1px 镜面描边 + 专辑主题微光」替代原先死黑实底与扁平去影，
+           让低性能/极简/软件渲染在零模糊开销下与极致档保持同一套旗舰观感与视觉层级。 */
+        /* ★ 选择器必须锚在 #ariaRoot（<html> 的 id）上以保证 (1,0,0)+ 特异性。 */
+        html#ariaRoot body.perf-low * {
+            text-shadow: none !important;
+            backdrop-filter: none !important;
+            -webkit-backdrop-filter: none !important;
+        }
         html#ariaRoot body.perf-minimal *,
         html#ariaRoot.is-software-renderer * {
             text-shadow: none !important;
@@ -1865,28 +1960,29 @@
             backdrop-filter: none !important;
             -webkit-backdrop-filter: none !important;
         }
-        html#ariaRoot.is-software-renderer .player-container .bottom-control-bar,
-        html#ariaRoot.is-software-renderer .player-container .top-action-buttons,
-        html#ariaRoot.is-software-renderer .search-overlay .search-modal,
-        html#ariaRoot.is-software-renderer .view-mode-modal,
-        html#ariaRoot.is-software-renderer .ai-models-modal,
-        html#ariaRoot.is-software-renderer .vfx-recipe-modal,
-        html#ariaRoot.is-software-renderer .global-floating-toast,
-        html#ariaRoot.is-software-renderer .settings-panel,
-        html#ariaRoot.is-software-renderer .color-picker-panel,
-        html#ariaRoot.is-software-renderer .ctx-menu,
-        html#ariaRoot.is-software-renderer .ai-status-panel,
-        html#ariaRoot.is-software-renderer .aria-dialog,
-        html#ariaRoot.is-software-renderer .lyric-source-panel {
-            background: rgba(20, 22, 30, 0.98) !important;
+        /* 低性能档：保留核心焦点的轻量单层层次影（封面/主控卡/弹窗/播放键），仅清除高频列表项阴影 */
+        html#ariaRoot body.perf-low .line,
+        html#ariaRoot body.perf-low .result-item,
+        html#ariaRoot body.perf-low .playlist-item,
+        html#ariaRoot body.perf-low .rank-item,
+        html#ariaRoot body.perf-low .setting-row {
+            box-shadow: none !important;
         }
-        html#ariaRoot body.perf-low .pv-view-container canvas,
-        html#ariaRoot body.perf-minimal .pv-view-container canvas {
-            image-rendering: pixelated;
+        html#ariaRoot body.perf-low .player-container.view-cover:not(.preview-player) .cover-area {
+            box-shadow: 0 16px 36px rgba(0, 0, 0, 0.46), 0 0 0 1px rgba(255, 255, 255, 0.10) !important;
         }
+        html#ariaRoot body.perf-low .player-container.view-cover:not(.preview-player) .play-button {
+            box-shadow: 0 4px 14px rgba(0, 0, 0, 0.34), 0 0 0 1px rgba(255, 255, 255, 0.16) !important;
+        }
+        /* 极简/软件渲染在无 box-shadow 时仍保留清晰 1px 轮廓边缘，防止封面与弹窗融入背景 */
+        html#ariaRoot body.perf-minimal .cover-area,
+        html#ariaRoot.is-software-renderer .cover-area {
+            border: 1px solid rgba(255, 255, 255, 0.14) !important;
+        }
+
         /* ★ PV 图形场与长弧笔触（folia 散点装饰 + 演唱进度驱动的描边）：
            低配/软件渲染整层隐藏。弧的 dashoffset 每帧变一次，是 SVG 描边重绘，
-           无显卡设备上这个代价不该让它在跑 */
+           无显卡设备上这个代价不该让它在跑（保留平滑双线性 canvas 缩放，不再 pixelated 锯齿化） */
         html#ariaRoot body.perf-low .pv-shape-field,
         html#ariaRoot body.perf-minimal .pv-shape-field,
         html#ariaRoot.is-software-renderer .pv-shape-field,
@@ -1895,39 +1991,43 @@
         html#ariaRoot.is-software-renderer .pv-arc-field {
             display: none !important;
         }
-        /* ★ 模糊背景在低性能/极简/无显卡虚拟机下的终极优化：
-           配合预烘焙小图机制，强制消除每帧实时高斯卷积与滤镜计算；极简与无显卡下停止旋转动画
-           （.welcome-bg 同为 150% 全屏 blur(60px)+bgSway，含性能档询问弹窗 #performanceDialog，必须同步降级） */
-        html#ariaRoot body.perf-low .blur-background,
-        html#ariaRoot body.perf-minimal .blur-background,
-        html#ariaRoot.is-software-renderer .blur-background,
+        /* ★ 模糊背景配合离线预烘焙（160×160 平滑 WebP + /proxy 跨域兜底），仅对已烘焙层强制 filter: none，
+           避免极端离线/未烘焙封面图裸露成高清大图；极简与无显卡下停止旋转动画 */
+        html#ariaRoot body.perf-low .blur-background.is-prebaked,
+        html#ariaRoot body.perf-minimal .blur-background.is-prebaked,
+        html#ariaRoot.is-software-renderer .blur-background.is-prebaked,
         html#ariaRoot body.perf-low .welcome-bg,
         html#ariaRoot body.perf-minimal .welcome-bg,
         html#ariaRoot.is-software-renderer .welcome-bg {
             filter: none !important;
             -webkit-filter: none !important;
         }
+        html#ariaRoot body.perf-low .blur-background,
         html#ariaRoot body.perf-minimal .blur-background,
         html#ariaRoot.is-software-renderer .blur-background,
+        html#ariaRoot body.perf-low .welcome-bg,
         html#ariaRoot body.perf-minimal .welcome-bg,
         html#ariaRoot.is-software-renderer .welcome-bg {
             animation: none !important;
             transform: none !important;
         }
-        /* 进度条每 100ms 更新时的 transition 在低配下禁用，消除持续插值重绘 */
+        html#ariaRoot body.perf-low .line,
+        html#ariaRoot body.perf-minimal .line,
+        html#ariaRoot.is-software-renderer .line {
+            contain: layout style;
+        }
+        /* 进度条每 50-100ms 更新时的 transition 在低配下禁用，消除持续插值重绘 */
         html#ariaRoot body.perf-low .progress-bar,
         html#ariaRoot body.perf-minimal .progress-bar,
         html#ariaRoot.is-software-renderer .progress-bar {
             transition: none !important;
         }
-        /* 封面悬停复杂变换与大尺寸阴影在低配下禁用 */
-        html#ariaRoot body.perf-low .cover-area .song-cover,
+        /* 封面悬停：低配/软件渲染减少重绘，保留流畅不透明度切换 */
         html#ariaRoot body.perf-minimal .cover-area .song-cover,
         html#ariaRoot.is-software-renderer .cover-area .song-cover {
             box-shadow: none !important;
             transition: opacity 0.2s linear !important;
         }
-        html#ariaRoot body.perf-low .cover-area:hover .song-cover,
         html#ariaRoot body.perf-minimal .cover-area:hover .song-cover,
         html#ariaRoot.is-software-renderer .cover-area:hover .song-cover {
             transform: none !important;
@@ -1946,53 +2046,99 @@
             animation: none !important;
         }
 
-        /* ============================================================
-         * ★★★ 2026-09-22 低配设备二轮强化（大优化专场）★★★
-         * 根因复盘：旧规则的 .lyrics-line 选择器在 DOM 中根本不存在（真实类是
-         * .line）——逐行 filter blur（几十个常驻模糊层）与 flyin/词云的 filter
-         * 禁用在低配档从未生效；backdrop-filter 全项目 ~100 处也只关了 2 处。
-         * ============================================================ */
-
-        /* 1. 逐行模糊层真实覆盖：.line 基础 blur(5px) 与 .blur-d1~d8 全部关闭。
-           未唱行只保留 opacity 暗淡，不做 GPU 模糊——低配滚动时合成器不再
-           每帧混合几十个模糊位图层。will-change 常驻层同步降级。 */
+        /* 1. 逐行模糊层关闭：未唱行通过物理引擎平滑透明度衰减呈现纵深，绝不强行写 transition: opacity
+              与 WaveLyricSystem 每帧 opacity 赋值打架（原先每帧制造 25 条冲突 CSS 过渡，反而降帧！） */
         html#ariaRoot body.perf-low .line,
-        html#ariaRoot body.perf-minimal .line {
+        html#ariaRoot body.perf-minimal .line,
+        html#ariaRoot.is-software-renderer .line {
             filter: none !important;
+        }
+        html#ariaRoot body.perf-minimal .line,
+        html#ariaRoot.is-software-renderer .line {
             will-change: auto !important;
-            transition: opacity 0.18s linear !important;
         }
 
-        /* 2. 歌词视口 mask 渐变羽化禁用（mask 采样在低配 GPU 上昂贵） */
-        html#ariaRoot body.perf-low .lyrics-container,
-        html#ariaRoot body.perf-low .lyrics-area-wrapper,
+        /* 2. 歌词视口上下渐变羽化：低性能档（含集显 GPU）保留丝滑羽化以维持旗舰质感；
+              仅在极简与纯 CPU 软件渲染下禁用 mask 采样；
+              ★ 逐字高亮层在纯 CPU 软件渲染 / 极简档下将 mask-image: linear-gradient 切换为
+                零离屏 saveLayer 的矩形 clip-path 裁切，彻底消除 Skia CPU 逐帧重栅格渐变蒙版导致的 <5fps 掉帧！ */
         html#ariaRoot body.perf-minimal .lyrics-container,
-        html#ariaRoot body.perf-minimal .lyrics-area-wrapper {
+        html#ariaRoot body.perf-minimal .lyrics-area-wrapper,
+        html#ariaRoot.is-software-renderer .lyrics-container,
+        html#ariaRoot.is-software-renderer .lyrics-area-wrapper {
             -webkit-mask-image: none !important;
             mask-image: none !important;
         }
-
-        /* 3. 全模式底部控制栏毛玻璃关闭（旧规则只覆盖 view-lyrics） */
-        html#ariaRoot body.perf-low .player-container .bottom-control-bar,
-        html#ariaRoot body.perf-minimal .player-container .bottom-control-bar {
-            backdrop-filter: none !important;
-            -webkit-backdrop-filter: none !important;
-            background: rgba(18, 14, 30, 0.92) !important;
+        html#ariaRoot body.perf-minimal .word-highlight:not(.rtl-highlight),
+        html#ariaRoot.is-software-renderer .word-highlight:not(.rtl-highlight) {
+            -webkit-mask-image: none !important;
+            mask-image: none !important;
+            clip-path: inset(-0.7em calc(100% - var(--reveal, 0%)) -0.5em 0) !important;
+        }
+        html#ariaRoot body.perf-minimal .word,
+        html#ariaRoot.is-software-renderer .word {
+            transition: none !important;
+        }
+        /* ★ 2.1 全模式虚拟机 / 纯 CPU 软渲染 60fps+ 护航（覆盖 viewmode/abyss/sumi/focalcut/automaton/letterpress/pv-tunnel）：
+              统一清除所有高代价 CSS filter:blur / drop-shadow / mix-blend-mode（保留纯透明纵深与平滑 transform） */
+        html#ariaRoot.is-software-renderer .view-flyin .blur-background.is-prebaked,
+        html#ariaRoot.is-software-renderer .view-wordcloud .blur-background.is-prebaked,
+        html#ariaRoot body.perf-minimal .view-flyin .blur-background.is-prebaked,
+        html#ariaRoot body.perf-minimal .view-wordcloud .blur-background.is-prebaked {
+            filter: brightness(0.45) !important;
+            -webkit-filter: brightness(0.45) !important;
+        }
+        html#ariaRoot.is-software-renderer .view-wordcloud .line,
+        html#ariaRoot body.perf-low .view-wordcloud .line,
+        html#ariaRoot body.perf-minimal .view-wordcloud .line,
+        html#ariaRoot.is-software-renderer .view-flyin .line,
+        html#ariaRoot.is-software-renderer .view-flyin .word,
+        html#ariaRoot.is-software-renderer .view-flyin .word-highlight,
+        html#ariaRoot.is-software-renderer .abyss-stage *,
+        html#ariaRoot.is-software-renderer .sumi-stage *,
+        html#ariaRoot.is-software-renderer .fc-stage *,
+        html#ariaRoot.is-software-renderer .auto-stage *,
+        html#ariaRoot.is-software-renderer .lp-stage *,
+        html#ariaRoot.is-software-renderer .tunnel-stage * {
+            filter: none !important;
+            -webkit-filter: none !important;
+            mix-blend-mode: normal !important;
         }
 
-        /* 3.1 主画布控件卡毛玻璃降级 */
+        /* 3. 舞台悬浮玻璃控件（下方即为已柔化的预烘焙背景，无需 backdrop-filter，
+              采用高通透缎面渐变 + 1px 顶部高光边框即可呈现几乎与极致档无异的玻璃层次） */
         html#ariaRoot body.perf-low .player-container.view-cover .controls-area,
         html#ariaRoot body.perf-minimal .player-container.view-cover .controls-area,
-        html#ariaRoot.is-software-renderer .player-container.view-cover .controls-area,
+        html#ariaRoot.is-software-renderer .player-container.view-cover .controls-area {
+            backdrop-filter: none !important;
+            -webkit-backdrop-filter: none !important;
+            background: linear-gradient(180deg, rgba(28, 33, 48, 0.68) 0%, rgba(16, 19, 29, 0.76) 100%) !important;
+            border: 1px solid rgba(255, 255, 255, 0.14) !important;
+        }
         html#ariaRoot body.perf-low .player-container .top-action-buttons,
         html#ariaRoot body.perf-minimal .player-container .top-action-buttons,
         html#ariaRoot.is-software-renderer .player-container .top-action-buttons,
+        html#ariaRoot body.perf-low .lyric-offset-control,
+        html#ariaRoot body.perf-minimal .lyric-offset-control,
+        html#ariaRoot.is-software-renderer .lyric-offset-control {
+            backdrop-filter: none !important;
+            -webkit-backdrop-filter: none !important;
+            background: linear-gradient(180deg, rgba(28, 33, 48, 0.72) 0%, rgba(18, 21, 32, 0.80) 100%) !important;
+            border: 1px solid rgba(255, 255, 255, 0.15) !important;
+        }
+        html#ariaRoot body.perf-low .player-container .bottom-control-bar,
+        html#ariaRoot body.perf-minimal .player-container .bottom-control-bar,
+        html#ariaRoot.is-software-renderer .player-container .bottom-control-bar {
+            backdrop-filter: none !important;
+            -webkit-backdrop-filter: none !important;
+            background: linear-gradient(180deg, rgba(26, 30, 44, 0.86) 0%, rgba(16, 19, 30, 0.92) 100%) !important;
+            border: 1px solid rgba(255, 255, 255, 0.15) !important;
+        }
+
+        /* 3.1 设置卡组与提示卡片：采用明显高于底板的 3 级亮度阶梯（不再比面板更黑、糊成一团） */
         html#ariaRoot body.perf-low .settings-group::before,
         html#ariaRoot body.perf-minimal .settings-group::before,
         html#ariaRoot.is-software-renderer .settings-group::before,
-        html#ariaRoot body.perf-low .setting-dropdown-menu,
-        html#ariaRoot body.perf-minimal .setting-dropdown-menu,
-        html#ariaRoot.is-software-renderer .setting-dropdown-menu,
         html#ariaRoot body.perf-low .lyric-download-format-section,
         html#ariaRoot body.perf-minimal .lyric-download-format-section,
         html#ariaRoot.is-software-renderer .lyric-download-format-section,
@@ -2013,24 +2159,27 @@
         html#ariaRoot.is-software-renderer .rec-status-bar {
             backdrop-filter: none !important;
             -webkit-backdrop-filter: none !important;
-            box-shadow: none !important;
-            background: rgba(16, 18, 26, 0.92) !important;
+            background: linear-gradient(180deg, rgba(30, 35, 50, 0.84) 0%, rgba(22, 26, 38, 0.88) 100%) !important;
+            border: 1px solid rgba(255, 255, 255, 0.11) !important;
         }
-
-        /* 4. 弹窗毛玻璃降级为实色面板（用户主动打开的面也降——低配开弹窗不卡）。
-           去 backdrop-filter 后必须同步加深背景保证可读性。 */
-        html#ariaRoot body.perf-low .search-overlay .search-modal,
-        html#ariaRoot body.perf-minimal .search-overlay .search-modal {
+        html#ariaRoot body.perf-low .setting-dropdown-menu,
+        html#ariaRoot body.perf-minimal .setting-dropdown-menu,
+        html#ariaRoot.is-software-renderer .setting-dropdown-menu {
             backdrop-filter: none !important;
             -webkit-backdrop-filter: none !important;
-            background: rgba(22, 24, 32, 0.97) !important;
+            background: linear-gradient(180deg, rgba(32, 37, 54, 0.96) 0%, rgba(22, 26, 38, 0.98) 100%) !important;
+            border: 1px solid rgba(255, 255, 255, 0.16) !important;
         }
+
+        /* 4. 浮层遮罩与模态窗口：保留专辑主题微光与缎面高光顶边，兼具清晰可读与旗舰质感 */
         html#ariaRoot body.perf-low .settings-overlay::before,
         html#ariaRoot body.perf-minimal .settings-overlay::before,
         html#ariaRoot.is-software-renderer .settings-overlay::before {
             backdrop-filter: none !important;
             -webkit-backdrop-filter: none !important;
-            background: rgba(16, 18, 26, 0.96) !important;
+            background:
+                radial-gradient(62% 50% at 18% 12%, rgba(var(--aria-accent-rgb, 104, 199, 159), 0.13) 0%, transparent 62%),
+                rgba(11, 14, 22, 0.86) !important;
         }
         html#ariaRoot body.perf-low .search-overlay::before,
         html#ariaRoot body.perf-minimal .search-overlay::before,
@@ -2052,55 +2201,60 @@
         html#ariaRoot.is-software-renderer .aria-dialog-overlay::before {
             backdrop-filter: none !important;
             -webkit-backdrop-filter: none !important;
-            background: rgba(10, 12, 18, 0.72) !important;
+            background: rgba(8, 10, 16, 0.68) !important;
         }
         html#ariaRoot body.perf-low .settings-panel,
+        html#ariaRoot body.perf-minimal .settings-panel,
+        html#ariaRoot.is-software-renderer .settings-panel {
+            backdrop-filter: none !important;
+            -webkit-backdrop-filter: none !important;
+            background: rgba(14, 17, 26, 0.72) !important;
+        }
+        html#ariaRoot body.perf-low .search-overlay .search-modal,
+        html#ariaRoot body.perf-minimal .search-overlay .search-modal,
+        html#ariaRoot.is-software-renderer .search-overlay .search-modal,
         html#ariaRoot body.perf-low .color-picker-panel,
         html#ariaRoot body.perf-low .view-mode-modal,
         html#ariaRoot body.perf-low .ai-models-modal,
+        html#ariaRoot body.perf-low .vfx-recipe-modal,
         html#ariaRoot body.perf-low .lyric-source-panel,
         html#ariaRoot body.perf-low .global-floating-toast,
-        html#ariaRoot body.perf-minimal .settings-panel,
-        html#ariaRoot body.perf-minimal .color-picker-panel,
-        html#ariaRoot body.perf-minimal .view-mode-modal,
-        html#ariaRoot body.perf-minimal .ai-models-modal,
-        html#ariaRoot body.perf-minimal .lyric-source-panel,
-        html#ariaRoot body.perf-minimal .global-floating-toast {
-            backdrop-filter: none !important;
-            -webkit-backdrop-filter: none !important;
-            background: rgba(20, 22, 30, 0.985) !important;
-        }
         html#ariaRoot body.perf-low .ctx-menu,
         html#ariaRoot body.perf-low .ai-status-panel,
         html#ariaRoot body.perf-low .aria-dialog-overlay .aria-dialog,
+        html#ariaRoot body.perf-minimal .color-picker-panel,
+        html#ariaRoot body.perf-minimal .view-mode-modal,
+        html#ariaRoot body.perf-minimal .ai-models-modal,
+        html#ariaRoot body.perf-minimal .vfx-recipe-modal,
+        html#ariaRoot body.perf-minimal .lyric-source-panel,
+        html#ariaRoot body.perf-minimal .global-floating-toast,
         html#ariaRoot body.perf-minimal .ctx-menu,
         html#ariaRoot body.perf-minimal .ai-status-panel,
-        html#ariaRoot body.perf-minimal .aria-dialog-overlay .aria-dialog {
+        html#ariaRoot body.perf-minimal .aria-dialog-overlay .aria-dialog,
+        html#ariaRoot.is-software-renderer .color-picker-panel,
+        html#ariaRoot.is-software-renderer .view-mode-modal,
+        html#ariaRoot.is-software-renderer .ai-models-modal,
+        html#ariaRoot.is-software-renderer .vfx-recipe-modal,
+        html#ariaRoot.is-software-renderer .lyric-source-panel,
+        html#ariaRoot.is-software-renderer .global-floating-toast,
+        html#ariaRoot.is-software-renderer .ctx-menu,
+        html#ariaRoot.is-software-renderer .ai-status-panel,
+        html#ariaRoot.is-software-renderer .aria-dialog {
             backdrop-filter: none !important;
             -webkit-backdrop-filter: none !important;
+            background: linear-gradient(180deg, rgba(28, 33, 48, 0.94) 0%, rgba(18, 22, 33, 0.97) 100%) !important;
+            border: 1px solid rgba(255, 255, 255, 0.14) !important;
         }
 
-        /* 5. PV 半调网点纹理层：低档起关闭（radial-gradient 平铺背景每帧参与合成） */
+        /* 5. PV 半调网点纹理层与蓝图装饰：低档起关闭（纯装饰层） */
         html#ariaRoot body.perf-low .pv-view-container::before,
-        html#ariaRoot body.perf-minimal .pv-view-container::before {
-            display: none !important;
-        }
-
-        /* 5.1 常驻悬浮控件的毛玻璃一并降级（歌词延时控制） */
-        html#ariaRoot body.perf-low .lyric-offset-control,
-        html#ariaRoot body.perf-minimal .lyric-offset-control {
-            backdrop-filter: none !important;
-            -webkit-backdrop-filter: none !important;
-            background: rgba(18, 20, 28, 0.88) !important;
-        }
-
-        /* 6. PV 蓝图网格 / 巨型描边字 / 几何装饰：低档起直接隐藏（纯装饰层） */
+        html#ariaRoot body.perf-minimal .pv-view-container::before,
         html#ariaRoot body.perf-low .pv-blueprint-grid,
         html#ariaRoot body.perf-minimal .pv-blueprint-grid {
             display: none !important;
         }
 
-        /* 7. 情感词/发光 transition 削减：低配下颜色直接切换，不做 0.3s 过渡合成 */
+        /* 6. 情感词/发光 transition 削减：低配下颜色直接切换，不做 0.3s 过渡合成 */
         html#ariaRoot body.perf-low .line.active .word.word-emotion.active > span:last-child,
         html#ariaRoot body.perf-minimal .line.active .word.word-emotion.active > span:last-child,
         html#ariaRoot body.perf-low .line.active .lrc-emotion-word,
@@ -2108,7 +2262,7 @@
             transition: none !important;
         }
 
-        /* 8. 极简档：全局 backdrop-filter 一刀切全禁（宁可实色也要帧率） */
+        /* 7. 极简档：全局 backdrop-filter 一刀切全禁 */
         html#ariaRoot body.perf-minimal * {
             backdrop-filter: none !important;
             -webkit-backdrop-filter: none !important;
@@ -2118,32 +2272,258 @@
            设计语言与 .search-modal 一致：玻璃卡片 + 白色半透明 + 主题色强调。
            结构：tab 切换（麦克风/上传）→ 录音面板（频谱+大按钮+计时）或拖拽区 →
            状态条 → 识别结果（hero 卡 + 三平台匹配列表）。 */
+        /* ===== 听歌识曲 / 哼唱识曲弹窗（自适应深浅色与外观 Mod） ===== */
+        #audioRecognizeOverlay {
+            --rec-ink-1: rgba(255, 255, 255, 0.96);
+            --rec-ink-2: rgba(232, 237, 248, 0.80);
+            --rec-ink-3: rgba(210, 218, 236, 0.62);
+            --rec-surface: rgba(255, 255, 255, 0.06);
+            --rec-surface-hi: rgba(255, 255, 255, 0.11);
+            --rec-well: rgba(0, 0, 0, 0.24);
+            --rec-border: rgba(255, 255, 255, 0.13);
+            --rec-border-strong: rgba(255, 255, 255, 0.24);
+            --rec-accent: var(--aria-accent, #E8BE6A);
+            --rec-accent-rgb: var(--aria-accent-rgb, 232, 190, 106);
+            --rec-on-accent: #141008;
+            --rec-wave-idle: rgba(255, 255, 255, 0.24);
+            --rec-ready-bg: rgba(74, 222, 128, 0.14);
+            --rec-ready-fg: #6ee7b7;
+            --rec-ready-border: rgba(74, 222, 128, 0.30);
+            --rec-danger-bg: rgba(255, 95, 86, 0.14);
+            --rec-danger-border: rgba(255, 95, 86, 0.36);
+            --rec-danger-fg: #ff9a93;
+        }
+
+        html#ariaRoot[data-aria-mod-mode="light"] #audioRecognizeOverlay,
+        body.light-theme #audioRecognizeOverlay {
+            --rec-ink-1: #16181d;
+            --rec-ink-2: rgba(22, 24, 29, 0.76);
+            --rec-ink-3: rgba(22, 24, 29, 0.56);
+            --rec-surface: rgba(255, 255, 255, 0.86);
+            --rec-surface-hi: #ffffff;
+            --rec-well: rgba(15, 23, 42, 0.06);
+            --rec-border: rgba(15, 23, 42, 0.12);
+            --rec-border-strong: rgba(15, 23, 42, 0.22);
+            --rec-on-accent: #ffffff;
+            --rec-wave-idle: rgba(15, 23, 42, 0.22);
+            --rec-ready-bg: rgba(20, 130, 74, 0.12);
+            --rec-ready-fg: #116b3e;
+            --rec-ready-border: rgba(20, 130, 74, 0.28);
+            --rec-danger-bg: rgba(220, 38, 38, 0.09);
+            --rec-danger-border: rgba(220, 38, 38, 0.28);
+            --rec-danger-fg: #b91c1c;
+        }
+
         .audio-recognize-modal {
-            width: min(520px, 100%);
-            height: min(76vh, 640px);
+            width: min(580px, 94vw);
+            height: min(82vh, 720px);
+            display: flex;
+            flex-direction: column;
+            color: var(--rec-ink-1);
+        }
+
+        .rec-modal-header {
+            gap: 12px;
+        }
+
+        .rec-header-left {
+            display: flex;
+            align-items: center;
+            min-width: 0;
+        }
+
+        .rec-scroll-shell {
+            flex: 1 1 auto;
+            min-height: 0;
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+            padding: 18px 22px 24px;
+            box-sizing: border-box;
         }
 
         .audio-rec-body {
-            flex: 1 1 auto;
+            display: flex;
+            flex-direction: column;
+            align-items: stretch;
+            width: 100%;
+            gap: 14px;
+            flex-shrink: 0;
+        }
+
+        .rec-stage-card {
+            width: 100%;
+            box-sizing: border-box;
             display: flex;
             flex-direction: column;
             align-items: center;
-            /* ★ 顶部对齐：center 在内容偏高时会把底部内容（提示文字）推出容器外，
-               且视觉重心压向弹窗下半部；flex-start + 顶部留白任何窗口高度都稳 */
-            justify-content: flex-start;
-            padding: 22px 22px;
-            gap: 12px;
-            min-height: 0;
-            overflow-y: auto;
+            gap: 16px;
+            padding: 20px 20px 22px;
+            border-radius: 20px;
+            background: var(--rec-surface);
+            border: 1px solid var(--rec-border);
+        }
+
+        .rec-stage-head {
+            width: 100%;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+
+        .rec-stage-title-group {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            min-width: 0;
+        }
+
+        .rec-stage-title {
+            font-size: 16px;
+            font-weight: 700;
+            color: var(--rec-ink-1);
+            letter-spacing: -0.01em;
+        }
+
+        .rec-stage-engines {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 6px;
+        }
+
+        .rec-engine-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            padding: 3px 9px;
+            border-radius: 999px;
+            font-size: 11px;
+            font-weight: 600;
+            line-height: 1.3;
+            background: var(--rec-well);
+            color: var(--rec-ink-2);
+            border: 1px solid var(--rec-border);
+        }
+
+        .rec-engine-pill.is-ready {
+            background: var(--rec-ready-bg);
+            color: var(--rec-ready-fg);
+            border-color: var(--rec-ready-border);
+        }
+
+        .rec-engine-pill.is-optional {
+            background: var(--rec-well);
+            color: var(--rec-ink-3);
+            border-color: var(--rec-border);
+        }
+
+        .rec-ghost-pill {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            padding: 6px 12px;
+            border-radius: 999px;
+            border: 1px solid var(--rec-border-strong);
+            background: var(--rec-surface-hi);
+            color: var(--rec-ink-1);
+            font-size: 12px;
+            font-weight: 600;
+            cursor: pointer;
+            flex-shrink: 0;
+            transition: background 0.16s ease, border-color 0.16s ease, transform 0.14s ease;
+        }
+
+        .rec-ghost-pill:hover {
+            border-color: var(--rec-accent);
+            transform: translateY(-1px);
+        }
+
+        .rec-primary-btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            padding: 7px 14px;
+            border-radius: 999px;
+            border: none;
+            background: var(--rec-accent);
+            color: var(--rec-on-accent);
+            font-size: 12.5px;
+            font-weight: 700;
+            cursor: pointer;
+            flex-shrink: 0;
+            transition: filter 0.16s ease, transform 0.14s ease;
+        }
+
+        .rec-primary-btn:hover {
+            filter: brightness(1.08);
+            transform: translateY(-1px);
+        }
+
+        .rec-acr-drawer {
+            width: 100%;
+            box-sizing: border-box;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            padding: 14px;
+            border-radius: 14px;
+            background: var(--rec-well);
+            border: 1px solid var(--rec-border);
+        }
+
+        .rec-acr-tip {
+            font-size: 12px;
+            line-height: 1.55;
+            color: var(--rec-ink-2);
+        }
+
+        .rec-acr-grid {
+            display: grid;
+            grid-template-columns: 1fr;
+            gap: 8px;
+        }
+
+        .rec-acr-actions {
+            display: flex;
+            justify-content: flex-end;
+        }
+
+        .rec-input {
+            width: 100%;
+            box-sizing: border-box;
+            padding: 9px 12px;
+            border-radius: 10px;
+            border: 1px solid var(--rec-border-strong);
+            background: var(--rec-surface-hi);
+            color: var(--rec-ink-1);
+            font-size: 13px;
+            outline: none;
+            transition: border-color 0.16s ease, box-shadow 0.16s ease;
+        }
+
+        .rec-input::placeholder {
+            color: var(--rec-ink-3);
+        }
+
+        .rec-input:focus {
+            border-color: var(--rec-accent);
+            box-shadow: 0 0 0 2px rgba(var(--rec-accent-rgb), 0.22);
         }
 
         .rec-visualizer-container {
+            position: relative;
             width: 100%;
-            height: 96px;
+            height: 92px;
             flex-shrink: 0;
-            border-radius: 14px;
-            background: rgba(255, 255, 255, 0.04);
-            border: 1px solid rgba(255, 255, 255, 0.08);
+            border-radius: 16px;
+            background: var(--rec-well);
+            border: 1px solid var(--rec-border);
             overflow: hidden;
             display: flex;
             align-items: center;
@@ -2156,6 +2536,24 @@
             display: block;
         }
 
+        .rec-live-transcript {
+            position: absolute;
+            left: 10px;
+            right: 10px;
+            bottom: 8px;
+            padding: 4px 10px;
+            border-radius: 8px;
+            background: var(--rec-surface-hi);
+            border: 1px solid var(--rec-border);
+            color: var(--rec-ink-1);
+            font-size: 12px;
+            font-weight: 600;
+            text-align: center;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
         .rec-control-area {
             display: flex;
             flex-direction: column;
@@ -2164,12 +2562,12 @@
         }
 
         .rec-toggle-btn {
-            width: 64px;
-            height: 64px;
+            width: 74px;
+            height: 74px;
             border-radius: 50%;
-            border: 2px solid var(--aria-accent);
-            background: rgba(var(--aria-accent-rgb), 0.12);
-            color: var(--aria-accent);
+            border: 2px solid var(--rec-accent);
+            background: rgba(var(--rec-accent-rgb), 0.16);
+            color: var(--rec-accent);
             cursor: pointer;
             display: flex;
             align-items: center;
@@ -2179,44 +2577,136 @@
 
         .rec-toggle-btn:hover {
             transform: scale(1.06);
-            background: rgba(var(--aria-accent-rgb), 0.2);
-            box-shadow: 0 0 24px rgba(var(--aria-accent-rgb), 0.25);
+            background: rgba(var(--rec-accent-rgb), 0.24);
+            box-shadow: 0 0 26px rgba(var(--rec-accent-rgb), 0.28);
         }
 
-        .rec-toggle-btn:active { transform: scale(0.97); }
+        .rec-toggle-btn:active { transform: scale(0.96); }
 
         .rec-toggle-btn.recording {
-            animation: rec-pulse 1.6s ease-in-out infinite;
+            background: var(--rec-accent);
+            color: var(--rec-on-accent);
+            animation: rec-pulse 1.5s ease-in-out infinite;
         }
 
         @keyframes rec-pulse {
-            0%, 100% { box-shadow: 0 0 0 0 rgba(var(--aria-accent-rgb), 0.35); }
-            50%      { box-shadow: 0 0 0 14px rgba(var(--aria-accent-rgb), 0); }
+            0%, 100% { box-shadow: 0 0 0 0 rgba(var(--rec-accent-rgb), 0.42); }
+            50%      { box-shadow: 0 0 0 16px rgba(var(--rec-accent-rgb), 0); }
         }
 
         .rec-timer-badge {
             font-family: 'SF Mono', 'Consolas', 'Monaco', monospace;
-            font-size: 13px;
+            font-size: 13.5px;
             font-weight: 700;
             font-variant-numeric: tabular-nums;
-            color: rgba(255, 255, 255, 0.85);
-            background: rgba(255, 255, 255, 0.08);
-            border: 1px solid rgba(255, 255, 255, 0.1);
-            padding: 4px 12px;
+            color: var(--rec-ink-1);
+            background: var(--rec-well);
+            border: 1px solid var(--rec-border);
+            padding: 4px 14px;
             border-radius: 999px;
         }
 
         .rec-instruction-text {
-            font-size: 12px;
-            color: rgba(255, 255, 255, 0.55);
+            font-size: 13px;
+            font-weight: 500;
+            color: var(--rec-ink-2);
             text-align: center;
-            line-height: 1.6;
+            line-height: 1.55;
+            max-width: 440px;
+        }
+
+        .rec-secondary-actions {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-wrap: wrap;
+            gap: 8px;
+        }
+
+        .rec-action-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 7px;
+            padding: 8px 15px;
+            border-radius: 999px;
+            border: 1px solid var(--rec-border-strong);
+            background: var(--rec-surface-hi);
+            color: var(--rec-ink-1);
+            font-size: 12.5px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background 0.16s ease, border-color 0.16s ease, transform 0.14s ease;
+        }
+
+        .rec-action-chip:hover {
+            border-color: var(--rec-accent);
+            transform: translateY(-1px);
+        }
+
+        .rec-lyric-quickbar {
+            width: 100%;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding-top: 6px;
+            border-top: 1px solid var(--rec-border);
+        }
+
+        .rec-lyric-input {
+            flex: 1 1 auto;
+            min-width: 0;
+        }
+
+        .rec-recovery-box {
+            width: 100%;
+            box-sizing: border-box;
+            padding: 14px 16px;
+            border-radius: 14px;
+            background: var(--rec-danger-bg);
+            border: 1px solid var(--rec-danger-border);
+            color: var(--rec-ink-1);
+            font-size: 12.5px;
+            line-height: 1.55;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            text-align: left;
+        }
+
+        .rec-recovery-title {
+            font-weight: 700;
+            color: var(--rec-danger-fg);
+            font-size: 13px;
+        }
+
+        .rec-recovery-desc {
+            color: var(--rec-ink-2);
+        }
+
+        .rec-recovery-actions {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-top: 2px;
         }
 
         .rec-dropzone {
             width: 100%;
-            padding: 36px 20px;
+            box-sizing: border-box;
+            padding: 40px 20px;
             margin-top: 0;
+            color: var(--rec-ink-1);
+            border-color: var(--rec-border-strong);
+            background: var(--rec-well);
+        }
+
+        .rec-dropzone .font-upload-text {
+            color: var(--rec-ink-1);
+            font-weight: 600;
+        }
+
+        .rec-dropzone .font-upload-hint {
+            color: var(--rec-ink-2);
         }
 
         .rec-status-bar {
@@ -2224,22 +2714,19 @@
             align-items: center;
             justify-content: center;
             gap: 10px;
-            padding: 12px 18px;
-            margin: 0 22px;
-            border-radius: 12px;
-            background: rgba(14, 16, 22, 0.44);
-            border: 1px solid rgba(255, 255, 255, 0.10);
-            box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.08);
-            backdrop-filter: blur(20px) saturate(150%);
-            -webkit-backdrop-filter: blur(20px) saturate(150%);
+            padding: 13px 16px;
+            border-radius: 14px;
+            background: var(--rec-surface-hi);
+            border: 1px solid var(--rec-border-strong);
+            flex-shrink: 0;
         }
 
         .rec-spinner {
             width: 16px;
             height: 16px;
             border-radius: 50%;
-            border: 2px solid rgba(var(--aria-accent-rgb), 0.25);
-            border-top-color: var(--aria-accent);
+            border: 2px solid rgba(var(--rec-accent-rgb), 0.28);
+            border-top-color: var(--rec-accent);
             animation: rec-spin 0.8s linear infinite;
             flex-shrink: 0;
         }
@@ -2247,60 +2734,61 @@
         @keyframes rec-spin { to { transform: rotate(360deg); } }
 
         .rec-status-msg {
-            font-size: 12.5px;
-            color: rgba(255, 255, 255, 0.8);
+            font-size: 13px;
+            font-weight: 500;
+            color: var(--rec-ink-1);
             line-height: 1.5;
         }
 
         /* ---- 识别结果 ---- */
         .rec-results-container {
-            flex: 1;
             display: flex;
             flex-direction: column;
             gap: 12px;
-            padding: 16px 22px 22px;
-            min-height: 0;
-            overflow-y: auto;
+            flex-shrink: 0;
         }
 
         .rec-hero-card {
             display: flex;
             align-items: center;
             gap: 14px;
-            padding: 14px;
-            border-radius: 16px;
-            background: rgba(255, 255, 255, 0.06);
-            border: 1px solid rgba(255, 255, 255, 0.1);
+            padding: 16px;
+            border-radius: 18px;
+            background: var(--rec-surface-hi);
+            border: 1px solid var(--rec-border-strong);
             flex-shrink: 0;
         }
 
         .rec-hero-cover {
-            width: 64px;
-            height: 64px;
-            border-radius: 10px;
+            width: 68px;
+            height: 68px;
+            border-radius: 12px;
             object-fit: cover;
             flex-shrink: 0;
+            box-shadow: 0 6px 18px rgba(0, 0, 0, 0.24);
         }
 
         .rec-hero-info {
             display: flex;
             flex-direction: column;
-            gap: 4px;
+            gap: 5px;
             min-width: 0;
+            flex: 1 1 auto;
         }
 
         .rec-hero-title {
-            font-size: 16px;
+            font-size: 17px;
             font-weight: 800;
-            color: #fff;
+            color: var(--rec-ink-1);
             overflow: hidden;
             text-overflow: ellipsis;
             white-space: nowrap;
         }
 
         .rec-hero-artist {
-            font-size: 12.5px;
-            color: rgba(255, 255, 255, 0.6);
+            font-size: 13px;
+            font-weight: 500;
+            color: var(--rec-ink-2);
             overflow: hidden;
             text-overflow: ellipsis;
             white-space: nowrap;
@@ -2308,50 +2796,91 @@
 
         .rec-hero-badge {
             align-self: flex-start;
-            font-size: 10.5px;
+            font-size: 11px;
             font-weight: 700;
-            color: var(--aria-accent);
-            background: rgba(var(--aria-accent-rgb), 0.12);
-            border: 1px solid rgba(var(--aria-accent-rgb), 0.25);
-            padding: 3px 9px;
+            color: var(--rec-accent);
+            background: rgba(var(--rec-accent-rgb), 0.15);
+            border: 1px solid rgba(var(--rec-accent-rgb), 0.32);
+            padding: 3px 10px;
             border-radius: 999px;
-            letter-spacing: 0.4px;
+            letter-spacing: 0.3px;
+        }
+
+        .rec-candidates-wrap {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        .rec-candidates-row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+        }
+
+        .rec-cand-chip {
+            padding: 6px 12px;
+            border-radius: 999px;
+            border: 1px solid var(--rec-border-strong);
+            background: var(--rec-surface);
+            color: var(--rec-ink-1);
+            font-size: 12px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background 0.16s ease, border-color 0.16s ease;
+        }
+
+        .rec-cand-chip.is-active,
+        .rec-cand-chip:hover {
+            background: rgba(var(--rec-accent-rgb), 0.18);
+            border-color: var(--rec-accent);
+            color: var(--rec-ink-1);
         }
 
         .rec-sources-header {
-            font-size: 12px;
+            font-size: 12.5px;
             font-weight: 700;
-            color: rgba(255, 255, 255, 0.45);
-            letter-spacing: 0.5px;
+            color: var(--rec-ink-2);
+            letter-spacing: 0.3px;
             flex-shrink: 0;
         }
 
         .rec-sources-list {
             display: flex;
             flex-direction: column;
-            gap: 8px;
+            gap: 9px;
+        }
+
+        .rec-empty-sources {
+            text-align: center;
+            padding: 16px 12px;
+            color: var(--rec-ink-2);
+            font-size: 13px;
+            border-radius: 12px;
+            background: var(--rec-surface);
+            border: 1px solid var(--rec-border);
         }
 
         .rec-source-card {
             display: flex;
             align-items: center;
             gap: 12px;
-            padding: 10px 12px;
-            border-radius: 12px;
-            background: rgba(255, 255, 255, 0.05);
-            border: 1px solid rgba(255, 255, 255, 0.08);
-            transition: background 0.2s ease, border-color 0.2s ease;
+            padding: 12px 14px;
+            border-radius: 14px;
+            background: var(--rec-surface);
+            border: 1px solid var(--rec-border);
+            transition: background 0.18s ease, border-color 0.18s ease, transform 0.16s ease;
         }
 
         .rec-source-card:hover {
-            background: rgba(255, 255, 255, 0.09);
-            border-color: rgba(255, 255, 255, 0.16);
+            background: var(--rec-surface-hi);
+            border-color: var(--rec-border-strong);
         }
 
         .rec-src-left {
             display: flex;
             align-items: center;
-            gap: 10px;
+            gap: 11px;
             flex: 1;
             min-width: 0;
         }
@@ -2360,27 +2889,48 @@
             flex-shrink: 0;
             font-size: 11px;
             font-weight: 800;
-            padding: 4px 9px;
+            padding: 4px 10px;
             border-radius: 8px;
-            letter-spacing: 0.5px;
+            letter-spacing: 0.4px;
         }
 
         .rec-platform-tencent {
             color: #4adfc8;
-            background: rgba(74, 223, 200, 0.12);
-            border: 1px solid rgba(74, 223, 200, 0.28);
+            background: rgba(74, 223, 200, 0.14);
+            border: 1px solid rgba(74, 223, 200, 0.32);
         }
 
         .rec-platform-netease {
-            color: #ff5f57;
-            background: rgba(255, 95, 87, 0.12);
-            border: 1px solid rgba(255, 95, 87, 0.28);
+            color: #ff6b63;
+            background: rgba(255, 95, 87, 0.14);
+            border: 1px solid rgba(255, 95, 87, 0.32);
         }
 
         .rec-platform-kugou {
-            color: #3fa9f5;
-            background: rgba(63, 169, 245, 0.12);
-            border: 1px solid rgba(63, 169, 245, 0.28);
+            color: #5cb8ff;
+            background: rgba(63, 169, 245, 0.14);
+            border: 1px solid rgba(63, 169, 245, 0.32);
+        }
+
+        html#ariaRoot[data-aria-mod-mode="light"] .rec-platform-tencent,
+        body.light-theme .rec-platform-tencent {
+            color: #0f766e;
+            background: rgba(15, 118, 110, 0.12);
+            border-color: rgba(15, 118, 110, 0.28);
+        }
+
+        html#ariaRoot[data-aria-mod-mode="light"] .rec-platform-netease,
+        body.light-theme .rec-platform-netease {
+            color: #c62828;
+            background: rgba(198, 40, 40, 0.12);
+            border-color: rgba(198, 40, 40, 0.28);
+        }
+
+        html#ariaRoot[data-aria-mod-mode="light"] .rec-platform-kugou,
+        body.light-theme .rec-platform-kugou {
+            color: #0b57d0;
+            background: rgba(11, 87, 208, 0.12);
+            border-color: rgba(11, 87, 208, 0.28);
         }
 
         .rec-src-meta {
@@ -2391,9 +2941,9 @@
         }
 
         .rec-src-title {
-            font-size: 13px;
+            font-size: 13.5px;
             font-weight: 700;
-            color: rgba(255, 255, 255, 0.92);
+            color: var(--rec-ink-1);
             overflow: hidden;
             text-overflow: ellipsis;
             white-space: nowrap;
@@ -2403,14 +2953,19 @@
             display: flex;
             align-items: center;
             gap: 8px;
-            font-size: 11px;
-            color: rgba(255, 255, 255, 0.5);
+            font-size: 12px;
+            color: var(--rec-ink-2);
             overflow: hidden;
             white-space: nowrap;
         }
 
+        .rec-src-artist {
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
         .rec-match-score {
-            color: var(--aria-accent);
+            color: var(--rec-accent);
             font-weight: 700;
             font-variant-numeric: tabular-nums;
             flex-shrink: 0;
@@ -2418,21 +2973,997 @@
 
         .rec-play-btn {
             flex-shrink: 0;
-            width: 34px;
-            height: 34px;
-            border-radius: 50%;
-            border: 1px solid rgba(255, 255, 255, 0.16);
-            background: rgba(255, 255, 255, 0.08);
-            color: #fff;
-            cursor: pointer;
-            display: flex;
+            display: inline-flex;
             align-items: center;
             justify-content: center;
+            gap: 5px;
+            height: 34px;
+            padding: 0 14px;
+            border-radius: 999px;
+            border: 1px solid var(--rec-border-strong);
+            background: var(--rec-surface-hi);
+            color: var(--rec-ink-1);
+            font-size: 12.5px;
+            font-weight: 700;
+            cursor: pointer;
             transition: var(--t-base);
         }
 
         .rec-play-btn:hover {
-            background: var(--aria-accent);
-            border-color: var(--aria-accent);
-            color: #150f04;
+            background: var(--rec-accent);
+            border-color: var(--rec-accent);
+            color: var(--rec-on-accent);
+        }
+
+        /* ==================== 桌面小组件中心 (Desktop Widgets Center) ==================== */
+        #desktopWidgetsOverlay {
+            z-index: 100120;
+            --dw-ink-1: rgba(255, 255, 255, 0.94);
+            --dw-ink-2: rgba(255, 255, 255, 0.68);
+            --dw-ink-3: rgba(255, 255, 255, 0.46);
+            --dw-surface: rgba(255, 255, 255, 0.055);
+            --dw-surface-hi: rgba(255, 255, 255, 0.10);
+            --dw-border: rgba(255, 255, 255, 0.11);
+            --dw-border-hi: rgba(255, 255, 255, 0.22);
+            --dw-accent: var(--aria-accent, #fa2d48);
+            --dw-on-accent: #ffffff;
+            --dw-art-bg: linear-gradient(135deg, rgba(255, 255, 255, 0.08), rgba(0, 0, 0, 0.24));
+        }
+
+        html#ariaRoot[data-aria-mod-mode="light"] #desktopWidgetsOverlay,
+        body.light-theme #desktopWidgetsOverlay {
+            --dw-ink-1: rgba(15, 23, 42, 0.94);
+            --dw-ink-2: rgba(30, 41, 59, 0.74);
+            --dw-ink-3: rgba(51, 65, 85, 0.56);
+            --dw-surface: rgba(15, 23, 42, 0.045);
+            --dw-surface-hi: rgba(15, 23, 42, 0.085);
+            --dw-border: rgba(15, 23, 42, 0.12);
+            --dw-border-hi: rgba(15, 23, 42, 0.22);
+            --dw-art-bg: linear-gradient(135deg, rgba(15, 23, 42, 0.055), rgba(15, 23, 42, 0.11));
+        }
+
+        #desktopWidgetsOverlay .dw-modal {
+            width: min(820px, 92vw);
+            max-height: min(680px, 88vh);
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            color: var(--dw-ink-1);
+        }
+
+        .dw-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 14px;
+            padding: 18px 22px 14px;
+            border-bottom: 1px solid var(--dw-border);
+            flex-shrink: 0;
+        }
+
+        .dw-head-text {
+            min-width: 0;
+            display: flex;
+            flex-direction: column;
+            gap: 3px;
+        }
+
+        .dw-title {
+            font-size: 18px;
+            font-weight: 800;
+            color: var(--dw-ink-1);
+            letter-spacing: -0.02em;
+        }
+
+        .dw-subtitle {
+            font-size: 12px;
+            color: var(--dw-ink-2);
+        }
+
+        .dw-head-actions {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-shrink: 0;
+        }
+
+        .dw-ghost-btn {
+            height: 32px;
+            padding: 0 12px;
+            border-radius: 999px;
+            border: 1px solid var(--dw-border);
+            background: var(--dw-surface);
+            color: var(--dw-ink-1);
+            font-size: 12px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background 0.16s ease, border-color 0.16s ease, opacity 0.16s ease;
+        }
+
+        .dw-ghost-btn:hover:not(:disabled) {
+            background: var(--dw-surface-hi);
+            border-color: var(--dw-border-hi);
+        }
+
+        .dw-ghost-btn:disabled {
+            opacity: 0.42;
+            cursor: not-allowed;
+        }
+
+        .dw-body {
+            flex: 1 1 auto;
+            overflow-y: auto;
+            padding: 18px 22px;
+        }
+
+        .dw-grid {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 14px;
+        }
+
+        @media (max-width: 680px) {
+            .dw-grid {
+                grid-template-columns: 1fr;
+            }
+        }
+
+        .dw-card {
+            display: flex;
+            flex-direction: column;
+            border-radius: 18px;
+            border: 1px solid var(--dw-border);
+            background: var(--dw-surface);
+            overflow: hidden;
+            transition: border-color 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease;
+        }
+
+        .dw-card:hover {
+            border-color: var(--dw-border-hi);
+            transform: translateY(-2px);
+        }
+
+        .dw-card.is-active {
+            border-color: var(--dw-accent);
+            box-shadow: 0 0 0 1px color-mix(in srgb, var(--dw-accent) 45%, transparent), 0 10px 26px rgba(0, 0, 0, 0.16);
+        }
+
+        .dw-art {
+            height: 92px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: var(--dw-art-bg);
+            border-bottom: 1px solid var(--dw-border);
+            position: relative;
+            overflow: hidden;
+        }
+
+        .dw-mini-pill {
+            width: 192px;
+            height: 44px;
+            border-radius: 999px;
+            background: rgba(15, 17, 23, 0.88);
+            border: 1px solid rgba(255, 255, 255, 0.18);
+            box-shadow: 0 8px 20px rgba(0, 0, 0, 0.34);
+            display: flex;
+            align-items: center;
+            gap: 9px;
+            padding: 0 12px 0 8px;
+        }
+
+        .dw-mini-disc {
+            width: 28px;
+            height: 28px;
+            border-radius: 50%;
+            background: linear-gradient(135deg, var(--dw-accent), #6366f1);
+            flex-shrink: 0;
+        }
+
+        .dw-mini-lines {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+        }
+
+        .dw-mini-lines i,
+        .dw-mini-lines em {
+            display: block;
+            height: 5px;
+            border-radius: 99px;
+            font-style: normal;
+        }
+
+        .dw-mini-lines i { width: 72%; background: rgba(255, 255, 255, 0.86); }
+        .dw-mini-lines em { width: 52%; background: rgba(255, 255, 255, 0.42); }
+
+        .dw-mini-eq {
+            display: flex;
+            align-items: flex-end;
+            gap: 2.5px;
+            height: 16px;
+        }
+
+        .dw-mini-eq i {
+            display: block;
+            width: 3px;
+            border-radius: 99px;
+            background: var(--dw-accent);
+        }
+
+        .dw-mini-eq i:nth-child(1) { height: 7px; }
+        .dw-mini-eq i:nth-child(2) { height: 15px; }
+        .dw-mini-eq i:nth-child(3) { height: 10px; }
+        .dw-mini-eq i:nth-child(4) { height: 13px; }
+
+        .dw-mini-vinyl {
+            position: relative;
+            width: 64px;
+            height: 64px;
+            border-radius: 50%;
+            background: repeating-radial-gradient(circle, #181a20 0px, #181a20 3px, #252934 4px, #12141a 6px);
+            box-shadow: 0 8px 18px rgba(0, 0, 0, 0.36), inset 0 0 0 2px rgba(255, 255, 255, 0.14);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .dw-mini-label {
+            width: 24px;
+            height: 24px;
+            border-radius: 50%;
+            background: linear-gradient(135deg, var(--dw-accent), #f59e0b);
+            box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.25);
+        }
+
+        .dw-mini-arm {
+            position: absolute;
+            right: -14px;
+            top: 4px;
+            width: 4px;
+            height: 36px;
+            border-radius: 99px;
+            background: #e2e8f0;
+            transform: rotate(22deg);
+            box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
+        }
+
+        .dw-mini-card {
+            width: 196px;
+            height: 60px;
+            border-radius: 14px;
+            background: rgba(18, 21, 29, 0.84);
+            border: 1px solid rgba(255, 255, 255, 0.16);
+            box-shadow: 0 8px 20px rgba(0, 0, 0, 0.3);
+            padding: 8px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .dw-mini-sq {
+            width: 42px;
+            height: 42px;
+            border-radius: 9px;
+            background: linear-gradient(135deg, #38bdf8, var(--dw-accent));
+            flex-shrink: 0;
+        }
+
+        .dw-mini-meta {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            gap: 5px;
+        }
+
+        .dw-mini-meta i,
+        .dw-mini-meta em,
+        .dw-mini-meta small {
+            display: block;
+            height: 5px;
+            border-radius: 99px;
+            font-style: normal;
+        }
+
+        .dw-mini-meta i { width: 78%; background: rgba(255, 255, 255, 0.88); }
+        .dw-mini-meta em { width: 54%; background: rgba(255, 255, 255, 0.44); }
+        .dw-mini-meta small { width: 92%; height: 4px; background: var(--dw-accent); opacity: 0.9; }
+
+        .dw-mini-bars {
+            width: 196px;
+            height: 46px;
+            border-radius: 13px;
+            background: rgba(16, 19, 27, 0.84);
+            border: 1px solid rgba(255, 255, 255, 0.15);
+            padding: 8px 14px;
+            display: flex;
+            align-items: flex-end;
+            justify-content: space-between;
+            gap: 5px;
+        }
+
+        .dw-mini-bars i {
+            flex: 1;
+            display: block;
+            border-radius: 99px;
+            background: var(--dw-accent);
+        }
+
+        .dw-mini-bars i:nth-child(1) { height: 35%; opacity: 0.6; }
+        .dw-mini-bars i:nth-child(2) { height: 68%; opacity: 0.85; }
+        .dw-mini-bars i:nth-child(3) { height: 95%; }
+        .dw-mini-bars i:nth-child(4) { height: 55%; opacity: 0.78; }
+        .dw-mini-bars i:nth-child(5) { height: 84%; opacity: 0.92; }
+        .dw-mini-bars i:nth-child(6) { height: 100%; }
+        .dw-mini-bars i:nth-child(7) { height: 62%; opacity: 0.82; }
+        .dw-mini-bars i:nth-child(8) { height: 78%; opacity: 0.9; }
+        .dw-mini-bars i:nth-child(9) { height: 44%; opacity: 0.7; }
+        .dw-mini-bars i:nth-child(10) { height: 30%; opacity: 0.55; }
+
+        .dw-card-main {
+            padding: 13px 15px 14px;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            flex: 1;
+        }
+
+        .dw-card-head {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+        }
+
+        .dw-card-title {
+            font-size: 14.5px;
+            font-weight: 750;
+            color: var(--dw-ink-1);
+        }
+
+        .dw-status-pill {
+            font-size: 11px;
+            font-weight: 650;
+            padding: 2px 9px;
+            border-radius: 999px;
+            background: var(--dw-surface-hi);
+            color: var(--dw-ink-3);
+            flex-shrink: 0;
+        }
+
+        .dw-status-pill.is-on {
+            background: color-mix(in srgb, var(--dw-accent) 18%, transparent);
+            color: var(--dw-accent);
+        }
+
+        .dw-status-pill.is-locked {
+            background: rgba(245, 158, 11, 0.18);
+            color: #f59e0b;
+        }
+
+        .dw-card-desc {
+            font-size: 12px;
+            line-height: 1.5;
+            color: var(--dw-ink-2);
+            flex: 1;
+        }
+
+        .dw-card-actions {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-top: 4px;
+        }
+
+        .dw-primary-btn {
+            height: 32px;
+            padding: 0 16px;
+            border-radius: 999px;
+            border: 1px solid transparent;
+            background: var(--dw-accent);
+            color: var(--dw-on-accent);
+            font-size: 12.5px;
+            font-weight: 700;
+            cursor: pointer;
+            transition: transform 0.15s ease, filter 0.15s ease, background 0.15s ease;
+        }
+
+        .dw-primary-btn:hover {
+            filter: brightness(1.08);
+            transform: scale(1.02);
+        }
+
+        .dw-primary-btn.is-open {
+            background: var(--dw-surface-hi);
+            border-color: var(--dw-border-hi);
+            color: var(--dw-ink-1);
+        }
+
+        .dw-chip-btn {
+            height: 32px;
+            padding: 0 12px;
+            border-radius: 999px;
+            border: 1px solid var(--dw-border);
+            background: transparent;
+            color: var(--dw-ink-2);
+            font-size: 12px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+        }
+
+        .dw-chip-btn:hover {
+            background: var(--dw-surface-hi);
+            color: var(--dw-ink-1);
+        }
+
+        .dw-chip-btn.is-on {
+            border-color: color-mix(in srgb, var(--dw-accent) 45%, transparent);
+            color: var(--dw-accent);
+            background: color-mix(in srgb, var(--dw-accent) 12%, transparent);
+        }
+
+        .dw-chip-btn.dw-chip-warn {
+            border-color: rgba(245, 158, 11, 0.48);
+            color: #f59e0b;
+            background: rgba(245, 158, 11, 0.14);
+        }
+
+        .dw-footer {
+            padding: 12px 22px 16px;
+            border-top: 1px solid var(--dw-border);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 10px;
+            flex-shrink: 0;
+        }
+
+        .dw-autostart {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 12.5px;
+            font-weight: 600;
+            color: var(--dw-ink-1);
+            cursor: pointer;
+        }
+
+        .dw-autostart input {
+            accent-color: var(--dw-accent);
+            width: 15px;
+            height: 15px;
+            cursor: pointer;
+        }
+
+        .dw-tip {
+            font-size: 11.5px;
+            color: var(--dw-ink-3);
+        }
+
+        /* ==================== 多音轨混音台 · 3D 空间乐器舞台 · 本地 AI 解析 ==================== */
+        #ariaStemMixerPanel.stem-panel {
+            --st-ink-1: rgba(255, 255, 255, 0.94);
+            --st-ink-2: rgba(255, 255, 255, 0.68);
+            --st-ink-3: rgba(255, 255, 255, 0.46);
+            --st-surface: rgba(255, 255, 255, 0.065);
+            --st-surface-hi: rgba(255, 255, 255, 0.12);
+            --st-border: rgba(255, 255, 255, 0.13);
+            --st-accent: var(--aria-accent, #fa2d48);
+            --st-on-accent: #ffffff;
+            position: fixed;
+            right: 22px;
+            bottom: 94px;
+            z-index: 100250;
+            width: min(468px, 94vw);
+            max-height: min(80vh, 660px);
+            overflow-y: auto;
+            padding: 16px 18px;
+            border-radius: 22px;
+            flex-direction: column;
+            gap: 11px;
+            color: var(--st-ink-1);
+        }
+
+        html#ariaRoot[data-aria-mod-mode="light"] #ariaStemMixerPanel.stem-panel,
+        body.light-theme #ariaStemMixerPanel.stem-panel {
+            --st-ink-1: rgba(15, 23, 42, 0.94);
+            --st-ink-2: rgba(30, 41, 59, 0.72);
+            --st-ink-3: rgba(51, 65, 85, 0.56);
+            --st-surface: rgba(15, 23, 42, 0.055);
+            --st-surface-hi: rgba(15, 23, 42, 0.10);
+            --st-border: rgba(15, 23, 42, 0.13);
+        }
+
+        .stem-head {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+        }
+
+        .stem-head-info {
+            min-width: 0;
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+        }
+
+        .stem-title {
+            font-size: 15.5px;
+            font-weight: 800;
+            color: var(--st-ink-1);
+        }
+
+        .stem-sub {
+            font-size: 11.5px;
+            color: var(--st-ink-2);
+        }
+
+        .stem-close-btn {
+            width: 30px;
+            height: 30px;
+            border-radius: 50%;
+            border: 1px solid var(--st-border);
+            background: var(--st-surface);
+            color: var(--st-ink-1);
+            cursor: pointer;
+            flex-shrink: 0;
+        }
+
+        .stem-tabs {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 4px;
+            padding: 4px;
+            border-radius: 14px;
+            background: var(--st-surface);
+            border: 1px solid var(--st-border);
+        }
+
+        .stem-tab {
+            height: 32px;
+            border: none;
+            border-radius: 10px;
+            background: transparent;
+            color: var(--st-ink-2);
+            font-size: 12.5px;
+            font-weight: 650;
+            cursor: pointer;
+            transition: background 0.16s ease, color 0.16s ease;
+        }
+
+        .stem-tab.active {
+            background: var(--st-accent);
+            color: var(--st-on-accent);
+        }
+
+        .stem-pane {
+            display: none;
+            flex-direction: column;
+            gap: 10px;
+        }
+
+        .stem-pane.active {
+            display: flex;
+        }
+
+        .stem-pill-row {
+            display: flex;
+            gap: 6px;
+            flex-wrap: wrap;
+            align-items: center;
+        }
+
+        .stem-pill {
+            padding: 5px 10px;
+            border-radius: 999px;
+            border: 1px solid var(--st-border);
+            background: var(--st-surface);
+            color: var(--st-ink-1);
+            font-size: 11.5px;
+            font-weight: 500;
+            cursor: pointer;
+            transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+        }
+
+        .stem-pill:hover {
+            background: var(--st-surface-hi);
+        }
+
+        .stem-pill.active {
+            background: var(--st-accent);
+            border-color: var(--st-accent);
+            color: var(--st-on-accent);
+            font-weight: 700;
+        }
+
+        .stem-action-row {
+            display: flex;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+
+        .stem-primary-btn {
+            flex: 1;
+            min-width: 132px;
+            height: 36px;
+            padding: 0 14px;
+            border-radius: 12px;
+            border: none;
+            background: var(--st-accent);
+            color: var(--st-on-accent);
+            font-size: 12.5px;
+            font-weight: 700;
+            cursor: pointer;
+        }
+
+        .stem-sec-btn {
+            height: 36px;
+            padding: 0 12px;
+            border-radius: 12px;
+            border: 1px solid var(--st-border);
+            background: var(--st-surface);
+            color: var(--st-ink-1);
+            font-size: 12.5px;
+            font-weight: 600;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .stem-sec-btn:hover {
+            background: var(--st-surface-hi);
+        }
+
+        .stem-progress {
+            display: flex;
+            flex-direction: column;
+            gap: 5px;
+        }
+
+        .stem-progress-text {
+            font-size: 12px;
+            color: var(--st-ink-2);
+        }
+
+        .stem-progress-track {
+            height: 5px;
+            border-radius: 999px;
+            background: var(--st-surface-hi);
+            overflow: hidden;
+        }
+
+        .stem-progress-fill {
+            height: 100%;
+            width: 0%;
+            background: var(--st-accent);
+            transition: width 0.18s ease;
+        }
+
+        .stem-pitch-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 7px 10px;
+            border-radius: 12px;
+            background: var(--st-surface);
+            border: 1px solid var(--st-border);
+        }
+
+        .stem-pitch-lbl {
+            font-size: 12px;
+            font-weight: 650;
+            color: var(--st-ink-2);
+        }
+
+        .stem-pitch-ctrls {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .stem-pitch-val {
+            min-width: 44px;
+            text-align: center;
+            font-size: 12.5px;
+            font-weight: 750;
+            font-variant-numeric: tabular-nums;
+            color: var(--st-accent);
+        }
+
+        .stem-mini-btn {
+            height: 26px;
+            padding: 0 9px;
+            border-radius: 8px;
+            border: 1px solid var(--st-border);
+            background: var(--st-surface);
+            color: var(--st-ink-1);
+            font-size: 11.5px;
+            font-weight: 650;
+            cursor: pointer;
+        }
+
+        .stem-mini-btn:hover {
+            background: var(--st-surface-hi);
+        }
+
+        .stem-mini-btn.active {
+            background: var(--st-accent);
+            border-color: var(--st-accent);
+            color: var(--st-on-accent);
+        }
+
+        .stem-faders {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        .stem-fader-row {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 7px 10px;
+            border-radius: 12px;
+            background: var(--st-surface);
+            border: 1px solid var(--st-border);
+        }
+
+        .stem-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            flex: 0 0 8px;
+        }
+
+        .stem-lbl {
+            width: 38px;
+            font-size: 12.5px;
+            font-weight: 650;
+            flex-shrink: 0;
+            color: var(--st-ink-1);
+        }
+
+        .stem-slider {
+            flex: 1;
+            min-width: 0;
+            cursor: pointer;
+        }
+
+        .stem-pct {
+            width: 38px;
+            text-align: right;
+            font-size: 11.5px;
+            color: var(--st-ink-2);
+            font-variant-numeric: tabular-nums;
+        }
+
+        .stem-flag-btn,
+        .stem-dl-btn {
+            width: 24px;
+            height: 24px;
+            border-radius: 7px;
+            border: 1px solid var(--st-border);
+            background: var(--st-surface);
+            color: var(--st-ink-1);
+            font-size: 11px;
+            font-weight: 700;
+            cursor: pointer;
+            flex-shrink: 0;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            text-decoration: none;
+        }
+
+        .stem-flag-btn.is-mute {
+            background: #ef4444;
+            border-color: #ef4444;
+            color: #ffffff;
+        }
+
+        .stem-flag-btn.is-solo {
+            background: #eab308;
+            border-color: #eab308;
+            color: #111827;
+        }
+
+        .stem-empty-hint {
+            font-size: 12px;
+            color: var(--st-ink-2);
+            line-height: 1.65;
+            padding: 8px 4px;
+        }
+
+        /* 3D 空间乐器舞台 */
+        .stem-stage-bar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+
+        .stem-switch {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 12.5px;
+            font-weight: 650;
+            color: var(--st-ink-1);
+            cursor: pointer;
+        }
+
+        .stem-switch input {
+            accent-color: var(--st-accent);
+            width: 15px;
+            height: 15px;
+            cursor: pointer;
+        }
+
+        .stem-stage-wrap {
+            position: relative;
+            border-radius: 16px;
+            border: 1px solid var(--st-border);
+            overflow: hidden;
+        }
+
+        .stem-stage-canvas {
+            display: block;
+            width: 100%;
+            height: auto;
+            touch-action: none;
+        }
+
+        .stem-stage-cta {
+            position: absolute;
+            left: 12px;
+            right: 12px;
+            bottom: 10px;
+            display: flex;
+            justify-content: center;
+            pointer-events: none;
+        }
+
+        .stem-stage-cta .stem-primary-btn {
+            pointer-events: auto;
+            flex: 0 0 auto;
+            box-shadow: 0 8px 22px rgba(0, 0, 0, 0.32);
+        }
+
+        .stem-stage-foot {
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+        }
+
+        .stem-stage-coord {
+            font-size: 11.5px;
+            font-weight: 700;
+            color: var(--st-accent);
+            font-variant-numeric: tabular-nums;
+        }
+
+        .stem-stage-tip {
+            font-size: 11px;
+            color: var(--st-ink-3);
+        }
+
+        /* AI 曲目深度解析 */
+        .stem-metrics-grid {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 8px;
+        }
+
+        .stem-metric-card {
+            padding: 10px 12px;
+            border-radius: 14px;
+            background: var(--st-surface);
+            border: 1px solid var(--st-border);
+            display: flex;
+            flex-direction: column;
+            gap: 3px;
+        }
+
+        .stem-metric-k {
+            font-size: 11px;
+            color: var(--st-ink-3);
+            font-weight: 600;
+        }
+
+        .stem-metric-v {
+            font-size: 18px;
+            font-weight: 800;
+            color: var(--st-ink-1);
+            font-variant-numeric: tabular-nums;
+        }
+
+        .stem-metric-v-sm {
+            font-size: 13px;
+            line-height: 1.3;
+        }
+
+        .stem-metric-s {
+            font-size: 11px;
+            color: var(--st-ink-2);
+        }
+
+        .stem-wave-box {
+            height: 62px;
+            padding: 8px 8px 6px;
+            border-radius: 14px;
+            background: var(--st-surface);
+            border: 1px solid var(--st-border);
+            display: flex;
+            align-items: flex-end;
+            gap: 2px;
+        }
+
+        .stem-wbar {
+            flex: 1;
+            min-width: 2px;
+            border-radius: 99px;
+            background: var(--st-ink-3);
+            opacity: 0.65;
+            cursor: pointer;
+            transition: opacity 0.14s ease, transform 0.14s ease;
+        }
+
+        .stem-wbar.is-chorus {
+            background: var(--st-accent);
+            opacity: 0.95;
+        }
+
+        .stem-wbar:hover {
+            opacity: 1;
+            transform: scaleY(1.08);
+        }
+
+        .stem-chorus-list {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+
+        .stem-chorus-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            padding: 8px 10px;
+            border-radius: 12px;
+            background: var(--st-surface);
+            border: 1px solid var(--st-border);
+        }
+
+        .stem-chorus-meta {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            min-width: 0;
+        }
+
+        .stem-chorus-tag {
+            font-size: 11.5px;
+            font-weight: 700;
+            color: var(--st-accent);
+        }
+
+        .stem-chorus-time {
+            font-size: 11.5px;
+            color: var(--st-ink-2);
+            font-variant-numeric: tabular-nums;
+        }
+
+        .stem-chorus-btns {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            flex-shrink: 0;
         }

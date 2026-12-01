@@ -29,9 +29,20 @@ if (typeof globalThis !== 'undefined' && globalThis.Aria) {
 
 const FAV_EMPTY_HEART_SVG = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>';
 
-/* 渲染收藏列表 */
+let _lastFavRenderSig = '';
+
+/* 渲染收藏列表（带内容签名去重：未变化时切回收藏页 0 DOM 重建、0 封面重解码） */
 function renderFavoritesList() {
             const favs = getFavorites();
+            const songView = (typeof Aria !== 'undefined' && Aria.__songView) || 'list';
+            const sig = favs.length === 0
+                ? 'empty'
+                : `${favs.length}|${songView}|${favs.map(f => `${f.id || f.mid || f.hash || f.title || ''}:${f.cover || ''}`).join(',')}`;
+            if (sig === _lastFavRenderSig && favoritesListEl && favoritesListEl.children.length > 0) {
+                return;
+            }
+            _lastFavRenderSig = sig;
+
             if (favs.length === 0) {
                 Aria.__clearSongView(favoritesListEl);
                 favoritesListEl.innerHTML = `
@@ -65,7 +76,7 @@ function renderFavoritesList() {
                 const sourceLabel = f.source === 'tencent' ? 'QQ音乐' : (f.source === 'netease' ? '网易云' : (f.source === 'kugou' ? '酷狗' : (f.source ? escapeHtml(f.source) : '本地')));
                 const srcIconHtml = songSourceIconHtml(f, 13);
                 const coverHtml = cover
-                    ? `<img class="result-cover" src="${escapeHtml(cover)}" alt="" loading="eager" onerror="this.style.visibility='hidden'">`
+                    ? `<img class="result-cover" src="${escapeHtml(cover)}" alt="" loading="eager" decoding="async" onerror="this.style.visibility='hidden'">`
                     : `<div class="result-cover" style="display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,0.08);"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="rgba(255,255,255,0.42)" stroke-width="1.8"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg></div>`;
                 html += `<div class="result-item" data-idx="${idx}">
                     ${coverHtml}
@@ -97,9 +108,9 @@ function renderFavoritesList() {
             Aria.__mountSongView(favoritesListEl);
         }
 
-registerRoutePrewarmer('favorites', async () => {
+registerRoutePrewarmer('favorites', async (opts) => {
     const urls = collectCoverUrls(getFavorites(), 24);
-    await preloadImages(urls, { limit: 24 });
+    await preloadImages(urls, { limit: 24, priority: Boolean(opts && opts.priority) });
 });
 
 /* 打开/关闭收藏列表（与搜索弹窗一致的弹出动画） */

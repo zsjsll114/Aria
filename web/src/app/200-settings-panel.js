@@ -114,38 +114,72 @@ function initSettingsPanel() {
                 });
             }
 
+            let _customDropdownsInited = false;
+            let _previewBootTimer = 0;
+            const cancelDeferredPreviewBoot = () => {
+                if (_previewBootTimer) {
+                    clearTimeout(_previewBootTimer);
+                    _previewBootTimer = 0;
+                }
+            };
             /* 打开/关闭 */
             openBtn?.addEventListener('click', () => {
                 overlay.classList.add('visible');
                 const activeTab = tabsEl?.querySelector('.settings-tab.active')?.dataset?.tab || 'appearance';
-                panel.classList.add('fullscreen-mode');
+                if (!panel.classList.contains('fullscreen-mode')) panel.classList.add('fullscreen-mode');
                 if (bodyEl) {
                     bodyEl.querySelectorAll('.settings-section').forEach(s => {
-                        if (s.dataset.section === activeTab) {
-                            s.classList.add('active');
-                            s.style.display = (activeTab === 'appearance') ? 'flex' : 'block';
+                        const isAct = s.dataset.section === activeTab;
+                        if (isAct) {
+                            if (!s.classList.contains('active')) s.classList.add('active');
+                            const wantDisp = (activeTab === 'appearance') ? 'flex' : 'block';
+                            if (s.style.display !== wantDisp) s.style.display = wantDisp;
                         } else {
-                            s.classList.remove('active');
-                            s.style.display = 'none';
+                            if (s.classList.contains('active')) s.classList.remove('active');
+                            if (s.style.display !== 'none') s.style.display = 'none';
                         }
                     });
                 }
 
-                initCustomDropdowns();
-                refreshSettingsUI();
-                if (activeTab === 'appearance') {
-                    try { initPreviewEngine(); } catch(e) { logWarn('settingsPanel', e); }
-                    try { buildAppearanceControls(); } catch(e) { logWarn('settingsPanel', e); }
+                if (!_customDropdownsInited) {
+                    _customDropdownsInited = true;
+                    initCustomDropdowns();
                 }
-                try { notifyTabShow(activeTab); } catch (e) { logCatch('settingsPanel', e); }
+                refreshSettingsUI();
+                /* ★ 2026-11-29 切页流畅度：首帧立刻呈现设置壳层与控件；页签回调延至下一帧，
+                   重型迷你预览引擎延至入场动画平稳后（210ms）再启动，快速切过设置页时零挂载开销 */
+                const bootActiveTab = () => {
+                    if (!overlay.classList.contains('visible')) return;
+                    try { notifyTabShow(activeTab); } catch (e) { logCatch('settingsPanel', e); }
+                };
+                if (typeof requestAnimationFrame === 'function') {
+                    requestAnimationFrame(bootActiveTab);
+                } else {
+                    bootActiveTab();
+                }
+                cancelDeferredPreviewBoot();
+                if (activeTab === 'appearance') {
+                    _previewBootTimer = window.setTimeout(() => {
+                        _previewBootTimer = 0;
+                        if (!overlay.classList.contains('visible')) return;
+                        const curTab = tabsEl?.querySelector('.settings-tab.active')?.dataset?.tab || 'appearance';
+                        if (curTab === 'appearance') {
+                            try { initPreviewEngine(); } catch (e) { logWarn('settingsPanel', e); }
+                        }
+                    }, 210);
+                }
             });
             closeBtn?.addEventListener('click', () => {
+                cancelDeferredPreviewBoot();
                 overlay.classList.remove('visible');
                 /* 关闭时暂停预览引擎（全部退出路径统一收口，见 pausePreview） */
                 pausePreview();
             });
             if (typeof window !== 'undefined') {
-                window.addEventListener('aria:settings-close', pausePreview);
+                window.addEventListener('aria:settings-close', () => {
+                    cancelDeferredPreviewBoot();
+                    pausePreview();
+                });
             }
 
             /* ★ 重新打开新手引导向导 (OOBE) 事件绑定 */
@@ -182,6 +216,7 @@ function initSettingsPanel() {
                分区立刻拍成 display:none，交叉退场就没了。i18n 已并入 switchSettingsTab）。 */
 
             /* 初始化自定义下拉与外观控件（appearanceControlsEl 已随外观域迁至 202-settings-appearance.js） */
+            _customDropdownsInited = true;
             initCustomDropdowns();
             buildAppearanceControls();
             /* ★ i18n 静态文本应用（2026-09-22）：声明式词表扫描兜底，
@@ -195,23 +230,32 @@ function initSettingsPanel() {
 
 
                         /* ★ 初始化外观设置 PreviewEngine + 右侧控件 */
+            function ensureAppearanceControlsBuilt(mode) {
+                const host = typeof document !== 'undefined' ? document.getElementById('lyricStyleControls') : null;
+                if (!host || !host.children.length) {
+                    buildAppearanceControls();
+                } else if (mode) {
+                    try { syncModeSectionValues(mode); } catch (e) { logCatch('settingsPanel', e); }
+                }
+            }
+
             function initPreviewEngine() {
                 const activeMode = (previewEngineInstance && previewEngineInstance.currentMode) || currentViewMode || 'cover';
                 if (previewEngineInstance) {
-                    /* 已存在：恢复播放 + 设置激活模式 + 重新构建控件面板。
+                    /* 已存在：恢复播放 + 设置激活模式 + 仅同步值（不销毁重建整个视觉工坊 DOM）。
                        ★ 2026-09-27：改用 start()（内含 cancelAnimationFrame 防重链）。
                        原实现手动 isPlaying=true + loop()——loop 不查在途 rAF，一旦某条
                        关闭路径漏了 pause，这里就会叠出第二条 rAF 链，与主播放器双引擎
                        抢帧预算（用户实测「打开设置页面之后就开始卡了」的候选根因）。 */
                     try { previewEngineInstance.setMode(activeMode); } catch (e) { logCatch('settingsPanel', e); }
                     previewEngineInstance.start();
-                    buildAppearanceControls();
+                    ensureAppearanceControlsBuilt(activeMode);
                     return;
                 }
                 const container = typeof document !== 'undefined' ? document.getElementById('lyricPreviewContainer') : null;
                 if (!container || typeof PreviewEngine === 'undefined') {
                     logWarn('settingsPanel', 'PreviewEngine 未加载');
-                    buildAppearanceControls();
+                    ensureAppearanceControlsBuilt(activeMode);
                     return;
                 }
                 previewEngineInstance = new PreviewEngine(container, appSettings);
@@ -220,13 +264,18 @@ function initSettingsPanel() {
                 previewEngineInstance.onSettingChange = function(name, value, mode) {
                     syncPreviewToMain(name, value, mode);
                 };
-                /* ★ 先构建控件面板（同步 modeVars 可用），再等待 init() 完成后同步控件值 */
-                buildAppearanceControls();
+                /* ★ 若控件面板尚未构建则补建，否则仅刷新值，避免每次打开设置重排整棵外观 DOM */
+                ensureAppearanceControlsBuilt(activeMode);
                 previewEngineInstance.init().then(() => {
                     logInfo('settingsPanel', 'PreviewEngine 初始化完成');
                     const curMode = document.querySelector('#lyricStyleControls .appearance-mode-btn.active')?.dataset?.mode || activeMode;
                     if (previewEngineInstance) {
-                        if (previewEngineInstance.currentMode !== curMode || !previewEngineInstance.lineElements || previewEngineInstance.lineElements.length === 0) {
+                        const isCustomPreview = curMode === 'pv' || curMode === 'tempera' || curMode === 'tunnel'
+                            || Boolean(previewEngineInstance.visManager && previewEngineInstance.visManager.has(curMode));
+                        if (
+                            previewEngineInstance.currentMode !== curMode
+                            || (!isCustomPreview && (!previewEngineInstance.lineElements || previewEngineInstance.lineElements.length === 0))
+                        ) {
                             try { previewEngineInstance.setMode(curMode); } catch (e) { logCatch('settingsPanel', e); }
                         } else {
                             try {
@@ -234,9 +283,8 @@ function initSettingsPanel() {
                                 if (curMode === 'flyin') previewEngineInstance.flyinAutoScaleFont();
                             } catch (e) { logCatch('settingsPanel', e); }
                         }
-                        /* ★ init 完成后重新同步控件值，确保预览 DOM 已就绪 */
-                        try { buildAppearanceControls(); } catch (e) { logCatch('settingsPanel', e); }
-                        try { syncModeSectionValues(curMode); } catch (e) { logCatch('settingsPanel', e); }
+                        /* ★ init 完成后仅同步控件值（无需销毁重建全部视觉工坊控件） */
+                        try { ensureAppearanceControlsBuilt(curMode); } catch (e) { logCatch('settingsPanel', e); }
                     }
                 }).catch((e) => {
                     logWarn('settingsPanel', 'PreviewEngine.init catch:', e);
@@ -317,13 +365,13 @@ function initSettingsPanel() {
                     bodyEl.scrollTop = 0;
                 }
                 if (tabName === 'appearance') {
+                    const activeMode = (previewEngineInstance && previewEngineInstance.currentMode) || currentViewMode || 'cover';
                     try { initPreviewEngine(); } catch(e) { logWarn('settingsPanel', e); }
-                    try { buildAppearanceControls(); } catch(e) { logWarn('settingsPanel', e); }
+                    try { ensureAppearanceControlsBuilt(activeMode); } catch(e) { logWarn('settingsPanel', e); }
                 } else {
                     /* ★ 离开外观页同样要停掉预览引擎（此前只置 isPlaying=false，
                        诗镜/维度这类 VisualizerManager 预览会继续满帧跑） */
                     pausePreview();
-                    try { initCustomDropdowns(); } catch (e) { logCatch('settingsPanel', e); }
                     try { refreshSettingsUI(); } catch (e) { logCatch('settingsPanel', e); }
                     if (tabName === 'selfhost') {
                         try { initSelfhostSection(); } catch(e) { logWarn('settingsPanel', e); }
@@ -342,20 +390,21 @@ function initSettingsPanel() {
                     }
                 }
                 try { notifyTabShow(tabName); } catch (e) { logCatch('settingsPanel', e); }
-                /* ★ 语言包应用：每个 Tab 的 DOM 都是动态渲染的，切换后对新节点补跑一次
-                   静态文本映射。从原重复 Tab 处理器搬进来——放这里程序化跳转
-                   （130-playlists 直接调 switchSettingsTab('selfhost')）才同样享受到。 */
+                /* ★ 语言包应用：中文模式下 DOM 原文即中文，跳过全文档扫描，避免每次切设置页卡顿 */
+                const isNonZh = Boolean(globalThis.AriaI18n && globalThis.AriaI18n.getLanguage && globalThis.AriaI18n.getLanguage() !== 'zh-CN');
                 let langDone;
-                try {
-                    langDone = import('../core/i18n.js').then(mi => mi.applyLanguageToDocument()).catch((e) => logCatch('settingsPanel', e));
-                } catch (e) { logWarn('settingsPanel', e); }
-                /* ★ 节内锚点（阶段 2 收尾）：必须在「显示态 + i18n 文案」都定下来之后再派生 ——
-                   早一步会拿到上一个模式的组标题、或还没翻译成英文的文案
-                   （applyLanguageToDocument 是异步的，所以同步刷一次打底、promise 收尾再刷一次定稿）。 */
+                if (isNonZh) {
+                    try {
+                        langDone = import('../core/i18n.js').then(mi => mi.applyLanguageToDocument()).catch((e) => logCatch('settingsPanel', e));
+                    } catch (e) { logWarn('settingsPanel', e); }
+                }
+                /* ★ 节内锚点（阶段 2 收尾）：必须在「显示态 + i18n 文案」都定下来之后再派生 */
                 try { refreshSectionAnchors(); } catch (e) { logCatch('settingsPanel', e); }
-                Promise.resolve(langDone).finally(() => {
-                    try { refreshSectionAnchors(); } catch (e) { logCatch('settingsPanel', e); }
-                });
+                if (langDone) {
+                    Promise.resolve(langDone).finally(() => {
+                        try { refreshSectionAnchors(); } catch (e) { logCatch('settingsPanel', e); }
+                    });
+                }
             };
 
             /* ============================================================
@@ -447,7 +496,7 @@ function initSettingsPanel() {
                         appSettings.modeSettings[mode][name] = parsed;
                         const pc = typeof document !== 'undefined' ? document.querySelector('.player-container:not(.preview-player)') : null;
                         const activeMain = (typeof currentViewMode === 'string' && currentViewMode)
-                            || (pc && ['vitrail', 'astrolabe', 'prism', 'jizura', 'dimension', 'letterpress', 'pv', 'tempera', 'tunnel', 'flyin', 'wordcloud', 'lyrics', 'cover'].find(m => pc.classList.contains(`view-${m}`)))
+                            || (pc && ['hakoniwa', 'sumi', 'abyss', 'automaton', 'focalcut', 'vitrail', 'astrolabe', 'prism', 'jizura', 'dimension', 'letterpress', 'pv', 'tempera', 'tunnel', 'flyin', 'wordcloud', 'lyrics', 'cover'].find(m => pc.classList.contains(`view-${m}`)))
                             || 'cover';
                         if (activeMain === mode) {
                             applyBackgroundSettings(appSettings.modeSettings[mode]);
@@ -513,7 +562,7 @@ function initSettingsPanel() {
                         const playerContainer = typeof document !== 'undefined' ? document.querySelector('.player-container:not(.preview-player)') : null;
                         let mainMode = 'cover';
                         if (playerContainer) {
-                            const modes = ['vitrail', 'astrolabe', 'prism', 'jizura', 'dimension', 'letterpress', 'pv', 'tempera', 'tunnel', 'flyin', 'wordcloud', 'lyrics', 'cover'];
+                            const modes = ['hakoniwa', 'sumi', 'abyss', 'automaton', 'focalcut', 'vitrail', 'astrolabe', 'prism', 'jizura', 'dimension', 'letterpress', 'pv', 'tempera', 'tunnel', 'flyin', 'wordcloud', 'lyrics', 'cover'];
                             for (const m of modes) {
                                 if (playerContainer.classList.contains(`view-${m}`)) {
                                     mainMode = m;

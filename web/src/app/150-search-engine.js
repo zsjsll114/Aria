@@ -10,6 +10,8 @@ import { fetchKugouVendorSearch, proxyFetch, searchKugouSongs } from '../service
 import { artistSearchSupported, searchArtists } from '../services/artistApi.js';
 import { adoptVkeysMvFields, mvSearchSupported, searchMvsForWord } from '../services/mvApi.js';
 import { selfhostKeyOf } from '../services/playSource.js';
+import { EXTRA_SOURCE_IDS, EXTRA_SOURCE_LABELS, isExtraSource, isPlatformEnabledCached, searchExtraSource } from '../services/extraSourcesApi.js';
+import { sourceTabInnerHtml } from '../utils/platformIcons.js';
 import { getSelfhostOptions } from './selfhost-runtime.js';
 import { favoritesOverlay, searchBtn, searchInput, searchResultsEl, sourceBtns, searchOverlay } from './30-dom-refs.js';
 import { closeSearch, getFavorites, hideResults, openSearch, saveFavorites, setHint, showResults, showResultsSkeleton, updateFavoriteBtn } from './120-search-results.js';
@@ -56,13 +58,22 @@ if (typeof window !== "undefined") window.addEventListener('keydown', (e) => {
            获取后可插入到 getPlaylists() 返回列表中，并加 .tag='推荐' 标记
         */
 /* 搜索缓存：按音源缓存关键词与已加载的真实后端分页数据 */
-globalThis.lastSearchKeyword = { tencent: '', netease: '', kugou: '', kuwo: '' };
+globalThis.lastSearchKeyword = {
+    tencent: '', netease: '', kugou: '', kuwo: '',
+    bodian: '', ytmusic: '', spotify: '', qishui: '', apple: '', feiniu: '', lx: '', navidrome: '',
+};
 
 /* 各源真实后端分页单页上限（2026-08 实测）：QQ=60 网易=20 酷狗=100
    ★ 酷我（=99）已于 2026-10-03 从搜索移除，表项保留仅为兼容旧缓存。 */
-const SOURCE_PAGE_SIZE = { tencent: 60, netease: 20, kugou: 100, kuwo: 99 };
+const SOURCE_PAGE_SIZE = {
+    tencent: 60, netease: 20, kugou: 100, kuwo: 99,
+    bodian: 30, ytmusic: 30, spotify: 30, qishui: 30, apple: 30, feiniu: 30, lx: 30, navidrome: 30,
+};
 /* 每源结构：{ keyword, pages:{1:[...],2:[...]}, pageSize, lastFull, curPage, busy } */
-globalThis.searchPageCache = { tencent: null, netease: null, kugou: null, kuwo: null };
+globalThis.searchPageCache = {
+    tencent: null, netease: null, kugou: null, kuwo: null,
+    bodian: null, ytmusic: null, spotify: null, qishui: null, apple: null, feiniu: null, lx: null, navidrome: null,
+};
 /* ★ "这个源的这次搜索正在飞"标记**挂在 cache 对象上**（cache.busy），不再是全局单变量。
    全局 `searchPagingBusy` 有过一个真实缺陷（2026-10-03 定位）：用户在 A 源搜索飞行
    途中点 B 源按钮 → searchSongs 建了 B 的 cache、铺了骨架屏 → goToSearchPage(1) 看见
@@ -91,23 +102,69 @@ globalThis.searchPage = 1;
 /* ★ 酷我（2026-10-03 移除）：曲库偏、命中率低，用户判定「太鸡肋」→ 只从**搜索**里摘掉
    入口（index.html 的按钮 + 这张表），酷我作为**歌词/兜底取链**的链路原样保留
    （170-lyric-sources / 175-track-index-online 仍在用，删表项会让它们判成非法源）。 */
-const SEARCH_SOURCES = ['tencent', 'netease', 'kugou'];
+const CORE_SEARCH_SOURCES = ['tencent', 'netease', 'kugou'];
+const SEARCH_SOURCES = [...CORE_SEARCH_SOURCES, ...EXTRA_SOURCE_IDS];
 let searchSourceUserChosen = false;   /* 用户是否显式点过音源按钮（粘性开关） */
 function isSearchSource(s) { return SEARCH_SOURCES.includes(s); }
+function getEnabledSearchSources() {
+    return SEARCH_SOURCES.filter(s => isPlatformEnabledCached(s));
+}
 function sourcePlaceholder(src) {
-    return src === 'tencent' ? '搜索QQ音乐歌曲...'
-        : (src === 'kugou' ? '搜索酷狗音乐歌曲...' : '搜索网易云音乐歌曲...');
+    if (src === 'tencent') return '搜索QQ音乐歌曲...';
+    if (src === 'kugou') return '搜索酷狗音乐歌曲...';
+    if (src === 'netease') return '搜索网易云音乐歌曲...';
+    const label = EXTRA_SOURCE_LABELS[src];
+    return label ? `搜索 ${label} 歌曲...` : '搜索歌曲...';
+}
+/* 同步动态音源标签栏：未启用平台隐藏，已启用扩展源按需挂载按钮 */
+function syncDynamicSearchSourceTabs() {
+    const host = searchOverlay ? searchOverlay.querySelector('.source-toggle') : null;
+    if (host) {
+        for (const coreSrc of CORE_SEARCH_SOURCES) {
+            const btn = host.querySelector(`.source-btn[data-source="${coreSrc}"]`);
+            if (btn) btn.hidden = !isPlatformEnabledCached(coreSrc);
+        }
+        for (const extraSrc of EXTRA_SOURCE_IDS) {
+            const enabled = isPlatformEnabledCached(extraSrc);
+            let btn = host.querySelector(`.source-btn[data-source="${extraSrc}"]`);
+            if (enabled) {
+                if (!btn) {
+                    btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.className = 'source-btn';
+                    btn.dataset.source = extraSrc;
+                    btn.innerHTML = sourceTabInnerHtml(extraSrc, EXTRA_SOURCE_LABELS[extraSrc] || extraSrc);
+                    host.appendChild(btn);
+                }
+                btn.hidden = false;
+            } else if (btn) {
+                btn.remove();
+            }
+        }
+    }
+    const enabledList = getEnabledSearchSources();
+    if (enabledList.length && !enabledList.includes(searchSource)) {
+        searchSource = enabledList[0];
+        if (searchOverlay && searchOverlay.classList.contains('visible')) {
+            refreshSearchSourceView();
+        }
+    }
+    syncSearchSourceUI();
 }
 /* 同步音源按钮高亮 + 输入框占位（纯 UI，不发请求、不改结果区） */
 function syncSearchSourceUI() {
-    sourceBtns?.forEach(b => b.classList.toggle('active', b.dataset.source === searchSource));
+    const liveBtns = searchOverlay ? searchOverlay.querySelectorAll('.source-toggle .source-btn') : sourceBtns;
+    liveBtns?.forEach(b => b.classList.toggle('active', b.dataset.source === searchSource));
     if (searchInput) searchInput.placeholder = sourcePlaceholder(searchSource);
 }
 /* 打开面板时校正搜索音源：用户还没选过就用「正在播放的平台」，选过就保持不动。
    无论如何都保证落到一个合法源上（自愈），这就是「一个源都不亮」的修复点。 */
 function resolveSearchSource(playbackSrc) {
-    if (!searchSourceUserChosen && isSearchSource(playbackSrc)) searchSource = playbackSrc;
-    if (!isSearchSource(searchSource)) searchSource = 'tencent';   /* 自愈兜底 */
+    syncDynamicSearchSourceTabs();
+    const enabledList = getEnabledSearchSources();
+    const valid = (s) => isSearchSource(s) && (!enabledList.length || enabledList.includes(s));
+    if (!searchSourceUserChosen && valid(playbackSrc)) searchSource = playbackSrc;
+    if (!valid(searchSource)) searchSource = enabledList[0] || 'tencent';   /* 自愈兜底 */
     syncSearchSourceUI();
     return searchSource;
 }
@@ -124,10 +181,17 @@ function setSearchSource(src) {
 }
 function refreshSearchSourceView() {
     if (!searchOverlay || !searchOverlay.classList.contains('visible')) return;
-    /* ★ 切换音源时保留用户当前输入词（不再强行覆写成目标源的历史 lastSearchKeyword，
-       避免切源瞬间把别的源或过期关键词的旧结果顶出来挡住屏幕）；仅当目标源正好缓存了
-       当前输入词的搜索结果时才直接恢复，否则彻底清空上次结果并切回该源的历史/联想视图。 */
-    const word = searchInput ? searchInput.value.trim() : '';
+    /* ★ 切换音源时优先取当前搜索关键词（兼容 Workspace Hub 顶栏全局搜索框与旧搜索框）：
+       · 目标源已缓存当前词 → 瞬间恢复结果；
+       · 当前存在关键词但目标源尚无缓存 → 自动发起该音源的搜索（此前直接清空并退回空白历史区，
+         在顶栏搜索模式下造成点击 YouTube Music 等扩展源「无反应」的假死体验）；
+       · 关键词为空 → 正常展示热词与该源历史。 */
+    const globalEl = typeof document !== 'undefined' ? document.getElementById('ariaGlobalSearchInput') : null;
+    const globalWord = (globalEl && 'value' in globalEl) ? String(globalEl.value || '').trim() : '';
+    const word = (searchInput ? searchInput.value.trim() : '') || globalWord;
+    if (word && searchInput && searchInput.value.trim() !== word) {
+        searchInput.value = word;
+    }
     const c = searchPageCache[searchSource];
     const loaded = (word && c && c.keyword === word) ? getLoadedSearchResults() : [];
     if (loaded.length) {
@@ -136,6 +200,8 @@ function refreshSearchSourceView() {
         renderSearchResults(loaded);
         /* 切回一个「歌曲有缓存但卡片还没拉过」的源时补拉（缓存命中不经过 goToSearchPage） */
         ensureSearchExtras(searchSource, c.keyword, loaded);
+    } else if (word) {
+        searchSongs();
     } else {
         searchResultsCache = [];
         hideResults();
@@ -168,6 +234,17 @@ function restoreCachedSearchResults() {
 globalThis.__restoreCachedSearchResults = restoreCachedSearchResults;
 
 async function fetchSourcePage(source, word, page) {
+    /* ★ 新增 8 平台严格走本机 GitHub 仓库侧车或自建服务器，不回退公网在线源 */
+    if (isExtraSource(source)) {
+        const res = await searchExtraSource(source, word, page, SOURCE_PAGE_SIZE[source] || 30);
+        if (!res.ok) {
+            throw new Error(res.err || `${EXTRA_SOURCE_LABELS[source] || source}搜索失败`);
+        }
+        if (Array.isArray(res.list) && res.list.length) {
+            return res.list.map(it => (it && !it.source ? { ...it, source } : it));
+        }
+        throw new Error(`${EXTRA_SOURCE_LABELS[source] || source}搜索暂无结果，可尝试点击顶部音源切换`);
+    }
     /* ★ 不再静默切换到其它源：
        用户选"QQ音乐"就是想搜 QQ 的歌——接口无结果/失败时明确报错提示，由用户自行切换音源，
        避免"搜索接到别家去"(接过去后常遇到 VIP 播不了、没歌词的双重问题)。 */
@@ -237,7 +314,13 @@ async function fetchVkeysSearchPage(source, word, page) {
            否则 https/tauri 页面 mixed-content 拦图（CDN https 已实测 200） */
         if (source === 'netease') {
             for (const it of okList) {
-                if (it && typeof it.cover === 'string') it.cover = it.cover.replace(/^http:\/\//, 'https://');
+                if (it && typeof it.cover === 'string') {
+                    let c = it.cover.replace(/^http:\/\//, 'https://');
+                    if (/^https?:\/\/p\d+\.music\.126\.net\/[^?]+\.(?:jpg|jpeg|png|webp)$/i.test(c)) {
+                        c += '?param=300y300';
+                    }
+                    it.cover = c;
+                }
             }
         }
         /* ★ vkeys 条目的歌手字段形状与自建 vendor 不同（2026-10-03 实测）：
@@ -366,6 +449,10 @@ async function fetchVendorSearchPage(source, word, page, want) {
             list = raw.map(it => {
                 const al = it.al || it.album || {};
                 const pic = al.picUrl || '';
+                let normPic = pic ? pic.replace(/^http:\/\//, 'https://') : '';
+                if (/^https?:\/\/p\d+\.music\.126\.net\/[^?]+\.(?:jpg|jpeg|png|webp)$/i.test(normPic)) {
+                    normPic += '?param=300y300';
+                }
                 const ars = Array.isArray(it.ar) ? it.ar : (Array.isArray(it.artists) ? it.artists : []);
                 return {
                     id: String(it.id),
@@ -373,7 +460,7 @@ async function fetchVendorSearchPage(source, word, page, want) {
                     singer: ars.map(a => a.name).join('/'),
                     artists: ars.map(a => ({ id: String(a.id || ''), mid: '', name: a.name || '' })).filter(a => a.name),
                     album: al.name || '',
-                    cover: pic ? pic.replace(/^http:\/\//, 'https://') : '',
+                    cover: normPic,
                     interval: Math.round((it.dt || it.duration || 0) / 1000),
                     /* ★ 这首歌自己的 MV id（2026-10-04）：/cloudsearch 的歌曲对象带 `mv`
                        字段（实测「成都」=5619601），0 表示没有 MV。
@@ -499,16 +586,24 @@ async function goToSearchPage(p) {
     }
 }
 
-sourceBtns?.forEach(btn => {
-            btn?.addEventListener('click', () => {
-                /* ★ 只改搜索页音源，不再顺手改写 currentSource（那是播放平台，
-                   被搜索页覆盖会让「正在播放」的来源判定失真）。
-                   走 setSearchSource：里面置「用户已选」粘性位 + 刷新视图
-                   （占位文案 / 该源缓存 / 该源历史），与 120 打开面板时的
-                   resolveSearchSource 共用同一套状态。 */
-                if (!setSearchSource(btn.dataset.source)) syncSearchSourceUI();
-            });
+const _searchSourceHost = searchOverlay ? searchOverlay.querySelector('.source-toggle') : null;
+if (_searchSourceHost) {
+    _searchSourceHost.addEventListener('click', (e) => {
+        const btn = e.target && e.target.closest ? e.target.closest('.source-btn[data-source]') : null;
+        if (!btn) return;
+        if (!setSearchSource(btn.dataset.source)) syncSearchSourceUI();
+    });
+} else {
+    sourceBtns?.forEach(btn => {
+        btn?.addEventListener('click', () => {
+            if (!setSearchSource(btn.dataset.source)) syncSearchSourceUI();
         });
+    });
+}
+if (typeof window !== 'undefined') {
+    window.addEventListener('aria-sources-changed', syncDynamicSearchSourceTabs);
+}
+syncDynamicSearchSourceTabs();
 
 /* 搜索按钮 & 回车 */
 searchBtn?.addEventListener('click', searchSongs);
@@ -521,12 +616,15 @@ searchInput?.addEventListener('keydown', (e) => {
         });
 
 async function searchSongs() {
-            const word = searchInput.value.trim();
+            const globalEl = typeof document !== 'undefined' ? document.getElementById('ariaGlobalSearchInput') : null;
+            const globalWord = (globalEl && 'value' in globalEl) ? String(globalEl.value || '').trim() : '';
+            const word = ((searchInput && searchInput.value) || '').trim() || globalWord;
+            if (word && searchInput && searchInput.value.trim() !== word) searchInput.value = word;
             if (!word) { setHint('请输入关键词'); return; }
             lastSearchKeyword[searchSource] = word;
             addSearchHistory(searchSource, word);
             hideSearchHistory();
-            searchBtn.disabled = true;
+            if (searchBtn) searchBtn.disabled = true;
             /* ★ 原为 hideResults()（清空 = 1~3 秒纯空白）。改为列表骨架，
                并走 005-skeleton 的时序规范：本机/缓存快响应不会闪骨架。
                ★ 2026-10-04：连带把「歌手 / MV」两排的骨架一起铺上（prefix）——
@@ -545,7 +643,7 @@ async function searchSongs() {
                 logError('searchEngine', '搜索出错:', err);
                 setHint('搜索失败，请检查网络');
             } finally {
-                searchBtn.disabled = false;
+                if (searchBtn) searchBtn.disabled = false;
             }
         }
 
@@ -758,6 +856,7 @@ async function fetchArtistCards(source, keyword, songs) {
  * （歌手 92px / 圆头像 64px，MV 168px / 16:9 缩略图，见 styles/mv.css），
  * 否则内容填进来时这一排会"跳一下"。 */
 function extraRowsSkeletonInner(src) {
+    if (isExtraSource(src)) return '';
     if (typeof Aria === 'undefined' || typeof Aria.__skeleton !== 'function') return '';
     const card = (cls) => `<div class="sk-shelf-card ${cls}"><div class="sk sk-banner"></div><div class="sk sk-line"></div></div>`;
     let html = '';
@@ -782,6 +881,7 @@ function searchExtraRowsSkeletonHtml(src) {
 /* 两排卡片的 HTML。**只读 extras 缓存**（不做任何请求）：
    请求由 ensureSearchExtras 负责，这里被 renderSearchResults 同步调用。 */
 function extraRowsHtml(src) {
+    if (isExtraSource(src)) return '';
     const ex = (globalThis.searchExtras && globalThis.searchExtras[src]) || null;
     const artists = (ex && ex.artists) || [];
     const mvs = (ex && ex.mvs) || [];
@@ -889,7 +989,7 @@ function _fillExtraRowsWhenReady(src) {
 
 async function ensureSearchExtras(src, keyword, songs) {
     const word = String(keyword || '').trim();
-    if (!word || !globalThis.searchExtras) return;
+    if (!word || !globalThis.searchExtras || isExtraSource(src)) return;
     const cur = globalThis.searchExtras[src];
     if (cur && cur.keyword === word && (cur.pending || cur.done)) return;   /* 同一词只拉一次 */
     const bucket = { keyword: word, pending: true, done: false, artists: [], mvs: [] };

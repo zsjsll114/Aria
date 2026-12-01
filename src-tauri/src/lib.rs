@@ -111,50 +111,108 @@ fn hide_console(cmd: &mut Command) -> &mut Command {
     cmd
 }
 fn spawn_sidecars() -> (Option<Child>, Option<Child>) {
-    let root = match project_root() {
-        Some(r) => r,
-        None => {
-            eprintln!("[sidecar] cannot resolve project root");
-            return (None, None);
-        }
-    };
     let app = app_dir();
 
-    let py_cmd = {
-        let bundled_server = app.join("server.exe");
-        if bundled_server.is_file() {
-            // 绿色版：server.exe 的 PyInstaller PROJECT_DIR == exe 所在目录 == app
-            hide_console(Command::new(&bundled_server).current_dir(&app)).spawn()
-        } else {
-            #[cfg(target_os = "windows")]
-            let p = hide_console(Command::new("python").current_dir(&root).arg("server.py")).spawn();
-            #[cfg(not(target_os = "windows"))]
-            let p = Command::new("python3").current_dir(&root).arg("server.py").spawn();
-            p
-        }
-    };
-
-    let node_cmd = {
-        let bundled_node = app.join("runtime").join("node.exe");
-        if bundled_node.is_file() {
-            // 绿色版：便携 node + exe 同级 scripts/
-            hide_console(Command::new(&bundled_node)
-                .current_dir(&app)
-                .arg("scripts/shazam-server.mjs")).spawn()
-        } else {
-            #[cfg(target_os = "windows")]
-            let n = hide_console(Command::new("node").current_dir(&root).arg("scripts/shazam-server.mjs")).spawn();
-            #[cfg(not(target_os = "windows"))]
-            let n = Command::new("node").current_dir(&root).arg("scripts/shazam-server.mjs").spawn();
-            n
-        }
+    /* ★ 2026-11-30 关键修复（绿色版浅目录打不开报错 8001 超时）：
+       便携版必须优先检查同级 server.exe，绝对不能先调 project_root()（要向上跳 4 级目录）；
+       否则用户解压到 D:\AriaPortable\ 或 C:\AriaPortable\ 时 project_root() 返回 None，
+       直接提前 return (None, None)，导致 server.exe 根本没启动、45 秒后误报 8001 端口被占用！ */
+    let bundled_server = app.join("server.exe");
+    let py_cmd = if bundled_server.is_file() {
+        hide_console(Command::new(&bundled_server).current_dir(&app)).spawn()
+    } else {
+        let root = match project_root() {
+            Some(r) => r,
+            None => {
+                eprintln!("[sidecar] server.exe not found in {:?} and cannot resolve dev project root", app);
+                return (None, None);
+            }
+        };
+        #[cfg(target_os = "windows")]
+        let p = hide_console(Command::new("python").current_dir(&root).arg("server.py")).spawn();
+        #[cfg(not(target_os = "windows"))]
+        let p = Command::new("python3").current_dir(&root).arg("server.py").spawn();
+        p
     };
 
     match py_cmd {
-        Ok(c) => (Some(c), node_cmd.ok()),
+        Ok(c) => (Some(c), None),
         Err(e) => {
             eprintln!("[sidecar] server spawn failed: {e}");
-            (None, node_cmd.ok())
+            (None, None)
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn apply_windows_frame_fix(window: &tauri::WebviewWindow) {
+    #[repr(C)]
+    struct OsVersionInfoW {
+        dw_os_version_info_size: u32,
+        dw_major_version: u32,
+        dw_minor_version: u32,
+        dw_build_number: u32,
+        dw_platform_id: u32,
+        sz_csd_version: [u16; 128],
+    }
+    #[repr(C)]
+    struct Margins {
+        cx_left_width: i32,
+        cx_right_width: i32,
+        cy_top_height: i32,
+        cy_bottom_height: i32,
+    }
+    #[link(name = "ntdll")]
+    extern "system" {
+        fn RtlGetVersion(lp_version_information: *mut OsVersionInfoW) -> i32;
+    }
+    #[link(name = "dwmapi")]
+    extern "system" {
+        fn DwmExtendFrameIntoClientArea(hwnd: isize, p_mar_inset: *const Margins) -> i32;
+        fn DwmSetWindowAttribute(
+            hwnd: isize,
+            dw_attribute: u32,
+            pv_attribute: *const std::ffi::c_void,
+            cb_attribute: u32,
+        ) -> i32;
+    }
+
+    let mut info = OsVersionInfoW {
+        dw_os_version_info_size: std::mem::size_of::<OsVersionInfoW>() as u32,
+        dw_major_version: 0,
+        dw_minor_version: 0,
+        dw_build_number: 0,
+        dw_platform_id: 0,
+        sz_csd_version: [0; 128],
+    };
+    let is_win11 = unsafe { RtlGetVersion(&mut info) == 0 && info.dw_build_number >= 22000 };
+
+    if let Ok(hwnd_handle) = window.hwnd() {
+        let hwnd = hwnd_handle.0 as isize;
+        if is_win11 {
+            // Windows 11+: 启用原生圆角（DWMWCP_ROUND = 2）
+            let pref: u32 = 2;
+            unsafe {
+                let _ = DwmSetWindowAttribute(
+                    hwnd,
+                    33,
+                    &pref as *const u32 as *const std::ffi::c_void,
+                    std::mem::size_of::<u32>() as u32,
+                );
+            }
+        } else {
+            // Windows 10: 关闭默认 DWM 阴影并归零非客户区玻璃扩展边距，
+            // 彻底消除 transparent + decorations:false 窗口外圈的无色矩形边框
+            let _ = window.set_shadow(false);
+            let zero = Margins {
+                cx_left_width: 0,
+                cx_right_width: 0,
+                cy_top_height: 0,
+                cy_bottom_height: 0,
+            };
+            unsafe {
+                let _ = DwmExtendFrameIntoClientArea(hwnd, &zero);
+            }
         }
     }
 }
@@ -227,7 +285,7 @@ fn sidecar_stop(state: tauri::State<'_, SidecarState>) -> bool {
     true
 }
 
-/* ================= 桌面歌词窗口控制 ================= */
+/* ================= 桌面歌词窗口控制（2026-11-29 改为懒创建 + 关闭即销毁，省 55MB 常驻内存） ================= */
 
 #[tauri::command]
 fn desktop_lyrics_show(
@@ -236,23 +294,36 @@ fn desktop_lyrics_show(
     x: Option<f64>,
     y: Option<f64>,
 ) -> Result<(), String> {
-    let win = app
-        .get_webview_window("desktop_lyrics")
-        .ok_or_else(|| "desktop_lyrics window not found".to_string())?;
-    if let (Some(x), Some(y)) = (x, y) {
-        use tauri::LogicalPosition;
-        let _ = win.set_position(LogicalPosition::new(x, y));
-    }
     if show {
-        /* ★ 自愈：该窗口与主窗口同期创建，启动时服务未就绪可能停在连接错误页。
-           显示前若当前 URL 不是 lyrics.html 则补一次导航，避免桌面歌词空白。 */
+        let win = if let Some(existing) = app.get_webview_window("desktop_lyrics") {
+            existing
+        } else {
+            /* ★ 必须用 localhost 而不是 127.0.0.1：见 AGENTS.md Origin 白名单约束 */
+            let url = tauri::Url::parse("http://localhost:8001/lyrics.html")
+                .map_err(|e| e.to_string())?;
+            let builder = tauri::WebviewWindowBuilder::new(
+                &app,
+                "desktop_lyrics",
+                tauri::WebviewUrl::External(url),
+            )
+            .title("Aria 桌面歌词")
+            .inner_size(920.0, 96.0)
+            .decorations(false)
+            .transparent(true)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .resizable(false)
+            .shadow(false)
+            .focused(false)
+            .visible(false);
+            builder.build().map_err(|e| e.to_string())?
+        };
+        if let (Some(x), Some(y)) = (x, y) {
+            use tauri::LogicalPosition;
+            let _ = win.set_position(LogicalPosition::new(x, y));
+        }
         if let Ok(cur) = win.url() {
             if cur.path() != "/lyrics.html" {
-                /* ★ 必须用 localhost 而不是 127.0.0.1：Gemini 反代 Worker
-                   （docs/cf-gemini-auth-worker.js）有 ALLOWED_ORIGINS 来源白名单，
-                   线上配置是 http://localhost:8001。改用 127.0.0.1 会让浏览器的
-                   Origin 变成 http://127.0.0.1:8001 → 403 "Forbidden: origin not allowed"
-                   （AI 功能整体失效）。后端仍只绑 127.0.0.1 回环，安全性不受影响。 */
                 if let Ok(u) = tauri::Url::parse("http://localhost:8001/lyrics.html") {
                     let _ = win.navigate(u);
                 }
@@ -260,10 +331,312 @@ fn desktop_lyrics_show(
         }
         let _ = win.show();
         let _ = win.set_always_on_top(true);
-    } else {
-        let _ = win.hide();
+    } else if let Some(win) = app.get_webview_window("desktop_lyrics") {
+        /* 关掉桌面歌词时直接销毁 WebView 窗口，立即释放整条 ~55MB WebView2 渲染进程 */
+        let _ = win.close();
     }
     Ok(())
+}
+
+/* ================= 桌面小组件多窗口管理（懒创建 + 关闭即销毁，0MB 空闲占用） ================= */
+
+fn widget_window_label(kind: &str) -> Result<String, String> {
+    match kind {
+        "island" | "vinyl" | "card" | "spectrum" => Ok(format!("widget_{}", kind)),
+        _ => Err(format!("unsupported widget kind: {}", kind)),
+    }
+}
+
+#[tauri::command]
+fn desktop_widget_open(
+    app: tauri::AppHandle,
+    kind: String,
+    width: f64,
+    height: f64,
+    x: Option<f64>,
+    y: Option<f64>,
+    always_on_top: Option<bool>,
+) -> Result<(), String> {
+    let label = widget_window_label(&kind)?;
+    let title = match kind.as_str() {
+        "island" => "Aria 灵动音乐岛",
+        "vinyl" => "Aria 黑胶唱片小组件",
+        "card" => "Aria 迷你封面卡片",
+        "spectrum" => "Aria 桌面频谱条",
+        _ => "Aria 小组件",
+    };
+    let on_top = always_on_top.unwrap_or(true);
+    let target_url = format!("http://localhost:8001/widget.html?kind={}", kind);
+    let parsed_url = tauri::Url::parse(&target_url).map_err(|e| e.to_string())?;
+
+    let win = if let Some(existing) = app.get_webview_window(&label) {
+        existing
+    } else {
+        let builder = tauri::WebviewWindowBuilder::new(
+            &app,
+            &label,
+            tauri::WebviewUrl::External(parsed_url.clone()),
+        )
+        .title(title)
+        .inner_size(width.max(180.0), height.max(48.0))
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(on_top)
+        .skip_taskbar(true)
+        .resizable(false)
+        .shadow(false)
+        .focused(false)
+        .visible(false);
+        builder.build().map_err(|e| e.to_string())?
+    };
+
+    if let (Some(lx), Some(ly)) = (x, y) {
+        use tauri::LogicalPosition;
+        let _ = win.set_position(LogicalPosition::new(lx, ly));
+    } else if kind == "island" {
+        /* 灵动岛默认水平居中贴近屏幕顶部 */
+        if let Ok(Some(mon)) = win.primary_monitor() {
+            let sc = mon.scale_factor().max(1.0);
+            let mon_w = mon.size().width as f64 / sc;
+            let lx = ((mon_w - width) * 0.5).max(12.0);
+            use tauri::LogicalPosition;
+            let _ = win.set_position(LogicalPosition::new(lx, 12.0));
+        }
+    }
+    let _ = win.set_always_on_top(on_top);
+    let _ = win.show();
+    Ok(())
+}
+
+#[tauri::command]
+fn desktop_widget_close(app: tauri::AppHandle, kind: String) -> Result<(), String> {
+    let label = widget_window_label(&kind)?;
+    if let Some(win) = app.get_webview_window(&label) {
+        let _ = win.close();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn desktop_widget_set_top(
+    app: tauri::AppHandle,
+    kind: String,
+    always_on_top: bool,
+) -> Result<(), String> {
+    let label = widget_window_label(&kind)?;
+    if let Some(win) = app.get_webview_window(&label) {
+        win.set_always_on_top(always_on_top)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn desktop_widget_click_through(
+    app: tauri::AppHandle,
+    kind: String,
+    enable: bool,
+) -> Result<(), String> {
+    let label = widget_window_label(&kind)?;
+    if let Some(win) = app.get_webview_window(&label) {
+        win.set_ignore_cursor_events(enable)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn desktop_widget_resize(
+    win: tauri::WebviewWindow,
+    w: f64,
+    h: f64,
+    x: Option<f64>,
+) -> Result<(), String> {
+    use tauri::{LogicalSize, PhysicalPosition};
+    let pos = win.outer_position().map_err(|e| e.to_string())?;
+    win.set_size(LogicalSize::new(w.max(180.0), h.max(48.0)))
+        .map_err(|e| e.to_string())?;
+    if let Some(xl) = x {
+        let scale = win.scale_factor().unwrap_or(1.0).max(1.0);
+        let x_phys = (xl * scale).round() as i32;
+        let _ = win.set_position(PhysicalPosition::new(x_phys, pos.y));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn desktop_widget_focus_main(app: tauri::AppHandle) -> Result<(), String> {
+    if let Some(main_win) = app.get_webview_window("main") {
+        let _ = main_win.unminimize();
+        let _ = main_win.show();
+        let _ = main_win.set_focus();
+    }
+    Ok(())
+}
+
+/* ================= WebView2 麦克风误拒自愈 + 系统隐私快捷入口 ================= */
+
+/// 扫描并清除 WebView2 用户配置里对本机 `localhost:8001` 的麦克风拦截记录（setting == 2）。
+/// WebView2 无地址栏锁图标，用户一旦误点「拒绝」将永久无法录音；在应用启动前（WebView2
+/// 读取 Preferences 之前）自动自愈，彻底杜绝「误拒变砖」。
+fn heal_webview_mic_denial() -> (bool, String) {
+    #[cfg(target_os = "windows")]
+    {
+        let local_app = match std::env::var("LOCALAPPDATA") {
+            Ok(v) if !v.is_empty() => std::path::PathBuf::from(v),
+            _ => return (false, String::new()),
+        };
+        let candidates = [
+            local_app.join("com.lyrics.player").join("EBWebView").join("Default").join("Preferences"),
+            local_app.join("Aria").join("EBWebView").join("Default").join("Preferences"),
+        ];
+        for pref_path in candidates {
+            if !pref_path.is_file() {
+                continue;
+            }
+            let Ok(raw) = std::fs::read_to_string(&pref_path) else {
+                continue;
+            };
+            let Ok(mut root) = serde_json::from_str::<serde_json::Value>(&raw) else {
+                continue;
+            };
+            let mut changed = false;
+            if let Some(mic_map) = root
+                .get_mut("profile")
+                .and_then(|v| v.get_mut("content_settings"))
+                .and_then(|v| v.get_mut("exceptions"))
+                .and_then(|v| v.get_mut("media_stream_mic"))
+                .and_then(|v| v.as_object_mut())
+            {
+                let keys: Vec<String> = mic_map.keys().cloned().collect();
+                for k in keys {
+                    if k.contains("localhost:8001") || k.contains("127.0.0.1:8001") {
+                        let is_blocked = mic_map
+                            .get(&k)
+                            .and_then(|v| v.get("setting"))
+                            .and_then(|s| s.as_i64())
+                            == Some(2);
+                        if is_blocked {
+                            mic_map.remove(&k);
+                            changed = true;
+                        }
+                    }
+                }
+            }
+            if changed {
+                if let Ok(serialized) = serde_json::to_string(&root) {
+                    if std::fs::write(&pref_path, serialized).is_ok() {
+                        eprintln!("[mic-heal] cleared blocked mic permission in {}", pref_path.display());
+                        return (true, pref_path.display().to_string());
+                    }
+                }
+            }
+        }
+    }
+    (false, String::new())
+}
+
+#[derive(serde::Serialize)]
+struct MicResetResult {
+    healed: bool,
+    path: String,
+}
+
+#[tauri::command]
+fn reset_mic_permission() -> MicResetResult {
+    let (healed, path) = heal_webview_mic_denial();
+    MicResetResult { healed, path }
+}
+
+#[tauri::command]
+fn open_mic_settings() -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        let mut cmd = Command::new("cmd");
+        hide_console(&mut cmd)
+            .args(["/C", "start", "", "ms-settings:privacy-microphone"])
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// 读取启动屏外观主题快照（先读 cache/splash_theme.json，缺失时按 cache/mods_state.json 兜底推导），
+/// 解决 splash.html (tauri://localhost) 与主界面 (http://localhost:8001) 不同源导致外观启动屏失配问题。
+fn load_splash_theme_json() -> Option<String> {
+    let mut dirs = Vec::new();
+    let ad = app_dir();
+    if !ad.as_os_str().is_empty() {
+        dirs.push(ad);
+    }
+    if let Some(pr) = project_root() {
+        dirs.push(pr);
+    }
+    for base in &dirs {
+        let sp = base.join("cache").join("splash_theme.json");
+        if sp.is_file() {
+            if let Ok(raw) = std::fs::read_to_string(&sp) {
+                if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+                    if val.get("modId").and_then(|v| v.as_str()).map(|s| !s.is_empty()).unwrap_or(false) {
+                        return Some(val.to_string());
+                    }
+                }
+            }
+        }
+    }
+    /* 兜底：首次升级尚无 splash_theme.json 时，按 cache/mods_state.json 中已启用的官方外观模组推导 */
+    for base in &dirs {
+        let ms = base.join("cache").join("mods_state.json");
+        if !ms.is_file() {
+            continue;
+        }
+        let Ok(raw) = std::fs::read_to_string(&ms) else { continue };
+        let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else { continue };
+        let mod_id = val.get("activeAppearanceModId")
+            .or_else(|| val.get("active_appearance_mod_id"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        if mod_id == "ios26-liquid-glass" {
+            let tone = val.get("modSettings")
+                .and_then(|m| m.get(mod_id))
+                .and_then(|s| s.get("glassTone"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("apple-dark");
+            let is_light = tone.contains("light");
+            let is_blue = tone.contains("tahoe");
+            let accent = if is_blue { if is_light { "#007aff" } else { "#0a84ff" } } else { if is_light { "#fa2d48" } else { "#ff375f" } };
+            let snap = serde_json::json!({
+                "modId": mod_id,
+                "mode": if is_light { "light" } else { "dark" },
+                "bg": if is_light { "radial-gradient(66% 56% at 50% 44%, rgba(255, 255, 255, 0.96) 0%, #eaedf4 100%)" } else { "radial-gradient(66% 56% at 50% 44%, rgba(30, 36, 52, 0.62) 0%, #080a10 100%)" },
+                "fg": if is_light { "#16181d" } else { "rgba(248, 250, 255, 0.95)" },
+                "muted": if is_light { "rgba(22, 24, 29, 0.54)" } else { "rgba(235, 240, 255, 0.48)" },
+                "accent": accent,
+                "surface": if is_light { "rgba(255, 255, 255, 0.64)" } else { "rgba(255, 255, 255, 0.10)" },
+                "border": if is_light { "rgba(255, 255, 255, 0.90)" } else { "rgba(255, 255, 255, 0.24)" }
+            });
+            return Some(snap.to_string());
+        } else if mod_id == "google-material-ui" {
+            let color_mode = val.get("modSettings")
+                .and_then(|m| m.get(mod_id))
+                .and_then(|s| s.get("colorMode"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("dark");
+            let is_light = color_mode == "light";
+            let snap = serde_json::json!({
+                "modId": mod_id,
+                "mode": if is_light { "light" } else { "dark" },
+                "bg": if is_light { "#fef7ff" } else { "#141218" },
+                "fg": if is_light { "#1d1b20" } else { "#e6e0e9" },
+                "muted": if is_light { "#49454f" } else { "#cac4d0" },
+                "accent": if is_light { "#6750a4" } else { "#d0bcff" },
+                "surface": if is_light { "#f3edf7" } else { "#211f26" },
+                "border": if is_light { "#cac4d0" } else { "#49454f" }
+            });
+            return Some(snap.to_string());
+        }
+    }
+    None
 }
 
 #[tauri::command]
@@ -336,6 +709,9 @@ fn desktop_lyrics_resize(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    /* ★ WebView2 启动前自动自愈麦克风误拒记录：避免用户误点「拒绝」后因无地址栏图标而永久变砖 */
+    let _ = heal_webview_mic_denial();
+
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_shell::init())
@@ -355,6 +731,14 @@ pub fn run() {
             desktop_lyrics_click_through,
             desktop_lyrics_start_drag,
             desktop_lyrics_resize,
+            desktop_widget_open,
+            desktop_widget_close,
+            desktop_widget_set_top,
+            desktop_widget_click_through,
+            desktop_widget_resize,
+            desktop_widget_focus_main,
+            reset_mic_permission,
+            open_mic_settings,
             native_audio::native_audio_status,
             native_audio::native_audio_devices,
             native_audio::native_audio_check_exclusive,
@@ -371,19 +755,28 @@ pub fn run() {
             native_audio::native_audio_release_output
         ])
         .setup(|app| {
-            // 启动时确定性拉起 Python(8001)/Node(18089) sidecar,
-            // 不依赖前端加载时机; 前端 fetch 侧仍会重试
+            // 启动时确定性拉起 Python(8001) 核心服务（shazam 18089 改为按需拉起，省 20MB 内存）
             let state = app.state::<SidecarState>();
             if !start_sidecar(&state) {
                 eprintln!("[sidecar] auto-start failed; frontend may retry via sidecar_start");
             }
             /* ★ Microsoft Store 式全窗启动屏：
-               - `main` 主窗口以原尺寸（1200×800）visible:true 启动，直接加载 dist-stub/splash.html，
-                 双击即刻弹出完整窗口（不再是独立小窗，也不再隐藏黑等）；
-               - 后台线程等 Python(8001) TCP/HTTP 就绪后，原地导航 `main` 到 http://localhost:8001/index.html；
-               - `index.html` 首帧内联完全同款的 `#ariaSplashScreen` 无缝接力（刷新页面同样生效），
-                 待前端 `bootApp` 落地后平滑淡出露出主界面。 */
+               - `main` 主窗口以原尺寸（1200×800）visible:true 启动，直接加载 dist-stub/splash.html；
+               - 启动瞬间即从磁盘读取 cache/splash_theme.json（或 mods_state.json）注入外观模组启动屏样式，
+                 解决 tauri://localhost 与 http://localhost:8001 不同源导致启动屏不跟随外观模组的问题；
+               - 后台线程等 Python(8001) TCP/HTTP 就绪后，原地导航 `main` 到 http://localhost:8001/index.html。 */
             if let Some(window) = app.get_webview_window("main") {
+                #[cfg(target_os = "windows")]
+                apply_windows_frame_fix(&window);
+                if let Some(splash_json) = load_splash_theme_json() {
+                    let js = format!("if(window.__applySplashTheme)window.__applySplashTheme({});", splash_json);
+                    let _ = window.eval(&js);
+                    let win_sp = window.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_millis(60));
+                        let _ = win_sp.eval(&js);
+                    });
+                }
                 let win = window.clone();
                 std::thread::spawn(move || {
                     let ready = wait_for_port("127.0.0.1", 8001, Duration::from_secs(45));

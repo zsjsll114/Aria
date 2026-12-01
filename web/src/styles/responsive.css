@@ -45,7 +45,7 @@
             .bottom-current-time { font-size: 12px; }
             .bottom-total-time { font-size: 10px; }
             .bottom-btn { padding: 7px 9px; }
-            .bottom-play-btn { width: 42px; height: 42px; }
+            .bottom-play-btn { width: 42px; min-width: 42px; height: 42px; aspect-ratio: 1 / 1; flex: 0 0 auto; }
             .bottom-mode-text { display: none; }
             .speed-value, .volume-value { min-width: 18px; font-size: 10px; }
         }
@@ -257,10 +257,12 @@
 
             .player-container.view-cover .mobile-lyric-preview .mlp-word-highlight {
                 position: absolute;
-                top: 0;
-                left: 0;
-                width: 100%;
-                height: 100%;
+                top: -0.5em;
+                left: -0.16em;
+                width: calc(100% + 0.50em);
+                height: calc(100% + 1.0em);
+                box-sizing: border-box;
+                padding: 0.5em 0.34em 0.5em 0.16em;
                 color: var(--highlight-color, #ffffff) !important;
                 overflow: hidden;
                 white-space: pre;

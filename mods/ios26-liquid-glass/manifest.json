@@ -1,0 +1,115 @@
+{
+  "ariaMod": 1,
+  "id": "ios26-liquid-glass",
+  "name": "iOS 26 Liquid Glass · WebGL2 物理折射与光学镜面",
+  "version": "5.0.0",
+  "author": "Aria Official · WebGL2 Liquid Glass",
+  "kind": "appearance",
+  "tier": "L2+",
+  "description": "深度对标 Apple iOS 26 / macOS 26 Tahoe 官方液态玻璃美学：基于 WebGL2 解析法线 SDF 渲染 6–13px 晶透微倒角折射、双角棚拍菲涅尔镜面边线、指针流光高光与柔和棱镜色散，零文字遮挡、零灰雾脏边；搭配深/浅/封面流光三态通透毛玻璃与全站视觉工坊/设置页高对比适配。",
+  "tags": ["iOS 26", "macOS 26", "Liquid Glass", "WebGL2折射", "菲涅尔镜面", "60fps"],
+  "previewGradient": "linear-gradient(135deg, #0b1020 0%, #2563eb 36%, #fa2d48 72%, #f4f7ff 100%)",
+  "tokens": {
+    "--aria-accent": "#fa2d48",
+    "--aria-accent-rgb": "250, 45, 72",
+    "--aria-danger": "#ff453a",
+    "--aria-danger-rgb": "255, 69, 58",
+    "--aria-success": "#30d158",
+    "--aria-warning": "#ffd60a",
+    "--aria-text-1": "rgba(255, 255, 255, 0.96)",
+    "--aria-text-2": "rgba(235, 238, 246, 0.72)",
+    "--aria-text-3": "rgba(215, 220, 232, 0.48)",
+    "--aria-glass-bg": "rgba(26, 30, 42, 0.44)",
+    "--aria-glass-border": "rgba(255, 255, 255, 0.22)",
+    "--aria-glass-blur": "20px",
+    "--aria-glass-saturate": "195%",
+    "--aria-glass-shadow": "inset 0 1px 0 rgba(255, 255, 255, 0.26), inset 0 0 0 0.5px rgba(255, 255, 255, 0.16), 0 16px 42px rgba(0, 0, 0, 0.40)",
+    "--aria-radius-sm": "12px",
+    "--aria-radius-md": "18px",
+    "--aria-radius-xl": "28px",
+    "--aria-radius-lg": "28px",
+    "--aria-radius-full": "9999px",
+    "--aria-focus-ring": "2px solid rgba(250, 45, 72, 0.85)",
+    "--aria-focus-offset": "2px"
+  },
+  "window": {
+    "titlebarHeight": 54,
+    "windowRadius": 24,
+    "chromePreset": "liquid-glass",
+    "controlsPosition": "right",
+    "windowBorder": "rgba(255, 255, 255, 0.22)"
+  },
+  "layout": {
+    "railMode": "floating-sidebar",
+    "bottomBarStyle": "apple-pill",
+    "stageLayout": "liquid-glass",
+    "headerStyle": "liquid-bar",
+    "density": "comfortable",
+    "dynamicColor": true
+  },
+  "settingsSchema": [
+    {
+      "key": "glassTone",
+      "label": "原版外观色系",
+      "type": "select",
+      "default": "apple-dark",
+      "options": [
+        { "value": "apple-dark", "label": "Apple Music 原生深色（苹果红）" },
+        { "value": "apple-light", "label": "Apple Music 原生浅色（瓷白 · 苹果红）" },
+        { "value": "tahoe-dark", "label": "macOS 26 Tahoe 深色（系统蓝）" },
+        { "value": "tahoe-light", "label": "macOS 26 Tahoe 浅色（瓷白 · 系统蓝）" },
+        { "value": "tinted-dark", "label": "封面动态流光 · 深色染色玻璃" }
+      ]
+    },
+    {
+      "key": "opticsLevel",
+      "label": "折射与光学清晰度",
+      "type": "select",
+      "default": "standard",
+      "options": [
+        { "value": "standard", "label": "标准 iOS 26（晶透柔光 + 锐利镜面边环）" },
+        { "value": "prism", "label": "棱镜水晶（更通透 + 明显边缘折射色散）" },
+        { "value": "subtle", "label": "丝绒轻盈（高雾度护眼 + 极简高光）" }
+      ]
+    },
+    {
+      "key": "liquidFlow",
+      "label": "边缘液态流变（Swirl & Flow）",
+      "type": "select",
+      "default": "medium",
+      "options": [
+        { "value": "medium", "label": "自然液态流动（推荐）" },
+        { "value": "vivid", "label": "灵动液态波纹" },
+        { "value": "calm", "label": "纯净光学镜面（静止无波纹）" }
+      ]
+    },
+    {
+      "key": "railStyle",
+      "label": "悬浮侧栏形态",
+      "type": "select",
+      "default": "floating-sidebar",
+      "options": [
+        { "value": "floating-sidebar", "label": "macOS 26 悬浮液态玻璃侧栏（232px）" },
+        { "value": "floating-rail", "label": "iPadOS 26 悬浮极简图标导轨（84px）" }
+      ]
+    },
+    {
+      "key": "bottomDock",
+      "label": "悬浮媒体胶囊形态",
+      "type": "select",
+      "default": "apple-pill",
+      "options": [
+        { "value": "apple-pill", "label": "iOS 26 悬浮全圆折射胶囊底栏" },
+        { "value": "glass-dock", "label": "macOS 26 悬浮通宽圆角底栏" }
+      ]
+    },
+    {
+      "key": "portalLens",
+      "label": "指针镜面流光与滑块/开关透明折射水滴透镜",
+      "type": "toggle",
+      "default": true
+    }
+  ],
+  "styles": ["theme.css"],
+  "script": "mod.js"
+}

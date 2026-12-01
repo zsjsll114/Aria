@@ -23,21 +23,6 @@
         "decorations": false,
         "transparent": true,
         "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required"
-      },
-      {
-        "label": "desktop_lyrics",
-        "title": "Aria 桌面歌词",
-        "url": "http://localhost:8001/lyrics.html",
-        "width": 920,
-        "height": 96,
-        "visible": false,
-        "decorations": false,
-        "transparent": true,
-        "alwaysOnTop": true,
-        "skipTaskbar": true,
-        "resizable": false,
-        "shadow": false,
-        "focus": false
       }
     ],
     "security": {
@@ -45,7 +30,7 @@
       "capabilities": [
         {
           "identifier": "app-local",
-          "windows": ["main", "desktop_lyrics"],
+          "windows": ["main", "desktop_lyrics", "widget_island", "widget_vinyl", "widget_card", "widget_spectrum"],
           "permissions": [
             "core:default",
             "core:window:allow-start-dragging",
@@ -64,6 +49,14 @@
             "allow-desktop-lyrics-click-through",
             "allow-desktop-lyrics-start-drag",
             "allow-desktop-lyrics-resize",
+            "allow-desktop-widget-open",
+            "allow-desktop-widget-close",
+            "allow-desktop-widget-set-top",
+            "allow-desktop-widget-click-through",
+            "allow-desktop-widget-resize",
+            "allow-desktop-widget-focus-main",
+            "allow-reset-mic-permission",
+            "allow-open-mic-settings",
             "allow-native-audio-status",
             "allow-native-audio-devices",
             "allow-native-audio-check-exclusive",
@@ -82,7 +75,7 @@
         },
         {
           "identifier": "server-remote",
-          "windows": ["main", "desktop_lyrics"],
+          "windows": ["main", "desktop_lyrics", "widget_island", "widget_vinyl", "widget_card", "widget_spectrum"],
           "remote": {
             "urls": ["http://localhost:8001", "http://127.0.0.1:8001"]
           },
@@ -109,6 +102,14 @@
             "allow-desktop-lyrics-click-through",
             "allow-desktop-lyrics-start-drag",
             "allow-desktop-lyrics-resize",
+            "allow-desktop-widget-open",
+            "allow-desktop-widget-close",
+            "allow-desktop-widget-set-top",
+            "allow-desktop-widget-click-through",
+            "allow-desktop-widget-resize",
+            "allow-desktop-widget-focus-main",
+            "allow-reset-mic-permission",
+            "allow-open-mic-settings",
             "allow-native-audio-status",
             "allow-native-audio-devices",
             "allow-native-audio-check-exclusive",

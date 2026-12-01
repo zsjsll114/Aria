@@ -87,6 +87,7 @@ import { registerSettingsHook } from '../core/settingsRegistry.js';
   }
 
   async function showWin() {
+    syncPushTimer();
     const invoke = getInvoke();
     if (!invoke) return;
     const pos = readSavedPos();
@@ -97,6 +98,7 @@ import { registerSettingsHook } from '../core/settingsRegistry.js';
   }
 
   function hideWin() {
+    syncPushTimer();
     const invoke = getInvoke();
     if (!invoke) return;
     invoke('desktop_lyrics_show', { show: false, x: null, y: null }).catch((e) => logCatch('desktopLyrics', e));
@@ -193,7 +195,7 @@ import { registerSettingsHook } from '../core/settingsRegistry.js';
     try {
       let visualMode = false;
       if (typeof document !== 'undefined' && document.querySelector('.player-container')) {
-        visualMode = /(?:view-wordcloud|view-pv|view-tunnel|view-dimension|view-letterpress|view-neon|view-prism|view-astrolabe|view-vitrail|view-focalcut)/.test(document.querySelector('.player-container').className);
+        visualMode = /(?:view-wordcloud|view-pv|view-tunnel|view-dimension|view-letterpress|view-neon|view-prism|view-astrolabe|view-vitrail|view-focalcut|view-sumi|view-abyss|view-automaton|view-hakoniwa)/.test(document.querySelector('.player-container').className);
       }
       const el = document.querySelector('.player-container:not(.preview-player) .lrc-original')
               || document.querySelector('.lrc-original');
@@ -290,7 +292,19 @@ import { registerSettingsHook } from '../core/settingsRegistry.js';
     } catch (_e) { logCatch('desktopLyrics', _e); }
   }
 
-  setInterval(() => { if (enabled) push(false); }, 120);
+  let _pushIntervalId = 0;
+  function syncPushTimer() {
+    if (enabled && !_pushIntervalId) {
+      _pushIntervalId = setInterval(() => {
+        if (!enabled) { syncPushTimer(); return; }
+        push(false);
+      }, 120);
+    } else if (!enabled && _pushIntervalId) {
+      clearInterval(_pushIntervalId);
+      _pushIntervalId = 0;
+    }
+  }
+  syncPushTimer();
 
   /* ---- 启动恢复 ---- */
   refreshBtn();

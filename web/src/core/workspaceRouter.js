@@ -10,6 +10,8 @@
 /** 9 个接入工作区玻璃层的内容浮层 ID（均保留为 document.body 直接子元素，不破坏既有测试） */
 export const HUB_OVERLAY_IDS = Object.freeze([
     'rankingsOverlay',
+    'hotPlaylistsOverlay',
+    'modMarketplaceOverlay',
     'roamingOverlay',
     'playlistsOverlay',
     'favoritesOverlay',
@@ -25,8 +27,10 @@ export const HUB_OVERLAY_IDS = Object.freeze([
 /** 发现分组（顶栏已有统一全局搜索框，侧栏不再重复放「搜索音乐」） */
 export const DISCOVER_TABS = Object.freeze([
     { id: 'daily', label: '每日推荐', overlayId: 'rankingsOverlay' },
+    { id: 'hotPlaylists', label: '热门歌单', overlayId: 'hotPlaylistsOverlay' },
     { id: 'roaming', label: '听歌漫游', overlayId: 'roamingOverlay' },
     { id: 'rankings', label: '音乐榜单', overlayId: 'rankingsOverlay' },
+    { id: 'mods', label: '模组市场', overlayId: 'modMarketplaceOverlay' },
     { id: 'lyricSearch', label: '以词寻歌', overlayId: 'lyricSearchOverlay' },
     { id: 'recognize', label: '听歌识曲', overlayId: 'audioRecognizeOverlay' },
 ]);
@@ -48,8 +52,10 @@ export const SUBPAGE_META = Object.freeze({
 export const PERSISTABLE_ROUTES = Object.freeze([
     'stage',
     'daily',
+    'hotPlaylists',
     'roaming',
     'rankings',
+    'mods',
     'lyricSearch',
     'recognize',
     'playlists',
@@ -65,8 +71,10 @@ export const PERSISTABLE_ROUTES = Object.freeze([
  */
 export const ROUTE_META = Object.freeze({
     daily: { workspace: 'discover', overlayId: 'rankingsOverlay', label: '每日推荐', isSubpage: false },
+    hotPlaylists: { workspace: 'discover', overlayId: 'hotPlaylistsOverlay', label: '热门歌单', isSubpage: false },
     roaming: { workspace: 'discover', overlayId: 'roamingOverlay', label: '听歌漫游', isSubpage: false },
     rankings: { workspace: 'discover', overlayId: 'rankingsOverlay', label: '音乐榜单', isSubpage: false },
+    mods: { workspace: 'discover', overlayId: 'modMarketplaceOverlay', label: '模组市场', isSubpage: false },
     search: { workspace: 'discover', overlayId: 'searchOverlay', label: '搜索音乐', isSubpage: false },
     lyricSearch: { workspace: 'discover', overlayId: 'lyricSearchOverlay', label: '以词寻歌', isSubpage: false },
     recognize: { workspace: 'discover', overlayId: 'audioRecognizeOverlay', label: '听歌识曲', isSubpage: false },
@@ -89,6 +97,8 @@ const MAX_HISTORY = 50;
 export function routeForOverlay(overlayId, hints = {}) {
     switch (overlayId) {
         case 'rankingsOverlay': return hints.isDaily ? 'daily' : 'rankings';
+        case 'hotPlaylistsOverlay': return 'hotPlaylists';
+        case 'modMarketplaceOverlay': return 'mods';
         case 'roamingOverlay': return 'roaming';
         case 'audioRecognizeOverlay': return 'recognize';
         case 'playlistsOverlay': return 'playlists';

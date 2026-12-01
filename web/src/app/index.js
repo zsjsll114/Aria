@@ -52,6 +52,7 @@ import './230-touch-gestures.js';
 import './232-nowplaying-follow.js';
 import './240-titlebar.js';
 import './250-desktop-lyrics.js';
+import './252-desktop-widgets.js';  /* 桌面小组件中心（灵动音乐岛 / 黑胶唱片机 / 迷你卡片 / 频谱条） */
 import './256-listen-stats.js';
 import './258-rankings.js';
 import './259-selfhost-favorites.js';
@@ -75,6 +76,7 @@ import './295-vfx-intensity.js';  /* 动效强度滑杆（todos #6）：一根 0
 import './296-audio-output.js';  /* 输出设备选择（原生输出线 Phase 1）：AudioContext.setSinkId 收口在 core/audioOutput.js */
 import './297-artist-page.js';  /* 歌手页：搜索结果/播放器的歌手名可点，数据源见 services/artistApi.js */
 import './298-native-output.js';  /* WASAPI 独占输出（原生输出线 Phase 2b）：开关 + 把播放顶替给原生引擎 */
+import './299-stem-mixer.js';  /* 多音轨分离混音台 + 离线高匹配度逐字歌词对齐（单槽 <=180MB VRAM 侧车） */
 import './300-hearing-guard.js';  /* 听力健康提醒（需求 16）：连续播放/音量偏高时温和提示，不打断播放 */
 import './301-source-status.js';  /* 音源状态面板（需求 1）：设置页一键探测各音源连通性与延迟 */
 import './303-storage-backup.js';  /* 存储空间管理（需求 13）+ 自动备份（需求 23） */
@@ -87,4 +89,7 @@ import './309-jizura-fontpack.js';  /* 字面·日文字体包：把上游字族
 import './310-media-session.js';     /* 系统媒体控制（MediaSession / SMTC / 动态页签标题） */
 import './315-workspace-hub.js';     /* 双态工作区壳层（Stage ↔ 发现/曲库玻璃层 + 底部迷你播控条 + Ctrl+K 搜寻岛） */
 import './320-roaming-mode.js';      /* 听歌漫游模式（多源 FM + 本地种子 + AI DJ 连续流与反馈闭环） */
+import './325-hot-playlists.js';     /* 首页热门歌单广场（纯本机自建多平台分类歌单 + 歌单详情播控） */
+import './326-sources-manager.js';   /* 全 11 平台按需音源中心（GitHub 仓库侧车 + 自建服务器直连开关） */
+import './327-mod-marketplace.js';   /* 零服务器模组市场（L1 配方 / L2 全站与窗口外观 / L3-A 沙箱歌词样式） */
 import './999-global-audit.js';

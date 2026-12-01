@@ -190,21 +190,27 @@ export class TemperaPixiRuntime {
         const app = new pixi.Application();
         const width = Math.max(options.host.clientWidth, 320);
         const height = Math.max(options.host.clientHeight, 240);
-        const resolution = snapResolutionToTexturePool(width, height, options.tuning.textureResolution);
+        const isSw = Boolean(
+            (typeof window !== 'undefined' && window.__isSoftwareRenderer)
+            || (typeof document !== 'undefined' && document.documentElement && document.documentElement.classList.contains('is-software-renderer'))
+        );
+        const effTexRes = isSw ? Math.min(0.65, options.tuning.textureResolution || 0.65) : options.tuning.textureResolution;
+        const resolution = snapResolutionToTexturePool(width, height, effTexRes);
         await app.init({
             width,
             height,
             backgroundAlpha: 0,
-            antialias: true,
+            antialias: !isSw,
             autoDensity: true,
             resolution,
             autoStart: false,
             sharedTicker: false,
             preference: 'webgl',
-            powerPreference: 'high-performance',
+            powerPreference: isSw ? 'low-power' : 'high-performance',
             // The lyric layer's difference filter declares blendRequired; without the back
             // buffer the WebGL renderer skips the whole filter stack for that container.
-            useBackBuffer: true,
+            // ★ 虚拟机/CPU 软渲染下关闭 useBackBuffer，跳过全屏回读与反色着色器以稳 60fps+
+            useBackBuffer: !isSw,
         });
         const runtime = new TemperaPixiRuntime(pixi, options, app);
         runtime.renderResolution = resolution;
@@ -232,6 +238,15 @@ export class TemperaPixiRuntime {
     install() {
         this.resizeToHost();
         this.app.ticker.add(this.renderFrame);
+        const isPreviewHost = Boolean(this.options.host && typeof this.options.host.closest === 'function' && this.options.host.closest('.preview-player'));
+        if (!isPreviewHost) {
+            this.app.ticker.add(() => {
+                if (this.destroyed || !this.app?.canvas) return;
+                if (typeof document !== 'undefined' && document.documentElement.hasAttribute('data-aria-mod-stage-tap')) {
+                    document.dispatchEvent(new CustomEvent('aria:stage-frame', { detail: this.app.canvas }));
+                }
+            }, null, -50);
+        }
         this.resizeObserver = new ResizeObserver(() => {
             if (this.destroyed || !this.resizeToHost()) return;
             if (this.options.paused) this.renderOnce();
@@ -248,7 +263,12 @@ export class TemperaPixiRuntime {
     resolveRenderResolution(tuning) {
         const width = this.lastWidth || Math.max(this.options.host.clientWidth, 320);
         const height = this.lastHeight || Math.max(this.options.host.clientHeight, 240);
-        return snapResolutionToTexturePool(width, height, tuning.textureResolution);
+        const isSw = Boolean(
+            (typeof window !== 'undefined' && window.__isSoftwareRenderer)
+            || (typeof document !== 'undefined' && document.documentElement && document.documentElement.classList.contains('is-software-renderer'))
+        );
+        const eff = isSw ? Math.min(0.65, tuning.textureResolution || 0.65) : tuning.textureResolution;
+        return snapResolutionToTexturePool(width, height, eff);
     }
 
     resizeToHost() {
@@ -1058,6 +1078,17 @@ export class TemperaPixiRuntime {
             closeImageBitmap(source);
         });
         this.imageTextures.clear();
+        const cv = this.app.canvas || null;
+        let gl = null;
+        try { gl = this.app.renderer?.gl || cv?.getContext?.('webgl2') || cv?.getContext?.('webgl'); } catch (_e) { /* ignore */ }
         this.app.destroy({ removeView: true }, { children: true, texture: true });
+        try {
+            const ext = gl && typeof gl.getExtension === 'function' ? gl.getExtension('WEBGL_lose_context') : null;
+            if (ext) ext.loseContext();
+        } catch (_e) { /* ignore */ }
+        if (cv) {
+            cv.width = 0;
+            cv.height = 0;
+        }
     }
 }

@@ -163,7 +163,7 @@ const tRatio = () => ({ type: 'ratio' });
 /** 与 index.html 的 .view-mode-card[data-mode] 卡片一致；220 的 switchView 只认这些。 */
 export const VIEW_MODES = [
     'cover', 'lyrics', 'flyin', 'wordcloud', 'pv', 'tunnel', 'dimension', 'letterpress', 'neon',
-    'tempera', 'jizura', 'prism', 'astrolabe', 'vitrail', 'focalcut',
+    'tempera', 'jizura', 'prism', 'astrolabe', 'vitrail', 'focalcut', 'sumi', 'abyss', 'automaton', 'hakoniwa',
 ];
 
 /* ---------- 命名空间字段表 ---------- */
@@ -463,6 +463,28 @@ export const MODE_FIELD_POOL = {
     focalcutCamera: tNum(0.15, 1.5),
     focalcutGuides: tBool(),
     focalcutRackFocus: tBool(),
+    sumiPalette: tEnum('auto', 'xuan', 'celadon', 'moonink', 'cinnabar', 'snowpine'),
+    sumiLayout: tEnum('auto', 'vertical', 'horizontal'),
+    sumiBleed: tNum(0.1, 1.5),
+    sumiGold: tNum(0, 1.5),
+    sumiLandscape: tBool(),
+    sumiSeal: tBool(),
+    abyssWorld: tEnum('auto', 'horizon', 'pelagic', 'aurora', 'nebula'),
+    abyssIntensity: tNum(0.3, 1.6),
+    abyssReactive: tNum(0, 1.8),
+    abyssDof: tBool(),
+    abyssParticles: tBool(),
+    automatonTheme: tEnum('auto', 'solari', 'tourbillon', 'nixie', 'bauhaus'),
+    automatonFlapSpeed: tNum(0.4, 2.0),
+    automatonGears: tNum(0, 1.5),
+    automatonLens: tBool(),
+    automatonTelemetry: tBool(),
+    hakoniwaScene: tEnum('auto', 'greenhouse', 'nightstop', 'subway', 'corner'),
+    hakoniwaCamera: tEnum('narrative', 'orbit', 'static'),
+    hakoniwaStyle: tEnum('auto', 'ink', 'pbr'),
+    hakoniwaDensity: tEnum('standard', 'ultra'),
+    hakoniwaDiegetic: tBool(),
+    hakoniwaLyricPos: tEnum('top-left', 'top-center', 'minimal'),
 };
 
 /**
@@ -532,6 +554,18 @@ export const MODE_FIELDS_BY_MODE = {
     focalcut: ['fontSize', 'highlightColor', 'themeColor', 'fontFamily', 'emotionGlow',
         'showTranslation', 'showRomaji', 'focalcutPolarity', 'focalcutCutRate',
         'focalcutSplitLens', 'focalcutCamera', 'focalcutGuides', 'focalcutRackFocus'],
+    sumi: ['fontSize', 'highlightColor', 'themeColor', 'fontFamily', 'emotionGlow',
+        'showTranslation', 'showRomaji', 'sumiPalette', 'sumiLayout',
+        'sumiBleed', 'sumiGold', 'sumiLandscape', 'sumiSeal'],
+    abyss: ['fontSize', 'highlightColor', 'themeColor', 'fontFamily', 'emotionGlow',
+        'showTranslation', 'showRomaji', 'abyssWorld', 'abyssIntensity',
+        'abyssReactive', 'abyssDof', 'abyssParticles'],
+    automaton: ['fontSize', 'highlightColor', 'themeColor', 'fontFamily', 'emotionGlow',
+        'showTranslation', 'showRomaji', 'automatonTheme', 'automatonFlapSpeed',
+        'automatonGears', 'automatonLens', 'automatonTelemetry'],
+    hakoniwa: ['fontSize', 'highlightColor', 'themeColor', 'fontFamily', 'emotionGlow',
+        'showTranslation', 'showRomaji', 'hakoniwaScene', 'hakoniwaCamera',
+        'hakoniwaStyle', 'hakoniwaDensity', 'hakoniwaDiegetic', 'hakoniwaLyricPos'],
 };
 
 /** 配方的四个组，UI 说明与统计共用这一份顺序。 */

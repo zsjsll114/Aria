@@ -9,20 +9,22 @@
 import { logCatch } from './log.js';
 
 const TAG = 'hubPreloader';
-const MAX_CONCURRENT_IMAGES = 4;
 const MAX_PRELOADED_URLS = 480;
-const IMAGE_TIMEOUT_MS = 8000;
+const IMAGE_TIMEOUT_MS = 7000;
+const ROUTE_WARM_TIMEOUT_MS = 5500;
 const DEFAULT_ROUTE_COOLDOWN_MS = 120000;
 
 /** @type {Set<string>} */
 const _attemptedUrls = new Set();
 /** @type {Set<string>} */
 const _inFlightUrls = new Set();
+/** @type {Map<string, HTMLImageElement>} 有界 LRU 解码位图钉住池，防 Blink 提前回收导致切页重解码闪烁 */
+const _pinnedImages = new Map();
 /** @type {Array<{ url: string, resolve: () => void }>} */
 const _pendingQueue = [];
 let _activeCount = 0;
 
-/** @type {Map<string, (opts?: { reason?: string }) => Promise<void>>} */
+/** @type {Map<string, (opts?: { reason?: string, priority?: boolean }) => Promise<void>>} */
 const _routeWarmers = new Map();
 /** @type {Map<string, Promise<void>>} */
 const _routeInFlight = new Map();
@@ -30,6 +32,52 @@ const _routeInFlight = new Map();
 const _routeLastAt = new Map();
 
 let _idleScheduled = false;
+
+/** 按设备性能与网络状况动态决定并发图片预拉取上限与位图钉住容量 */
+function isConstrainedEnv() {
+    if (typeof document !== 'undefined') {
+        const b = document.body;
+        const r = document.documentElement;
+        if (b && (b.classList.contains('perf-low') || b.classList.contains('perf-minimal'))) return true;
+        if (r && r.classList.contains('is-software-renderer')) return true;
+    }
+    try {
+        const conn = typeof navigator !== 'undefined' ? /** @type {any} */ (navigator).connection : null;
+        if (conn && (conn.saveData || conn.effectiveType === '2g' || conn.effectiveType === 'slow-2g')) return true;
+    } catch (_e) { /* ignore */ }
+    return false;
+}
+
+function getMaxConcurrentImages() {
+    return isConstrainedEnv() ? 3 : 6;
+}
+
+function getMaxPinnedImages() {
+    return isConstrainedEnv() ? 6 : 12;
+}
+
+/** @param {string} url @param {HTMLImageElement} img */
+function pinDecodedImage(url, img) {
+    if (_pinnedImages.has(url)) {
+        _pinnedImages.delete(url);
+    }
+    _pinnedImages.set(url, img);
+    const cap = getMaxPinnedImages();
+    while (_pinnedImages.size > cap) {
+        const oldestKey = _pinnedImages.keys().next().value;
+        if (oldestKey === undefined) break;
+        _pinnedImages.delete(oldestKey);
+    }
+}
+
+/**
+ * 判断触发来源是否应享受高优先级（悬停/按下/直开插队至队列头）
+ * @param {string} reason
+ * @returns {boolean}
+ */
+export function isPriorityWarmReason(reason) {
+    return reason === 'hover' || reason === 'pointerdown' || reason === 'open' || reason === 'adjacent';
+}
 
 /**
  * 规范化待预加载的图片地址；跳过空串、data/blob URI 与未替换模板。
@@ -67,42 +115,57 @@ function trimAttemptedCache() {
  */
 function loadOneImage(url) {
     if (typeof Image === 'undefined') return Promise.resolve();
+    if (_pinnedImages.has(url)) {
+        const existing = _pinnedImages.get(url);
+        if (existing) pinDecodedImage(url, existing);
+        return Promise.resolve();
+    }
     return new Promise((resolve) => {
         let settled = false;
-        const finish = () => {
+        /** @param {HTMLImageElement|null} imgObj */
+        const finish = (imgObj) => {
             if (settled) return;
             settled = true;
             clearTimeout(timer);
             _attemptedUrls.add(url);
+            if (imgObj && imgObj.complete && imgObj.naturalWidth > 0) {
+                pinDecodedImage(url, imgObj);
+            }
             trimAttemptedCache();
             resolve();
         };
-        const timer = setTimeout(finish, IMAGE_TIMEOUT_MS);
+        const timer = setTimeout(() => finish(null), IMAGE_TIMEOUT_MS);
         try {
             const img = new Image();
             img.decoding = 'async';
             img.addEventListener('load', () => {
                 if (typeof img.decode === 'function') {
-                    img.decode().then(finish, finish);
+                    img.decode().then(() => finish(img), () => finish(img));
                 } else {
-                    finish();
+                    finish(img);
                 }
             }, { once: true });
-            img.addEventListener('error', finish, { once: true });
-            img.src = url;
+            img.addEventListener('error', () => finish(null), { once: true });
+            /* 预加载封面压至 300px：防止网易云 3000x3000 原图单张吃掉 36MB 解码位图 */
+            let fetchUrl = url;
+            if (/^https?:\/\/p\d+\.music\.126\.net\/[^?]+\.(?:jpg|jpeg|png|webp)$/i.test(fetchUrl)) {
+                fetchUrl += '?param=300y300';
+            }
+            img.src = fetchUrl;
         } catch (e) {
             logCatch(TAG, e);
-            finish();
+            finish(null);
         }
     });
 }
 
 function pumpImageQueue() {
-    while (_activeCount < MAX_CONCURRENT_IMAGES && _pendingQueue.length > 0) {
+    const maxConc = getMaxConcurrentImages();
+    while (_activeCount < maxConc && _pendingQueue.length > 0) {
         const task = _pendingQueue.shift();
         if (!task) continue;
         const { url, resolve } = task;
-        if (_attemptedUrls.has(url)) {
+        if (_attemptedUrls.has(url) || _inFlightUrls.has(url)) {
             resolve();
             continue;
         }
@@ -118,7 +181,7 @@ function pumpImageQueue() {
 }
 
 /**
- * 预加载单张封面图（去重 + 并发池限制）。
+ * 预加载单张封面图（去重 + 动态并发池 + 高优插队）。
  * @param {unknown} rawUrl
  * @param {{ priority?: boolean }} [opts]
  * @returns {Promise<void>}
@@ -126,12 +189,26 @@ function pumpImageQueue() {
 export function preloadImage(rawUrl, opts) {
     if (typeof Image === 'undefined') return Promise.resolve();
     const url = normalizePreloadImageUrl(rawUrl);
-    if (!url || _attemptedUrls.has(url) || _inFlightUrls.has(url)) return Promise.resolve();
+    if (!url || _inFlightUrls.has(url)) return Promise.resolve();
+    if (_attemptedUrls.has(url)) {
+        const pinned = _pinnedImages.get(url);
+        if (pinned) pinDecodedImage(url, pinned);
+        return Promise.resolve();
+    }
     const highPriority = Boolean(opts && opts.priority);
     return new Promise((resolve) => {
         const entry = { url, resolve };
-        if (highPriority) _pendingQueue.unshift(entry);
-        else _pendingQueue.push(entry);
+        if (highPriority) {
+            /* 若该 URL 已在队尾等待，先移除再前置到队首，确保用户悬停/点击的目标页封面优先出图 */
+            const existingIdx = _pendingQueue.findIndex((it) => it.url === url);
+            if (existingIdx >= 0) {
+                const prev = _pendingQueue.splice(existingIdx, 1)[0];
+                if (prev) prev.resolve();
+            }
+            _pendingQueue.unshift(entry);
+        } else {
+            _pendingQueue.push(entry);
+        }
         pumpImageQueue();
     });
 }
@@ -203,7 +280,7 @@ export function registerRoutePrewarmer(route, warmerFn) {
 /**
  * 触发指定路由的资源/封面预热（带在飞去重与冷却时间）。
  * @param {string} route
- * @param {{ force?: boolean, minIntervalMs?: number, reason?: string }} [opts]
+ * @param {{ force?: boolean, minIntervalMs?: number, reason?: string, priority?: boolean }} [opts]
  * @returns {Promise<void>}
  */
 export function prewarmRoute(route, opts) {
@@ -221,7 +298,9 @@ export function prewarmRoute(route, opts) {
         return Promise.resolve();
     }
 
-    const arg = (opts && typeof opts.reason === 'string') ? { reason: opts.reason } : {};
+    const reason = (opts && typeof opts.reason === 'string') ? opts.reason : 'idle';
+    const priority = (opts && typeof opts.priority === 'boolean') ? opts.priority : isPriorityWarmReason(reason);
+    const arg = { reason, priority };
     /** @type {Promise<unknown>} */
     let rawRun;
     try {
@@ -241,6 +320,18 @@ export function prewarmRoute(route, opts) {
 }
 
 /**
+ * 限制单路空闲预热的软超时，避免单个慢上游阻塞后续所有标签页预热
+ * @param {string} route
+ * @param {{ force?: boolean, minIntervalMs?: number, reason?: string, priority?: boolean }} [opts]
+ */
+function prewarmWithSoftTimeout(route, opts) {
+    return Promise.race([
+        prewarmRoute(route, opts),
+        new Promise((resolve) => setTimeout(resolve, ROUTE_WARM_TIMEOUT_MS)),
+    ]);
+}
+
+/**
  * 借助空闲时间片调度后续预热，避免抢占主线程与音频缓冲。
  * @param {() => void} cb
  * @param {number} [timeoutMs=1500]
@@ -253,26 +344,78 @@ function runWhenIdle(cb, timeoutMs = 1500) {
     if (typeof ric === 'function') {
         ric(cb, { timeout: timeoutMs });
     } else {
-        setTimeout(cb, 260);
+        setTimeout(cb, 200);
     }
 }
 
+const ADJACENT_ROUTES = {
+    daily: ['hotPlaylists', 'rankings'],
+    hotPlaylists: ['daily', 'roaming', 'rankings'],
+    roaming: ['hotPlaylists', 'rankings'],
+    rankings: ['daily', 'hotPlaylists', 'mods'],
+    mods: ['rankings', 'playlists'],
+    playlists: ['favorites', 'recent', 'hotPlaylists'],
+    favorites: ['playlists', 'recent'],
+    recent: ['favorites', 'playlists'],
+};
+
 /**
- * 在首屏启动平稳后（>=2.4s）分批静默预热常用 Hub 分页。
+ * 切换到某标签页后，待入场动画平稳再静默预热其相邻高概率目标标签
+ * @param {string} route
+ */
+export function prewarmAdjacentRoutes(route) {
+    if (typeof window === 'undefined' || (typeof document !== 'undefined' && document.hidden)) return;
+    const neighbors = /** @type {Record<string, string[]>} */ (ADJACENT_ROUTES)[route];
+    if (!neighbors || !neighbors.length) return;
+    setTimeout(() => {
+        if (typeof document !== 'undefined' && document.hidden) return;
+        runWhenIdle(() => {
+            for (const n of neighbors.slice(0, 2)) {
+                prewarmWithSoftTimeout(n, { reason: 'adjacent', priority: false });
+            }
+        }, 900);
+    }, 320);
+}
+
+/**
+ * 在首屏启动平稳后分波并发预热常用 Hub 分页：
+ *   第 1 波（本地/轻量路由并发）→ 第 2 波（网络发现路由 2 路受控并发 + 5.5s 软超时隔离，互不阻塞）。
  */
 export function scheduleIdleHubPrewarm() {
     if (_idleScheduled || typeof window === 'undefined') return;
     _idleScheduled = true;
-    const routes = ['playlists', 'roaming', 'favorites', 'recent', 'daily', 'rankings'];
+    const fastWave = ['mods', 'favorites', 'recent', 'playlists'];
+    const netWave = ['daily', 'rankings', 'hotPlaylists', 'roaming'];
+
+    /* 第 1 波（350ms）：本地与模组市场极快，趁首屏安定即刻并发就绪，避免拖到播放中期抢帧 */
     setTimeout(() => {
-        let idx = 0;
-        const step = () => {
-            if (idx >= routes.length) return;
-            const r = routes[idx++] || '';
-            prewarmRoute(r, { reason: 'idle' }).finally(() => {
-                setTimeout(() => runWhenIdle(step, 1800), 320);
+        if (typeof document !== 'undefined' && document.hidden) return;
+        runWhenIdle(() => {
+            Promise.all(fastWave.map((r) => prewarmWithSoftTimeout(r, { reason: 'idle' }))).finally(() => {
+                /* 省流模式下不自动发网络预热，仅响应用户悬停/点击 */
+                try {
+                    const conn = typeof navigator !== 'undefined' ? /** @type {any} */ (navigator).connection : null;
+                    if (conn && conn.saveData) return;
+                } catch (_e) { /* ignore */ }
+
+                /* 第 2 波（延后 2400ms）：网络发现页 2 路受控并发拉取，完全避开首屏与首曲歌词/音频缓冲高峰 */
+                setTimeout(() => {
+                    if (typeof document !== 'undefined' && document.hidden) return;
+                    let idx = 0;
+                    const conc = isConstrainedEnv() ? 1 : 2;
+                    const next = () => {
+                        if (idx >= netWave.length) return;
+                        if (typeof document !== 'undefined' && document.hidden) return;
+                        const r = netWave[idx++] || '';
+                        prewarmWithSoftTimeout(r, { reason: 'idle' }).finally(() => {
+                            setTimeout(() => runWhenIdle(next, 1000), 120);
+                        });
+                    };
+                    for (let k = 0; k < conc; k++) {
+                        setTimeout(() => runWhenIdle(next, 1000), k * 90);
+                    }
+                }, 2400);
             });
-        };
-        runWhenIdle(step, 1800);
-    }, 2400);
+        }, 600);
+    }, 350);
 }

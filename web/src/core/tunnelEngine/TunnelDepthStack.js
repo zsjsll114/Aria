@@ -91,12 +91,21 @@ export class TunnelDepthStack {
     while (this.layers.length > this.maxLayers) this._fadeOutOldest();
   }
 
-  /** filter / opacity 仅在目标变化时写入（避免每帧 filter 重绘） */
+  /** filter / opacity 仅在目标变化时写入（避免每帧 filter 重绘；软渲染/低配零 CSS filter） */
   _writeStaticStyle(layer) {
     if (!layer.el) return;
-    // 19.15 方向光：Z=0 → 1.0，Z=-1200 → 0.4（近亮远暗）
-    const brightness = 1 - Math.min(Math.abs(layer.tz) / 1200, 1) * 0.6;
-    layer.el.style.filter = `${this._blurCss(layer.tBlur)} brightness(${brightness.toFixed(2)})`;
+    const isSwOrLow = this.performanceTier === 'low' || Boolean(
+      (typeof window !== 'undefined' && window.__isSoftwareRenderer)
+      || (typeof document !== 'undefined' && ((document.documentElement && document.documentElement.classList.contains('is-software-renderer'))
+        || (document.body && (document.body.classList.contains('perf-low') || document.body.classList.contains('perf-minimal')))))
+    );
+    if (isSwOrLow) {
+      if (layer.el.style.filter) layer.el.style.filter = 'none';
+    } else {
+      // 19.15 方向光：Z=0 → 1.0，Z=-1200 → 0.4（近亮远暗）
+      const brightness = 1 - Math.min(Math.abs(layer.tz) / 1200, 1) * 0.6;
+      layer.el.style.filter = `${this._blurCss(layer.tBlur)} brightness(${brightness.toFixed(2)})`;
+    }
     layer.el.style.opacity = String(layer.tOpacity);
   }
 
@@ -222,17 +231,38 @@ function budgetCanvasDpr(w, h, requestedDpr) {
   return Math.max(1, Math.min(dpr, Math.sqrt(TUNNEL_MAX_CANVAS_PX / (w * h))));
 }
 
+/* 3D 线框立体几何顶点与边表（八面体 / 立方体 / 四面体），零每帧分配 */
+const POLY_OCTA_V = [[0, 1, 0], [0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]];
+const POLY_OCTA_E = [[0, 2], [0, 3], [0, 4], [0, 5], [1, 2], [1, 3], [1, 4], [1, 5], [2, 4], [4, 3], [3, 5], [5, 2]];
+const POLY_CUBE_V = [[-1, -1, -1], [1, -1, -1], [1, 1, -1], [-1, 1, -1], [-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]];
+const POLY_CUBE_E = [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]];
+const POLY_TETRA_V = [[1, 1, 1], [-1, -1, 1], [-1, 1, -1], [1, -1, -1]];
+const POLY_TETRA_E = [[0, 1], [0, 2], [0, 3], [1, 2], [1, 3], [2, 3]];
+const POLY_SHAPES = [
+  { v: POLY_OCTA_V, e: POLY_OCTA_E },
+  { v: POLY_CUBE_V, e: POLY_CUBE_E },
+  { v: POLY_TETRA_V, e: POLY_TETRA_E },
+];
+
 export class TunnelParticle3DLayer {
   constructor(canvas) {
     this.canvas = canvas;
     this.ctx = canvas ? canvas.getContext('2d') : null;
     this.particles = [];
+    this.solids = [];
     this.perspective = 800;
     this.count = 60;
     this.color = 'rgba(255,255,255,';
     this.style = 'default';
     this.palette = null;
     this.dprCap = 2; /* ★ 性能分档：canvas 渲染 DPR 上限（低端设备降采样） */
+    /* ★ 2026-11-29 实时 FFT 频谱驱动：复用固定 Uint8Array 零分配采样低/中/高频能量 */
+    this._freqBuf = new Uint8Array(128);
+    this._bass = 0;
+    this._mid = 0;
+    this._treble = 0;
+    this._projX = new Float32Array(8);
+    this._projY = new Float32Array(8);
   }
 
   setStyle(style) { this.style = style || 'default'; }
@@ -249,7 +279,7 @@ export class TunnelParticle3DLayer {
 
   init(count) {
     if (!this.ctx) return;
-    this.count = count || this.count;
+    this.count = count !== undefined ? count : this.count;
     this.particles = [];
     for (let i = 0; i < this.count; i++) {
       this.particles.push({
@@ -259,7 +289,33 @@ export class TunnelParticle3DLayer {
         size: Math.random() * 3 + 1,
         speed: Math.random() * 0.5 + 0.1,
         type: Math.random() > 0.5 ? 'dot' : 'line',
-        opacity: Math.random() * 0.5 + 0.2
+        opacity: Math.random() * 0.5 + 0.2,
+        bin: i % 48,
+      });
+    }
+    /* 3D 频谱响应立体多面体（八面体 / 立方体 / 四面体），随低中高频实时形变、脉冲与自转 */
+    const solidCount = this.count <= 0 ? 0 : Math.max(5, Math.min(12, Math.round(this.count / 6)));
+    this.solids = [];
+    for (let i = 0; i < solidCount; i++) {
+      const angle = (i / Math.max(1, solidCount)) * Math.PI * 2 + (Math.random() - 0.5) * 0.4;
+      const ringR = 260 + Math.random() * 520;
+      this.solids.push({
+        baseX: Math.cos(angle) * ringR,
+        baseY: Math.sin(angle) * ringR * 0.62,
+        x: Math.cos(angle) * ringR,
+        y: Math.sin(angle) * ringR * 0.62,
+        z: -(180 + Math.random() * 980),
+        radius: 26 + Math.random() * 44,
+        shapeIdx: i % POLY_SHAPES.length,
+        rx: Math.random() * Math.PI * 2,
+        ry: Math.random() * Math.PI * 2,
+        rz: Math.random() * Math.PI * 2,
+        vrx: (Math.random() - 0.5) * 0.65,
+        vry: (Math.random() - 0.5) * 0.85,
+        vrz: (Math.random() - 0.5) * 0.45,
+        bin: Math.min(60, 2 + i * 4),
+        band: i % 3, /* 0=低频脉冲, 1=中频主旋, 2=高频跃动 */
+        opacity: 0.22 + Math.random() * 0.24,
       });
     }
     this.resize();
@@ -279,13 +335,46 @@ export class TunnelParticle3DLayer {
 
   setColor(rgbaPrefix) { if (rgbaPrefix) this.color = rgbaPrefix; }
 
+  _sampleSpectrum() {
+    let rawBass = 0, rawMid = 0, rawTreble = 0;
+    let hasSignal = false;
+    try {
+      const an = typeof globalThis !== 'undefined' ? globalThis.playerAudioAnalyser : null;
+      if (an && typeof an.getByteFrequencyData === 'function') {
+        const len = Math.min(this._freqBuf.length, an.frequencyBinCount || 64);
+        if (len >= 8) {
+          an.getByteFrequencyData(this._freqBuf);
+          const bassEnd = Math.max(2, Math.min(8, Math.floor(len * 0.12)));
+          const midEnd = Math.max(bassEnd + 2, Math.min(32, Math.floor(len * 0.45)));
+          for (let i = 0; i < bassEnd; i++) rawBass += this._freqBuf[i];
+          for (let i = bassEnd; i < midEnd; i++) rawMid += this._freqBuf[i];
+          for (let i = midEnd; i < len; i++) rawTreble += this._freqBuf[i];
+          rawBass /= (bassEnd * 255);
+          rawMid /= ((midEnd - bassEnd) * 255);
+          rawTreble /= (Math.max(1, len - midEnd) * 255);
+          hasSignal = (rawBass + rawMid + rawTreble) > 0.008;
+        }
+      }
+    } catch (_e) { /* 静默回退平滑衰减 */ }
+    /* 快起慢落包络：鼓点瞬态响应干脆、退落丝滑不抖动 */
+    this._bass = rawBass > this._bass ? this._bass * 0.35 + rawBass * 0.65 : this._bass * 0.86 + rawBass * 0.14;
+    this._mid = rawMid > this._mid ? this._mid * 0.40 + rawMid * 0.60 : this._mid * 0.88 + rawMid * 0.12;
+    this._treble = rawTreble > this._treble ? this._treble * 0.40 + rawTreble * 0.60 : this._treble * 0.88 + rawTreble * 0.12;
+    return hasSignal;
+  }
+
   update(camState, timeSec) {
-    if (!this.ctx || !this.particles.length) return;
+    if (!this.ctx || (!this.particles.length && !this.solids.length)) return;
     const ctx = this.ctx;
     const w = this.canvas.width, h = this.canvas.height;
     ctx.clearRect(0, 0, w, h);
 
-    const sorted = [...this.particles].sort((a, b) => a.z - b.z);
+    const hasAudio = this._sampleSpectrum();
+    const bass = this._bass;
+    const mid = this._mid;
+    const treble = this._treble;
+
+    this.particles.sort((a, b) => a.z - b.z);
     const cx = w / 2, cy = h / 2;
     const isMondrian = this.style === 'mondrian';
     const pal = this.palette;
@@ -296,18 +385,94 @@ export class TunnelParticle3DLayer {
     };
     const palCols = pal ? [pal.red, pal.blue, pal.yellow, pal.paper].filter(Boolean) : null;
 
-    for (let pi = 0; pi < sorted.length; pi++) {
-      const p = sorted[pi];
+    /* 1. 频谱驱动的 3D 线框多面体（随低中高频缩放、旋转加速、径向呼吸与高亮） */
+    const dt = 0.016;
+    for (let si = 0; si < this.solids.length; si++) {
+      const s = this.solids[si];
+      const binEnergy = hasAudio ? (this._freqBuf[s.bin] || 0) / 255 : 0;
+      const bandEnergy = s.band === 0 ? bass : (s.band === 1 ? mid : treble);
+      const energy = Math.max(binEnergy * 0.72, bandEnergy);
+
+      /* 转速随中高频实时提速，无音频时保持缓慢优雅自转 */
+      const spinBoost = 1 + energy * 3.6 + mid * 1.4;
+      s.rx += s.vrx * dt * spinBoost;
+      s.ry += s.vry * dt * spinBoost;
+      s.rz += s.vrz * dt * (1 + treble * 2.4);
+
+      /* 低频推动径向呼吸外扩 + 隧道纵深推进 */
+      const radialPush = 1 + bass * 0.24 + energy * 0.14;
+      s.x = s.baseX * radialPush + Math.sin(timeSec * 0.45 + si) * 18;
+      s.y = s.baseY * radialPush + Math.cos(timeSec * 0.38 + si) * 14;
+      s.z += (0.55 + bass * 6.5 + energy * 3.2);
+      if (s.z > -120) s.z = -1180;
+
+      const relZ = s.z - (camState.z || 0);
+      if (relZ >= -60) continue;
+      const centerScale = this.perspective / (this.perspective - relZ);
+      const centerX = cx + (s.x + (camState.x || 0) * 0.34) * centerScale;
+      const centerY = cy + (s.y + (camState.y || 0) * 0.34) * centerScale;
+      if (centerX < -180 || centerX > w + 180 || centerY < -180 || centerY > h + 180) continue;
+
+      const shape = POLY_SHAPES[s.shapeIdx];
+      const rad = s.radius * (1 + bass * 0.55 + energy * 0.65);
+      const cxA = Math.cos(s.rx), sxA = Math.sin(s.rx);
+      const cyA = Math.cos(s.ry), syA = Math.sin(s.ry);
+      const czA = Math.cos(s.rz), szA = Math.sin(s.rz);
+
+      const verts = shape.v;
+      for (let vi = 0; vi < verts.length; vi++) {
+        let vx = verts[vi][0] * rad;
+        let vy = verts[vi][1] * rad;
+        let vz = verts[vi][2] * rad;
+        /* Rx */
+        const y1 = vy * cxA - vz * sxA;
+        const z1 = vy * sxA + vz * cxA;
+        /* Ry */
+        const x2 = vx * cyA + z1 * syA;
+        const z2 = -vx * syA + z1 * cyA;
+        /* Rz */
+        const x3 = x2 * czA - y1 * szA;
+        const y3 = x2 * szA + y1 * czA;
+
+        const vRelZ = relZ + z2;
+        const vScale = this.perspective / Math.max(40, this.perspective - vRelZ);
+        this._projX[vi] = cx + (s.x + x3 + (camState.x || 0) * 0.34) * vScale;
+        this._projY[vi] = cy + (s.y + y3 + (camState.y || 0) * 0.34) * vScale;
+      }
+
+      const depthAlpha = s.opacity * Math.max(1 - Math.abs(relZ) / 1450, 0.14);
+      const alpha = Math.min(isMondrian ? 0.42 : 0.78, depthAlpha * (1 + energy * 1.45 + bass * 0.5));
+      ctx.strokeStyle = isMondrian && palCols && palCols.length
+        ? hexToRgba(palCols[si % palCols.length], alpha)
+        : `${this.color}${alpha.toFixed(3)})`;
+      ctx.lineWidth = Math.max(0.85, (1.1 + energy * 1.65) * centerScale);
+      ctx.beginPath();
+      const edges = shape.e;
+      for (let ei = 0; ei < edges.length; ei++) {
+        const aIdx = edges[ei][0], bIdx = edges[ei][1];
+        ctx.moveTo(this._projX[aIdx], this._projY[aIdx]);
+        ctx.lineTo(this._projX[bIdx], this._projY[bIdx]);
+      }
+      ctx.stroke();
+    }
+
+    /* 2. 频谱响应 3D 星尘与光丝粒子 */
+    for (let pi = 0; pi < this.particles.length; pi++) {
+      const p = this.particles[pi];
+      const binEnergy = hasAudio ? (this._freqBuf[p.bin] || 0) / 255 : 0;
       if (isMondrian) {
         if (pi >= 20) continue; // 风格派克制点缀，只留少量几何小方块/十字标
-        if (pi % 2 === 0) p.x += (p.speed * 0.28);
-        else p.y -= (p.speed * 0.22);
+        const boost = 1 + mid * 2.2 + binEnergy * 1.6;
+        if (pi % 2 === 0) p.x += (p.speed * 0.28 * boost);
+        else p.y -= (p.speed * 0.22 * boost);
         if (p.x > 960) p.x = -960;
         if (p.y < -540) p.y = 540;
       } else {
-        // 飘浮运动
-        p.y += Math.sin(timeSec * p.speed + p.x * 0.01) * 0.4;
-        p.x += Math.cos(timeSec * p.speed + p.y * 0.01) * 0.3;
+        // 飘浮 + 音频鼓点纵深推进
+        p.y += Math.sin(timeSec * p.speed + p.x * 0.01) * (0.4 + mid * 1.4);
+        p.x += Math.cos(timeSec * p.speed + p.y * 0.01) * (0.3 + treble * 1.2);
+        p.z += bass * 4.5 + binEnergy * 2.2;
+        if (p.z > -40) p.z = -1200;
       }
 
       // 透视投影
@@ -317,18 +482,18 @@ export class TunnelParticle3DLayer {
       const projX = cx + (p.x + (camState.x || 0) * 0.3) * scale;
       const projY = cy + (p.y + (camState.y || 0) * 0.3) * scale;
       if (projX < -20 || projX > w + 20 || projY < -20 || projY > h + 20) continue;
-      const projSize = p.size * scale;
-      const depthAlpha = p.opacity * Math.max(1 - Math.abs(relZ) / 1500, 0.1);
+      const projSize = p.size * scale * (1 + binEnergy * 1.15 + bass * 0.45);
+      const depthAlpha = Math.min(0.92, p.opacity * Math.max(1 - Math.abs(relZ) / 1500, 0.1) * (1 + binEnergy * 0.9 + treble * 0.5));
 
       if (isMondrian) {
-        const a = Math.min(0.28, depthAlpha * 0.45);
+        const a = Math.min(0.38, depthAlpha * (0.45 + binEnergy * 0.55));
         const col = palCols && palCols.length ? hexToRgba(palCols[pi % palCols.length], a) : `${this.color}${a.toFixed(3)})`;
         ctx.fillStyle = col;
         const s = Math.max(3, Math.round(projSize * 2.2));
         if (p.type === 'dot') {
           ctx.fillRect(Math.round(projX - s / 2), Math.round(projY - s / 2), s, s);
         } else {
-          ctx.fillRect(Math.round(projX), Math.round(projY), Math.max(8, s * 3), 1.5);
+          ctx.fillRect(Math.round(projX), Math.round(projY), Math.max(8, Math.round(s * (3 + binEnergy * 2.5))), 1.5);
         }
       } else if (p.type === 'dot') {
         ctx.fillStyle = `${this.color}${depthAlpha.toFixed(3)})`;
@@ -336,11 +501,11 @@ export class TunnelParticle3DLayer {
         ctx.arc(projX, projY, Math.max(projSize, 0.5), 0, Math.PI * 2);
         ctx.fill();
       } else {
-        ctx.strokeStyle = `${this.color}${(depthAlpha * 0.7).toFixed(3)})`;
-        ctx.lineWidth = Math.max(projSize * 0.4, 0.4);
+        ctx.strokeStyle = `${this.color}${(depthAlpha * 0.75).toFixed(3)})`;
+        ctx.lineWidth = Math.max(projSize * 0.42, 0.45);
         ctx.beginPath();
         ctx.moveTo(projX, projY);
-        ctx.lineTo(projX + projSize * 4, projY);
+        ctx.lineTo(projX + projSize * (4 + treble * 5 + binEnergy * 4), projY);
         ctx.stroke();
       }
     }
@@ -348,6 +513,7 @@ export class TunnelParticle3DLayer {
 
   clear() {
     this.particles = [];
+    this.solids = [];
     if (this.ctx) this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
   }
 }

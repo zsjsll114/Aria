@@ -26,6 +26,7 @@ import { fadeOutVolume } from '../core/fadeController.js';
 import { getStreamCachedAudioUrl } from './180-boot-config.js';
 import { chorusCacheGet } from '../services/aiCache.js'; // 高潮检测缓存读取（预加载链：无依赖环，175→services 单向）
 import { beginResolveTrace, clearResolveTrace, markResolveFailed, platformKeyOf, recordResolveHit, resolveSourceOf } from '../services/playSource.js'; // 取链透明化（todos #15）
+import { fetchExtraSourceLyric, isExtraSource, resolveExtraSource } from '../services/extraSourcesApi.js';
 import { conceal } from '../utils/motion.js'; // 退场后再卸载（utils→services/log 单向，无分片环）
 import { artistOf, titleOf } from '../services/lyricIndex.js'; // title/song/name 字段归一（该模块零 import，无环）
 import { buildSingleTrackQueue, insertNextAndPlay, normalizeQueueTrack } from '../core/playlistQueue.js';
@@ -226,6 +227,7 @@ function _qualityKeyForSource(source) {
     if (s === 'netease') return String(q.neteasePlayback || 'exhigh').toLowerCase();
     if (s === 'kugou') return String(q.kugouPlayback || '320').toLowerCase();
     if (s === 'kuwo') return String(q.kuwoPlayback || '320').toLowerCase();
+    if (isExtraSource(s)) return String(q.extraPlayback || 'lossless').toLowerCase();
     return 'default';
 }
 
@@ -238,8 +240,8 @@ async function _applySongLyricsAsync({ songInfo, effSource, lyricPromise, gen, i
 
         /* ★ 首曲歌词自愈：冷启动时外网歌词接口往往慢/超时（无预加载、无服务器热缓存），
            首杯请求常返回空对象导致「第一首歌没有歌词」。此处若为空则等待后重试（最多 2 次，
-           指数退避 1.2s/3s），最大限度消除启动初期歌词空窗。 */
-        if (lyricJson && !_hasLyricContent(lyricJson) && !isRetry && !preloadOnly) {
+           指数退避 1.2s/3s），最大限度消除启动初期歌词空窗。新增本机/自建扩展源不回退公网。 */
+        if (lyricJson && !_hasLyricContent(lyricJson) && !isRetry && !preloadOnly && !isExtraSource(effSource)) {
             const retryDelays = [1200, 3000];
             for (const delay of retryDelays) {
                 logWarn('trackIndexOnline', `[Lyric] 首曲歌词为空，${delay}ms 后重试...`);
@@ -266,8 +268,8 @@ async function _applySongLyricsAsync({ songInfo, effSource, lyricPromise, gen, i
         let { originals, translations, romaji } = detectAndParseLyrics(lyricData);
         /* ★ 解析后空行兜底：接口返回了内容但仍解析出 0 行（空壳歌词/格式异常/纯占位），
            再走一次跨源歌词（fetchLyricWithFallback 内部自带 酷狗→网易 同名兜底），
-           最大化消除"歌词是空的"场景 */
-        if ((!originals || originals.length === 0) && gen === playbackGeneration) {
+           最大化消除"歌词是空的"场景。新增扩展源严禁回退公网第三方接口。 */
+        if ((!originals || originals.length === 0) && gen === playbackGeneration && !isExtraSource(effSource)) {
             logWarn('trackIndexOnline', '[Lyric] 歌词解析后为空行，尝试跨源重取一次...');
             try {
                 const reFetch = await fetchLyricWithFallback(
@@ -298,8 +300,8 @@ async function _applySongLyricsAsync({ songInfo, effSource, lyricPromise, gen, i
 
         /* ★ 翻译补齐：当前歌词无翻译/翻译为空时，后台跨源补齐双语翻译并实时刷新。
            首选网易云官方双语接口（lrc + tlyric 一起返回、最稳定），经本地 /proxy 代理规避 CORS；
-           失败则回退 vkeys 网易云歌词（也常带 trans）。补齐后重渲染；失败不影响播放（静默）。 */
-        if (!lyrics.some(l => l.translation && l.translation.trim() && l.translation.trim() !== '//')) {
+           失败则回退 vkeys 网易云歌词（也常带 trans）。新增扩展源不请求第三方公网翻译。 */
+        if (!isExtraSource(effSource) && !lyrics.some(l => l.translation && l.translation.trim() && l.translation.trim() !== '//')) {
             (async () => {
                 try {
                     const word = `${songInfo.song || ''} ${songInfo.singer || ''}`.trim();
@@ -492,6 +494,17 @@ async function fetchPlayUrlForPreload(songId, songMid, source, songName, durSec,
                     const hit = await _resolveKuwoByName(songName, singer, { songId, expSec });
                     if (hit) { playUrl = hit.url; resolvedChannel = _crossKuwoChannelOf(hit, false); }
                 }
+            } else if (isExtraSource(normSrc)) {
+                const exRes = await resolveExtraSource(normSrc, {
+                    id: songId,
+                    mid: songMid || '',
+                    song: songName || '',
+                    singer: singer || '',
+                }, qKey);
+                if (exRes && exRes.ok && exRes.url) {
+                    playUrl = exRes.url;
+                    resolvedChannel = normSrc;
+                }
             } else if (normSrc !== 'kuwo') {
                 /* ★ 第三方 API 必须经本机 /proxy 转发：浏览器直连 api.vkeys.cn 会被 CORS 拦截 */
                 try {
@@ -528,7 +541,9 @@ async function loadLyricsAfterAutomixSwap(track) {
         const src = platformKeyOf(track.source) || (track.mid ? 'tencent' : 'netease');
         /* ★ 传对象而非 String(track.id)：songName 是「同名歌兜底」的入口（见 preloadNextSong
            同款注释），传字符串会让兜底整条失效——automix 交接后补词更容易拿到空结果。 */
-        const lData = await fetchLyricWithFallback({ ...track, source: src }, src);
+        const lData = isExtraSource(src)
+            ? await fetchExtraSourceLyric(src, track).then(ex => ({ lrc: ex.lrc, trans: ex.trans, yrc: ex.wordLrc, source: src }))
+            : await fetchLyricWithFallback({ ...track, source: src }, src);
         const parsed = detectAndParseLyrics(lData || {});
         lyrics = mergeLyrics(parsed.originals || [], parsed.translations || [], parsed.romaji || []);
         activeLineIndex = -1;
@@ -609,8 +624,12 @@ async function preloadNextSong() {
                    才读 songName，旧写法传 String(track.id) 会让 songName 恒为空 → 酷狗/网易的
                    「同名歌兜底」整条失效（真机日志 '搜索无同名结果，放弃酷狗取词' 就是这个）。
                    source 显式归一后写回，保证函数内部 effSource 判定走对自建/公网分支。 */
-                const lyricPromise = fetchLyricWithFallback({ ...track, source: effectiveSource }, effectiveSource)
-                    .catch(() => null);
+                const lyricPromise = isExtraSource(effectiveSource)
+                    ? fetchExtraSourceLyric(effectiveSource, track)
+                        .then(ex => ({ lrc: ex.lrc, trans: ex.trans, yrc: ex.wordLrc, source: effectiveSource }))
+                        .catch(() => null)
+                    : fetchLyricWithFallback({ ...track, source: effectiveSource }, effectiveSource)
+                        .catch(() => null);
 
                 /* ★ 预加载封面图（让切歌时封面/背景立即交叉淡入，不等网络下载） */
                 if (track.cover) {
@@ -861,6 +880,18 @@ document.querySelectorAll('.chorus-marker').forEach(el => {
                 const _preLyricKey = `${effSource}:${songInfo.id}`;
                 if (_preloadedLyricData && _preloadedLyricData.key === _preLyricKey) {
                     lyricPromise = Promise.resolve(_preloadedLyricData);
+                } else if (isExtraSource(effSource)) {
+                    lyricPromise = fetchExtraSourceLyric(effSource, songInfo)
+                        .then(ex => ({
+                            lrc: (ex && ex.lrc) || '',
+                            trans: (ex && ex.trans) || '',
+                            yrc: (ex && ex.wordLrc) || '',
+                            source: effSource,
+                        }))
+                        .catch(lyricErr => {
+                            logWarn('trackIndexOnline', `[ExtraSource] ${effSource} 歌词获取失败:`, lyricErr);
+                            return {};
+                        });
                 } else if (effSource === 'kugou') {
                     lyricPromise = fetchKugouLyric(songInfo);
                 } else if (effSource === 'kuwo') {
@@ -879,12 +910,13 @@ document.querySelectorAll('.chorus-marker').forEach(el => {
 
                 /* 获取播放链接 */
                 let playUrl;
+                let extraResolveErr = '';
                 const hasTrustedDirectUrl = !!(songInfo.url && (
                     songInfo.source === 'local'
                     || songInfo.isRandomApi
                     || songInfo.isCustomUrl
                     || (songInfo._fromPreload && !songInfo.url.includes('music.163.com/song/media/outer/'))
-                    || /^(blob:|data:|\/api\/local\/|\/cache\/)/i.test(songInfo.url)
+                    || /^(blob:|data:|\/api\/local\/|\/api\/sources\/|\/cache\/)/i.test(songInfo.url)
                 ));
                 const _resolveQKey = _qualityKeyForSource(effSource);
                 const _resolveCacheKey = makeResolveCacheKey(effSource, songId, _resolveQKey);
@@ -1127,6 +1159,20 @@ document.querySelectorAll('.chorus-marker').forEach(el => {
                         const kwHit = await _resolveKuwoByName(songInfo.song, songInfo.singer, { songId, expSec: nmExpSec });
                         if (kwHit) { playUrl = kwHit.url; recordResolveHit(_crossKuwoChannelOf(kwHit, false), playUrl); }
                     }
+                } else if (isExtraSource(effSource)) {
+                    /* 新增 8 平台严格走本机 GitHub 仓库侧车 / 自建直连，绝不回退公网第三方代理 */
+                    const exRes = await resolveExtraSource(effSource, songInfo, _resolveQKey);
+                    if (exRes && exRes.ok && exRes.url) {
+                        playUrl = exRes.url;
+                        recordResolveHit(effSource, playUrl, exRes.quality || (exRes.isPreview ? 'preview' : ''));
+                        if (exRes.isPreview && typeof setHint === 'function') {
+                            setHint('当前平台仅提供官方试听片段');
+                        }
+                        logInfo('trackIndexOnline', `[ExtraSource] ${effSource} 解析命中: ${songInfo.song}`);
+                    } else if (exRes && exRes.err) {
+                        extraResolveErr = exRes.err;
+                        logWarn('trackIndexOnline', `[ExtraSource] ${effSource} 解析失败: ${exRes.err}`);
+                    }
                 } else {
                     /* 未知音源走 vkeys 接口 */
                     const fetchController = new AbortController();
@@ -1142,17 +1188,14 @@ document.querySelectorAll('.chorus-marker').forEach(el => {
                     }
                 }
                 if (!playUrl) {
-                    /* 静默预加载（如启动预加载首曲）取链失败时仅回退 preloadedSongReady=null，
-                       不得挂起后台重试定时器——否则退避后会以 preloadOnly=false 覆盖前台播放进度与 UI */
+                    /* 静默预加载（如启动预加载首曲）取链失败时仅回退 preloadedSongReady=null，不挂起前台重试 */
                     if (preloadOnly) { preloadedSongReady = null; return; }
                     markResolveFailed();
-                    if (selectedEl) {
-                        const statusEl = selectedEl.querySelector('.result-status');
-                        if (statusEl) statusEl.textContent = '获取失败';
-                    }
+                    const statusEl = selectedEl?.querySelector('.result-status');
+                    if (statusEl) statusEl.textContent = extraResolveErr ? '暂不可播' : '获取失败';
                     songInfo._noPlayUrl = true;
-                    /* 获取播放链接失败也尝试重试（failGen=gen：失败时已是旧代际则不再重试） */
-                    if (handlePlayFailure(songInfo, skipPlaylistUpdate, gen)) return;
+                    if (!extraResolveErr && handlePlayFailure(songInfo, skipPlaylistUpdate, gen)) return;
+                    if (extraResolveErr && typeof setHint === 'function') setHint(extraResolveErr);
                     syncSongLoadingState(false);
                     return;
                 }

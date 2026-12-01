@@ -130,7 +130,7 @@ export class VitrailWebGLRenderer {
         this.height = 0;
         this._fboWidth = 0;
         this._fboHeight = 0;
-        this._moteCount = 220;
+        this._moteCount = 360;
         this._staticIdxCount = 0;
         this._shaftIdxCount = 0;
         this._waterIdxCount = 6;
@@ -1005,6 +1005,12 @@ export class VitrailWebGLRenderer {
         gl.drawArrays(gl.TRIANGLE_FAN, 0, 4);
         gl.bindVertexArray(null);
         unbindTexUnits();
+        /* 仅当 WebGL2 液态玻璃模组挂载实时折射监听时，在同帧缓冲交换前同步派发画布引用（零拷贝 GPU 纹理读取，未启用时零开销） */
+        if (typeof document !== 'undefined' && this.canvas
+            && document.documentElement.hasAttribute('data-aria-mod-stage-tap')
+            && !(typeof this.canvas.closest === 'function' && this.canvas.closest('.preview-player'))) {
+            document.dispatchEvent(new CustomEvent('aria:stage-frame', { detail: this.canvas }));
+        }
         return true;
     }
 
@@ -1079,6 +1085,16 @@ export class VitrailWebGLRenderer {
 
     destroy() {
         this._disposeGpuObjects(true);
+        if (this.gl && typeof this.gl.getExtension === 'function') {
+            try {
+                const ext = this.gl.getExtension('WEBGL_lose_context');
+                if (ext) ext.loseContext();
+            } catch (_e) { /* ignore */ }
+        }
+        if (this.canvas) {
+            this.canvas.width = 0;
+            this.canvas.height = 0;
+        }
         this.ready = false;
         this.gl = null;
         this.canvas = null;

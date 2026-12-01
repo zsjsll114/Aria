@@ -20,6 +20,8 @@ import { hydrateCustomFontsFromCache, initCustomFonts } from './215-multilang-fo
 import { wordcloudApplyPerf } from './57-wordcloud-camera.js';
 import { setLanguage } from '../core/i18n.js';
 import { vfxFromIntensity } from '../core/vfxIntensity.js';
+import { getStats as getProbeStats } from '../core/frameProbe.js';
+import { backgroundThrottleTier } from '../core/backgroundThrottle.js';
 import { logInfo, logWarn, logError, logCatch } from '../services/log.js';
 import { esc } from '../utils/formatters.js';
 
@@ -343,146 +345,440 @@ function markSoftwareRenderer(isSoftware) {
     }
 }
 
+function classifyGpuHardware(rawGpu, hasWebgl2, maxTexSize) {
+            const g = String(rawGpu || '').toLowerCase();
+            if (!g) {
+                return {
+                    tier: hasWebgl2 ? 'medium' : 'low',
+                    isSoftware: false,
+                    isLowPower: !hasWebgl2,
+                };
+            }
+            const softwareRe = /(swiftshader|llvmpipe|microsoft basic|basic render|software|vmware|virtualbox|vbox|qemu|parallels|svga|softpipe|gdi generic|warp\b|virtio|virgl|hyper-v|remotefx|red hat|qxl|bochs|vga compatible)/i;
+            if (softwareRe.test(g)) {
+                return { tier: 'software', isSoftware: true, isLowPower: true };
+            }
+            /* 现代高性能独显与旗舰核显/SoC（含 RTX 20~50、RX 5600~9000、Intel Arc、Apple M 系列、Radeon 680M~890M） */
+            const highRe = /(rtx\s*[2345]\d{3}|rtx\s*(?:a\d{3,4}|pro|ada)|gtx\s*16\d{2}|gtx\s*10[678]\d|titan|quadro\s*rtx|radeon\s*rx\s*[56789]\d{3}|radeon\s*rx\s*vega|radeon\s*pro\s*w[67]|radeon(?:\(tm\))?\s*(?:680m|780m|880m|890m)|intel(?:\(r\))?\s*arc|apple\s*m[1-9]|apple\s*gpu)/i;
+            if (highRe.test(g)) {
+                return { tier: 'high', isSoftware: false, isLowPower: false };
+            }
+            /* 中端独显与主流核显（Iris Xe/Plus、GTX 1050/9xx、MX 350~570、RX 4xx/5xx、Vega 6~11、Radeon 660M/740M/760M） */
+            const medRe = /(gtx\s*(?:1050|9\d{2})|geforce\s*mx[345]\d{2}|radeon\s*rx\s*[45]\d{2}|radeon(?:\(tm\))?\s*(?:660m|740m|760m)|vega\s*(?:[6789]|1[01])|iris(?:\(r\))?\s*(?:xe|plus|pro)|nvidia\s*geforce|amd\s*radeon)/i;
+            const lowRe = /(uhd\s*graphics|hd\s*graphics|gma\b|geforce\s*(?:gt\s*[2-7]\d{2}|mx[12]\d{2})|radeon\s*r[2345]\b|radeon\s*hd\s*[4-8]\d{3}|vega\s*[23]\b|mali-g[35]\d|adreno\s*[345]\d{2})/i;
+            if (lowRe.test(g) && !/(iris|arc|rtx|gtx|rx\s*[56789]|680m|780m|880m|890m)/i.test(g)) {
+                return { tier: 'low', isSoftware: false, isLowPower: true };
+            }
+            if (medRe.test(g)) {
+                return { tier: 'medium', isSoftware: false, isLowPower: false };
+            }
+            return {
+                tier: (hasWebgl2 && maxTexSize >= 8192) ? 'medium' : 'low',
+                isSoftware: false,
+                isLowPower: !hasWebgl2,
+            };
+        }
+
 async function detectHardware() {
+            const screenW = (typeof window !== 'undefined' && window.screen && window.screen.width) || 1920;
+            const screenH = (typeof window !== 'undefined' && window.screen && window.screen.height) || 1080;
             const hw = {
-                memory: (typeof navigator !== 'undefined' && navigator.deviceMemory) || 4,
+                memory: (typeof navigator !== 'undefined' && navigator.deviceMemory) || 8,
+                memoryCapped: (typeof navigator !== 'undefined' && navigator.deviceMemory === 8),
                 cpuCores: (typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || 4,
                 gpu: null,
+                gpuRaw: '',
                 gpuTier: 'unknown',
                 isLowPower: false,
-                screenResolution: (typeof window !== 'undefined' && window.screen) ? (window.screen.width * window.screen.height) : (1920 * 1080),
+                isSoftwareRenderer: false,
+                hasWebgl: false,
+                hasWebgl2: false,
+                maxTextureSize: 0,
+                screenWidth: screenW,
+                screenHeight: screenH,
+                screenResolution: screenW * screenH,
                 pixelRatio: (typeof window !== 'undefined' && window.devicePixelRatio) || 1
             };
 
-            /* GPU 检测 */
-            let hasWebgl = false;
+            /* GPU 检测：优先 WebGL2 探测真实显卡能力，并在探测后立即 loseContext 避免残留上下文 */
+            let probeGl = null;
             try {
                 const canvas = document.createElement('canvas');
-                const gl = canvas.getContext('webgl') || canvas.getContext('experimental-webgl');
-                hasWebgl = !!gl;
-                if (gl) {
-                    const debugInfo = gl.getExtension('WEBGL_debug_renderer_info');
+                canvas.width = 2;
+                canvas.height = 2;
+                probeGl = canvas.getContext('webgl2', { powerPreference: 'high-performance', failIfMajorPerformanceCaveat: false });
+                if (probeGl) {
+                    hw.hasWebgl2 = true;
+                    hw.hasWebgl = true;
+                } else {
+                    probeGl = canvas.getContext('webgl') || canvas.getContext('experimental-webgl');
+                    hw.hasWebgl = !!probeGl;
+                }
+                if (probeGl) {
+                    try { hw.maxTextureSize = Number(probeGl.getParameter(probeGl.MAX_TEXTURE_SIZE)) || 0; } catch (_m) { /* ignore */ }
+                    const debugInfo = probeGl.getExtension('WEBGL_debug_renderer_info');
                     if (debugInfo) {
-                        const rawGpu = gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL);
+                        const rawGpu = probeGl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL);
                         hw.gpuRaw = String(rawGpu || '');
                         hw.gpu = cleanGpuName(rawGpu) || hw.gpuRaw;
-                        const gpuLower = hw.gpuRaw.toLowerCase();
-                        /* 检测低端 GPU（含虚拟机与集成显卡） */
-                        const lowEndGPUs = [
-                            'intel', 'hd graphics', 'basic', 'microsoft', 'software',
-                            'swiftshader', 'llvmpipe', 'vmware', 'virtualbox', 'vbox',
-                            'qemu', 'parallels', 'svga', 'mesa', 'softpipe', 'gdi generic'
-                        ];
-                        hw.isLowPower = lowEndGPUs.some(g => gpuLower.includes(g));
-                        /* 检测高端 GPU */
-                        const highEndGPUs = ['nvidia', 'rtx', 'gtx 16', 'gtx 10', 'amd', 'radeon rx'];
-                        const isHighEnd = highEndGPUs.some(g => gpuLower.includes(g)) && !hw.isLowPower;
-                        hw.gpuTier = isHighEnd ? 'high' : hw.isLowPower ? 'low' : 'medium';
-                        /* ★ 软件渲染/虚拟机识别：WebGL 正常但走软件光栅化或虚拟显卡 */
-                        const softwareRenderers = [
-                            'software', 'swiftshader', 'llvmpipe', 'microsoft basic', 'basic render',
-                            'vmware', 'virtualbox', 'vbox', 'qemu', 'parallels', 'svga', 'softpipe', 'gdi generic'
-                        ];
-                        if (softwareRenderers.some(s => gpuLower.includes(s))) {
-                            hw.isSoftwareRenderer = true;
-                            hw.isLowPower = true;
-                        }
+                    } else {
+                        const rendererStr = probeGl.getParameter(probeGl.RENDERER);
+                        hw.gpuRaw = String(rendererStr || '');
+                        hw.gpu = cleanGpuName(rendererStr) || hw.gpuRaw;
                     }
+                    const cls = classifyGpuHardware(hw.gpuRaw, hw.hasWebgl2, hw.maxTextureSize);
+                    hw.gpuTier = cls.tier;
+                    hw.isSoftwareRenderer = cls.isSoftware;
+                    hw.isLowPower = cls.isLowPower;
                 }
             } catch (e) {
                 logWarn('bootConfig', 'GPU 检测失败:', e);
+            } finally {
+                if (probeGl) {
+                    try {
+                        const loseExt = probeGl.getExtension('WEBGL_lose_context');
+                        if (loseExt) loseExt.loseContext();
+                    } catch (_l) { /* ignore */ }
+                }
             }
-            hw.hasWebgl = hasWebgl;
             /* ★ 无 WebGL / 纯软件渲染 → 视为无 GPU 设备，强制拉低档位 */
-            hw.isSoftwareRenderer = hw.isSoftwareRenderer || !hasWebgl;
-            if (!hasWebgl) {
+            hw.isSoftwareRenderer = hw.isSoftwareRenderer || !hw.hasWebgl;
+            if (!hw.hasWebgl) {
                 hw.isLowPower = true;
-                hw.gpuTier = 'low';
+                hw.gpuTier = 'software';
             }
 
-            /* 根据综合指标判断性能等级 */
+            /* 百分制加权评分（GPU 55 + CPU 20 + RAM 15 + WebGL2/纹理 10），不再误伤 2K/4K 高分屏高配机 */
             let score = 0;
-            score += hw.memory >= 8 ? 3 : hw.memory >= 4 ? 2 : 1;
-            score += hw.cpuCores >= 8 ? 3 : hw.cpuCores >= 4 ? 2 : 1;
-            /* ★ WebGL 存在但拿不到显卡名（debugInfo 被禁）：不能当低端扣分，按中等处理 */
-            score += hw.gpuTier === 'high' ? 3 : (hw.gpuTier === 'medium' || hw.gpuTier === 'unknown') ? 2 : 1;
-            score += hw.screenResolution > 1920 * 1080 ? 0 : 1; /* 高分辨率减分 */
-            score += hw.pixelRatio > 1 ? 0 : 1; /* 高DPI减分 */
+            score += hw.gpuTier === 'high' ? 55
+                : hw.gpuTier === 'medium' ? 38
+                : hw.gpuTier === 'unknown' ? (hw.hasWebgl2 ? 38 : 22)
+                : hw.gpuTier === 'low' ? 18 : 0;
+            score += hw.cpuCores >= 12 ? 20 : hw.cpuCores >= 8 ? 17 : hw.cpuCores >= 6 ? 14 : hw.cpuCores >= 4 ? 10 : 5;
+            score += hw.memory >= 8 ? 15 : hw.memory >= 4 ? 10 : 5;
+            score += (hw.hasWebgl2 && hw.maxTextureSize >= 8192) ? 10 : hw.hasWebgl2 ? 7 : hw.hasWebgl ? 4 : 0;
 
             /* ★ 无 GPU（WebGL 缺失或软件渲染）：所有视觉模式全靠 CPU 合成，强制不高于 low */
             if (hw.isSoftwareRenderer) {
-                score = Math.min(score, 4);
+                score = Math.min(score, 28);
             }
-            /* 标记与档位解耦：见 markSoftwareRenderer 的注释（手动档也要挂） */
             markSoftwareRenderer(hw.isSoftwareRenderer);
 
-            hw.performanceScore = score;
-            hw.recommendedProfile = score >= 8 ? 'high' : score >= 6 ? 'medium' : score >= 4 ? 'low' : 'minimal';
+            hw.performanceScore = Math.max(0, Math.min(100, Math.round(score)));
+            hw.scoreScale = 100;
+            hw.recommendedProfile = hw.isSoftwareRenderer
+                ? (hw.cpuCores >= 6 && hw.memory >= 8 ? 'low' : 'minimal')
+                : (hw.performanceScore >= 72 ? 'high' : hw.performanceScore >= 48 ? 'medium' : hw.performanceScore >= 26 ? 'low' : 'minimal');
 
+            if (typeof window !== 'undefined') {
+                window.__ariaLastHardware = hw;
+            }
             return hw;
         }
 
-/* 快速性能测试（实际渲染测试） */
+/* 快速性能测试（真实 DOM 合成提交帧率采样，非空 rAF 回调） */
 async function runPerformanceTest() {
             return new Promise((resolve) => {
+                let probeEl = null;
+                try {
+                    if (typeof document !== 'undefined' && document.body) {
+                        probeEl = document.createElement('div');
+                        probeEl.setAttribute('aria-hidden', 'true');
+                        probeEl.style.cssText = 'position:fixed;left:0;top:0;width:48px;height:20px;opacity:0.01;pointer-events:none;z-index:-1;contain:strict;will-change:transform;background:#fff;';
+                        document.body.appendChild(probeEl);
+                    }
+                } catch { /* ignore */ }
                 const startTime = performance.now();
+                let lastTs = startTime;
+                const dts = [];
                 let frames = 0;
-                const testDuration = 500; /* 测试 500ms */
+                const testDuration = 450;
 
-                function testFrame() {
+                function testFrame(ts) {
+                    const now = (typeof ts === 'number' && ts > 0) ? ts : performance.now();
+                    if (frames > 0) {
+                        const dt = now - lastTs;
+                        if (dt > 0.2 && dt < 1000) dts.push(dt);
+                    }
+                    lastTs = now;
                     frames++;
-                    const elapsed = performance.now() - startTime;
+                    if (probeEl) {
+                        probeEl.style.transform = `translate3d(${(frames & 15) * 2}px, 0, 0)`;
+                    }
+                    const elapsed = now - startTime;
                     if (elapsed < testDuration) {
                         requestAnimationFrame(testFrame);
                     } else {
-                        const fps = (frames / elapsed) * 1000;
-                        resolve(fps);
+                        if (probeEl) { try { probeEl.remove(); } catch { /* ignore */ } }
+                        const avgFps = (frames / Math.max(1, elapsed)) * 1000;
+                        if (dts.length >= 4) {
+                            dts.sort((a, b) => a - b);
+                            const p90 = dts[Math.min(dts.length - 1, Math.floor(dts.length * 0.9))];
+                            const p90Fps = 1000 / Math.max(1, p90);
+                            /* 若存在严重卡帧（p90 远慢于均值），以保守值反映真实流畅度 */
+                            resolve(Math.min(avgFps, p90Fps * 1.15));
+                        } else {
+                            resolve(avgFps);
+                        }
                     }
                 }
                 requestAnimationFrame(testFrame);
             });
         }
 
-/* ★ 渲染压力测试：模拟各歌词样式共用的高开销合成（backdrop-blur + 大量 transform/text-shadow/blur 卡片）。
-   词云/飞入/PV/浮空/隧道的本质消耗都是「多层模糊+阴影+逐帧 transform」，
-   用一次真实合成压力短测把软件渲染/无 GPU 机器暴露出来，覆盖全部样式场景。 */
+/* ★ 渲染压力测试：真实在屏合成层 + 2D 渐变微压测，准确暴露纯 CPU 光栅化与弱集显 */
 async function runRenderStressTest() {
             return new Promise((resolve) => {
                 if (typeof document === 'undefined') return resolve(60);
-                const probe = document.createElement('div');
-                probe.style.cssText = 'position:fixed;inset:-40px;z-index:-9999;backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);pointer-events:none;opacity:0.01;';
-                document.body.appendChild(probe);
-
-                const cards = [];
-                for (let i = 0; i < 48; i++) {
-                    const c = document.createElement('div');
-                    c.style.cssText = `position:fixed;left:${((i % 8) * 13)}%;top:${Math.floor(i / 8) * 14}%;width:11%;height:12%;border-radius:10px;` +
-                        `background:rgba(255,255,255,0.02);filter:blur(${i % 3}px);text-shadow:0 0 ${(i % 4) * 6}px rgba(255,255,255,0.5);` +
-                        `transform:translate3d(0,0,0);transition:none;will-change:transform;`;
-                    document.body.appendChild(c);
-                    cards.push(c);
-                }
+                const canvas = document.createElement('canvas');
+                canvas.width = 480;
+                canvas.height = 270;
+                canvas.setAttribute('aria-hidden', 'true');
+                /* 挂载到文档并设极低透明度，强制触发真实 Viz 合成器纹理上传与栅格提交 */
+                canvas.style.cssText = 'position:fixed;left:0;top:0;width:240px;height:135px;opacity:0.01;pointer-events:none;z-index:-1;contain:strict;';
+                const ctx = canvas.getContext('2d');
+                if (!ctx) return resolve(60);
+                let mounted = false;
+                try {
+                    if (document.body) {
+                        document.body.appendChild(canvas);
+                        mounted = true;
+                    }
+                } catch { /* ignore */ }
 
                 const startTime = performance.now();
                 let frames = 0;
-                const testDuration = 400; /* 400ms 压力合成 */
+                let totalDrawMs = 0;
+                const testDuration = 360;
 
                 function frame() {
-                    frames++;
-                    for (let i = 0; i < cards.length; i++) {
-                        cards[i].style.transform = `translate3d(${(Math.sin((frames + i) * 0.03) * 22).toFixed(1)}px,0,0)`;
+                    const t0 = performance.now();
+                    ctx.clearRect(0, 0, 480, 270);
+                    for (let i = 0; i < 28; i++) {
+                        const x = 60 + Math.sin(frames * 0.08 + i) * 180 + 180;
+                        const y = 40 + Math.cos(frames * 0.06 + i * 0.7) * 90 + 95;
+                        const g = ctx.createRadialGradient(x, y, 2, x, y, 42);
+                        g.addColorStop(0, 'rgba(180,210,255,0.45)');
+                        g.addColorStop(1, 'rgba(0,0,0,0)');
+                        ctx.fillStyle = g;
+                        ctx.fillRect(x - 42, y - 42, 84, 84);
                     }
+                    totalDrawMs += (performance.now() - t0);
+                    frames++;
                     const elapsed = performance.now() - startTime;
                     if (elapsed < testDuration) {
                         requestAnimationFrame(frame);
                     } else {
-                        cards.forEach(c => c.remove());
-                        probe.remove();
-                        resolve((frames / elapsed) * 1000);
+                        if (mounted) { try { canvas.remove(); } catch { /* ignore */ } }
+                        canvas.width = 0;
+                        canvas.height = 0;
+                        const avgDraw = totalDrawMs / Math.max(1, frames);
+                        const rafFps = (frames / Math.max(1, elapsed)) * 1000;
+                        /* 合并实际帧率与每帧绘制预算（高刷高配机 avgDraw < 2ms，软件光栅化常 > 16ms） */
+                        const drawCappedFps = avgDraw > 0.2 ? Math.min(240, 1000 / avgDraw) : 240;
+                        resolve(Math.min(rafFps, drawCappedFps));
                     }
                 }
                 requestAnimationFrame(frame);
             });
+        }
+
+/* ========== 实时调试浮窗（设置 -> 性能 -> 调试模式；关闭时零 rAF 与零 DOM 开销） ========== */
+let _debugHudEl = null;
+let _debugHudRaf = 0;
+let _debugHudEnabled = false;
+let _debugHudLastTs = 0;
+let _debugHudLastPaintTs = 0;
+const _debugHudFrameMs = new Float32Array(120);
+let _debugHudIdx = 0;
+let _debugHudCount = 0;
+
+function _ensureDebugHudEl() {
+            if (_debugHudEl && _debugHudEl.isConnected) return _debugHudEl;
+            if (typeof document === 'undefined' || !document.body) return null;
+            const el = document.createElement('div');
+            el.id = 'ariaPerfDebugHud';
+            el.setAttribute('aria-live', 'off');
+            el.style.cssText = [
+                'position:fixed',
+                'top:62px',
+                'right:16px',
+                'z-index:2147483000',
+                'min-width:252px',
+                'max-width:340px',
+                'padding:10px 12px',
+                'border-radius:14px',
+                'background:rgba(10,12,18,0.82)',
+                'border:1px solid rgba(255,255,255,0.16)',
+                'box-shadow:0 10px 30px rgba(0,0,0,0.42)',
+                'color:#e8eef8',
+                'font-family:ui-monospace,SFMono-Regular,Consolas,Menlo,monospace',
+                'font-size:11.5px',
+                'line-height:1.48',
+                'pointer-events:auto',
+                'user-select:none',
+                'cursor:grab',
+                'backdrop-filter:blur(10px)',
+                '-webkit-backdrop-filter:blur(10px)',
+            ].join(';');
+            /* 允许拖动浮窗到任意角落 */
+            let drag = null;
+            el.addEventListener('pointerdown', (ev) => {
+                if (ev.button !== 0) return;
+                const r = el.getBoundingClientRect();
+                drag = { ox: ev.clientX - r.left, oy: ev.clientY - r.top };
+                el.style.cursor = 'grabbing';
+                try { el.setPointerCapture(ev.pointerId); } catch (_e) { /* ignore */ }
+            });
+            el.addEventListener('pointermove', (ev) => {
+                if (!drag) return;
+                const x = Math.max(8, Math.min(window.innerWidth - el.offsetWidth - 8, ev.clientX - drag.ox));
+                const y = Math.max(8, Math.min(window.innerHeight - el.offsetHeight - 8, ev.clientY - drag.oy));
+                el.style.left = `${Math.round(x)}px`;
+                el.style.top = `${Math.round(y)}px`;
+                el.style.right = 'auto';
+            });
+            const stopDrag = () => { drag = null; el.style.cursor = 'grab'; };
+            el.addEventListener('pointerup', stopDrag);
+            el.addEventListener('pointercancel', stopDrag);
+            document.body.appendChild(el);
+            _debugHudEl = el;
+            return el;
+        }
+
+function _paintDebugHud(nowTs) {
+            if (!_debugHudEl || _debugHudCount < 2) return;
+            const n = Math.min(_debugHudCount, _debugHudFrameMs.length);
+            const sorted = [];
+            let sum = 0;
+            let maxMs = 0;
+            for (let i = 0; i < n; i++) {
+                const v = _debugHudFrameMs[i];
+                if (v > 0 && v < 1000) {
+                    sorted.push(v);
+                    sum += v;
+                    if (v > maxMs) maxMs = v;
+                }
+            }
+            if (!sorted.length) return;
+            sorted.sort((a, b) => a - b);
+            const avgMs = sum / sorted.length;
+            const fps = 1000 / Math.max(0.5, avgMs);
+            const p99Ms = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.99))];
+            const low1Fps = 1000 / Math.max(0.5, p99Ms);
+
+            const savedPerf = getPerformanceSettings();
+            const hw = (typeof window !== 'undefined' && window.__ariaLastHardware) || (savedPerf && savedPerf.hardware) || null;
+            const profile = (savedPerf && savedPerf.profile) || 'medium';
+            const gpuName = hw ? (cleanGpuName(hw.gpu) || hw.gpu || 'Unknown') : 'Detecting...';
+            const gpuTier = hw ? (hw.gpuTier || '?') : '?';
+            const glTag = hw ? (hw.hasWebgl2 ? 'WebGL2' : (hw.hasWebgl ? 'WebGL1' : 'NoGL')) : '--';
+            const cores = (hw && hw.cpuCores) || (typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || '?';
+            const memGb = (hw && hw.memory) || (typeof navigator !== 'undefined' && navigator.deviceMemory) || '?';
+            const scoreStr = hw && hw.performanceScore !== undefined ? `${hw.performanceScore}/${hw.scoreScale || 100}` : '--';
+            const modeStr = (typeof currentViewMode === 'string' && currentViewMode) || 'cover';
+            const modAttr = (typeof document !== 'undefined' && document.documentElement)
+                ? (document.documentElement.getAttribute('data-aria-mod-engine') || document.documentElement.getAttribute('data-aria-mod-layout') || 'native')
+                : 'native';
+            let heapStr = 'N/A';
+            try {
+                const pm = /** @type {any} */ (performance).memory;
+                if (pm && pm.usedJSHeapSize) {
+                    heapStr = `${(pm.usedJSHeapSize / 1048576).toFixed(1)} / ${(pm.jsHeapSizeLimit / 1048576).toFixed(0)} MB`;
+                }
+            } catch (_m) { /* ignore */ }
+            const fpsColor = fps >= 110 ? '#4ade80' : fps >= 55 ? '#facc15' : '#f87171';
+            const vw = typeof window !== 'undefined' ? window.innerWidth : 0;
+            const vh = typeof window !== 'undefined' ? window.innerHeight : 0;
+            const dpr = typeof window !== 'undefined' ? (window.devicePixelRatio || 1).toFixed(2) : '1.00';
+
+            /* ★ 歌词区真实提交帧率 + 主循环帧率 + 声卡时钟频率（直观暴露空 rAF 与歌词区不一致） */
+            const lrcLoop = getProbeStats('lyricsLoop');
+            const lrcMetrics = (typeof window !== 'undefined' && window.Aria && window.Aria.__lyricsPerfMetrics) || null;
+            const bgTier = typeof backgroundThrottleTier === 'function' ? backgroundThrottleTier() : '';
+            const audPlaying = Boolean(audio && !audio.paused && isPlaying);
+            let lrcLineVal = 'paused';
+            let lrcColor = '';
+            if (audPlaying) {
+                const loopFps = (lrcLoop && lrcLoop.running && lrcLoop.fps > 0) ? lrcLoop.fps : 0;
+                const paintFresh = lrcMetrics && lrcMetrics.lastPaintTs && (nowTs - lrcMetrics.lastPaintTs) < 2000;
+                const paintFps = paintFresh ? (lrcMetrics.paintFps || 0) : 0;
+                const clkHz = (lrcMetrics && lrcMetrics.audioTickHz > 0) ? `${lrcMetrics.audioTickHz.toFixed(0)}Hz` : '--';
+                const tierTag = bgTier ? ` [${bgTier.toUpperCase()}]` : '';
+                lrcLineVal = `loop ${loopFps.toFixed(0)} · paint ${paintFps.toFixed(0)} fps · clk ${clkHz}${tierTag}`;
+                lrcColor = (paintFps > 0 && paintFps < 15) ? '#f87171' : (loopFps >= 45 ? '#4ade80' : '#facc15');
+            } else if (bgTier) {
+                lrcLineVal = `paused [${bgTier.toUpperCase()}]`;
+            }
+
+            _debugHudEl.textContent = '';
+            const lines = [
+                { k: 'ARIA DEBUG', v: `${fps.toFixed(0)} FPS  |  1% Low ${low1Fps.toFixed(0)}`, color: fpsColor, bold: true },
+                { k: 'Lyrics', v: lrcLineVal, color: lrcColor },
+                { k: 'Frame', v: `avg ${avgMs.toFixed(2)}ms · p99 ${p99Ms.toFixed(1)}ms · max ${maxMs.toFixed(1)}ms` },
+                { k: 'JS Heap', v: heapStr },
+                { k: 'GPU', v: `${gpuName} (${gpuTier} · ${glTag})` },
+                { k: 'CPU / RAM', v: `${cores} cores · >=${memGb} GB · Score ${scoreStr}` },
+                { k: 'Display', v: `${vw}×${vh} @${dpr}x · Tier ${profile}` },
+                { k: 'Stage', v: `${modeStr} · Engine ${modAttr}` },
+            ];
+            for (const row of lines) {
+                const div = document.createElement('div');
+                div.style.cssText = 'display:flex;justify-content:space-between;gap:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
+                const sK = document.createElement('span');
+                sK.style.color = 'rgba(200,212,235,0.62)';
+                sK.textContent = row.k;
+                const sV = document.createElement('span');
+                sV.style.cssText = `overflow:hidden;text-overflow:ellipsis;text-align:right;${row.color ? `color:${row.color};` : ''}${row.bold ? 'font-weight:700;' : ''}`;
+                sV.textContent = row.v;
+                div.appendChild(sK);
+                div.appendChild(sV);
+                _debugHudEl.appendChild(div);
+            }
+            _debugHudLastPaintTs = nowTs;
+        }
+
+function _debugHudTick(ts) {
+            if (!_debugHudEnabled) { _debugHudRaf = 0; return; }
+            if (_debugHudLastTs > 0) {
+                const dt = ts - _debugHudLastTs;
+                if (dt > 0.2 && dt < 1000) {
+                    _debugHudFrameMs[_debugHudIdx] = dt;
+                    _debugHudIdx = (_debugHudIdx + 1) % _debugHudFrameMs.length;
+                    if (_debugHudCount < _debugHudFrameMs.length) _debugHudCount++;
+                }
+            }
+            _debugHudLastTs = ts;
+            if (ts - _debugHudLastPaintTs >= 250) {
+                _paintDebugHud(ts);
+            }
+            _debugHudRaf = requestAnimationFrame(_debugHudTick);
+        }
+
+function setPerfDebugHud(enabled) {
+            const on = Boolean(enabled);
+            _debugHudEnabled = on;
+            if (!on) {
+                if (_debugHudRaf) { cancelAnimationFrame(_debugHudRaf); _debugHudRaf = 0; }
+                _debugHudLastTs = 0;
+                _debugHudIdx = 0;
+                _debugHudCount = 0;
+                if (_debugHudEl) { _debugHudEl.remove(); _debugHudEl = null; }
+                return;
+            }
+            _ensureDebugHudEl();
+            if (!(typeof window !== 'undefined' && window.__ariaLastHardware)) {
+                detectHardware().catch((e) => logCatch('bootConfig', e));
+            }
+            _debugHudLastTs = 0;
+            _debugHudLastPaintTs = 0;
+            if (!_debugHudRaf && typeof requestAnimationFrame === 'function') {
+                _debugHudRaf = requestAnimationFrame(_debugHudTick);
+            }
+        }
+
+if (typeof window !== 'undefined' && window) {
+            Aria.__setPerfDebugHud = setPerfDebugHud;
         }
 
 /* 获取保存的性能配置 */
@@ -626,6 +922,54 @@ function applyPerformanceProfile(profileName, applyToSettings = true) {
             return profile;
         }
 
+/* ★ 60fps 自适应帧率护航器：仅在自动档 + 前台播放时低频抽样（每 12 秒采 1 秒窗口），
+   若连续两次真实帧率 < 46fps，自动平滑降一档（high→medium→low），确保中低配/虚拟机稳住 60fps */
+let _fpsGuardTimer = 0;
+let _fpsGuardLowStreak = 0;
+function startAdaptiveFpsGuard(initialTier) {
+            if (typeof window === 'undefined' || typeof requestAnimationFrame !== 'function') return;
+            if (_fpsGuardTimer) { clearInterval(_fpsGuardTimer); _fpsGuardTimer = 0; }
+            let curTier = initialTier;
+            if (curTier !== 'high' && curTier !== 'medium') return;
+            _fpsGuardLowStreak = 0;
+            _fpsGuardTimer = setInterval(() => {
+                try {
+                    if (document.hidden) return;
+                    const saved = getPerformanceSettings();
+                    if (saved && saved.manuallyConfigured) { clearInterval(_fpsGuardTimer); _fpsGuardTimer = 0; return; }
+                    if (curTier !== 'high' && curTier !== 'medium') { clearInterval(_fpsGuardTimer); _fpsGuardTimer = 0; return; }
+                    const aud = globalThis.audio || document.getElementById('audioPlayer');
+                    if (!aud || aud.paused) return;
+
+                    let frames = 0;
+                    const t0 = performance.now();
+                    const sample = () => {
+                        frames++;
+                        const dt = performance.now() - t0;
+                        if (dt < 900) {
+                            requestAnimationFrame(sample);
+                            return;
+                        }
+                        const fps = (frames / Math.max(1, dt)) * 1000;
+                        if (fps < 46) {
+                            _fpsGuardLowStreak++;
+                            if (_fpsGuardLowStreak >= 2) {
+                                _fpsGuardLowStreak = 0;
+                                const nextTier = curTier === 'high' ? 'medium' : 'low';
+                                curTier = nextTier;
+                                applyPerformanceProfile(nextTier, true);
+                                savePerformanceSettings({ ...(saved || {}), profile: nextTier, autoDowngraded: true });
+                                logInfo('bootConfig', `60fps 护航：实测 ${fps.toFixed(1)}fps，已自动平滑切至 ${nextTier} 档`);
+                            }
+                        } else {
+                            _fpsGuardLowStreak = 0;
+                        }
+                    };
+                    requestAnimationFrame(sample);
+                } catch (e) { logCatch('bootConfig', e); }
+            }, 12000);
+        }
+
 /* 自动检测并应用配置 */
 async function autoDetectAndApplyPerformance(skipIfSaved = true) {
             /* 检查是否已有保存的手动配置 */
@@ -648,6 +992,16 @@ async function autoDetectAndApplyPerformance(skipIfSaved = true) {
             /* 检测硬件 */
             const hw = await detectHardware();
             logInfo('bootConfig', '硬件检测结果:', hw);
+
+            /* ★ 软件渲染/无 WebGL 设备已知无独立 GPU 加速：直接采纳硬件档（low/minimal）并跳过
+               48 卡全屏 backdrop-blur 压测，避免在 CPU 光栅化设备上制造 1~4.5 秒冷启动卡死 */
+            if (hw.isSoftwareRenderer) {
+                const rp = hw.recommendedProfile;
+                logInfo('bootConfig', '检测到软件渲染/无独立 GPU，跳过合成压测并直用档位:', rp);
+                applyPerformanceProfile(rp);
+                savePerformanceSettings({ profile: rp, hardware: hw, testFps: 0, stressFps: 0, effectiveFps: 0, detectedAt: Date.now(), manuallyConfigured: false });
+                return { profile: rp, hardware: hw, testFps: 0, stressFps: 0, effectiveFps: 0, auto: true };
+            }
 
             /* 冷启动等待主线程安定（欢迎页/字体/首曲预加载会明显压低 FPS，易造成假阴性），
            再进行双测：基础 rAF + 全样式合成压力短测（覆盖词云/飞入/PV/浮空/隧道
@@ -692,6 +1046,7 @@ async function autoDetectAndApplyPerformance(skipIfSaved = true) {
 
             /* 应用配置 */
             applyPerformanceProfile(recommendedProfile);
+            startAdaptiveFpsGuard(recommendedProfile);
 
             /* 保存检测结果 */
             savePerformanceSettings({
@@ -1255,7 +1610,7 @@ async function loadConfigFromBackend() {
 /* ★ 在线音频流短时本地缓存代理（防 QQ 音乐 URL 3~5分钟失效风控） */
 function getStreamCachedAudioUrl(rawUrl, songId) {
             if (!rawUrl || typeof rawUrl !== 'string') return rawUrl;
-            if (rawUrl.startsWith('blob:') || rawUrl.startsWith('data:') || rawUrl.startsWith('/local_music/')) {
+            if (rawUrl.startsWith('blob:') || rawUrl.startsWith('data:') || rawUrl.startsWith('/local_music/') || rawUrl.startsWith('/api/sources/') || rawUrl.startsWith('/api/local/')) {
                 return rawUrl;
             }
             /* ★ 仅当确认后端不可用时才使用裸外链：启动初期 _isLocalBackendAvailable 尚为 null（配置

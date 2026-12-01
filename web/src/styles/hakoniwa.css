@@ -1,0 +1,481 @@
+/* ============================================================
+ * hakoniwa.css — 「箱庭 · Hakoniwa」精细微缩手办世界歌词舞台样式
+ *
+ * 纪律遵守：
+ *   1. 显式 display:none 隐藏 .player-controls-wrapper 与 .lyrics-area-wrapper（V2/V3/V4 不变量）；
+ *   2. 仅使用 var(--e-enter-soft) / ease 等白名单曲线，显式声明过渡属性；
+ *   3. 降级选择器一律锚定在 html#ariaRoot 上（约束 12）。
+ * ============================================================ */
+
+.player-container.view-hakoniwa,
+.preview-player.view-hakoniwa {
+    position: relative;
+    overflow: hidden;
+    padding: 0 !important;
+    width: 100%;
+    height: 100%;
+    flex-direction: column;
+    background: #07090e !important;
+}
+
+.player-container.view-hakoniwa.hako-light-scene,
+.preview-player.view-hakoniwa.hako-light-scene {
+    background: #cedae5 !important;
+}
+
+body.mv-bg-on .player-container:not(.preview-player).view-hakoniwa {
+    background: transparent !important;
+}
+
+.player-container.view-hakoniwa .player-controls-wrapper,
+.player-container.view-hakoniwa .lyrics-area-wrapper,
+.preview-player.view-hakoniwa .cover-area,
+.preview-player.view-hakoniwa .preview-cover-area,
+.preview-player.view-hakoniwa .lyrics-container,
+.preview-player.view-hakoniwa .preview-lyrics-container,
+.preview-player.view-hakoniwa .scroll-container,
+.preview-player.view-hakoniwa .preview-lyrics-scroll,
+.preview-player.view-hakoniwa .preview-wireframes {
+    display: none !important;
+}
+
+body:not(.mv-bg-on) .player-container.view-hakoniwa .blur-background,
+body:not(.mv-bg-on) .player-container.view-hakoniwa .color-overlay {
+    display: none !important;
+}
+
+.player-container.view-hakoniwa .top-action-buttons {
+    display: flex !important;
+    position: absolute !important;
+    top: calc(var(--titlebar-top-offset, 0px) + clamp(10px, 2vh, 30px)) !important;
+    right: clamp(10px, 2vw, 30px) !important;
+    z-index: 100 !important;
+    pointer-events: auto !important;
+}
+
+/* 晴日/街角浅色场景下，右上角按钮衬一层轻柔磨砂胶囊保证图标高对比清晰可读 */
+.player-container.view-hakoniwa.hako-light-scene .top-action-buttons .icon-action-btn {
+    background: rgba(24, 30, 42, 0.34);
+    border-color: rgba(255, 255, 255, 0.36);
+    color: #ffffff;
+}
+
+.player-container.view-hakoniwa .bottom-control-bar {
+    display: flex !important;
+    position: absolute !important;
+    bottom: 20px !important;
+    left: 50% !important;
+    transform: translateX(-50%) !important;
+    z-index: 90 !important;
+    margin: 0 !important;
+    background: rgba(14, 17, 24, 0.56) !important;
+    backdrop-filter: blur(26px) saturate(170%) !important;
+    -webkit-backdrop-filter: blur(26px) saturate(170%) !important;
+    border: 1px solid rgba(255, 255, 255, 0.16) !important;
+    border-radius: 24px !important;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.32) !important;
+    pointer-events: auto !important;
+}
+
+.player-container.view-hakoniwa.hako-light-scene .bottom-control-bar {
+    background: rgba(24, 30, 42, 0.68) !important;
+    border-color: rgba(255, 255, 255, 0.28) !important;
+    box-shadow: 0 12px 30px rgba(20, 28, 42, 0.24) !important;
+}
+
+.player-container.view-hakoniwa .flyin-translation-area {
+    display: none !important;
+}
+
+html#ariaRoot.is-software-renderer .player-container.view-hakoniwa .bottom-control-bar,
+html#ariaRoot body.perf-low .player-container.view-hakoniwa .bottom-control-bar,
+html#ariaRoot body.perf-minimal .player-container.view-hakoniwa .bottom-control-bar {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    background: rgba(18, 20, 28, 0.94) !important;
+}
+
+/* ==================== 主舞台与交互画布 ==================== */
+.visualizer-stage-hakoniwa,
+.hako-stage {
+    position: absolute !important;
+    inset: 0 !important;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    z-index: 10;
+    pointer-events: none;
+    user-select: none;
+    font-family: var(--vis-font-family, var(--app-font-family, "Noto Serif SC", "Songti SC", "Noto Sans SC", serif)) !important;
+    --hako-lit: #f8f4ea;
+    --hako-base: rgba(244, 238, 224, 0.34);
+    --hako-sub: rgba(238, 232, 218, 0.78);
+    --hako-prev: rgba(232, 226, 212, 0.36);
+    --hako-divider: rgba(246, 236, 214, 0.28);
+    --hako-shadow: 0 2px 18px rgba(0, 0, 0, 0.62);
+    --hako-pill-bg: rgba(10, 14, 22, 0.44);
+    --hako-pill-border: rgba(255, 255, 255, 0.16);
+    --hako-pill-ink: rgba(242, 236, 222, 0.78);
+    --hako-accent: #f0b65a;
+    --hako-emotion: #ff7d54;
+    --hako-scale: 1;
+    --hako-rail-offset: 0px;
+}
+
+/* 桌面/网页工作台启用左侧 56px 常驻导轨（#ariaWsRail）时，左上与居中歌词自动避让，彻底不被侧栏遮挡 */
+body.aria-ws-ready:not(.aria-ws-nav-suppressed) .player-container:not(.preview-player) .hako-stage {
+    --hako-rail-offset: 56px;
+}
+
+html#ariaRoot.is-zen body.aria-ws-ready .player-container:not(.preview-player) .hako-stage {
+    --hako-rail-offset: 0px;
+}
+
+@media (max-width: 768px) {
+    body.aria-ws-ready .player-container:not(.preview-player) .hako-stage {
+        --hako-rail-offset: 0px;
+    }
+}
+
+.hako-stage.is-light-scene {
+    --hako-lit: #1b222c;
+    --hako-base: rgba(34, 42, 54, 0.32);
+    --hako-sub: rgba(36, 44, 56, 0.76);
+    --hako-prev: rgba(42, 50, 62, 0.38);
+    --hako-divider: rgba(32, 40, 52, 0.22);
+    --hako-shadow: 0 1px 12px rgba(255, 255, 255, 0.78);
+    --hako-pill-bg: rgba(255, 255, 255, 0.62);
+    --hako-pill-border: rgba(32, 42, 56, 0.14);
+    --hako-pill-ink: rgba(30, 38, 48, 0.80);
+}
+
+.hako-canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+    pointer-events: auto;
+    cursor: grab;
+    touch-action: none;
+}
+
+.hako-canvas.is-dragging {
+    cursor: grabbing;
+}
+
+.preview-player .hako-canvas {
+    pointer-events: none;
+    cursor: default;
+}
+
+.hako-vignette {
+    position: absolute;
+    inset: 0;
+    z-index: 4;
+    pointer-events: none;
+    background: radial-gradient(ellipse 84% 76% at 56% 54%, transparent 52%, rgba(0, 0, 0, 0.34) 100%);
+}
+
+.hako-stage.is-light-scene .hako-vignette {
+    background: radial-gradient(ellipse 86% 78% at 56% 54%, transparent 56%, rgba(164, 182, 202, 0.22) 100%);
+}
+
+/* ==================== 画册非对称留白歌词排版 ==================== */
+.hako-lyrics-wrap {
+    position: absolute;
+    z-index: 12;
+    pointer-events: none;
+    display: flex;
+    flex-direction: column;
+    transition: opacity 0.45s var(--e-enter-soft), transform 0.55s var(--e-enter-soft);
+}
+
+/* 布局 1：左上留白区（自动避让左侧 56px 导轨与顶部 48px 标题栏，绝不被侧栏遮挡） */
+.hako-stage.hako-pos-top-left .hako-lyrics-wrap {
+    top: calc(var(--titlebar-top-offset, 48px) + clamp(18px, 3.6vh, 44px));
+    left: calc(var(--hako-rail-offset, 0px) + clamp(26px, 3.2vw, 54px));
+    max-width: min(calc(46vw - var(--hako-rail-offset, 0px)), 540px);
+    align-items: flex-start;
+    text-align: left;
+}
+
+/* 布局 2：上方居中留白（相对右侧可见舞台区居中） */
+.hako-stage.hako-pos-top-center .hako-lyrics-wrap {
+    top: calc(var(--titlebar-top-offset, 48px) + clamp(16px, 3.2vh, 38px));
+    left: calc(50% + var(--hako-rail-offset, 0px) * 0.5);
+    transform: translateX(-50%);
+    width: min(calc(76vw - var(--hako-rail-offset, 0px)), 840px);
+    align-items: center;
+    text-align: center;
+}
+
+/* 布局 3：极简底部字幕（最大化展示整块 3D 手办模型） */
+.hako-stage.hako-pos-minimal .hako-lyrics-wrap {
+    bottom: clamp(114px, 14.5vh, 152px);
+    left: calc(50% + var(--hako-rail-offset, 0px) * 0.5);
+    transform: translateX(-50%);
+    width: min(calc(78vw - var(--hako-rail-offset, 0px)), 800px);
+    align-items: center;
+    text-align: center;
+}
+
+.hako-stage.hako-pos-minimal .hako-scene-pill,
+.hako-stage.hako-pos-minimal .hako-prev-line,
+.hako-stage.hako-pos-minimal .hako-divider {
+    display: none;
+}
+
+.hako-stage.hako-pos-minimal .hako-active-line {
+    font-size: calc(clamp(20px, 2.2vw, 30px) * var(--hako-scale, 1));
+}
+
+.hako-scene-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 12px;
+    margin-bottom: 12px;
+    border-radius: 999px;
+    background: var(--hako-pill-bg);
+    border: 1px solid var(--hako-pill-border);
+    color: var(--hako-pill-ink);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+}
+
+.hako-scene-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--hako-accent);
+}
+
+.hako-prev-line {
+    font-size: calc(clamp(13px, 1.15vw, 16px) * var(--hako-scale, 1));
+    font-weight: 500;
+    color: var(--hako-prev);
+    margin-bottom: 6px;
+    line-height: 1.4;
+    transition: opacity 0.35s ease;
+}
+
+.hako-active-line {
+    font-size: calc(clamp(26px, 3.1vw, 44px) * var(--hako-scale, 1));
+    font-weight: 700;
+    line-height: 1.34;
+    letter-spacing: 0.03em;
+    color: var(--hako-lit);
+}
+
+.hako-active-line.is-entering {
+    animation: hakoLineDissolve 0.44s var(--e-enter-soft) both;
+}
+
+.hako-space {
+    white-space: pre;
+}
+
+.hako-u {
+    position: relative;
+    display: inline-block;
+    white-space: pre-wrap;
+    transition: transform 0.24s var(--e-enter-soft);
+}
+
+.hako-u.is-sweeping {
+    transform: translateY(-1.5px);
+}
+
+.hako-u-base {
+    color: var(--hako-base);
+    text-shadow: var(--hako-shadow);
+}
+
+.hako-u-lit {
+    position: absolute;
+    inset: 0;
+    color: var(--hako-lit);
+    clip-path: inset(0 100% 0 0);
+    text-shadow: var(--hako-shadow);
+}
+
+.hako-u.is-emotion .hako-u-lit {
+    color: var(--hako-emotion);
+    text-shadow:
+        0 0 var(--emotion-glow, 10px) color-mix(in srgb, var(--hako-emotion) 48%, transparent),
+        var(--hako-shadow);
+}
+
+.hako-divider {
+    width: 44px;
+    height: 1.5px;
+    margin: 12px 0 9px;
+    background: var(--hako-divider);
+}
+
+.hako-subtitles {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.hako-trans {
+    font-size: calc(clamp(14px, 1.25vw, 18px) * var(--hako-scale, 1));
+    font-weight: 500;
+    color: var(--hako-sub);
+    letter-spacing: 0.04em;
+    line-height: 1.45;
+    text-shadow: var(--hako-shadow);
+}
+
+.hako-romaji {
+    font-size: calc(clamp(11px, 0.95vw, 13px) * var(--hako-scale, 1));
+    color: var(--hako-prev);
+    letter-spacing: 0.07em;
+    text-shadow: var(--hako-shadow);
+}
+
+/* 右下角微缩把玩轻量提示（交互一次后自动淡出） */
+.hako-orbit-hint {
+    position: absolute;
+    right: clamp(20px, 2.6vw, 36px);
+    bottom: 28px;
+    z-index: 12;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: var(--hako-pill-bg);
+    border: 1px solid var(--hako-pill-border);
+    color: var(--hako-pill-ink);
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.14em;
+    opacity: 0.65;
+    pointer-events: none;
+    transition: opacity 0.6s ease;
+}
+
+.hako-orbit-hint.is-faded,
+.preview-player .hako-orbit-hint,
+.preview-player .hako-scene-pill {
+    opacity: 0;
+    display: none;
+}
+
+/* 场景首次筑景/编译期间的轻量居中指示胶囊（首帧落屏瞬间淡出，绝不让用户面对空黑屏） */
+.hako-loading-pill {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    z-index: 16;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 14px;
+    border-radius: 999px;
+    background: var(--hako-pill-bg);
+    border: 1px solid var(--hako-pill-border);
+    color: var(--hako-pill-ink);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.1em;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.24s ease;
+}
+
+.hako-stage.is-loading .hako-loading-pill {
+    opacity: 1;
+}
+
+.hako-loading-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--hako-accent);
+    animation: hakoLoadPulse 1.1s ease-in-out infinite;
+}
+
+@keyframes hakoLoadPulse {
+    0%, 100% { opacity: 0.35; transform: scale(0.82); }
+    50% { opacity: 1; transform: scale(1.15); }
+}
+
+.preview-player .hako-active-line {
+    font-size: clamp(14px, 2.8vw, 22px);
+}
+
+.hako-stage.vis-rtl .hako-lyrics-wrap {
+    direction: rtl;
+}
+
+@keyframes hakoLineDissolve {
+    from {
+        opacity: 0;
+        transform: translateY(8px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+/* ==================== 样式切换弹窗缩略预览卡片 ==================== */
+.view-mode-preview-hakoniwa {
+    position: relative;
+    overflow: hidden;
+    background: linear-gradient(155deg, #c6d7e6 0%, #8fa9bf 46%, #18202c 100%) !important;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+}
+
+.vm-hako-slab {
+    position: relative;
+    width: 86px;
+    height: 54px;
+    transform: perspective(260px) rotateX(48deg) rotateZ(-34deg);
+    background: linear-gradient(135deg, #626974 0%, #454b54 100%);
+    border: 1.5px solid rgba(255, 255, 255, 0.35);
+    box-shadow: -5px 8px 0 #343840, 0 12px 20px rgba(0, 0, 0, 0.42);
+}
+
+.vm-hako-house {
+    position: absolute;
+    left: 10px;
+    top: 8px;
+    width: 28px;
+    height: 30px;
+    background: linear-gradient(180deg, #ede5d4 0%, #c6bcab 100%);
+    border: 1px solid #444954;
+    box-shadow: inset 0 6px 0 #556572;
+}
+
+.vm-hako-glass {
+    position: absolute;
+    right: 9px;
+    top: 10px;
+    width: 34px;
+    height: 28px;
+    background: linear-gradient(135deg, rgba(226, 246, 255, 0.72), rgba(114, 178, 126, 0.65));
+    border: 1.5px solid #f4f1ea;
+    box-shadow: inset 0 -6px 0 #a8644c;
+}
+
+.vm-hako-tag {
+    position: relative;
+    z-index: 3;
+    padding: 2px 9px;
+    border-radius: 999px;
+    background: rgba(16, 20, 28, 0.62);
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.16em;
+    color: #f6efe2;
+}

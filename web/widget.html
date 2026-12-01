@@ -1,0 +1,895 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Aria 桌面小组件</title>
+<style>
+  :root {
+    --w-accent: #fa2d48;
+    --w-accent-rgb: 250, 45, 72;
+    --w-bg: rgba(18, 21, 30, 0.78);
+    --w-bg-hi: rgba(30, 35, 50, 0.88);
+    --w-border: rgba(255, 255, 255, 0.18);
+    --w-border-hi: rgba(255, 255, 255, 0.34);
+    --w-ink-1: rgba(255, 255, 255, 0.96);
+    --w-ink-2: rgba(226, 232, 246, 0.72);
+    --w-ink-3: rgba(200, 210, 230, 0.48);
+    --w-well: rgba(255, 255, 255, 0.11);
+    --w-btn: rgba(255, 255, 255, 0.10);
+    --w-btn-hover: rgba(255, 255, 255, 0.20);
+    --w-on-accent: #ffffff;
+    --w-shadow: 0 14px 36px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.24);
+    --w-blur: blur(22px) saturate(185%);
+    --w-font: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'HarmonyOS Sans SC', 'PingFang SC', 'Microsoft YaHei UI', system-ui, sans-serif;
+  }
+
+  /* 浅色外观 Mod 适配（Liquid Glass Light / M3E Light） */
+  html[data-mode="light"] {
+    --w-bg: rgba(248, 250, 255, 0.82);
+    --w-bg-hi: rgba(255, 255, 255, 0.94);
+    --w-border: rgba(15, 23, 42, 0.11);
+    --w-border-hi: rgba(255, 255, 255, 0.95);
+    --w-ink-1: #16181d;
+    --w-ink-2: rgba(22, 24, 29, 0.68);
+    --w-ink-3: rgba(22, 24, 29, 0.46);
+    --w-well: rgba(15, 23, 42, 0.08);
+    --w-btn: rgba(15, 23, 42, 0.07);
+    --w-btn-hover: rgba(15, 23, 42, 0.14);
+    --w-shadow: 0 12px 32px rgba(15, 23, 42, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.96);
+  }
+
+  /* Material 3 Expressive 皮肤特征（无模糊高对比表面容器 + 饱满圆角） */
+  html[data-mod="google-material-ui"] {
+    --w-blur: none;
+    --w-bg: #271f33;
+    --w-bg-hi: #322942;
+    --w-border: rgba(240, 230, 249, 0.10);
+  }
+  html[data-mod="google-material-ui"][data-mode="light"] {
+    --w-bg: #f3edf7;
+    --w-bg-hi: #ffffff;
+    --w-border: rgba(29, 27, 32, 0.09);
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; }
+  html, body {
+    width: 100%;
+    height: 100%;
+    background: transparent !important;
+    overflow: hidden;
+    font-family: var(--w-font);
+    color: var(--w-ink-1);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .stage {
+    width: 100%;
+    height: 100%;
+    padding: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .shell {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    background: var(--w-bg);
+    backdrop-filter: var(--w-blur);
+    -webkit-backdrop-filter: var(--w-blur);
+    border: 1px solid var(--w-border);
+    box-shadow: var(--w-shadow);
+    overflow: hidden;
+    cursor: grab;
+    transition: background 0.25s ease, border-color 0.25s ease, border-radius 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .shell:active { cursor: grabbing; }
+
+  /* 专辑氛围晕染底色（柔和透色，不抢文字） */
+  .aura-bg {
+    position: absolute;
+    inset: -24px;
+    background-size: cover;
+    background-position: center;
+    filter: blur(28px) saturate(1.45);
+    opacity: 0.24;
+    pointer-events: none;
+    transition: background-image 0.5s ease, opacity 0.3s ease;
+    z-index: 0;
+  }
+  html[data-mode="light"] .aura-bg { opacity: 0.16; filter: blur(28px) brightness(1.22) saturate(1.3); }
+  html[data-mod="google-material-ui"] .aura-bg { opacity: 0.10; }
+
+  /* 右上角悬浮微工具栏（置顶 / 穿透锁定 / 关闭） */
+  .micro-bar {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    padding: 2px 4px;
+    border-radius: 999px;
+    background: var(--w-bg-hi);
+    border: 1px solid var(--w-border);
+    opacity: 0;
+    transform: translateY(-3px);
+    pointer-events: none;
+    transition: opacity 0.18s ease, transform 0.18s ease;
+  }
+  .shell:hover .micro-bar {
+    opacity: 1;
+    transform: translateY(0);
+    pointer-events: auto;
+  }
+  .m-btn {
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    border: none;
+    background: transparent;
+    color: var(--w-ink-2);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex: 0 0 auto;
+    aspect-ratio: 1 / 1;
+    transition: background 0.14s ease, color 0.14s ease;
+  }
+  .m-btn:hover { background: var(--w-btn-hover); color: var(--w-ink-1); }
+  .m-btn.is-on { color: var(--w-accent); }
+  .m-btn.close:hover { background: rgba(239, 68, 68, 0.85); color: #fff; }
+
+  /* 通用圆形播控按键（严格锁 1:1 比例防压缩） */
+  .ctrl-btn {
+    width: 28px;
+    height: 28px;
+    min-width: 28px;
+    border-radius: 50%;
+    border: none;
+    background: var(--w-btn);
+    color: var(--w-ink-1);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex: 0 0 auto;
+    aspect-ratio: 1 / 1;
+    transition: background 0.15s ease, transform 0.14s ease, color 0.15s ease;
+  }
+  .ctrl-btn:hover { background: var(--w-btn-hover); transform: scale(1.06); }
+  .ctrl-btn:active { transform: scale(0.94); }
+  .ctrl-btn.primary {
+    width: 34px;
+    height: 34px;
+    min-width: 34px;
+    background: var(--w-accent);
+    color: var(--w-on-accent);
+    box-shadow: 0 4px 14px rgba(var(--w-accent-rgb), 0.36);
+  }
+  .ctrl-btn.primary:hover { filter: brightness(1.08); }
+  .ctrl-btn.fav.is-fav { color: #ff4769; background: rgba(255, 71, 105, 0.16); }
+
+  /* 进度条 */
+  .prog-track {
+    position: relative;
+    width: 100%;
+    height: 4px;
+    border-radius: 999px;
+    background: var(--w-well);
+    cursor: pointer;
+    overflow: hidden;
+  }
+  .prog-track:hover { height: 6px; }
+  .prog-fill {
+    height: 100%;
+    width: 0%;
+    border-radius: 999px;
+    background: var(--w-accent);
+    pointer-events: none;
+    transition: width 0.18s linear;
+  }
+
+  .cover-img {
+    object-fit: cover;
+    background: var(--w-well);
+    flex: 0 0 auto;
+    cursor: pointer;
+  }
+
+  @keyframes spinSlow { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+  .spinning { animation: spinSlow 14s linear infinite; }
+  .spinning.paused { animation-play-state: paused; }
+
+  /* ==================== 1. 灵动音乐岛 (island) ==================== */
+  .kind-island .shell {
+    border-radius: 30px;
+    padding: 8px 14px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 8px;
+  }
+  .island-top {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+  .island-cover {
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    border: 1.5px solid var(--w-border-hi);
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.28);
+  }
+  .island-meta {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .island-title {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--w-ink-1);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .island-lyric {
+    font-size: 11px;
+    color: var(--w-ink-2);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .island-eq {
+    width: 32px;
+    height: 20px;
+    flex: 0 0 auto;
+    display: block;
+  }
+  .island-expand {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .island-controls {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .island-btns {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .island-time {
+    font-size: 10.5px;
+    font-variant-numeric: tabular-nums;
+    color: var(--w-ink-3);
+    min-width: 72px;
+    text-align: right;
+  }
+
+  /* ==================== 2. 桌面黑胶唱片机 (vinyl) ==================== */
+  .kind-vinyl .shell {
+    border-radius: 26px;
+    padding: 14px 14px 12px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .vinyl-deck {
+    position: relative;
+    z-index: 2;
+    width: 158px;
+    height: 158px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .vinyl-disc {
+    width: 148px;
+    height: 148px;
+    border-radius: 50%;
+    background:
+      radial-gradient(circle at center, transparent 33%, rgba(255, 255, 255, 0.06) 34%, transparent 36%),
+      repeating-radial-gradient(circle at center, #14161c 0px, #14161c 2px, #20242e 3px, #14161c 4.5px);
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45), inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+  }
+  .vinyl-sheen {
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    background: conic-gradient(from 25deg, transparent 0deg, rgba(255, 255, 255, 0.14) 38deg, transparent 76deg, transparent 180deg, rgba(255, 255, 255, 0.10) 216deg, transparent 254deg);
+    pointer-events: none;
+  }
+  .vinyl-label {
+    width: 64px;
+    height: 64px;
+    border-radius: 50%;
+    border: 2px solid rgba(255, 255, 255, 0.22);
+    z-index: 2;
+  }
+  .vinyl-spindle {
+    position: absolute;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: #d4d8e2;
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.55);
+    z-index: 3;
+    pointer-events: none;
+  }
+  /* 唱臂动效：播放时搭上唱片，暂停时轻抬回位 */
+  .vinyl-arm {
+    position: absolute;
+    top: 4px;
+    right: -2px;
+    width: 52px;
+    height: 82px;
+    transform-origin: 40px 10px;
+    transform: rotate(-22deg);
+    transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+    pointer-events: none;
+    z-index: 5;
+  }
+  .vinyl-arm.playing { transform: rotate(4deg); }
+  .vinyl-info {
+    position: relative;
+    z-index: 2;
+    width: 100%;
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .vinyl-title {
+    font-size: 13.5px;
+    font-weight: 700;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .vinyl-artist {
+    font-size: 11px;
+    color: var(--w-ink-2);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .vinyl-controls {
+    position: relative;
+    z-index: 2;
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .vinyl-btns {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+  }
+
+  /* ==================== 3. 迷你封面卡片 (card) ==================== */
+  .kind-card .shell {
+    border-radius: 22px;
+    padding: 12px 14px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .card-cover {
+    position: relative;
+    z-index: 2;
+    width: 96px;
+    height: 96px;
+    border-radius: 14px;
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.30);
+  }
+  .card-body {
+    position: relative;
+    z-index: 2;
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 2px 0;
+  }
+  .card-title {
+    font-size: 14px;
+    font-weight: 800;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    padding-right: 48px;
+  }
+  .card-sub {
+    font-size: 11.5px;
+    color: var(--w-ink-2);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .card-lyric {
+    font-size: 11px;
+    color: var(--w-accent);
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .card-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-top: 2px;
+  }
+  .card-btns {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .card-time {
+    font-size: 10.5px;
+    color: var(--w-ink-3);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* ==================== 4. 桌面频谱律动条 (spectrum) ==================== */
+  .kind-spectrum .shell {
+    border-radius: 20px;
+    padding: 10px 14px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .spec-head {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-right: 54px;
+  }
+  .spec-cover {
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+  }
+  .spec-title {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: 12.5px;
+    font-weight: 700;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .spec-canvas {
+    position: relative;
+    z-index: 2;
+    width: 100%;
+    height: 44px;
+    display: block;
+  }
+</style>
+</head>
+<body>
+<div class="stage" id="stage"></div>
+
+<script>
+(function () {
+  const params = new URLSearchParams(location.search);
+  const KIND = ['island', 'vinyl', 'card', 'spectrum'].includes(params.get('kind')) ? params.get('kind') : 'card';
+  document.body.className = 'kind-' + KIND;
+
+  const LS_STATE = 'aria_widget_state_v1';
+  const LS_CFG = 'aria_widgets_cfg_v1';
+  const BC_SYNC = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('aria_widget_sync') : null;
+  const BC_CMD = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('aria_widget_cmd') : null;
+
+  function getInvoke() {
+    const TA = window.__TAURI__;
+    return TA && TA.core && typeof TA.core.invoke === 'function' ? TA.core.invoke.bind(TA.core) : null;
+  }
+
+  function sendCmd(action, payload) {
+    const msg = Object.assign({ kind: KIND, action, at: Date.now() }, payload || {});
+    if (BC_CMD) {
+      try { BC_CMD.postMessage(msg); } catch (_e) { /* ignore */ }
+    }
+    try { localStorage.setItem('aria_widget_cmd_ls', JSON.stringify(msg)); } catch (_e) { /* ignore */ }
+  }
+
+  function fmtTime(sec) {
+    const s = Math.max(0, Math.floor(Number(sec) || 0));
+    return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+  }
+
+  function loadCfg() {
+    try { return JSON.parse(localStorage.getItem(LS_CFG) || '{}') || {}; } catch (_e) { return {}; }
+  }
+
+  let alwaysOnTop = (loadCfg()[KIND]?.alwaysOnTop !== false);
+  let state = {
+    title: 'Aria 音乐播放器',
+    artist: '等待播放…',
+    cover: '',
+    lyric: '',
+    playing: false,
+    favorite: false,
+    currentTime: 0,
+    duration: 0,
+    bins: null,
+    theme: null,
+  };
+
+  /* 图标 SVG 工厂 */
+  const ICONS = {
+    prev: '<svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg>',
+    next: '<svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>',
+    play: '<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>',
+    pause: '<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>',
+    heart: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>',
+    heartFill: '<svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>',
+    pin: '<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>',
+    lock: '<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>',
+    close: '<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>',
+  };
+
+  const DEFAULT_COVER = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#fa2d48"/><stop offset="100%" stop-color="#5e5ce6"/></linearGradient></defs><rect width="100" height="100" fill="url(#g)"/><circle cx="50" cy="50" r="18" fill="none" stroke="#fff" stroke-width="4" opacity="0.8"/><circle cx="50" cy="50" r="5" fill="#fff"/></svg>');
+
+  /* 构造对应小组件 DOM */
+  const stage = document.getElementById('stage');
+  const microHtml = `
+    <div class="micro-bar">
+      <button type="button" class="m-btn ${alwaysOnTop ? 'is-on' : ''}" id="wPinBtn" title="置顶 / 贴桌面">${ICONS.pin}</button>
+      <button type="button" class="m-btn" id="wLockBtn" title="鼠标穿透锁定（可在 Aria 小组件中心解锁）">${ICONS.lock}</button>
+      <button type="button" class="m-btn close" id="wCloseBtn" title="关闭小组件">${ICONS.close}</button>
+    </div>
+  `;
+
+  if (KIND === 'island') {
+    stage.innerHTML = `
+      <div class="shell" id="wShell">
+        <div class="aura-bg" id="wAura"></div>
+        ${microHtml}
+        <div class="island-top">
+          <img class="cover-img island-cover spinning paused" id="wCover" src="${DEFAULT_COVER}" alt="">
+          <div class="island-meta">
+            <div class="island-title" id="wTitle">Aria</div>
+            <div class="island-lyric" id="wSub">等待播放…</div>
+          </div>
+          <canvas class="island-eq" id="wCanvas" width="64" height="40"></canvas>
+        </div>
+        <div class="island-expand">
+          <div class="prog-track" id="wProgTrack"><div class="prog-fill" id="wProgFill"></div></div>
+          <div class="island-controls">
+            <div class="island-btns">
+              <button type="button" class="ctrl-btn" id="wPrevBtn" title="上一曲">${ICONS.prev}</button>
+              <button type="button" class="ctrl-btn primary" id="wPlayBtn" title="播放 / 暂停">${ICONS.play}</button>
+              <button type="button" class="ctrl-btn" id="wNextBtn" title="下一曲">${ICONS.next}</button>
+              <button type="button" class="ctrl-btn fav" id="wFavBtn" title="收藏">${ICONS.heart}</button>
+            </div>
+            <div class="island-time" id="wTime">00:00 / 00:00</div>
+          </div>
+        </div>
+      </div>
+    `;
+  } else if (KIND === 'vinyl') {
+    stage.innerHTML = `
+      <div class="shell" id="wShell">
+        <div class="aura-bg" id="wAura"></div>
+        ${microHtml}
+        <div class="vinyl-deck">
+          <div class="vinyl-disc spinning paused" id="wDisc">
+            <div class="vinyl-sheen"></div>
+            <img class="cover-img vinyl-label" id="wCover" src="${DEFAULT_COVER}" alt="">
+            <div class="vinyl-spindle"></div>
+          </div>
+          <svg class="vinyl-arm" id="wArm" viewBox="0 0 60 96" fill="none">
+            <circle cx="44" cy="12" r="8" fill="#d0d5df" stroke="rgba(0,0,0,0.35)" stroke-width="1.5"/>
+            <path d="M44 12 L40 54 L26 76" stroke="#e5e9f2" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+            <rect x="20" y="72" width="10" height="14" rx="2.5" transform="rotate(28 25 79)" fill="#fa2d48"/>
+          </svg>
+        </div>
+        <div class="vinyl-info">
+          <div class="vinyl-title" id="wTitle">Aria 黑胶机</div>
+          <div class="vinyl-artist" id="wSub">等待播放…</div>
+        </div>
+        <div class="vinyl-controls">
+          <div class="prog-track" id="wProgTrack"><div class="prog-fill" id="wProgFill"></div></div>
+          <div class="vinyl-btns">
+            <button type="button" class="ctrl-btn fav" id="wFavBtn" title="收藏">${ICONS.heart}</button>
+            <button type="button" class="ctrl-btn" id="wPrevBtn" title="上一曲">${ICONS.prev}</button>
+            <button type="button" class="ctrl-btn primary" id="wPlayBtn" title="播放 / 暂停">${ICONS.play}</button>
+            <button type="button" class="ctrl-btn" id="wNextBtn" title="下一曲">${ICONS.next}</button>
+          </div>
+        </div>
+      </div>
+    `;
+  } else if (KIND === 'spectrum') {
+    stage.innerHTML = `
+      <div class="shell" id="wShell">
+        <div class="aura-bg" id="wAura"></div>
+        ${microHtml}
+        <div class="spec-head">
+          <img class="cover-img spec-cover" id="wCover" src="${DEFAULT_COVER}" alt="">
+          <div class="spec-title" id="wTitle">Aria 频谱律动</div>
+          <button type="button" class="ctrl-btn primary" id="wPlayBtn" style="width:26px;height:26px;min-width:26px;" title="播放 / 暂停">${ICONS.play}</button>
+        </div>
+        <canvas class="spec-canvas" id="wCanvas" width="330" height="52"></canvas>
+      </div>
+    `;
+  } else {
+    stage.innerHTML = `
+      <div class="shell" id="wShell">
+        <div class="aura-bg" id="wAura"></div>
+        ${microHtml}
+        <img class="cover-img card-cover" id="wCover" src="${DEFAULT_COVER}" alt="">
+        <div class="card-body">
+          <div>
+            <div class="card-title" id="wTitle">Aria</div>
+            <div class="card-sub" id="wSub">等待播放…</div>
+            <div class="card-lyric" id="wLyric"></div>
+          </div>
+          <div class="prog-track" id="wProgTrack"><div class="prog-fill" id="wProgFill"></div></div>
+          <div class="card-foot">
+            <div class="card-btns">
+              <button type="button" class="ctrl-btn" id="wPrevBtn" title="上一曲">${ICONS.prev}</button>
+              <button type="button" class="ctrl-btn primary" id="wPlayBtn" title="播放 / 暂停">${ICONS.play}</button>
+              <button type="button" class="ctrl-btn" id="wNextBtn" title="下一曲">${ICONS.next}</button>
+              <button type="button" class="ctrl-btn fav" id="wFavBtn" title="收藏">${ICONS.heart}</button>
+            </div>
+            <div class="card-time" id="wTime">00:00</div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  const $shell = document.getElementById('wShell');
+  const $aura = document.getElementById('wAura');
+  const $cover = document.getElementById('wCover');
+  const $disc = document.getElementById('wDisc');
+  const $arm = document.getElementById('wArm');
+  const $title = document.getElementById('wTitle');
+  const $sub = document.getElementById('wSub');
+  const $lyric = document.getElementById('wLyric');
+  const $playBtn = document.getElementById('wPlayBtn');
+  const $prevBtn = document.getElementById('wPrevBtn');
+  const $nextBtn = document.getElementById('wNextBtn');
+  const $favBtn = document.getElementById('wFavBtn');
+  const $progTrack = document.getElementById('wProgTrack');
+  const $progFill = document.getElementById('wProgFill');
+  const $time = document.getElementById('wTime');
+  const $canvas = document.getElementById('wCanvas');
+  const $pinBtn = document.getElementById('wPinBtn');
+  const $lockBtn = document.getElementById('wLockBtn');
+  const $closeBtn = document.getElementById('wCloseBtn');
+
+  /* 原生窗口拖拽 + 拖动结束自动回报位置 */
+  let _savePosT = 0;
+  function saveCurrentPosSoon() {
+    clearTimeout(_savePosT);
+    _savePosT = setTimeout(async () => {
+      const invoke = getInvoke();
+      if (!invoke) return;
+      try {
+        const pos = await invoke('desktop_lyrics_pos');
+        if (Array.isArray(pos) && pos.length === 2) {
+          sendCmd('pos', { x: Math.round(pos[0]), y: Math.round(pos[1]) });
+        }
+      } catch (_e) { /* ignore */ }
+    }, 350);
+  }
+
+  $shell.addEventListener('mousedown', (e) => {
+    if (e.button !== 0) return;
+    if (e.target.closest('button, .prog-track')) return;
+    const invoke = getInvoke();
+    if (invoke) {
+      invoke('desktop_lyrics_start_drag').then(saveCurrentPosSoon).catch(() => { /* ignore */ });
+    }
+  });
+
+  /* 双击封面唤起主窗口 */
+  $cover?.addEventListener('dblclick', (e) => {
+    e.stopPropagation();
+    const invoke = getInvoke();
+    if (invoke) invoke('desktop_widget_focus_main').catch(() => { /* ignore */ });
+    else sendCmd('focus');
+  });
+
+  $playBtn?.addEventListener('click', (e) => { e.stopPropagation(); sendCmd('togglePlay'); });
+  $prevBtn?.addEventListener('click', (e) => { e.stopPropagation(); sendCmd('prev'); });
+  $nextBtn?.addEventListener('click', (e) => { e.stopPropagation(); sendCmd('next'); });
+  $favBtn?.addEventListener('click', (e) => { e.stopPropagation(); sendCmd('toggleFav'); });
+
+  $progTrack?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const r = $progTrack.getBoundingClientRect();
+    if (r.width <= 0) return;
+    const ratio = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+    sendCmd('seek', { ratio });
+  });
+
+  $pinBtn?.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    alwaysOnTop = !alwaysOnTop;
+    $pinBtn.classList.toggle('is-on', alwaysOnTop);
+    const invoke = getInvoke();
+    if (invoke) {
+      await invoke('desktop_widget_set_top', { kind: KIND, alwaysOnTop }).catch(() => { /* ignore */ });
+    }
+    sendCmd('pin', { alwaysOnTop });
+  });
+
+  $lockBtn?.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    const invoke = getInvoke();
+    if (invoke) {
+      await invoke('desktop_widget_click_through', { kind: KIND, enable: true }).catch(() => { /* ignore */ });
+    }
+    sendCmd('lock', { locked: true });
+  });
+
+  $closeBtn?.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    sendCmd('closed');
+    const invoke = getInvoke();
+    if (invoke) {
+      await invoke('desktop_widget_close', { kind: KIND }).catch(() => { window.close(); });
+    } else {
+      window.close();
+    }
+  });
+
+  function applyTheme(t) {
+    if (!t || typeof t !== 'object') return;
+    const root = document.documentElement;
+    if (t.modId) root.setAttribute('data-mod', t.modId);
+    else root.removeAttribute('data-mod');
+    root.setAttribute('data-mode', t.mode === 'light' ? 'light' : 'dark');
+    if (t.accent) root.style.setProperty('--w-accent', t.accent);
+    if (t.accentRgb) root.style.setProperty('--w-accent-rgb', t.accentRgb);
+    if (t.fontFamily) root.style.setProperty('--w-font', t.fontFamily);
+  }
+
+  let _lastCover = '';
+  function applyState(next) {
+    if (!next || typeof next !== 'object') return;
+    state = Object.assign(state, next);
+    if (next.theme) applyTheme(next.theme);
+
+    if ($title) $title.textContent = state.title || 'Aria';
+    if ($sub) {
+      if (KIND === 'island') $sub.textContent = state.lyric || state.artist || '等待播放…';
+      else $sub.textContent = state.artist || '未知歌手';
+    }
+    if ($lyric) $lyric.textContent = state.lyric || '';
+
+    const cov = state.cover || DEFAULT_COVER;
+    if (cov !== _lastCover) {
+      _lastCover = cov;
+      if ($cover) $cover.src = cov;
+      if ($aura) $aura.style.backgroundImage = state.cover ? `url("${state.cover.replace(/"/g, '')}")` : 'none';
+    }
+
+    if ($playBtn) $playBtn.innerHTML = state.playing ? ICONS.pause : ICONS.play;
+    if ($favBtn) {
+      $favBtn.classList.toggle('is-fav', Boolean(state.favorite));
+      $favBtn.innerHTML = state.favorite ? ICONS.heartFill : ICONS.heart;
+    }
+
+    if ($disc) $disc.classList.toggle('paused', !state.playing);
+    if (KIND === 'island' && $cover) $cover.classList.toggle('paused', !state.playing);
+    if ($arm) $arm.classList.toggle('playing', Boolean(state.playing));
+
+    const dur = Number(state.duration) || 0;
+    const cur = Number(state.currentTime) || 0;
+    const pct = dur > 0 ? Math.max(0, Math.min(100, (cur / dur) * 100)) : 0;
+    if ($progFill) $progFill.style.width = pct.toFixed(2) + '%';
+    if ($time) {
+      $time.textContent = KIND === 'island' ? `${fmtTime(cur)} / ${fmtTime(dur)}` : fmtTime(cur);
+    }
+  }
+
+  /* 频谱绘制循环（仅 island / spectrum 启用，省电低开销） */
+  if ($canvas) {
+    const ctx = $canvas.getContext('2d');
+    const barCount = KIND === 'island' ? 5 : 28;
+    const smooth = new Float32Array(barCount);
+    let phase = 0;
+
+    function drawSpectrum() {
+      const w = $canvas.width;
+      const h = $canvas.height;
+      ctx.clearRect(0, 0, w, h);
+      const accent = getComputedStyle(document.documentElement).getPropertyValue('--w-accent').trim() || '#fa2d48';
+      const bins = Array.isArray(state.bins) ? state.bins : null;
+      phase += state.playing ? 0.14 : 0.03;
+
+      const gap = KIND === 'island' ? 4 : 4;
+      const bw = Math.max(3, (w - gap * (barCount - 1)) / barCount);
+
+      for (let i = 0; i < barCount; i++) {
+        let target = 0.12;
+        if (state.playing) {
+          if (bins && bins.length) {
+            const idx = Math.min(bins.length - 1, Math.floor((i / barCount) * bins.length));
+            target = Math.max(0.14, Math.min(1, (bins[idx] || 0) / 255));
+          } else {
+            target = 0.25 + 0.55 * Math.abs(Math.sin(phase + i * 0.65));
+          }
+        } else {
+          target = 0.10 + 0.04 * Math.sin(phase + i * 0.4);
+        }
+        smooth[i] += (target - smooth[i]) * 0.26;
+        const bh = Math.max(4, smooth[i] * (h - 4));
+        const x = i * (bw + gap);
+        const y = KIND === 'island' ? (h - bh) / 2 : (h - bh);
+        ctx.fillStyle = accent;
+        ctx.globalAlpha = state.playing ? (0.45 + smooth[i] * 0.55) : 0.30;
+        if (ctx.roundRect) {
+          ctx.beginPath();
+          ctx.roundRect(x, y, bw, bh, bw / 2);
+          ctx.fill();
+        } else {
+          ctx.fillRect(x, y, bw, bh);
+        }
+      }
+      ctx.globalAlpha = 1;
+      setTimeout(() => requestAnimationFrame(drawSpectrum), 33);
+    }
+    requestAnimationFrame(drawSpectrum);
+  }
+
+  /* 订阅主窗口同步 */
+  if (BC_SYNC) {
+    BC_SYNC.onmessage = (ev) => {
+      if (ev && ev.data) applyState(ev.data);
+    };
+  }
+  window.addEventListener('storage', (e) => {
+    if (e.key === LS_STATE && e.newValue) {
+      try { applyState(JSON.parse(e.newValue)); } catch (_e) { /* ignore */ }
+    }
+  });
+
+  /* 首次打开读取缓存快照并向主窗口握手 */
+  try {
+    const initRaw = localStorage.getItem(LS_STATE);
+    if (initRaw) applyState(JSON.parse(initRaw));
+  } catch (_e) { /* ignore */ }
+  sendCmd('hello');
+})();
+</script>
+</body>
+</html>

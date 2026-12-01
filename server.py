@@ -100,6 +100,8 @@ import qq_resolver
 import qq_qrc
 import agg_resolver
 import selfhost_service
+import extra_sources
+import mods_manager
 import remote_bus
 import json
 import threading
@@ -750,6 +752,32 @@ class LyricServerHandler(http.server.SimpleHTTPRequestHandler):
         # 自建音乐服务副进程：/api/selfhost/<platform>/<action>
         if self.path.startswith('/api/selfhost/'):
             self._handle_selfhost('GET')
+            return
+
+        # 全 11 平台按需音源中心：/api/sources/<platform>/<action>
+        if self.path.startswith('/api/sources/'):
+            extra_sources.handle_http(self, 'GET')
+            return
+
+        # 本地轻量 GPU 音频 AI 侧车 (<=180MB VRAM)：分轨文件 Range 静态服务 + 状态/进度代理
+        if self.path.startswith('/api/ai-audio/stems/'):
+            path_unescaped = urllib.parse.unquote(self.path.split('?', 1)[0])
+            rel = path_unescaped[len('/api/ai-audio/stems/'):]
+            parts = [p for p in rel.split('/') if p and p not in ('.', '..')][:2]
+            if len(parts) == 2:
+                st_path = os.path.join(_PROJECT_DIR, 'cache', 'stems', *parts)
+                if os.path.isfile(st_path):
+                    self._serve_file_with_range(st_path)
+                    return
+            self.send_error(404, "Stem file not found")
+            return
+        if self.path.startswith('/api/ai-audio/'):
+            self._proxy_ai_audio('GET')
+            return
+
+        # 零服务器模组市场与本地模组管理器：/api/mods/<action>
+        if self.path.startswith('/api/mods/'):
+            mods_manager.handle_http(self, 'GET')
             return
 
         # Aria 应用图标：从 src-tauri/icons 目录提供（标题栏 Logo / favicon 用）
@@ -1739,6 +1767,38 @@ class LyricServerHandler(http.server.SimpleHTTPRequestHandler):
         if self.path.startswith('/api/selfhost/'):
             self._handle_selfhost('POST')
             return
+        # 全 11 平台按需音源中心：/api/sources/<platform>/<action>
+        if self.path.startswith('/api/sources/'):
+            extra_sources.handle_http(self, 'POST')
+            return
+        # 本地轻量 GPU 音频 AI 侧车 (<=180MB VRAM)：/api/ai-audio/*
+        if self.path.startswith('/api/ai-audio/'):
+            self._proxy_ai_audio('POST')
+            return
+        # 启动屏外观主题快照落盘：供 Tauri 启动屏 (tauri://localhost) 读取，消除跨源失配
+        if self.path == '/api/mods/splash':
+            content_length = int(self.headers.get('Content-Length', 0))
+            raw = self.rfile.read(content_length) if content_length > 0 else b'{}'
+            try:
+                snap = json.loads(raw.decode('utf-8'))
+            except Exception:
+                snap = {}
+            try:
+                os.makedirs(os.path.join(_PROJECT_DIR, 'cache'), exist_ok=True)
+                sp_path = os.path.join(_PROJECT_DIR, 'cache', 'splash_theme.json')
+                if isinstance(snap, dict) and snap.get('modId'):
+                    with open(sp_path, 'w', encoding='utf-8') as f:
+                        json.dump(snap, f, ensure_ascii=False, indent=2)
+                elif os.path.isfile(sp_path):
+                    os.remove(sp_path)
+            except Exception:
+                pass
+            self._send_json_response({'ok': True})
+            return
+        # 零服务器模组市场与本地模组管理器：/api/mods/<action>
+        if self.path.startswith('/api/mods/'):
+            mods_manager.handle_http(self, 'POST')
+            return
         # 解析请求体 JSON
         content_length = int(self.headers.get('Content-Length', 0))
         post_data = self.rfile.read(content_length) if content_length > 0 else b'{}'
@@ -1751,11 +1811,16 @@ class LyricServerHandler(http.server.SimpleHTTPRequestHandler):
             if self.path == '/api/local-music/upload':
                 result = local_music_server.handle_upload(data)
                 self._send_json_response(result)
+            elif self.path == '/api/audio/ensure-shazam':
+                threading.Thread(target=_ensure_shazam_sidecar, kwargs={'wait_ready': False}, daemon=True, name='shazam-lazy').start()
+                self._send_json_response({'ok': True})
             elif self.path == '/api/audio/recognize':
-                # 听歌识曲全流程（Shazam 声学指纹 → Vosk 语音转写+歌词反查 → ID3/文件名回退）
+                # 听歌识曲全流程（按需唤醒 18089 Shazam 声学指纹 → Vosk 语音转写+歌词反查 → ID3/文件名回退）
+                _ensure_shazam_sidecar(wait_ready=True)
                 result = local_music_server.handle_recognize_raw_audio(data)
                 self._send_json_response(result)
             elif self.path == '/api/local-music/recognize':
+                _ensure_shazam_sidecar(wait_ready=True)
                 result = local_music_server.handle_recognize_song(data)
                 self._send_json_response(result)
             elif self.path == '/api/local-music/save':
@@ -1787,6 +1852,42 @@ class LyricServerHandler(http.server.SimpleHTTPRequestHandler):
                 self.send_error(404, "API endpoint not found")
         except Exception as e:
             self._send_json_response({'error': str(e)}, status_code=500)
+
+    def _proxy_ai_audio(self, method):
+        """按需拉起本地轻量 GPU 音频 AI 侧车 (127.0.0.1:18090, <=180MB VRAM) 并转发请求。"""
+        if not _ensure_ai_audio_worker(wait_ready=True):
+            self._send_json_response({
+                'ok': False,
+                'error': '本地 AI 音频引擎未能启动，请检查 Python / numpy 或运行 scripts/setup-ai-audio.bat',
+            }, status_code=503)
+            return
+        sub = self.path[len('/api/ai-audio'):]
+        target = f'http://127.0.0.1:18090{sub}'
+        body = None
+        headers = {}
+        if method == 'POST':
+            cl = int(self.headers.get('Content-Length', 0))
+            body = self.rfile.read(cl) if cl > 0 else b'{}'
+            headers['Content-Type'] = 'application/json; charset=utf-8'
+        try:
+            req = urllib.request.Request(target, data=body, headers=headers, method=method)
+            with urllib.request.urlopen(req, timeout=180) as resp:
+                raw = resp.read()
+                self.send_response(resp.status)
+                self.send_header('Content-Type', resp.headers.get('Content-Type', 'application/json; charset=utf-8'))
+                self.send_header('Content-Length', str(len(raw)))
+                self.send_header('Cache-Control', 'no-store')
+                self.end_headers()
+                self.wfile.write(raw)
+        except urllib.error.HTTPError as he:
+            raw = he.read()
+            self.send_response(he.code)
+            self.send_header('Content-Type', 'application/json; charset=utf-8')
+            self.send_header('Content-Length', str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+        except Exception as e:
+            self._send_json_response({'ok': False, 'error': str(e)}, status_code=502)
 
     def _send_json_response(self, data, status_code=200):
         body = json.dumps(data, ensure_ascii=False).encode('utf-8')
@@ -2054,53 +2155,121 @@ class ReusableThreadingTCPServer(socketserver.ThreadingTCPServer):
     daemon_threads = True
 
 def _prewarm_selfhost_vendors():
-    """自建服务 vendor 后台预启动：所有带源码的平台并行常驻拉起（本机常驻 API 语义），
-    让网易云/QQ/酷狗播放直链、日推、榜单在用户未主动登录设置页时也能秒回；
-    无人机的平台（目录缺失/无 node）静默跳过，不影响主服务。"""
+    """自建服务 vendor 后台预启动：仅预热已启用且带已保存登录态（cookie）的平台，
+    未登录平台按需拉起（首次打开设置/扫码/调用时自动启动），避免开机白占 150~250MB 空闲 Node 内存。"""
     try:
         import selfhost_service as _sh
         for _n in ('netease', 'kugou', 'qq'):
             try:
-                if os.path.isdir(_sh._SERVICES[_n]['dir']):
+                has_login = bool((_sh._STATE[_n].cookie or '').strip())
+                if has_login and _sh.is_platform_enabled(_n) and os.path.isdir(_sh._SERVICES[_n]['dir']):
                     _sh._ensure_running_async(_n)
             except Exception:
                 pass
     except Exception:
         pass
-
-
-def _ensure_shazam_sidecar():
-    """网页版（无 Tauri 壳）启动时后台拉起 18089 识曲 sidecar：
-    用同一套 node 解析（ARIA_NODE → runtime/node.exe → PATH），失败仅静默
-    （识曲不可用，不影响主服务/自建三平台）。Tauri 版由 lib.rs 负责拉启。
-    防止"一次拉一个":用 setattr 标记,进程内只尝试一次。"""
     try:
-        if getattr(_ensure_shazam_sidecar, '_tried', False):
-            return
-        _ensure_shazam_sidecar._tried = True
+        extra_sources.prewarm_enabled_extras()
+    except Exception:
+        pass
+
+
+_SHAZAM_PROC = None
+_SHAZAM_LOCK = threading.Lock()
+
+
+def _ensure_shazam_sidecar(wait_ready=False):
+    """按需拉起 18089 识曲 sidecar（未打开识曲时 0 内存占用）：
+    用同一套 node 解析（ARIA_NODE → runtime/node.exe → PATH），失败仅静默
+    （识曲不可用，不影响主服务/自建三平台）。"""
+    global _SHAZAM_PROC
+    try:
         import urllib.request as _urq
+
         def _alive():
             try:
-                with _urq.urlopen('http://127.0.0.1:18089/health', timeout=1.5) as r:
+                with _urq.urlopen('http://127.0.0.1:18089/health', timeout=0.8) as r:
                     return r.status == 200
             except Exception:
                 return False
+
         if _alive():
-            return
-        node = selfhost_service._find_node()
-        if not node:
-            return
-        script = os.path.join(_PROJECT_DIR, 'scripts', 'shazam-server.mjs')
-        if not os.path.isfile(script):
-            return
-        import subprocess as _sp
-        _sp.Popen(
-            [node, script], cwd=_PROJECT_DIR, shell=False,
-            stdout=_sp.DEVNULL, stderr=_sp.DEVNULL,
-            creationflags=getattr(_sp, 'CREATE_NO_WINDOW', 0),
-        )
+            return True
+
+        with _SHAZAM_LOCK:
+            if _SHAZAM_PROC is None or _SHAZAM_PROC.poll() is not None:
+                node = selfhost_service._find_node()
+                if not node:
+                    return False
+                script = os.path.join(_PROJECT_DIR, 'scripts', 'shazam-server.mjs')
+                if not os.path.isfile(script):
+                    return False
+                import subprocess as _sp
+                _SHAZAM_PROC = _sp.Popen(
+                    [node, script], cwd=_PROJECT_DIR, shell=False,
+                    stdout=_sp.DEVNULL, stderr=_sp.DEVNULL,
+                    creationflags=getattr(_sp, 'CREATE_NO_WINDOW', 0),
+                )
+
+        if wait_ready:
+            deadline = time.time() + 3.5
+            while time.time() < deadline:
+                if _alive():
+                    return True
+                time.sleep(0.15)
+        return _alive()
     except Exception:
-        pass
+        return False
+
+
+_AI_AUDIO_PROC = None
+_AI_AUDIO_LOCK = threading.Lock()
+
+
+def _ensure_ai_audio_worker(wait_ready=True):
+    """按需拉起 18090 轻量本地 GPU 音频 AI 侧车（<=180MB 显存红线，空闲自动退出归 0）。
+    优先使用独立隔离环境 .venv-ai/Scripts/python.exe，回退当前 Python 解释器。"""
+    global _AI_AUDIO_PROC
+    try:
+        import urllib.request as _urq
+
+        def _alive():
+            try:
+                with _urq.urlopen('http://127.0.0.1:18090/health', timeout=0.8) as r:
+                    return r.status == 200
+            except Exception:
+                return False
+
+        if _alive():
+            return True
+
+        with _AI_AUDIO_LOCK:
+            if _AI_AUDIO_PROC is None or _AI_AUDIO_PROC.poll() is not None:
+                script = os.path.join(_PROJECT_DIR, 'scripts', 'ai_audio_worker.py')
+                if not os.path.isfile(script):
+                    return False
+                py_candidates = [
+                    os.path.join(_PROJECT_DIR, '.venv-ai', 'Scripts', 'python.exe'),
+                    os.path.join(_PROJECT_DIR, '.venv-ai', 'bin', 'python'),
+                    sys.executable,
+                ]
+                py_bin = next((p for p in py_candidates if p and os.path.isfile(p)), sys.executable)
+                import subprocess as _sp
+                _AI_AUDIO_PROC = _sp.Popen(
+                    [py_bin, script], cwd=_PROJECT_DIR, shell=False,
+                    stdout=_sp.DEVNULL, stderr=_sp.DEVNULL,
+                    creationflags=getattr(_sp, 'CREATE_NO_WINDOW', 0),
+                )
+
+        if wait_ready:
+            deadline = time.time() + 6.0
+            while time.time() < deadline:
+                if _alive():
+                    return True
+                time.sleep(0.15)
+        return _alive()
+    except Exception:
+        return False
 
 
 def _kill_port_occupant(port):
@@ -2153,12 +2322,16 @@ def _shutdown_server_process():
 
 
 def _graceful_exit():
-    """/api/shutdown 触发的后台退出线程：清 shazam → 清自建 vendor → 强退。
+    """/api/shutdown 触发的后台退出线程：清 shazam → 清自建与扩展 vendor → 强退。
     用 os._exit 兜底保证即使 serve_forever 尚未就绪也能退出；
     vendor 清理显式调用 shutdown_all()（内含 Windows 进程树 taskkill）。"""
     _shutdown_server_process()
     try:
         selfhost_service.shutdown_all()
+    except Exception:
+        pass
+    try:
+        extra_sources.shutdown_all()
     except Exception:
         pass
     os._exit(0)
@@ -2215,11 +2388,20 @@ if __name__ == '__main__':
 
     _MAIN_HTTPD = httpd
 
-    # 网页版（无 Tauri 壳）后台拉起 18089 识曲 sidecar，不阻塞主服务启动
-    threading.Thread(target=_ensure_shazam_sidecar, daemon=True,
-                     name='shazam-sidecar').start()
-    # ★ 自建服务 vendor 后台预启动：曾登录/在跑的平台并行拉起，打开设置页/日推/榜单即就绪，
-    #   避免「首次进入要等 node 冷启动 + 4s 后重查」的空白感
+    # ★ 2026-11-29 内存优化：18089 识曲 sidecar 不再随启动常驻（省 ~20.5MB Node 内存），
+    #   改为用户首次打开听歌识曲或调用 /api/audio/recognize 时按需拉起；退出时自动回收。
+    import atexit as _atexit
+    def _cleanup_shazam_proc():
+        global _SHAZAM_PROC, _AI_AUDIO_PROC
+        for proc in (_SHAZAM_PROC, _AI_AUDIO_PROC):
+            try:
+                if proc is not None and proc.poll() is None:
+                    proc.terminate()
+            except Exception:
+                pass
+    _atexit.register(_cleanup_shazam_proc)
+
+    # ★ 自建服务 vendor 后台预启动：仅预热已保存登录态的平台，未登录平台按需拉起
     threading.Thread(target=_prewarm_selfhost_vendors, daemon=True,
                      name='selfhost-prewarm').start()
 

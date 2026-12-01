@@ -388,7 +388,7 @@ function removeFromPlaylist(playlistId, songIndex) {
 /* 构建快捷入口封面 HTML（优先真实歌曲封面，缺失时回退矢量图标） */
 function buildQuickEntryCoverHtml(coverUrl, fallbackSvg, bgStyle) {
   if (coverUrl) {
-    return `<div class="playlist-cover has-art"${bgStyle ? ` style="${bgStyle}"` : ''}><img src="${escapeHtml(coverUrl)}" alt="" loading="eager"></div>`;
+    return `<div class="playlist-cover has-art"${bgStyle ? ` style="${bgStyle}"` : ''}><img src="${escapeHtml(coverUrl)}" alt="" loading="lazy" decoding="async"></div>`;
   }
   return `<div class="playlist-cover"${bgStyle ? ` style="${bgStyle}"` : ''}><span class="playlist-cover-fallback">${fallbackSvg}</span></div>`;
 }
@@ -406,10 +406,10 @@ function buildCustomPlaylistCoverHtml(pl) {
     }
   }
   if (seen.length >= 4) {
-    return `<div class="playlist-cover is-mosaic">${seen.slice(0, 4).map((u) => `<img src="${escapeHtml(u)}" alt="" loading="eager">`).join('')}</div>`;
+    return `<div class="playlist-cover is-mosaic">${seen.slice(0, 4).map((u) => `<img src="${escapeHtml(u)}" alt="" loading="lazy" decoding="async">`).join('')}</div>`;
   }
   if (seen.length >= 1) {
-    return `<div class="playlist-cover has-art"><img src="${escapeHtml(seen[0])}" alt="" loading="eager"></div>`;
+    return `<div class="playlist-cover has-art"><img src="${escapeHtml(seen[0])}" alt="" loading="lazy" decoding="async"></div>`;
   }
   return `<div class="playlist-cover"><span class="playlist-cover-fallback"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg></span></div>`;
 }
@@ -440,7 +440,7 @@ function buildCloudPlaylistShelfHtml() {
             <button type="button" class="pl-cloud-card" data-selfplat-card="${escapeHtml(src)}:${idx}">
               <div class="pl-cloud-card-art">
                 ${cov
-                  ? `<img src="${escapeHtml(cov)}" alt="" loading="eager">`
+                  ? `<img src="${escapeHtml(cov)}" alt="" loading="lazy" decoding="async">`
                   : `<span class="pl-cloud-card-ph"><img src="${escapeHtml(ui.icon)}" alt=""></span>`}
               </div>
               <div class="pl-cloud-card-name">${escapeHtml(card.name || '未命名歌单')}</div>
@@ -452,13 +452,27 @@ function buildCloudPlaylistShelfHtml() {
 }
 
 /* 渲染歌单列表视图 */
+let _lastPlHubSig = '';
+let _lastPlDynamicAt = 0;
+
+function computePlaylistsHubSig(playlists, recentCount, localCount, nowPlayingCount, nowCover, recentCover, localCover) {
+  const pm = selfPlatMetaCache || {};
+  const plSig = playlists.map((p) => `${p.id}:${p.name || ''}:${(p.songs && p.songs.length) || 0}:${p.cover || ''}`).join(',');
+  const cloudSig = ['netease', 'kugou', 'qq'].map((s) => {
+    const c = selfPlatCardsCache[s];
+    const n = (c && Array.isArray(c.cards)) ? c.cards.length : 0;
+    const h = (c && Array.isArray(c.cards) && c.cards[0]) ? (c.cards[0].name || '') : '';
+    return `${s}=${pm[s] ? 1 : (s in pm ? 0 : -1)}:${n}:${h}`;
+  }).join('|');
+  return `${plSig}|r=${recentCount}:${recentCover}|l=${localCount}:${localCover}|n=${nowPlayingCount}:${nowCover}|${cloudSig}`;
+}
+
 async function renderPlaylistsView() {
-            resetListScroll();
+            const wasListMode = playlistViewMode === 'list';
             invalidateSelfPlatRenders();
             /* ★ 退出当前歌单自动退出编辑模式，不保留多选状态 */
             globalThis.plMultiEdit = false;
             globalThis.plMultiSel = new Set();
-            Aria.__clearSongView?.(playlistsListEl, false);   /* 歌单列表视图不套用歌曲卡片布局 */
             playlistViewMode = 'list';
             currentPlaylistId = null;
             syncPlaylistHeaderCtxBtns();
@@ -481,6 +495,15 @@ async function renderPlaylistsView() {
                 || '';
             const recentCover = (recentList.find(t => t && t.cover) || {}).cover || '';
             const localCover = (localSongsCache.find(t => t && t.cover) || {}).cover || '';
+
+            const hubSig = computePlaylistsHubSig(playlists, recentCount, localCount, nowPlayingCount, nowCover, recentCover, localCover);
+            if (wasListMode && _lastPlHubSig === hubSig && playlistsListEl?.querySelector('.pl-hub-shell')) {
+                if (Date.now() - _lastPlDynamicAt > 45000) _refreshPlaylistDynamic();
+                return;
+            }
+            _lastPlHubSig = hubSig;
+            resetListScroll();
+            Aria.__clearSongView?.(playlistsListEl, false);   /* 歌单列表视图不套用歌曲卡片布局 */
 
             const quickSvgPlay = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><polygon points="6 4 19 12 6 20 6 4"></polygon></svg>';
             const quickSvgRecent = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"></circle><polyline points="12 7 12 12 15 14"></polyline></svg>';
@@ -666,11 +689,23 @@ async function renderPlaylistsView() {
 let selfPlatMetaCache = null;
 /** @type {Record<string, { cards: any[], at: number }>} */
 const selfPlatCardsCache = {};
+/** @type {Record<string, Promise<any>>} */
+const selfPlatInFlight = {};
+
+function fetchSelfPlatPlaylistsDedup(src) {
+  if (selfPlatInFlight[src]) return selfPlatInFlight[src];
+  const p = selfhostPlaylists(src).finally(() => {
+    if (selfPlatInFlight[src] === p) delete selfPlatInFlight[src];
+  });
+  selfPlatInFlight[src] = p;
+  return p;
+}
 
 /* 后台刷新歌单列表页的动态信息（本地歌曲数 / 自建平台登录态），seq 防竞态 */
 let _plRefreshSeq = 0;
 async function _refreshPlaylistDynamic() {
   const seq = ++_plRefreshSeq;
+  _lastPlDynamicAt = Date.now();
   const results = await Promise.all([
     localMusicManager.getLocalSongs().catch(() => null),
     fetchStatus(false).catch(() => null),
@@ -710,7 +745,7 @@ async function _refreshPlaylistDynamic() {
         const cached = selfPlatCardsCache[src];
         if (cached && Date.now() - cached.at < 120000) return;
         try {
-          const r = await selfhostPlaylists(src);
+          const r = await fetchSelfPlatPlaylistsDedup(src);
           if (r && r.ok && Array.isArray(r.cards)) {
             selfPlatCardsCache[src] = { cards: r.cards, at: Date.now() };
             preloadImages(collectCoverUrls(r.cards, 8), { limit: 8 });
@@ -725,7 +760,8 @@ async function _refreshPlaylistDynamic() {
   }
 }
 
-registerRoutePrewarmer('playlists', async () => {
+registerRoutePrewarmer('playlists', async (opts) => {
+  const priority = Boolean(opts && opts.priority);
   const urls = [];
   if (currentSongData && currentSongData.cover) urls.push(currentSongData.cover);
   urls.push(...collectCoverUrls(playlist, 4));
@@ -739,6 +775,7 @@ registerRoutePrewarmer('playlists', async () => {
     localMusicManager.getLocalSongs().catch(() => null),
     fetchStatus(false).catch(() => null),
   ]);
+  _lastPlDynamicAt = Date.now();
   if (Array.isArray(songs)) {
     localSongsCache = songs;
     urls.push(...collectCoverUrls(songs, 4));
@@ -757,7 +794,7 @@ registerRoutePrewarmer('playlists', async () => {
         return;
       }
       try {
-        const r = await selfhostPlaylists(src);
+        const r = await fetchSelfPlatPlaylistsDedup(src);
         if (r && r.ok && Array.isArray(r.cards)) {
           selfPlatCardsCache[src] = { cards: r.cards, at: Date.now() };
           urls.push(...collectCoverUrls(r.cards, 6));
@@ -765,7 +802,7 @@ registerRoutePrewarmer('playlists', async () => {
       } catch (e) { logCatch('playlists', e); }
     }));
   }
-  await preloadImages(urls, { limit: 24 });
+  await preloadImages(urls, { limit: 24, priority });
 });
 
 /* ============================================================

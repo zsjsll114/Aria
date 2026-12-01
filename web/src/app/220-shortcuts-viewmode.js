@@ -423,6 +423,30 @@ document.getElementById('setAutoDetectPerf')?.addEventListener('click', async ()
                 }
             });
 
+            /* ★「调试模式」实时 FPS / 硬件参数浮窗开关（持久化到 appSettings.interface.perfDebugHud） */
+            const debugBtn = document.getElementById('setPerfDebugMode');
+            const initialDebugOn = Boolean(appSettings && appSettings.interface && appSettings.interface.perfDebugHud);
+            if (debugBtn) {
+                debugBtn.classList.toggle('on', initialDebugOn);
+                if (!debugBtn.dataset.debugBound) {
+                    debugBtn.dataset.debugBound = '1';
+                    debugBtn.addEventListener('click', () => {
+                        const next = !debugBtn.classList.contains('on');
+                        debugBtn.classList.toggle('on', next);
+                        if (!appSettings.interface) appSettings.interface = {};
+                        appSettings.interface.perfDebugHud = next;
+                        saveSettings();
+                        if (typeof Aria !== 'undefined' && typeof Aria.__setPerfDebugHud === 'function') {
+                            Aria.__setPerfDebugHud(next);
+                        }
+                        showSettingsHint(next ? '已开启实时调试浮窗（可拖动）' : '已关闭实时调试浮窗');
+                    });
+                }
+            }
+            if (initialDebugOn && typeof Aria !== 'undefined' && typeof Aria.__setPerfDebugHud === 'function') {
+                Aria.__setPerfDebugHud(true);
+            }
+
             /* ★「视觉开销」手动微调：渲染缩放 + 各模式特效开关 */
             initVisualOverheadUI();
 
@@ -538,23 +562,31 @@ function refreshPerformanceUI() {
             /* 更新硬件信息显示（★ GPU 显示清洗后的真实型号，无 ANGLE 别名包装；
                旧缓存数据里存的是原始串，显示时再兜底清洗一次） */
             if (hw) {
-                document.getElementById('hwGpu').textContent = cleanGpuName(hw.gpu) || hw.gpu || (isEn ? 'Unknown' : '未知');
+                const tierLabel = hw.gpuTier ? ` [${hw.gpuTier}${hw.hasWebgl2 ? ' · WebGL2' : ''}]` : '';
+                document.getElementById('hwGpu').textContent = (cleanGpuName(hw.gpu) || hw.gpu || (isEn ? 'Unknown' : '未知')) + tierLabel;
                 document.getElementById('hwCpu').textContent = (hw.cpuCores || '?') + (isEn ? ' cores' : ' 核');
-                document.getElementById('hwMemory').textContent = (hw.memory || '?') + ' GB';
+                document.getElementById('hwMemory').textContent = (hw.memoryCapped ? '>=' : '') + (hw.memory || '?') + ' GB';
                 document.getElementById('hwResolution').textContent =
-                    `${Math.round(Math.sqrt(hw.screenResolution))}p`;
+                    (hw.screenWidth && hw.screenHeight)
+                        ? `${hw.screenWidth}×${hw.screenHeight}`
+                        : `${window.screen.width}×${window.screen.height}`;
                 document.getElementById('hwPixelRatio').textContent =
                     (hw.pixelRatio || 1) + 'x';
+                const scaleMax = hw.scoreScale || (hw.performanceScore > 12 ? 100 : 12);
                 document.getElementById('hwScore').textContent =
-                    (hw.performanceScore ?? '--') + ' / 12';
+                    (hw.performanceScore ?? '--') + ` / ${scaleMax}`;
             } else {
                 /* 显示当前浏览器信息 */
                 document.getElementById('hwGpu').textContent = isEn ? 'Click Detect' : '点击检测以获取';
                 document.getElementById('hwCpu').textContent = (navigator.hardwareConcurrency || '?') + (isEn ? ' cores' : ' 核');
                 document.getElementById('hwMemory').textContent = (navigator.deviceMemory || '?') + ' GB';
-                document.getElementById('hwResolution').textContent = window.screen.width + 'x' + window.screen.height;
+                document.getElementById('hwResolution').textContent = window.screen.width + '×' + window.screen.height;
                 document.getElementById('hwPixelRatio').textContent = (window.devicePixelRatio || 1) + 'x';
                 document.getElementById('hwScore').textContent = '--';
+            }
+            const debugBtn = document.getElementById('setPerfDebugMode');
+            if (debugBtn) {
+                debugBtn.classList.toggle('on', Boolean(appSettings && appSettings.interface && appSettings.interface.perfDebugHud));
             }
 
             /* 更新当前配置效果显示 */
@@ -742,106 +774,17 @@ if (typeof window !== "undefined") window.addEventListener('load', function() {
             /* currentViewMode 已在顶层声明 */
 
             /* ========== ★ 第 16.1/16.4 节：流光隧道 AI 分析确认（token 消耗提醒） ==========
-             * 流程：查内存/DB 缓存（analyzeSongWithAI 内置） → 命中直接就绪；
-             * 未命中 → 每次都弹确认框（预计 Token/时间/分析内容 + 三种模式），不再记住偏好。
-             * ★ 每次进入需要分析时都提醒，避免"只弹过一次、之后静默消耗 token"。 */
+            /* 蒙德里安模式进入时不再弹出 AI 情感分析确认框：已有缓存则直接复用，无缓存直接本地就绪 */
             function ensureTunnelAnalysis(onReady) {
-                const hasTheme = (typeof currentAiTheme !== 'undefined' && currentAiTheme) || (window.currentAiTheme) || state.currentAiTheme;
-                const aiCfg = appSettings.ai || {};
-                const hasKey = Boolean(aiCfg.apiKey && String(aiCfg.apiKey).trim().length >= 5);
-                const lineCount = (typeof lyrics !== 'undefined' && Array.isArray(lyrics)) ? lyrics.length : 0;
-
-                // 1. 缓存命中（16.4：切歌先查缓存，命中不耗 token）
-                if (hasTheme) { onReady(state.currentAiTheme || window.currentAiTheme || currentAiTheme); return; }
-
-                // 2. 无 Key 或无歌词 → 直接轻量就绪
-                if (!hasKey || lineCount === 0) { onReady(null); return; }
-
-                // 3. 每次未缓存都要分析时，都弹确认框（16.1）提醒 token 消耗
-                showTunnelAiConfirm(onReady, lineCount, hasKey);
+                const cachedTheme = (typeof currentAiTheme !== 'undefined' && currentAiTheme)
+                    || (typeof window !== 'undefined' && window.currentAiTheme)
+                    || state.currentAiTheme
+                    || null;
+                onReady(cachedTheme);
             }
 
-            async function runTunnelAi(onReady) {
-                try {
-                    await triggerAiAnalysisIfNeeded(); // 缓存内置：命中不请求
-                } catch (e) {
-                    logWarn('shortcutsViewmode', '[Tunnel AI] 分析失败，回退词典模式:', e);
-                }
-                onReady(state.currentAiTheme || window.currentAiTheme || null);
-            }
-
-            function showTunnelAiConfirm(onReady, lineCount, hasKey, opts) {
-                opts = opts || {};
-                const cached = !!opts.cached;
-                // 第 16.4 节 token 估算：歌词行数 × 8 + 2000
-                const tokenEst = Math.round(lineCount * 8 + 2000);
-
-                const overlay = document.createElement('div');
-                overlay.className = 'tunnel-ai-confirm-overlay';
-                overlay.innerHTML = `
-                    <div class="tunnel-ai-confirm-modal">
-                        <div class="tunnel-ai-confirm-title">「格律 · Mondrian」需要 AI 分析歌词以生成最佳视觉效果</div>
-                        <div class="tunnel-ai-confirm-desc">分析内容包括：每句歌词的语义情感标签、歌曲段落结构（主歌/副歌/桥段）、逐词权重与强调标记、装饰组合与运镜编排。</div>
-                        <div class="tunnel-ai-confirm-cost">
-                            <div class="tunnel-ai-cost-item"><div class="tunnel-ai-cost-label">预计消耗 Token</div><div class="tunnel-ai-cost-value">${cached ? '0（已缓存）' : '~' + tokenEst.toLocaleString()}</div></div>
-                            <div class="tunnel-ai-cost-item"><div class="tunnel-ai-cost-label">预计耗时</div><div class="tunnel-ai-cost-value">${cached ? '立即' : '15-30 秒'}</div></div>
-                            <div class="tunnel-ai-cost-item"><div class="tunnel-ai-cost-label">缓存</div><div class="tunnel-ai-cost-value">${cached ? '已命中，不消耗' : '分析后缓存'}</div></div>
-                        </div>
-                        <div class="tunnel-ai-mode-list">
-                            <button class="tunnel-ai-mode-btn selected" data-mode="ai">
-                                <div><div class="tunnel-ai-mode-name">AI 联网完整分析（效果最佳）</div>
-                                <div class="tunnel-ai-mode-sub">语义情感 + 段落结构 + 逐词权重，生成后缓存，同一首歌不再消耗${hasKey ? '' : '（未配置 API 密钥，不可用）'}</div></div>
-                            </button>
-                            <button class="tunnel-ai-mode-btn" data-mode="lightweight">
-                                <div><div class="tunnel-ai-mode-name">轻量分析（无 AI，不耗 Token）</div>
-                                <div class="tunnel-ai-mode-sub">用情感词典 + 节奏密度推断，效果略简化</div></div>
-                            </button>
-                            <button class="tunnel-ai-mode-btn" data-mode="preset">
-                                <div><div class="tunnel-ai-mode-name">纯预设（无分析，最简单）</div>
-                                <div class="tunnel-ai-mode-sub">只用预设风格卡 + 逐字时间戳</div></div>
-                            </button>
-                        </div>
-                        <div class="tunnel-ai-confirm-actions">
-                            <button class="tunnel-ai-btn ghost" data-act="cancel">取消</button>
-                            <button class="tunnel-ai-btn primary" data-act="go">开始生成</button>
-                        </div>
-                    </div>`;
-
-                document.body.appendChild(overlay);
-
-                let chosen = hasKey ? 'ai' : 'lightweight';
-                if (!hasKey) {
-                    const aiBtn = overlay.querySelector('[data-mode="ai"]');
-                    if (aiBtn) { aiBtn.classList.remove('selected'); aiBtn.disabled = true; aiBtn.style.opacity = '0.45'; }
-                    const lwBtn = overlay.querySelector('[data-mode="lightweight"]');
-                    if (lwBtn) lwBtn.classList.add('selected');
-                }
-
-                overlay.querySelectorAll('.tunnel-ai-mode-btn').forEach(btn => {
-                    btn.addEventListener('click', () => {
-                        if (btn.disabled) return;
-                        overlay.querySelectorAll('.tunnel-ai-mode-btn').forEach(b => b.classList.remove('selected'));
-                        btn.classList.add('selected');
-                        chosen = btn.dataset.mode;
-                    });
-                });
-
-                const close = () => { if (overlay.parentNode) overlay.remove(); };
-
-                overlay.querySelector('[data-act="cancel"]').addEventListener('click', () => {
-                    close();
-                    onReady(); // 取消 = 纯预设直接播放，不阻断
-                });
-
-                overlay.querySelector('[data-act="go"]').addEventListener('click', () => {
-                    close();
-                    if (chosen === 'ai' && hasKey) {
-                        runTunnelAi(onReady);
-                    } else {
-                        onReady(); // lightweight / preset：词典与节奏内置降级
-                    }
-                });
-            }
+            const EMPTY_VIS_AI = Object.freeze({});
+            let lastSavedViewMode = '';
 
             function switchView(mode) {
                 /* ★ 轻量中性柔光切换提示：取消全屏主题色实底遮罩（避免切玻璃龛等延迟编译模式时全屏闪一下主题色空屏） */
@@ -852,25 +795,34 @@ if (typeof window !== "undefined") window.addEventListener('load', function() {
                     || !!(typeof document !== 'undefined' && document.getElementById('wcZoom'));
                 currentViewMode = mode;
                 if (typeof window !== 'undefined') window.currentViewMode = mode;
-                
-                /* ★ 先移除并更新所有视图模式 class */
-                playerContainer.classList.remove('view-lyrics', 'view-flyin', 'view-wordcloud', 'view-pv', 'view-tunnel', 'view-dimension', 'view-letterpress', 'view-neon', 'view-tempera', 'view-jizura', 'view-prism', 'view-astrolabe', 'view-vitrail', 'view-focalcut');
-                
-                if (mainVisManager && mainVisManager.has(mode)) {
+
+                const isManagedVis = !!(mainVisManager && mainVisManager.has(mode));
+                const keepViewLyrics = mode === 'lyrics' || mode === 'flyin' || mode === 'wordcloud';
+                /* ★ 精确差量更新 view-* 类：避免切歌词/飞入/词云时先删再加 view-lyrics 引发额外全树重排 */
+                const removable = ['view-flyin', 'view-wordcloud', 'view-pv', 'view-tunnel', 'view-dimension', 'view-letterpress', 'view-neon', 'view-tempera', 'view-jizura', 'view-prism', 'view-astrolabe', 'view-vitrail', 'view-focalcut', 'view-sumi', 'view-abyss', 'view-automaton', 'view-hakoniwa'];
+                if (!keepViewLyrics) removable.push('view-lyrics');
+                playerContainer.classList.remove(...removable);
+                Array.from(playerContainer.classList).forEach(cls => {
+                    if (cls.startsWith('view-mod_') && cls !== `view-${mode}`) playerContainer.classList.remove(cls);
+                });
+
+                if (isManagedVis) {
                     playerContainer.classList.add(`view-${mode}`);
-                    mainVisManager.switchMode(mode, playerContainer);
+                    /* 先同步最新歌词/AI 引用到管理器，避免 switchMode 挂载后再重复触发二次 setLyrics */
                     if (typeof lyrics !== 'undefined' && lyrics.length > 0) {
-                        mainVisManager.setLyrics(lyrics, currentAiTheme || {});
+                        mainVisManager.lines = lyrics;
+                        mainVisManager.aiData = currentAiTheme || EMPTY_VIS_AI;
                     }
                     if (appSettings.modeSettings && appSettings.modeSettings[mode]) {
-                        mainVisManager.applySettings(appSettings.modeSettings[mode]);
+                        mainVisManager._modeSettingsMap.set(mode, Object.assign({}, appSettings.modeSettings[mode]));
                     }
                     const visBaseMs = (audio && (audio.readyState > 0 || audio.currentTime > 0))
                         ? audio.currentTime * 1000
                         : (typeof currentTime === 'number' ? currentTime : 0);
-                    mainVisManager.update(Math.max(0, visBaseMs + (typeof lyricOffset === 'number' ? lyricOffset : 0)) / 1000);
+                    mainVisManager._lastTimeSec = Math.max(0, visBaseMs + (typeof lyricOffset === 'number' ? lyricOffset : 0)) / 1000;
+                    mainVisManager.switchMode(mode, playerContainer);
                 } else {
-                    if (mainVisManager) mainVisManager.destroy();
+                    if (mainVisManager) mainVisManager.suspend();
                 }
 
                 if (mode === 'lyrics') {
@@ -933,19 +885,27 @@ if (typeof window !== "undefined") window.addEventListener('load', function() {
                     }
                     tunnelContainer.style.display = 'block';
                     {
-                        if (!tunnelEngineInstance) {
-                            tunnelEngineInstance = new TunnelEngine(tunnelContainer);
-                        }
-                        tunnelContainer.innerHTML = '';
-                        tunnelEngineInstance.init(tunnelContainer);
-                        /* ★ 创建晚于配置下发：补发性能档位（粒子预算/DPR/装饰降级） */
-                        if (typeof window !== 'undefined' && Aria.__lastPerfProfile &&
-                            typeof tunnelEngineInstance.setPerfConfig === 'function') {
-                            tunnelEngineInstance.setPerfConfig(Aria.__lastPerfProfile);
-                        }
-                        logInfo('shortcutsViewmode', '[Tunnel Mode] TunnelEngine 初始化完成, lyrics:', typeof lyrics !== 'undefined' ? lyrics.length : 0, '条');
-                        if (appSettings.modeSettings && appSettings.modeSettings.tunnel) {
-                            tunnelEngineInstance.applySettings(appSettings.modeSettings.tunnel);
+                        const canReuseTunnel = !!(tunnelEngineInstance
+                            && tunnelEngineInstance.canvas
+                            && tunnelEngineInstance.canvas.isConnected
+                            && tunnelContainer.contains(tunnelEngineInstance.canvas));
+                        if (!canReuseTunnel) {
+                            if (!tunnelEngineInstance) {
+                                tunnelEngineInstance = new TunnelEngine(tunnelContainer);
+                            }
+                            tunnelContainer.innerHTML = '';
+                            tunnelEngineInstance.init(tunnelContainer);
+                            /* ★ 创建晚于配置下发：补发性能档位（粒子预算/DPR/装饰降级） */
+                            if (typeof window !== 'undefined' && Aria.__lastPerfProfile &&
+                                typeof tunnelEngineInstance.setPerfConfig === 'function') {
+                                tunnelEngineInstance.setPerfConfig(Aria.__lastPerfProfile);
+                            }
+                            logInfo('shortcutsViewmode', '[Tunnel Mode] TunnelEngine 初始化完成, lyrics:', typeof lyrics !== 'undefined' ? lyrics.length : 0, '条');
+                            if (appSettings.modeSettings && appSettings.modeSettings.tunnel) {
+                                tunnelEngineInstance.applySettings(appSettings.modeSettings.tunnel);
+                            }
+                        } else if (typeof tunnelEngineInstance.handleResize === 'function') {
+                            tunnelEngineInstance.handleResize();
                         }
                         /* ★ 切歌复用口：20-lyrics-render 渲染新歌时用它重走确认流程（防止切歌绕过弹窗） */
                         if (typeof window !== 'undefined') {
@@ -955,8 +915,13 @@ if (typeof window !== "undefined") window.addEventListener('load', function() {
                         }
                         /* ★ 第 16.1/16.4 节：进入 PV 需 AI 分析 → 先查缓存，未命中弹确认框提醒 token 消耗 */
                         ensureTunnelAnalysis((theme) => {
+                            const effTheme = theme || window.currentAiTheme || currentAiTheme || EMPTY_VIS_AI;
                             if (typeof lyrics !== 'undefined' && lyrics.length > 0) {
-                                tunnelEngineInstance.setLyrics(lyrics, theme || window.currentAiTheme || currentAiTheme || {});
+                                if (!canReuseTunnel || tunnelEngineInstance._lastLyricsRef !== lyrics || tunnelEngineInstance._lastThemeRef !== effTheme) {
+                                    tunnelEngineInstance._lastLyricsRef = lyrics;
+                                    tunnelEngineInstance._lastThemeRef = effTheme;
+                                    tunnelEngineInstance.setLyrics(lyrics, effTheme);
+                                }
                             }
                             tunnelEngineInstance.start();
                             tunnelEngineInstance.update(audio ? audio.currentTime : 0);
@@ -983,41 +948,38 @@ if (typeof window !== "undefined") window.addEventListener('load', function() {
                 updateMobileLyricPreview();
 
                 if (mode !== 'pv') {
-                    if (mode !== 'tunnel') {
-                        const pvContainer = document.getElementById('pvViewContainer');
-                        if (pvContainer) {
-                            pvContainer.style.display = 'none';
-                        }
-                        if (pvEngineInstance) {
-                            pvEngineInstance.stop();
-                        }
+                    const pvContainer = document.getElementById('pvViewContainer');
+                    if (pvContainer) {
+                        pvContainer.style.display = 'none';
                     }
+                    if (pvEngineInstance) {
+                        pvEngineInstance.stop();
+                    }
+                    /* ★ 切离诗境(pv) 时彻底释放 PixiJS WebGL2 上下文与烘焙纹理（~150-250MB GPU/RAM），
+                       ES 模块已缓存，再次切入无需重拉 1.5MB bundle */
+                    if (window.__sonnetEngineReady || window.__sonnetProbe) {
+                        import('../core/visualizers/sonnet/sonnetMode.js').then(m => m.destroySonnetEngine()).catch(() => {});
+                    }
+                }
+                if (mode !== 'tunnel') {
                     const tunnelContainer = document.getElementById('tunnelViewContainer');
                     if (tunnelContainer) {
                         tunnelContainer.style.display = 'none';
                     }
                     if (tunnelEngineInstance) {
-                        tunnelEngineInstance.stop();
-                    }
-                    /* sonnet（PV 引擎替身）切走时挂起 Pixi 渲染循环。
-                       ★ 只在引擎已存在时才 import——否则每次切歌词/默认模式都会
-                       拉起 1.5MB 的 Pixi bundle（实测会把歌词模式首屏拖住）。 */
-                    if (window.__sonnetEngineReady || window.__sonnetProbe) {
-                        import('../core/visualizers/sonnet/sonnetMode.js').then(m => m.suspendSonnetEngine()).catch(() => {});
+                        try { tunnelEngineInstance.destroy(); } catch (e) { logCatch('shortcutsViewmode', e); }
+                        tunnelEngineInstance = null;
+                        if (typeof window !== 'undefined') Aria.__tunnelEngine = null;
                     }
                 }
-                /* ★ 凝彩清理必须在 mode!=='pv' 守卫之外：切往 pv 时上面整块被跳过，
-                   凝彩 canvas 不隐藏 → verse 背景还是凝彩的（用户实测）。 */
+                /* ★ 凝彩清理必须在 mode!=='pv' 守卫之外，且切离时彻底释放 PixiJS WebGL2 上下文与贴图 */
                 if (mode !== 'tempera') {
                     const temperaContainer = document.getElementById('temperaViewContainer');
                     if (temperaContainer) temperaContainer.style.display = 'none';
                     if (window.__temperaActive) {
-                        import('../core/visualizers/tempera/temperaMode.js').then(m => m.suspendTemperaRuntime()).catch(() => {});
+                        import('../core/visualizers/tempera/temperaMode.js').then(m => m.destroyTemperaRuntime()).catch(() => {});
                     }
                 }
-                /* ★ 保存当前视图模式到本地存储 */
-                try { localStorage.setItem('player_view_mode', mode); } catch (e) { logCatch('shortcutsViewmode', e); }
-
                 /* ★ 再应用该模式的独立歌词设置（使 renderLyrics 能识别正确的 view-flyin 状态） */
                 applyModeSettings(mode);
 
@@ -1066,14 +1028,14 @@ setTimeout(() => { if (typeof flyinAutoScaleFont === 'function') flyinAutoScaleF
                             updateLyricsHighlight();
                         }
                     }
-                    /* 延迟执行词云排版，确保 DOM 已渲染（若期间已切走则跳过，避免回染其它模式） */
-                    setTimeout(() => {
+                    /* 在下一帧立即执行词云排版（替代 60ms 固定延迟，消除进入后的二次画面跳变与帧时间毛刺） */
+                    requestAnimationFrame(() => {
                         if (!playerContainer.classList.contains('view-wordcloud')) return;
                         layoutWordCloud();
                         if (activeLineIndex >= 0) {
                             updateWordcloudCamera();
                         }
-                    }, 60);
+                    });
                 } else {
                     /* 移除飞入模式几何线框 */
                     const wfEl = typeof document !== 'undefined' ? document.getElementById('view-flyin-wireframes') : null;
@@ -1093,38 +1055,29 @@ setTimeout(() => { if (typeof flyinAutoScaleFont === 'function') flyinAutoScaleF
                             updateLyricsHighlight();
                         }
                     }
-                    /* 清除所有歌词行的飞入模式内联样式（fontSize/maxHeight/overflow） */
-                    lineElements.forEach(el => {
-                        const lrc = el.querySelector('.lrc-original');
-                        if (lrc) {
-                            lrc.style.fontSize = '';
-                            lrc.style.maxHeight = '';
-                            lrc.style.overflow = '';
-                        }
-                    });
                     if (activeLineIndex >= 0 && lineElements.length > 0) {
                         /* ★ 渲染后立即吸附到当前行（旧逻辑手写同一计算，改为复用统一函数） */
                         snapScrollToActiveLine();
                     }
                 }
-                /* ★ 切换歌词样式后立即把滚动位置吸附到当前播放行。
-                   背景：updateLyricsHighlight 只在「活动行索引变化」时才滚动定位
-                   （新增活动行时 newActiveIndex !== activeLineIndex），而切换样式瞬间
-                   当前行索引并未改变（封面模式每帧已在推进 activeLineIndex），
-                   因此切到歌词/飞入后它不会触发滚动 → 必现"停在旧位置/下一次跳变"。
-                   这里强制定位：transition:'none' 瞬时到位，下一帧交还原 rAF/自动滚动接管。 */
+                /* ★ 切换歌词样式后立即把滚动位置吸附到当前播放行。 */
                 function snapScrollToActiveLine() {
                     if (activeLineIndex < 0 || !lineElements || !lineElements[activeLineIndex]) return;
                     const scrollEl = typeof document !== 'undefined' ? document.getElementById('lyricsScroll') : null;
                     if (!scrollEl) return;
+                    /* ★ 歌曲滚动模式直接走 57 弹簧系统：跳过 clientHeight / offsetTop 同步强制回流！ */
+                    if (typeof Aria !== 'undefined' && typeof Aria.__lyricsScrollTo === 'function'
+                        && !playerContainer.classList.contains('view-flyin')
+                        && !playerContainer.classList.contains('view-wordcloud')) {
+                        Aria.__lyricsScrollTo(0, true);
+                        return;
+                    }
                     const activeLineEl = lineElements[activeLineIndex];
                     const lyricsContainerEl = typeof document !== 'undefined' ? document.querySelector('.lyrics-container') : null;
                     const scrollViewHeight = lyricsContainerEl ? lyricsContainerEl.clientHeight : 0;
                     if (scrollViewHeight <= 0) return;
                     const activeLineOffset = activeLineEl.offsetTop;
                     const targetTranslateY = activeLineOffset - scrollViewHeight / 2 + activeLineEl.clientHeight / 2;
-                    /* ★ 统一走 57 弹簧系统：歌曲类模式瞬时吸附整条链（逐行牵动），
-                       非歌曲模式（飞入）由入口回退到容器 transform 平移 */
                     if (typeof Aria !== 'undefined' && typeof Aria.__lyricsScrollTo === 'function') {
                         Aria.__lyricsScrollTo(targetTranslateY, true);
                         return;
@@ -1139,27 +1092,110 @@ setTimeout(() => { if (typeof flyinAutoScaleFont === 'function') flyinAutoScaleF
                 if ((mode === 'lyrics' || isDefaultCoverMode) && lyrics.length > 0 && lineElements[activeLineIndex]) {
                     snapScrollToActiveLine();
                 }
-                /* 更新弹窗卡片选中状态 */
-                viewModeCards.forEach(card => {
+                /* 更新弹窗卡片选中状态（查询实时 DOM 以覆盖社区 L3-A 动态歌词卡片） */
+                const liveModeCards = viewModeOverlay ? viewModeOverlay.querySelectorAll('.view-mode-card') : viewModeCards;
+                liveModeCards.forEach(card => {
                     card.classList.toggle('active', card.dataset.mode === mode);
                 });
-                /* 保存偏好 */
-                try { localStorage.setItem('player_view_mode', mode); } catch (e) { logCatch('shortcutsViewmode', e); }
+                /* 保存偏好（仅变化时落盘，避免每次切模式无谓同步 I/O） */
+                if (lastSavedViewMode !== mode) {
+                    lastSavedViewMode = mode;
+                    try { localStorage.setItem('player_view_mode', mode); } catch (e) { logCatch('shortcutsViewmode', e); }
+                }
             }
 
-            /* 打开样式切换弹窗 */
-            /* 打开样式切换弹窗（提前预热视觉引擎模块，切玻璃龛等 WebGL 模式首帧零卡顿） */
+            /* 暴露给社区模组运行时（327-mod-marketplace.js）：动态注册/注销 L3-A 沙箱歌词样式 */
+            if (typeof globalThis.Aria === 'undefined') globalThis.Aria = {};
+            globalThis.Aria.switchViewMode = (mode) => {
+                if (mode) switchView(String(mode));
+            };
+            globalThis.Aria.getCurrentViewMode = () => currentViewMode;
+            globalThis.Aria.registerModVisualizer = (spec, VisualizerCls) => {
+                if (!spec || !spec.modeId || !VisualizerCls || !mainVisManager) return false;
+                mainVisManager.register(spec.modeId, VisualizerCls);
+                if (viewModeOverlay) {
+                    const existing = viewModeOverlay.querySelector(`.view-mode-card[data-mode="${spec.modeId}"]`);
+                    if (existing) existing.remove();
+                    const firstCard = viewModeOverlay.querySelector('.view-mode-card');
+                    const grid = firstCard ? firstCard.parentElement : null;
+                    if (grid) {
+                        const card = document.createElement('div');
+                        card.className = 'view-mode-card aria-mod-vis-card';
+                        card.dataset.mode = spec.modeId;
+                        card.dataset.modId = spec.id || '';
+                        const preview = document.createElement('div');
+                        preview.className = 'view-mode-preview';
+                        if (spec.previewGradient) preview.style.background = spec.previewGradient;
+                        const badge = document.createElement('span');
+                        badge.className = 'mm-vis-card-badge';
+                        badge.textContent = 'MOD · L3-A';
+                        preview.appendChild(badge);
+                        const info = document.createElement('div');
+                        info.className = 'view-mode-info';
+                        const nameEl = document.createElement('div');
+                        nameEl.className = 'view-mode-name';
+                        nameEl.textContent = spec.title || spec.name || spec.modeId;
+                        const descEl = document.createElement('div');
+                        descEl.className = 'view-mode-desc';
+                        descEl.textContent = spec.desc || '';
+                        info.appendChild(nameEl);
+                        info.appendChild(descEl);
+                        const check = document.createElement('div');
+                        check.className = 'view-mode-check';
+                        check.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>';
+                        card.appendChild(preview);
+                        card.appendChild(info);
+                        card.appendChild(check);
+                        if (currentViewMode === spec.modeId) card.classList.add('active');
+                        grid.appendChild(card);
+                    }
+                }
+                if (currentViewMode === spec.modeId) {
+                    switchView(spec.modeId);
+                }
+                return true;
+            };
+            globalThis.Aria.unregisterModVisualizer = (modeId) => {
+                if (!modeId) return;
+                if (viewModeOverlay) {
+                    const card = viewModeOverlay.querySelector(`.view-mode-card[data-mode="${modeId}"]`);
+                    if (card) card.remove();
+                }
+                if (mainVisManager && typeof mainVisManager.unregister === 'function') {
+                    mainVisManager.unregister(modeId);
+                }
+                if (currentViewMode === modeId) {
+                    switchView('cover');
+                }
+            };
+            globalThis.Aria.updateModVisualizerSettings = (modeId, settingsObj) => {
+                if (mainVisManager && mainVisManager.currentMode === modeId && settingsObj) {
+                    mainVisManager.applySettings(settingsObj);
+                }
+            };
+
+            /* 打开样式切换弹窗（空闲分批预热视觉引擎，避免开窗瞬间 8 路并发 import 抢占主线程） */
+            let _vmIdlePreloadStarted = false;
             function openViewModePopup() {
                 if (!viewModeOverlay) return;
                 /* 先更新选中状态 */
-                viewModeCards.forEach(card => {
+                viewModeOverlay.querySelectorAll('.view-mode-card').forEach(card => {
                     card.classList.toggle('active', card.dataset.mode === currentViewMode);
                 });
                 viewModeOverlay.classList.add('visible');
-                if (mainVisManager && typeof mainVisManager.preload === 'function') {
-                    ['vitrail', 'prism', 'jizura', 'astrolabe', 'focalcut'].forEach((m) => {
-                        try { mainVisManager.preload(m); } catch (_err) { /* ignore */ }
-                    });
+                if (!_vmIdlePreloadStarted && mainVisManager && typeof mainVisManager.preload === 'function') {
+                    _vmIdlePreloadStarted = true;
+                    const queue = ['vitrail', 'prism', 'jizura', 'astrolabe', 'focalcut', 'sumi', 'abyss', 'automaton'];
+                    const sched = typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function'
+                        ? (fn) => window.requestIdleCallback(fn, { timeout: 600 })
+                        : (fn) => setTimeout(fn, 60);
+                    const pump = () => {
+                        if (!queue.length) return;
+                        const m = queue.shift();
+                        try { mainVisManager.preload(m); } catch (err) { logCatch('shortcutsViewmode', err); }
+                        if (queue.length) sched(pump);
+                    };
+                    sched(pump);
                 }
             }
 
@@ -1186,6 +1222,17 @@ setTimeout(() => { if (typeof flyinAutoScaleFont === 'function') flyinAutoScaleF
 
             /* 卡片点击 → 立即切换模式并立即关闭弹窗 (采用事件委托确保动态卡片即时响应) */
             if (viewModeOverlay) {
+                /* 悬停任意视觉模式卡片时静默预热对应引擎（含箱庭 Three.js），零冷启动卡顿 */
+                const preloadedModes = new Set();
+                viewModeOverlay.addEventListener('pointerover', (e) => {
+                    const card = e.target.closest('.view-mode-card[data-mode]');
+                    const m = card && card.dataset.mode;
+                    if (!m || preloadedModes.has(m)) return;
+                    if (mainVisManager && mainVisManager.has(m) && typeof mainVisManager.preload === 'function') {
+                        preloadedModes.add(m);
+                        try { mainVisManager.preload(m); } catch (err) { logCatch('shortcutsViewmode', err); }
+                    }
+                });
                 viewModeOverlay.addEventListener('click', (e) => {
                     const card = e.target.closest('.view-mode-card');
                     if (card && card.dataset.mode) {
@@ -1281,6 +1328,7 @@ setTimeout(() => { if (typeof flyinAutoScaleFont === 'function') flyinAutoScaleF
 
             /* ========== 底部进度条同步 ========== */
             function syncBottomProgress() {
+                if (isDraggingBottomProgress || (typeof window !== 'undefined' && window.Aria && window.Aria.__draggingProgress)) return;
                 /* ★ Number.isFinite 而非 truthy 判断：在线流未拿到 Content-Length 时
                    duration 是 Infinity——truthy 会放过去，算出 pct=0 并把
                    formatTime(Infinity) 写成「Infinity:NaN」。宁可不写。 */
@@ -1298,20 +1346,21 @@ setTimeout(() => { if (typeof flyinAutoScaleFont === 'function') flyinAutoScaleF
                 bottomTotalTimeEl.textContent = formatTime(getDuration()).replace(/^0/, '');
             });
 
-            /* 底部进度条点击拖拽 + 悬停时间预览 */
+            /* 底部进度条点击拖拽（拖动期间仅预览进度与时间，松手后一次性 seek 避免音频进程堵塞） */
             let isDraggingBottomProgress = false;
+            let pendingBottomSeekSec = null;
             function getBottomDurationMs() {
                 if (audio && Number.isFinite(audio.duration) && audio.duration > 0) return audio.duration * 1000;
                 return getDuration();
             }
-            function setBottomProgressFromEvent(e) {
+            function previewBottomProgressFromEvent(e) {
                 if ((typeof window !== 'undefined' && window.Aria && window.Aria.__npActive && window.Aria.__npActive())) return;
                 if (!bottomProgressTrack) return;
                 const durMs = getBottomDurationMs();
                 if (!Number.isFinite(durMs) || durMs <= 0) return;
                 const rect = bottomProgressTrack.getBoundingClientRect();
                 const pct = calcProgressPercent(e.clientX, rect);
-                if (audio) audio.currentTime = pct * (durMs / 1000);
+                pendingBottomSeekSec = pct * (durMs / 1000);
                 if (bottomProgressBar) bottomProgressBar.style.width = (pct * 100) + '%';
                 if (bottomCurrentTimeEl) bottomCurrentTimeEl.textContent = formatTime(pct * durMs).replace(/^0/, '');
                 showProgressTimeTip(bottomProgressTrack, e.clientX, durMs);
@@ -1323,22 +1372,33 @@ setTimeout(() => { if (typeof flyinAutoScaleFont === 'function') flyinAutoScaleF
                 if (e.button !== 0 && e.button !== undefined) return;
                 if ((typeof window !== 'undefined' && window.Aria && window.Aria.__npActive && window.Aria.__npActive())) return;
                 isDraggingBottomProgress = true;
-                setBottomProgressFromEvent(e);
+                if (typeof window !== 'undefined' && window.Aria) window.Aria.__draggingProgress = true;
+                previewBottomProgressFromEvent(e);
                 e.preventDefault();
             });
             if (typeof document !== "undefined") document.addEventListener('mousemove', (e) => {
-                if (isDraggingBottomProgress) setBottomProgressFromEvent(e);
+                if (isDraggingBottomProgress) previewBottomProgressFromEvent(e);
             });
             if (typeof document !== "undefined") document.addEventListener('mouseup', () => {
                 if (isDraggingBottomProgress) {
                     isDraggingBottomProgress = false;
+                    if (typeof window !== 'undefined' && window.Aria) window.Aria.__draggingProgress = false;
                     hideProgressTimeTip();
+                    if (pendingBottomSeekSec !== null && audio && Number.isFinite(audio.duration) && audio.duration > 0) {
+                        audio.currentTime = Math.max(0, Math.min(audio.duration, pendingBottomSeekSec));
+                    }
+                    pendingBottomSeekSec = null;
+                    syncBottomProgress();
                 }
             });
 
             /* ========== 底部播放/暂停同步 ========== */
             function updateBottomPlayIcon() {
-                if (audio.paused) {
+                const playing = Boolean(audio && !audio.paused);
+                if (typeof document !== 'undefined' && document.body) {
+                    document.body.classList.toggle('aria-ws-playing', playing);
+                }
+                if (!playing) {
                     /* 播放图标（三角形） */
                     bottomPlayIcon.innerHTML = '<path d="M10.345 23.287c.415 0 .763-.15 1.22-.407l12.742-7.404c.838-.481 1.178-.855 1.178-1.46 0-.599-.34-.972-1.178-1.462L11.565 5.158c-.457-.265-.805-.407-1.22-.407-.789 0-1.345.606-1.345 1.57V21.71c0 .971.556 1.577 1.345 1.577z" fill-rule="nonzero"></path>';
                 } else {
@@ -1609,12 +1669,14 @@ setTimeout(() => { if (typeof flyinAutoScaleFont === 'function') flyinAutoScaleF
             }
 
             function changeVolume(delta) {
-                audio.volume = Math.max(0, Math.min(1, audio.volume + delta));
-                /* ★ 该旁路不改 globalThis.volume，同步一份并持久化 */
-                try {
-                    const pct = Math.round(audio.volume / volumePercentToGain(1) * 100);
-                    if (typeof updateVolume === 'function') updateVolume(pct);
-                } catch (e) { /* ignore */ }
+                const cur = (typeof volume === 'number' && Number.isFinite(volume)) ? volume : 80;
+                const nextPct = Math.max(0, Math.min(100, Math.round(cur + delta * 100)));
+                if (typeof updateVolume === 'function') {
+                    updateVolume(nextPct);
+                } else {
+                    audio.muted = nextPct <= 0;
+                    audio.volume = volumePercentToGain(nextPct);
+                }
             }
         })();
 

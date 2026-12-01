@@ -21,6 +21,14 @@ const CHANNELS = {
     selfhostQQ:      { name: '本机自建 QQ 服务',   platform: 'QQ音乐',   tier: 'selfhost' },
     selfhostNetease: { name: '本机自建网易服务',   platform: '网易云',   tier: 'selfhost' },
     selfhostKugou:   { name: '本机自建酷狗服务',   platform: '酷狗音乐', tier: 'selfhost' },
+    bodian:          { name: '本机波点音乐服务',   platform: '波点音乐', tier: 'selfhost' },
+    ytmusic:         { name: '本机 YouTube Music', platform: 'YouTube Music', tier: 'selfhost' },
+    spotify:         { name: '本机 Spotify 服务',  platform: 'Spotify',  tier: 'selfhost' },
+    qishui:          { name: '本机汽水音乐服务',   platform: '汽水音乐', tier: 'selfhost' },
+    apple:           { name: 'Apple Music 直连',   platform: 'Apple Music', tier: 'selfhost' },
+    feiniu:          { name: '飞牛 NAS 音乐直连',  platform: '飞牛音乐', tier: 'selfhost' },
+    lx:              { name: '洛雪自定义源宿主',   platform: '洛雪音源', tier: 'selfhost' },
+    navidrome:       { name: 'Navidrome 直连',     platform: 'Navidrome', tier: 'selfhost' },
     qqResolve:       { name: '本机解析池',         platform: 'QQ音乐',   tier: 'local' },
     kugou:           { name: '酷狗取链接口',       platform: '酷狗音乐', tier: 'api' },
     kuwo:            { name: '酷我官方取链',       platform: '酷我音乐', tier: 'api' },
@@ -67,6 +75,14 @@ const PLATFORM_ALIAS = {
     kugou: 'kugou', kg: 'kugou',
     kuwo: 'kuwo', kw: 'kuwo',
     migu: 'migu', mg: 'migu',
+    bodian: 'bodian', bd: 'bodian',
+    ytmusic: 'ytmusic', youtube: 'ytmusic', ytm: 'ytmusic',
+    spotify: 'spotify', sp: 'spotify',
+    qishui: 'qishui', soda: 'qishui',
+    apple: 'apple', applemusic: 'apple', am: 'apple',
+    feiniu: 'feiniu', fnos: 'feiniu', fn: 'feiniu',
+    lx: 'lx', luoxue: 'lx',
+    navidrome: 'navidrome', subsonic: 'navidrome',
     local: 'local',
 };
 
@@ -99,7 +115,10 @@ export function selfhostKeyOf(source) {
 
 /* 有专门取链分支的平台。'local' / 'selfhost' / 拼写错的值都不在这里——
    把它们也当成一个平台，会被 175 末尾的 else 塞进「未知音源 → vkeys」，比按全局判定更糟。 */
-export const RESOLVE_SOURCES = new Set(['tencent', 'netease', 'kugou', 'kuwo']);
+export const RESOLVE_SOURCES = new Set([
+    'tencent', 'netease', 'kugou', 'kuwo',
+    'bodian', 'ytmusic', 'spotify', 'qishui', 'apple', 'feiniu', 'lx', 'navidrome',
+]);
 
 /**
  * 这首歌该走哪条取链分支。

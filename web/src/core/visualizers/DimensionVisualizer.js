@@ -198,6 +198,23 @@ export class DimensionVisualizer extends VisualizerBase {
         this.lineAngles = [];
         if (!this.lines || this.lines.length === 0) return;
 
+        // 根据性能模式动态自适应 3D 几何体数量与点云粒子密度（跨行共享只读几何体模板，120 行从 480 次重建压到 8 次，冷切降 98%）
+        const isMinimal = typeof document !== 'undefined' && document.body && document.body.classList.contains('perf-minimal');
+        const isLow = typeof document !== 'undefined' && document.body && document.body.classList.contains('perf-low');
+        const geomPool = isMinimal ? null : (isLow ? {
+            cylLow: this.shapesEngine.createCylinderGeometry(35, 70, 6, 2),
+            cubeLow: this.shapesEngine.createCubeGeometry(42, 2),
+        } : {
+            cylA: this.shapesEngine.createCylinderGeometry(45, 95),
+            cubeA: this.shapesEngine.createCubeGeometry(58),
+            cubeB: this.shapesEngine.createCubeGeometry(42),
+            cylB: this.shapesEngine.createCylinderGeometry(34, 70),
+            cylC: this.shapesEngine.createCylinderGeometry(35, 75),
+            cubeC: this.shapesEngine.createCubeGeometry(40),
+            cubeD: this.shapesEngine.createCubeGeometry(35),
+            cylD: this.shapesEngine.createCylinderGeometry(28, 55),
+        });
+
         for (let i = 0; i < this.lines.length; i++) {
             const line = this.lines[i];
             const isEven = (i % 2 === 0);
@@ -218,47 +235,40 @@ export class DimensionVisualizer extends VisualizerBase {
 
             this.lineAngles.push({ yaw, pitch, roll });
 
-            // 根据性能模式动态自适应 3D 几何体数量与点云粒子密度 (极简: 0, 低性能: 1, 高性能: 4)
-            const isMinimal = typeof document !== 'undefined' && document.body && document.body.classList.contains('perf-minimal');
-            const isLow = typeof document !== 'undefined' && document.body && document.body.classList.contains('perf-low');
-
             let shapes = [];
             if (isMinimal) {
-                // 极简模式：完全不创建 3D 点阵几何体，专注 3D 悬浮歌词与超高帧率
                 shapes = [];
             } else if (isLow) {
-                // 低性能模式：每行仅保留 1 个轻量低采样几何体，大幅降低顶点矩阵计算与重绘
                 shapes = [
                     {
-                        geom: isEven ? this.shapesEngine.createCylinderGeometry(35, 70, 6, 2) : this.shapesEngine.createCubeGeometry(42, 2),
+                        geom: isEven ? geomPool.cylLow : geomPool.cubeLow,
                         worldPos: { x: sideSign * 340, y: isEven ? -20 : 25, z: worldZ + 20 },
                         fixedRot: [0.25, 0.35, 0.1],
                         scale: 0.85
                     }
                 ];
             } else {
-                // 高性能模式：伴随 4 个全量精致点阵几何体星群
                 shapes = [
                     {
-                        geom: isEven ? this.shapesEngine.createCylinderGeometry(45, 95) : this.shapesEngine.createCubeGeometry(58),
+                        geom: isEven ? geomPool.cylA : geomPool.cubeA,
                         worldPos: { x: sideSign * 380, y: isEven ? -25 : 30, z: worldZ + 20 },
                         fixedRot: [0.28, 0.42, 0.12],
                         scale: 1.0
                     },
                     {
-                        geom: isEven ? this.shapesEngine.createCubeGeometry(42) : this.shapesEngine.createCylinderGeometry(34, 70),
+                        geom: isEven ? geomPool.cubeB : geomPool.cylB,
                         worldPos: { x: sideSign * 460, y: -115, z: worldZ - 50 },
                         fixedRot: [-0.22, 0.35, -0.15],
                         scale: 0.85
                     },
                     {
-                        geom: isEven ? this.shapesEngine.createCylinderGeometry(35, 75) : this.shapesEngine.createCubeGeometry(40),
+                        geom: isEven ? geomPool.cylC : geomPool.cubeC,
                         worldPos: { x: -sideSign * 360, y: 100, z: worldZ + 60 },
                         fixedRot: [0.35, -0.28, 0.2],
                         scale: 0.88
                     },
                     {
-                        geom: isEven ? this.shapesEngine.createCubeGeometry(35) : this.shapesEngine.createCylinderGeometry(28, 55),
+                        geom: isEven ? geomPool.cubeD : geomPool.cylD,
                         worldPos: { x: -sideSign * 280, y: -80, z: worldZ - 120 },
                         fixedRot: [-0.15, -0.4, 0.1],
                         scale: 0.75
@@ -352,7 +362,11 @@ export class DimensionVisualizer extends VisualizerBase {
         if (this.bgEngine) this.bgEngine.resize(w, h);
         if (this.shapesCanvas) {
             /* ★ 按性能档位的渲染缩放降采样：减少每帧绘制的物理像素，省 CPU/无 GPU 友好 */
-            const s = this._renderScale || 1;
+            const isSw = Boolean(
+                (typeof window !== 'undefined' && window.__isSoftwareRenderer)
+                || (typeof document !== 'undefined' && document.documentElement && document.documentElement.classList.contains('is-software-renderer'))
+            );
+            const s = isSw ? Math.min(this._renderScale || 1, 0.62) : (this._renderScale || 1);
             this.shapesCanvas.width = Math.max(1, Math.round(w * s));
             this.shapesCanvas.height = Math.max(1, Math.round(h * s));
         }
@@ -734,61 +748,68 @@ export class DimensionVisualizer extends VisualizerBase {
             const ent = this.entities[i];
             const relZ = ent.lineWorldPos.z - camZ;
 
-            // 超出可见范围：隐藏
+            // 超出可见范围：隐藏（差量写 DOM，避免逐帧反复失效）
             if (relZ > 500 || relZ < -2400) {
-                if (ent.domEl) {
+                if (ent.domEl && ent._lastDisp !== 'none') {
                     ent.domEl.style.display = 'none';
+                    ent._lastDisp = 'none';
                 }
                 ent.opacity = 0;
                 continue;
             }
 
+            let wantCls;
+            let wantBlur = 0;
             // A. 已被摄像机穿过的行 (relZ > 0)
             if (relZ > 0) {
                 const u = relZ / 450;
                 ent.opacity = Math.max(0, 1.0 - Math.pow(u, 1.4));
-                const blur = u * 12;
-                if (!ent.domEl && this.lyricStage) {
-                    ent.domEl = this.createLineDOM(ent.line, ent.lineWorldPos.z);
-                    this.lyricStage.appendChild(ent.domEl);
-                }
-                if (ent.domEl) {
-                    ent.domEl.style.display = 'flex';
-                    ent.domEl.className = 'dim-line dim-line-past';
-                    ent.domEl.style.opacity = ent.opacity.toFixed(3);
-                    ent.domEl.style.filter = blur > 0.2 ? `blur(${blur.toFixed(1)}px)` : 'none';
-                }
+                wantBlur = u * 12;
+                wantCls = 'dim-line dim-line-past';
             }
             // B. 焦点平面处的活跃行 (relZ ∈ [-250, 0])
             else if (relZ >= -250) {
                 ent.opacity = 1.0;
-                if (!ent.domEl && this.lyricStage) {
-                    ent.domEl = this.createLineDOM(ent.line, ent.lineWorldPos.z);
-                    this.lyricStage.appendChild(ent.domEl);
-                }
-                if (ent.domEl) {
-                    ent.domEl.style.display = 'flex';
-                    ent.domEl.className = 'dim-line dim-line-active';
-                    ent.domEl.style.opacity = '1';
-                    ent.domEl.style.filter = 'none';
-                }
+                wantBlur = 0;
+                wantCls = 'dim-line dim-line-active';
             }
             // C. 摄像机前方深处的后续各行 (relZ < -250)
             else {
                 const depth = -relZ;
                 const u = (depth - 250) / 1900;
                 ent.opacity = Math.max(0.08, 0.45 * (1.0 - u));
-                const blur = Math.min(10, (depth - 250) / 300);
+                wantBlur = Math.min(10, (depth - 250) / 300);
+                wantCls = depth < 1000 ? 'dim-line dim-line-next1' : 'dim-line dim-line-next2';
+            }
 
-                if (!ent.domEl && this.lyricStage) {
-                    ent.domEl = this.createLineDOM(ent.line, ent.lineWorldPos.z);
-                    this.lyricStage.appendChild(ent.domEl);
-                }
-                if (ent.domEl) {
+            if (!ent.domEl && this.lyricStage) {
+                ent.domEl = this.createLineDOM(ent.line, ent.lineWorldPos.z);
+                this.lyricStage.appendChild(ent.domEl);
+            }
+            if (ent.domEl) {
+                /* ★ 差量写入 + 0.5px 模糊量化：避免每帧改写 style.filter 迫使 GPU 反复重光栅化模糊纹理 */
+                if (ent._lastDisp !== 'flex') {
                     ent.domEl.style.display = 'flex';
-                    ent.domEl.className = depth < 1000 ? 'dim-line dim-line-next1' : 'dim-line dim-line-next2';
-                    ent.domEl.style.opacity = ent.opacity.toFixed(3);
-                    ent.domEl.style.filter = blur > 0.2 ? `blur(${blur.toFixed(1)}px)` : 'none';
+                    ent._lastDisp = 'flex';
+                }
+                if (ent._lastCls !== wantCls) {
+                    ent.domEl.className = wantCls;
+                    ent._lastCls = wantCls;
+                }
+                const opQ = Math.round(ent.opacity * 50) / 50;
+                if (ent._lastOp !== opQ) {
+                    ent._lastOp = opQ;
+                    ent.domEl.style.opacity = String(opQ);
+                }
+                const isSwOrLow = Boolean(
+                    (typeof window !== 'undefined' && window.__isSoftwareRenderer)
+                    || (typeof document !== 'undefined' && ((document.documentElement && document.documentElement.classList.contains('is-software-renderer'))
+                        || (document.body && (document.body.classList.contains('perf-low') || document.body.classList.contains('perf-minimal')))))
+                );
+                const blurQ = (!isSwOrLow && wantBlur > 0.35) ? Math.round(wantBlur * 2) / 2 : 0;
+                if (ent._lastBlur !== blurQ) {
+                    ent._lastBlur = blurQ;
+                    ent.domEl.style.filter = blurQ > 0 ? `blur(${blurQ}px)` : 'none';
                 }
             }
         }
@@ -822,7 +843,27 @@ export class DimensionVisualizer extends VisualizerBase {
             this.resizeObserver.disconnect();
             this.resizeObserver = null;
         }
-        if (this.audio) this.audio.destroy();
+        if (this.audio) {
+            this.audio.destroy();
+            this.audio = null;
+        }
+        if (this.bgEngine) {
+            if (this.bgEngine.noiseCanvas) {
+                this.bgEngine.noiseCanvas.width = 0;
+                this.bgEngine.noiseCanvas.height = 0;
+                this.bgEngine.noiseCanvas = null;
+            }
+            this.bgEngine.ctx = null;
+            this.bgEngine.canvas = null;
+            this.bgEngine = null;
+        }
+        this.shapesCtx = null;
+        this.shapesCanvas = null;
+        this.bgCanvas = null;
+        this.shapesEngine = null;
+        this.lyricStage = null;
+        this.transEl = null;
+        this.camera = null;
         this.entities = [];
         super.destroy();
     }
