@@ -369,10 +369,12 @@ def run_tests(base_url):
         fav_grid = page.evaluate("""() => {
             const list = document.getElementById('favoritesList');
             const head = list.querySelector('.rank-list-head');
+            const hero = list.querySelector('.pl-detail-hero') || head;
             const btn = document.getElementById('favPlayAllBtn');
             const item = list.querySelector('.result-item');
             const lr = list.getBoundingClientRect();
             const hr = head.getBoundingClientRect();
+            const heror = hero.getBoundingClientRect();
             const br = btn.getBoundingClientRect();
             const ir = item.getBoundingClientRect();
             const cs = getComputedStyle(list);
@@ -380,7 +382,7 @@ def run_tests(base_url):
                 hasGrid: list.classList.contains('song-grid-view'),
                 display: cs.display,
                 cols: cs.gridTemplateColumns.trim().split(/\\s+/).length,
-                headW: hr.width, listClientW: list.clientWidth,
+                headW: hr.width, heroW: heror.width, listClientW: list.clientWidth,
                 headH: hr.height, btnH: br.height, itemH: ir.height,
             };
         }""")
@@ -391,7 +393,8 @@ def run_tests(base_url):
             and fav_grid["cols"] == 3
             and fav_grid["btnH"] <= 56
             and fav_grid["headH"] <= 56
-            and fav_grid["headW"] >= fav_grid["listClientW"] * 0.85,
+            and fav_grid["heroW"] >= fav_grid["listClientW"] * 0.85
+            and fav_grid["headW"] >= fav_grid["listClientW"] * 0.60,
             fav_grid,
         )
 
@@ -442,6 +445,7 @@ def run_tests(base_url):
         pl_filled = page.evaluate("""() => {
             const list = document.getElementById('playlistsList');
             const head = list.querySelector('.rank-list-head');
+            const hero = list.querySelector('.pl-detail-hero') || head;
             const btn = document.getElementById('playAllBtn');
             const cs = getComputedStyle(list);
             return {
@@ -451,12 +455,13 @@ def run_tests(base_url):
                 headH: head?.getBoundingClientRect().height || 0,
                 btnH: btn?.getBoundingClientRect().height || 0,
                 headW: head?.getBoundingClientRect().width || 0,
+                heroW: hero?.getBoundingClientRect().width || 0,
                 listClientW: list.clientWidth,
             };
         }""")
         check(
             "playlist_detail_grid_head_compact",
-            pl_filled["hasGrid"] and pl_filled["display"] == "grid" and pl_filled["cols"] == 3 and pl_filled["btnH"] <= 56 and pl_filled["headW"] >= pl_filled["listClientW"] * 0.85,
+            pl_filled["hasGrid"] and pl_filled["display"] == "grid" and pl_filled["cols"] == 3 and pl_filled["btnH"] <= 56 and pl_filled["heroW"] >= pl_filled["listClientW"] * 0.85 and pl_filled["headW"] >= pl_filled["listClientW"] * 0.60,
             pl_filled,
         )
 

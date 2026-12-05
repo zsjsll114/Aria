@@ -553,6 +553,12 @@ batchAnalyzePlaylist();
                     /* 关闭时恢复手动主题 */
                     resetAITheme();
                 } else {
+                    const provCfg = AI_PROVIDERS[(appSettings.ai && appSettings.ai.provider) || 'gemini'] || {};
+                    const hasKey = Boolean(provCfg.noAuthRequired || (appSettings.ai && appSettings.ai.apiKey && appSettings.ai.apiKey.trim().length >= 5));
+                    if (!hasKey) {
+                        const connDetails = document.getElementById('aiConnDetails');
+                        if (connDetails) connDetails.open = true;
+                    }
                     /* 开启时立即分析当前歌曲 */
                     if (currentSongData && currentSongData.title) {
                         triggerAiAnalysisIfNeeded();
@@ -568,6 +574,8 @@ batchAnalyzePlaylist();
                         return;
                     }
                     if (!appSettings.ai.apiKey) {
+                        const connDetails = document.getElementById('aiConnDetails');
+                        if (connDetails) connDetails.open = true;
                         showSettingsHint('请先输入 API 密钥');
                         return;
                     }

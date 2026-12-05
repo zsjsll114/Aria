@@ -714,7 +714,7 @@ function initSettingsPanel() {
                 badge.classList.toggle('is-active', hasKey);
             }
             if (details && details.dataset.userToggled !== '1') {
-                details.open = !hasKey;
+                details.open = Boolean(appSettings.ai && appSettings.ai.enabled && !hasKey);
             }
         }
 
