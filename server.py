@@ -38,7 +38,7 @@ PORT = int(os.environ.get('ARIA_PORT', '8001') or '8001')
 #   package.json / src-tauri/tauri.conf.json / src-tauri/Cargo.toml 的版本号
 #   都由 scripts/sync_version.py 从这里同步出去，CI 用 --check 门禁防漂移。
 #   改版本只许改这一行，别去动那三处。
-SERVER_VERSION = '3.0.0'
+SERVER_VERSION = '3.1.0'
 
 # ★ 监听地址：默认只绑本机回环（127.0.0.1）。
 #   历史行为是绑 ""（等价 0.0.0.0 全接口），意味着同网段任何设备都能直接访问
