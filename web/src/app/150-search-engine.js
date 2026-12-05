@@ -23,6 +23,7 @@ import { addSearchHistory, hideSearchHistory, updateSearchView } from './157-sea
 import { loadOnlineSong } from './175-track-index-online.js';
 import { buildCollectionQueue, enqueueTrack } from '../core/playlistQueue.js';
 import { logInfo, logWarn, logError } from '../services/log.js';
+import { enhanceTracklistOnly } from '../ui/playlistDetailShell.js';
 
 /* ESC 关闭弹窗 */
 if (typeof window !== "undefined") window.addEventListener('keydown', (e) => {
@@ -105,6 +106,7 @@ globalThis.searchPage = 1;
 const CORE_SEARCH_SOURCES = ['tencent', 'netease', 'kugou'];
 const SEARCH_SOURCES = [...CORE_SEARCH_SOURCES, ...EXTRA_SOURCE_IDS];
 let searchSourceUserChosen = false;   /* 用户是否显式点过音源按钮（粘性开关） */
+let lastSubmittedSearchWord = '';     /* 最近一次由用户显式提交的关键词，防止未回车草稿切源误触发搜索 */
 function isSearchSource(s) { return SEARCH_SOURCES.includes(s); }
 function getEnabledSearchSources() {
     return SEARCH_SOURCES.filter(s => isPlatformEnabledCached(s));
@@ -179,17 +181,24 @@ function setSearchSource(src) {
     refreshSearchSourceView();
     return true;
 }
+function getActiveSearchWord() {
+    const globalEl = typeof document !== 'undefined' ? document.getElementById('ariaGlobalSearchInput') : null;
+    const hasGlobal = Boolean(globalEl && 'value' in globalEl);
+    const globalVisible = Boolean(hasGlobal && globalEl.offsetParent !== null);
+    const globalWord = hasGlobal ? String(globalEl.value || '').trim() : '';
+    const localWord = searchInput ? searchInput.value.trim() : '';
+    return globalVisible ? globalWord : (localWord || globalWord);
+}
+
 function refreshSearchSourceView() {
     if (!searchOverlay || !searchOverlay.classList.contains('visible')) return;
-    /* ★ 切换音源时优先取当前搜索关键词（兼容 Workspace Hub 顶栏全局搜索框与旧搜索框）：
+    /* ★ 切换音源时优先取当前可见搜索框（Workspace Hub 顶栏全局搜索框优先于已隐藏的旧 #searchInput）：
        · 目标源已缓存当前词 → 瞬间恢复结果；
-       · 当前存在关键词但目标源尚无缓存 → 自动发起该音源的搜索（此前直接清空并退回空白历史区，
-         在顶栏搜索模式下造成点击 YouTube Music 等扩展源「无反应」的假死体验）；
-       · 关键词为空 → 正常展示热词与该源历史。 */
-    const globalEl = typeof document !== 'undefined' ? document.getElementById('ariaGlobalSearchInput') : null;
-    const globalWord = (globalEl && 'value' in globalEl) ? String(globalEl.value || '').trim() : '';
-    const word = (searchInput ? searchInput.value.trim() : '') || globalWord;
-    if (word && searchInput && searchInput.value.trim() !== word) {
+       · 当前词为已显式提交过的搜索词但目标源尚无缓存 → 先清空旧源结果再自动向目标源发起检索；
+       · 未回车草稿词或关键词为空 → 清空过期结果并展示热词与该源历史。 */
+    const word = getActiveSearchWord();
+    if (!word) lastSubmittedSearchWord = '';
+    if (searchInput && searchInput.value.trim() !== word) {
         searchInput.value = word;
     }
     const c = searchPageCache[searchSource];
@@ -200,7 +209,10 @@ function refreshSearchSourceView() {
         renderSearchResults(loaded);
         /* 切回一个「歌曲有缓存但卡片还没拉过」的源时补拉（缓存命中不经过 goToSearchPage） */
         ensureSearchExtras(searchSource, c.keyword, loaded);
-    } else if (word) {
+    } else if (word && word === lastSubmittedSearchWord) {
+        /* 已显式提交过的关键词切到无缓存音源 → 先清空旧源结果再自动向目标源发起检索 */
+        searchResultsCache = [];
+        hideResults();
         searchSongs();
     } else {
         searchResultsCache = [];
@@ -616,11 +628,10 @@ searchInput?.addEventListener('keydown', (e) => {
         });
 
 async function searchSongs() {
-            const globalEl = typeof document !== 'undefined' ? document.getElementById('ariaGlobalSearchInput') : null;
-            const globalWord = (globalEl && 'value' in globalEl) ? String(globalEl.value || '').trim() : '';
-            const word = ((searchInput && searchInput.value) || '').trim() || globalWord;
+            const word = getActiveSearchWord();
             if (word && searchInput && searchInput.value.trim() !== word) searchInput.value = word;
             if (!word) { setHint('请输入关键词'); return; }
+            lastSubmittedSearchWord = word;
             lastSearchKeyword[searchSource] = word;
             addSearchHistory(searchSource, word);
             hideSearchHistory();
@@ -654,6 +665,8 @@ function openSearchWithKeyword(kw) {
             if (!word) return;
             openSearch();
             if (searchInput) searchInput.value = word;
+            const globalEl = typeof document !== 'undefined' ? document.getElementById('ariaGlobalSearchInput') : null;
+            if (globalEl && 'value' in globalEl) globalEl.value = word;
             searchSongs();
         }
 if (typeof Aria !== 'undefined') {
@@ -758,7 +771,7 @@ function artistLinksHtml(item) {
      翻第 2/3 页不重复拉卡片；切源或换词时旧响应按 keyword 校验后丢弃。 */
 globalThis.searchExtras = { tencent: null, netease: null, kugou: null, kuwo: null };
 
-const MV_PLAY_SVG = '<svg viewBox="0 0 24 24" width="26" height="26" fill="#fff" opacity="0.9"><path d="M8 5v14l11-7z"></path></svg>';
+const MV_PLAY_SVG = '<svg viewBox="0 0 24 24" width="26" height="26" fill="#fff" opacity="0.9"><path d="M8 6.82v10.36c0 .79.87 1.27 1.54.84l8.14-5.18a1 1 0 0 0 0-1.69L9.54 5.98A.998.998 0 0 0 8 6.82z"></path></svg>';
 
 function fmtDur(sec) {
     const s = Math.max(0, Math.round(Number(sec) || 0));
@@ -1086,7 +1099,7 @@ function renderSearchResults(list) {
             /* 播放全部 */
             html += `
                 <div class="play-all-btn" id="searchPlayAllBtn">
-                    <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M6 4l14 8-14 8V4z"></path></svg>
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M8 6.82v10.36c0 .79.87 1.27 1.54.84l8.14-5.18a1 1 0 0 0 0-1.69L9.54 5.98A.998.998 0 0 0 8 6.82z"></path></svg>
                     <span>播放全部（${total}）</span>
                 </div>`;
             pageList.forEach((item, i) => {
@@ -1098,8 +1111,8 @@ function renderSearchResults(list) {
                 const isFav = favs.some(f => f.key === songKey);
                 const isCurrent = (currentSongData && currentSongData.id === item.id && (currentSongData.source === src || currentSongData.source === searchSource));
                 const statusText = isCurrent ? '正在播放' : '';
-                html += `<div class="result-item" data-idx="${idx}">
-                    <img class="result-cover" src="${cover}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">
+                html += `<div class="result-item${isCurrent ? ' now-playing-active' : ''}" data-idx="${idx}">
+                    <img class="result-cover" src="${cover}" alt="" loading="lazy" decoding="async" onerror="this.style.visibility='hidden'">
                     <div class="result-info">
                         <div class="result-title">${song}</div>
                         <div class="result-artist">${artistLinksHtml(item)}${item.album ? ' · ' + escapeHtml(item.album) : ''}</div>
@@ -1130,6 +1143,13 @@ function renderSearchResults(list) {
                 </div>`;
             }
             showResults(html);
+            enhanceTracklistOnly(searchResultsEl, {
+                songs: pageList,
+                cover: (pageList.find(s => s && s.cover) || {}).cover || '',
+                seed: searchSource,
+                skipFilterBar: true,
+                animate: false,
+            });
         }
 /* 点击搜索结果：翻页 / 播放歌曲 / 操作按钮 / 播放全部 */
 searchResultsEl?.addEventListener('click', (e) => {

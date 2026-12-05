@@ -6,7 +6,7 @@
  * （如酷狗/酷我回退到 QQ / 网易时）同样优先走本机自建服务而非直奔外链。
  * ============================================================ */
 
-/** @typedef {{ qq?: ((mid: string, quality?: string, mediaId?: string) => Promise<string | null>) | null | undefined, netease?: ((id: string | number, level?: string, signal?: AbortSignal | null) => Promise<string | null>) | null | undefined }} SelfhostPlayHooks */
+/** @typedef {{ qq?: ((mid: string, quality?: string, mediaId?: string) => Promise<string | null>) | null | undefined, netease?: ((id: string | number, level?: string, signal?: AbortSignal | null, opts?: { expSec?: number }) => Promise<string | null>) | null | undefined }} SelfhostPlayHooks */
 
 /** @type {SelfhostPlayHooks} */
 let _hooks = { qq: null, netease: null };

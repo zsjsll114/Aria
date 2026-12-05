@@ -807,7 +807,7 @@ function waveSetActiveFromPlayback(index, snap) {
 const NON_NORMAL_VIEW_CLASSES = [
     'view-wordcloud', 'view-flyin', 'view-pv', 'view-tunnel', 'view-dimension',
     'view-letterpress', 'view-neon', 'view-poster', 'view-prism', 'view-astrolabe',
-    'view-vitrail', 'view-focalcut', 'view-sumi', 'view-abyss', 'view-automaton', 'view-hakoniwa'
+    'view-vitrail', 'view-focalcut', 'view-sumi', 'view-automaton', 'view-hakoniwa'
 ];
 
 function amNormalLyricsMode() {

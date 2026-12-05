@@ -1,12 +1,13 @@
 /* ============================================================
- * AutomatonVisualizer.js — 「机械诗 · Automaton」精密钟表机械翻页字牌剧场
+ * AutomatonVisualizer.js — 「机械诗 · Automaton v4」精密制表图纸 × 尼尔/高定工业画册
  *
- * 特点：
- *   1. Canvas2D 真齿比啮合渐开线齿轮系 + 瑞士游丝摆轮 + 实时音频刻度弧表盘；
- *   2. 前景真 3D 机械翻页牌（Solari Split-Flap）：物理中缝铰链、上下半页明暗、
- *      切行时自左向右机械波浪翻牌（先掠过过渡字面再咔哒锁定目标字！）；
- *   3. 光学游标框平滑追踪当前演唱词组，情感词亮起黄铜/朱红机械旗标并激发齿轮脉冲；
- *   4. 四套工业/钟表涂装：车站暗金 / 陀飞轮曜银 / 辉光管 / 包豪斯白瓷。
+ * 视觉重构哲学（彻底摒弃车站小方块翻页墙，对齐《尼尔：机械纪元》YoRHa 制图美学 × Aria「画册/活字」）：
+ *   1. 底层 HorologyCanvasRenderer 渲染博物馆档案制图底板、45° 建筑剖面斜线、破框巨型专利齿轮爆炸图、
+ *      阿基米德谐振游丝，以及连接「齿轮枢轴 ↔ 当前歌词排版区」的工程尺寸引线；
+ *   2. 5 套非对称高定画册分镜（西锚巨字 / 东锚巨字 / 西阶梯错落双行 / 东阶梯错落双行 / 居中纪念碑）
+ *      逐句流转，与破框制表结构严密咬合、零碰撞；
+ *   3. 巨幅排印 + 逐字墨水精扫 + 尼尔风实色反白印章高亮 AI 情感词 + 游标卡尺读取指针；
+ *   4. 零廉价发光球、零每帧 layout thrash，虚拟机软渲染稳跑 60fps+。
  * ============================================================ */
 import { VisualizerBase } from './VisualizerBase.js';
 import { HorologyCanvasRenderer } from './automaton/horologyCanvas.js';
@@ -14,9 +15,13 @@ import { resolveAutomatonTheme } from './automaton/automatonThemes.js';
 import { esc } from '../../utils/formatters.js';
 import { logCatch } from '../../services/log.js';
 
-const DRUM_LATIN = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789·-';
-const DRUM_CJK = '零壹贰叁肆伍陆柒捌玖诗韵星光风月云梦声影';
-const AUTO_SHOTS = ['shot-wide', 'shot-tilt-left', 'shot-macro', 'shot-tilt-right', 'shot-wide'];
+const MONOGRAPH_COMPOSITIONS = [
+    { cls: 'comp-west', mechX: 0.80, mechY: 0.50, lyricX: 0.55, lyricY: 0.49, stair: false },
+    { cls: 'comp-stair-west', mechX: 0.79, mechY: 0.34, lyricX: 0.56, lyricY: 0.57, stair: true },
+    { cls: 'comp-east', mechX: 0.20, mechY: 0.50, lyricX: 0.45, lyricY: 0.49, stair: false },
+    { cls: 'comp-monolith', mechX: 0.50, mechY: 0.88, lyricX: 0.50, lyricY: 0.62, stair: false },
+    { cls: 'comp-stair-east', mechX: 0.21, mechY: 0.64, lyricX: 0.44, lyricY: 0.41, stair: true },
+];
 
 function clamp(v, a, b) {
     return Math.min(b, Math.max(a, v));
@@ -34,64 +39,104 @@ function getLineTiming(line, idx, allLines) {
         const nextStart = next ? (next.start !== undefined ? Number(next.start) : Number(next.time || 0)) : NaN;
         end = Number.isFinite(nextStart) && nextStart > start ? nextStart : start + (Number(line?.duration) || 4500);
     }
-    return { start, end };
+    return { start: Number.isFinite(start) ? start : 0, end: Math.max((Number.isFinite(start) ? start : 0) + 1, end) };
 }
 
-function isWideChar(ch) {
-    const c = ch.charCodeAt(0);
-    return (c >= 0x2e80 && c <= 0x9fff) || (c >= 0xac00 && c <= 0xd7af) || (c >= 0xff00 && c <= 0xffef);
-}
-
-function formatChrono(sec) {
-    const s = Math.max(0, Number(sec) || 0);
-    const mm = String(Math.floor(s / 60)).padStart(2, '0');
-    const ss = String(Math.floor(s % 60)).padStart(2, '0');
-    const cs = String(Math.floor((s % 1) * 100)).padStart(2, '0');
-    return `${mm}:${ss}.${cs}`;
-}
-
-/** 将当前行拆为逐字符翻页单元格并绑定每个字符的时间区间与情感标记 */
-function buildFlapCells(line, lineStart, lineEnd, emotionSet) {
+function buildEditorialUnits(line, lineStart, lineEnd, emotionSet) {
     const text = getLineText(line);
     if (!text) return [];
     const words = Array.isArray(line?.words) && line.words.length > 0 ? line.words : null;
-    const units = [];
+    const raw = [];
     if (words) {
         for (const w of words) {
             const wt = String(w.text ?? w.word ?? '');
             if (!wt) continue;
             const ws = Number(w.start ?? w.startTime ?? lineStart);
-            const we = Number(w.end ?? w.endTime ?? (ws + (Number(w.duration) || 300)));
-            units.push({
+            const we = Number(w.end ?? w.endTime ?? (ws + (Number(w.duration) || 320)));
+            raw.push({
                 text: wt,
                 start: Number.isFinite(ws) ? ws : lineStart,
                 end: Number.isFinite(we) && we > ws ? we : ws + 260,
             });
         }
     } else {
-        units.push({ text, start: lineStart, end: lineEnd });
-    }
-
-    const cells = [];
-    for (const u of units) {
-        const chars = Array.from(u.text);
-        const clean = u.text.trim().toLowerCase();
-        const isEmotion = clean.length > 0 && emotionSet.size > 0 && [...emotionSet].some((kw) => clean.includes(kw) || kw.includes(clean));
-        const step = Math.max(40, (u.end - u.start) / Math.max(1, chars.length));
-        for (let i = 0; i < chars.length; i++) {
-            const ch = chars[i];
-            cells.push({
-                ch,
-                isSpace: /^\s$/.test(ch),
-                isWide: isWideChar(ch),
-                isEmotion,
-                start: u.start + i * step,
-                end: u.start + (i + 1) * step,
-            });
-            if (cells.length >= 34) return cells;
+        const isLatin = text.includes(' ') && !/[\u4e00-\u9fff\u3040-\u30ff]/.test(text);
+        const parts = [];
+        if (isLatin) {
+            for (const p of text.split(/(\s+)/)) {
+                if (p.length > 0) parts.push(p);
+            }
+        } else {
+            // 将命中 AI 情感词的多字短语合并为连续印章词元（如「回响」「时间」），避免单字割裂
+            const sortedEms = [...emotionSet].filter((k) => k.length >= 2).sort((a, b) => b.length - a.length);
+            const lower = text.toLowerCase();
+            let pos = 0;
+            while (pos < text.length) {
+                let matched = '';
+                for (const kw of sortedEms) {
+                    if (lower.startsWith(kw, pos)) {
+                        matched = text.slice(pos, pos + kw.length);
+                        break;
+                    }
+                }
+                if (matched) {
+                    parts.push(matched);
+                    pos += matched.length;
+                } else {
+                    parts.push(text[pos]);
+                    pos += 1;
+                }
+            }
+        }
+        const totalChars = Math.max(1, text.length);
+        const span = Math.max(400, lineEnd - lineStart);
+        let acc = 0;
+        for (const p of parts) {
+            const s = lineStart + (acc / totalChars) * span;
+            acc += p.length;
+            const e = lineStart + (acc / totalChars) * span;
+            raw.push({ text: p, start: s, end: Math.max(s + 40, e) });
         }
     }
-    return cells;
+
+    return raw.map((u) => {
+        const clean = u.text.trim().toLowerCase();
+        const isSpace = /^\s+$/.test(u.text);
+        const isEmotion = !isSpace && clean.length > 0 && emotionSet.size > 0
+            && [...emotionSet].some((kw) => clean.includes(kw) || kw.includes(clean));
+        return { ...u, isSpace, isEmotion };
+    });
+}
+
+function findSplitIndex(units, preferStair) {
+    const totalLen = units.reduce((acc, u) => acc + u.text.length, 0);
+    const hasCjk = units.some((u) => /[\u4e00-\u9fff\u3040-\u30ff]/.test(u.text));
+    const threshold = preferStair ? (hasCjk ? 7 : 15) : (hasCjk ? 12 : 26);
+    if (units.length < 4 || totalLen < threshold) return -1;
+
+    const target = totalLen * (preferStair ? 0.46 : 0.50);
+    let acc = 0;
+    let bestIdx = -1;
+    let bestScore = Infinity;
+
+    for (let i = 0; i < units.length - 1; i++) {
+        acc += units[i].text.length;
+        if (acc < totalLen * 0.28 || acc > totalLen * 0.74) continue;
+        const dist = Math.abs(acc - target);
+        const cur = units[i].text;
+        const nxt = units[i + 1].text;
+        let bonus = 0;
+        if (/[，,、。；;：:！？!?·—\s]$/.test(cur)) bonus -= 4.5;
+        if (units[i + 1].isSpace) bonus -= 5.0;
+        if (/^[，,、。；;：:！？!?]/.test(nxt)) bonus += 8.0;
+        const score = dist + bonus;
+        if (score < bestScore) {
+            bestScore = score;
+            bestIdx = units[i + 1].isSpace ? i + 2 : i + 1;
+        }
+    }
+    if (bestIdx <= 0 || bestIdx >= units.length) return -1;
+    return bestIdx;
 }
 
 export class AutomatonVisualizer extends VisualizerBase {
@@ -110,42 +155,49 @@ export class AutomatonVisualizer extends VisualizerBase {
         };
         this._horology = null;
         this._canvas = null;
-        this._deckEl = null;
-        this._lensEl = null;
-        this._hudEl = null;
-        this._hudTimeEl = null;
-        this._hudLineEl = null;
-        this._hudCaliberEl = null;
+        this._stageFieldEl = null;
+        this._monographEl = null;
+        this._figTagEl = null;
+        this._trackTitleEl = null;
+        this._trackArtistEl = null;
+        this._telemetryEl = null;
+        this._clockEl = null;
+        this._indexEl = null;
+        this._plateTagEl = null;
+        this._caliberEl = null;
+        this._ghostNumEl = null;
+        this._prevLineEl = null;
+        this._heroEl = null;
+        this._vernierEl = null;
         this._subWrapEl = null;
         this._romaEl = null;
         this._transEl = null;
+        this._nextLineEl = null;
+
         this._theme = resolveAutomatonTheme('auto');
+        this._comp = MONOGRAPH_COMPOSITIONS[0];
         this._activeRenderedIdx = -2;
-        this._cells = [];
-        this._cellEls = [];
-        this._flipTimers = [];
+        this._units = [];
+        this._unitEls = [];
+        this._unitLitEls = [];
+        this._unitGeom = [];
+        this._lastLitIdx = -1;
         this._emotionSet = new Set();
         this._freqBuf = new Uint8Array(64);
         this._audioBass = 0;
         this._impulse = 0;
         this._timeSec = 0;
-        this._durationSec = 0;
+        this._durationSec = 180;
+        this._wordProgress = 0;
         this._elapsed = 0;
         this._lastPerf = 0;
-        this._lastHudBucket = -1;
-        this._lastLensIdx = -1;
-        this._ptrX = 0;
-        this._ptrY = 0;
-        this._ptrSmoothX = 0;
-        this._ptrSmoothY = 0;
+        this._lastClockSec = -1;
         this._occluded = false;
         this._perfLow = false;
         this._destroyed = false;
         this._ro = null;
         this._hubMo = null;
         this._onVis = null;
-        this._onPtrMove = null;
-        this._onPtrLeave = null;
     }
 
     getModeId() {
@@ -162,49 +214,72 @@ export class AutomatonVisualizer extends VisualizerBase {
         this.viewContainer.classList.add('auto-stage');
         this.viewContainer.innerHTML = `
             <canvas class="auto-canvas" aria-hidden="true"></canvas>
-            <div class="auto-hud" aria-hidden="true">
-                <span class="auto-hud-chip auto-hud-caliber">CAL. ARIA-28800</span>
-                <span class="auto-hud-sep">·</span>
-                <span class="auto-hud-chip auto-hud-time">00:00.00</span>
-                <span class="auto-hud-sep">·</span>
-                <span class="auto-hud-chip auto-hud-line">IDX 00 / 00</span>
-            </div>
-            <div class="auto-board-wrap">
-                <div class="auto-board-rig shot-wide">
-                    <div class="auto-rail-sub auto-rail-prev" aria-hidden="true"></div>
-                    <div class="auto-board-chassis">
-                        <div class="auto-board-screw auto-s-tl" aria-hidden="true"></div>
-                        <div class="auto-board-screw auto-s-tr" aria-hidden="true"></div>
-                        <div class="auto-board-screw auto-s-bl" aria-hidden="true"></div>
-                        <div class="auto-board-screw auto-s-br" aria-hidden="true"></div>
-                        <div class="auto-flap-deck"></div>
-                        <div class="auto-cursor-lens" aria-hidden="true"></div>
+            <div class="auto-plate-frame">
+                <header class="auto-plate-head">
+                    <div class="auto-head-left">
+                        <span class="auto-fig-stamp">FIG. 01</span>
+                        <span class="auto-track-title">AUTOMATON</span>
+                        <span class="auto-track-sep">/</span>
+                        <span class="auto-track-artist">ARIA</span>
                     </div>
-                    <div class="auto-rail-sub auto-rail-next" aria-hidden="true"></div>
-                </div>
-            </div>
-            <div class="auto-subtitles" aria-hidden="true">
-                <div class="auto-romaji"></div>
-                <div class="auto-trans"></div>
+                    <div class="auto-head-telemetry" aria-hidden="true">
+                        <span class="auto-mono-clock">00:00</span>
+                        <span class="auto-mono-sep">·</span>
+                        <span class="auto-mono-idx">00 / 00</span>
+                    </div>
+                </header>
+
+                <main class="auto-draft-field comp-west">
+                    <article class="auto-monograph-block">
+                        <div class="auto-ghost-plate" aria-hidden="true">01</div>
+                        <div class="auto-context-prev" aria-hidden="true"></div>
+                        <div class="auto-hero-stage">
+                            <div class="auto-hero-lines"></div>
+                            <div class="auto-vernier-pin" aria-hidden="true"></div>
+                        </div>
+                        <div class="auto-sub-block" aria-hidden="true">
+                            <span class="auto-sub-accent-rule"></span>
+                            <div class="auto-sub-lines">
+                                <div class="auto-romaji"></div>
+                                <div class="auto-trans"></div>
+                            </div>
+                        </div>
+                        <div class="auto-context-next" aria-hidden="true"></div>
+                    </article>
+                </main>
+
+                <footer class="auto-plate-foot" aria-hidden="true">
+                    <span class="auto-foot-plate">PLATE IV · ATELIER VELLUM</span>
+                    <span class="auto-foot-caliber">CAL. ARIA-28800 // HOROLOGY MONOGRAPH</span>
+                </footer>
             </div>
         `;
+
         this._canvas = this.viewContainer.querySelector('.auto-canvas');
-        this._hudEl = this.viewContainer.querySelector('.auto-hud');
-        this._hudCaliberEl = this.viewContainer.querySelector('.auto-hud-caliber');
-        this._hudTimeEl = this.viewContainer.querySelector('.auto-hud-time');
-        this._hudLineEl = this.viewContainer.querySelector('.auto-hud-line');
-        this._rigEl = this.viewContainer.querySelector('.auto-board-rig');
-        this._prevRailEl = this.viewContainer.querySelector('.auto-rail-prev');
-        this._nextRailEl = this.viewContainer.querySelector('.auto-rail-next');
-        this._deckEl = this.viewContainer.querySelector('.auto-flap-deck');
-        this._lensEl = this.viewContainer.querySelector('.auto-cursor-lens');
-        this._subWrapEl = this.viewContainer.querySelector('.auto-subtitles');
+        this._figTagEl = this.viewContainer.querySelector('.auto-fig-stamp');
+        this._trackTitleEl = this.viewContainer.querySelector('.auto-track-title');
+        this._trackArtistEl = this.viewContainer.querySelector('.auto-track-artist');
+        this._telemetryEl = this.viewContainer.querySelector('.auto-head-telemetry');
+        this._clockEl = this.viewContainer.querySelector('.auto-mono-clock');
+        this._indexEl = this.viewContainer.querySelector('.auto-mono-idx');
+        this._stageFieldEl = this.viewContainer.querySelector('.auto-draft-field');
+        this._monographEl = this.viewContainer.querySelector('.auto-monograph-block');
+        this._ghostNumEl = this.viewContainer.querySelector('.auto-ghost-plate');
+        this._prevLineEl = this.viewContainer.querySelector('.auto-context-prev');
+        this._heroEl = this.viewContainer.querySelector('.auto-hero-lines');
+        this._vernierEl = this.viewContainer.querySelector('.auto-vernier-pin');
+        this._subWrapEl = this.viewContainer.querySelector('.auto-sub-block');
         this._romaEl = this.viewContainer.querySelector('.auto-romaji');
         this._transEl = this.viewContainer.querySelector('.auto-trans');
+        this._nextLineEl = this.viewContainer.querySelector('.auto-context-next');
+        this._plateTagEl = this.viewContainer.querySelector('.auto-foot-plate');
+        this._caliberEl = this.viewContainer.querySelector('.auto-foot-caliber');
 
         this._horology = new HorologyCanvasRenderer(this._canvas);
         this._horology.init();
         this._refreshTheme();
+        this._syncTrackHeader();
+        this._renderPlate(-1, false);
 
         if (typeof ResizeObserver !== 'undefined') {
             this._ro = new ResizeObserver(() => this.handleResize());
@@ -212,21 +287,6 @@ export class AutomatonVisualizer extends VisualizerBase {
         }
 
         const isPrev = this._isPreview();
-        if (!isPrev && this.container) {
-            this._onPtrMove = (e) => {
-                const rect = this.container.getBoundingClientRect();
-                if (!rect.width || !rect.height) return;
-                this._ptrX = clamp(((e.clientX - rect.left) / rect.width - 0.5) * 2, -1, 1);
-                this._ptrY = clamp((0.5 - (e.clientY - rect.top) / rect.height) * 2, -1, 1);
-            };
-            this._onPtrLeave = () => {
-                this._ptrX = 0;
-                this._ptrY = 0;
-            };
-            this.container.addEventListener('pointermove', this._onPtrMove, { passive: true });
-            this.container.addEventListener('pointerleave', this._onPtrLeave, { passive: true });
-        }
-
         if (typeof document !== 'undefined' && !isPrev) {
             const syncOcc = () => {
                 if (this._destroyed) return;
@@ -251,6 +311,14 @@ export class AutomatonVisualizer extends VisualizerBase {
         }
     }
 
+    _syncTrackHeader() {
+        const song = typeof globalThis !== 'undefined' ? globalThis.currentSongData : null;
+        const title = String(song?.title || song?.song || 'AUTOMATON').trim();
+        const artist = String(song?.artist || song?.singer || 'ARIA').trim();
+        if (this._trackTitleEl) this._trackTitleEl.textContent = title;
+        if (this._trackArtistEl) this._trackArtistEl.textContent = artist;
+    }
+
     setPerfConfig(cfg = {}) {
         const v = cfg.vfx || {};
         const d = cfg.dimension || {};
@@ -268,34 +336,28 @@ export class AutomatonVisualizer extends VisualizerBase {
         if (!this.viewContainer) return;
         const t = this._theme;
         const s = this.viewContainer.style;
-        s.setProperty('--auto-flap-top', t.flapTop);
-        s.setProperty('--auto-flap-bot', t.flapBot);
-        s.setProperty('--auto-flap-border', t.flapBorder);
-        s.setProperty('--auto-flap-hinge', t.flapHinge);
-        s.setProperty('--auto-flap-ink', t.flapInk);
-        s.setProperty('--auto-flap-dim', t.flapDim);
-        s.setProperty('--auto-flap-active-bg', t.flapActiveBg);
-        s.setProperty('--auto-flap-active-ink', t.flapActiveInk);
+        s.setProperty('--auto-paper-a', t.paperA);
+        s.setProperty('--auto-paper-b', t.paperB);
+        s.setProperty('--auto-ink', t.ink);
+        s.setProperty('--auto-ink-dim', t.inkDim);
+        s.setProperty('--auto-ink-muted', t.inkMuted);
+        s.setProperty('--auto-ghost-ink', t.ghostInk);
+        s.setProperty('--auto-draft-line', t.draftLine);
+        s.setProperty('--auto-draft-strong', t.draftStrong);
         s.setProperty('--auto-accent', t.accent);
-        s.setProperty('--auto-emotion', t.emotion);
-        s.setProperty('--auto-lens-border', t.lensBorder);
-        s.setProperty('--auto-lens-glow', t.lensGlow);
-        s.setProperty('--auto-sub-bg', t.subBg);
-        s.setProperty('--auto-sub-ink', t.subInk);
-        s.setProperty('--auto-hud-ink', t.hudInk);
-        this.viewContainer.classList.toggle('is-light-dial', t.isLight);
-        this.viewContainer.classList.toggle('is-nixie', t.nixieGlow);
-        if (this.container) {
-            this.container.classList.toggle('auto-light-dial', t.isLight);
-        }
-        if (this._hudCaliberEl) {
-            this._hudCaliberEl.textContent = `CAL. ARIA · ${t.label}`;
-        }
-    }
+        s.setProperty('--auto-accent-soft', t.accentSoft);
+        s.setProperty('--auto-emo-bg', t.emotionBg);
+        s.setProperty('--auto-emo-ink', t.emotionInk);
+        s.setProperty('--auto-call-bg', t.callBlockBg);
+        s.setProperty('--auto-call-ink', t.callBlockInk);
 
-    _clearFlipTimers() {
-        for (const id of this._flipTimers) clearTimeout(id);
-        this._flipTimers.length = 0;
+        this.viewContainer.classList.toggle('is-light-dial', Boolean(t.isLight));
+        this.viewContainer.classList.toggle('is-nixie', Boolean(t.nixieGlow));
+        if (this.container) {
+            this.container.classList.toggle('auto-light-dial', Boolean(t.isLight));
+        }
+        if (this._plateTagEl) this._plateTagEl.textContent = t.plateTag || t.label;
+        if (this._caliberEl) this._caliberEl.textContent = t.caliber || 'CAL. ARIA-28800';
     }
 
     onLyricsLoaded() {
@@ -310,8 +372,9 @@ export class AutomatonVisualizer extends VisualizerBase {
         const last = this.lines[this.lines.length - 1];
         this._durationSec = last ? ((Number(last.end || last.start || last.time || 0) + 4000) / 1000) : 180;
         this._refreshTheme();
+        this._syncTrackHeader();
         this._activeRenderedIdx = -2;
-        this._renderDeck(this.lines.length > 0 ? 0 : -1, false);
+        this._renderPlate(this.lines.length > 0 ? 0 : -1, false);
     }
 
     onApplySettings(settings = {}) {
@@ -331,301 +394,321 @@ export class AutomatonVisualizer extends VisualizerBase {
 
         if (this.viewContainer) {
             this.viewContainer.style.setProperty('--auto-scale', String(this.opts.fontSize));
-            if (this._hudEl) this._hudEl.style.display = this.opts.automatonTelemetry ? '' : 'none';
-            if (this._lensEl && !this.opts.automatonLens) this._lensEl.style.opacity = '0';
+            this.viewContainer.style.setProperty('--auto-enter-dur', `${(0.54 / this.opts.automatonFlapSpeed).toFixed(2)}s`);
+            if (this._telemetryEl) this._telemetryEl.style.display = this.opts.automatonTelemetry ? '' : 'none';
+            if (this._vernierEl && !this.opts.automatonLens) this._vernierEl.style.opacity = '0';
         }
         if (prevT !== this.opts.automatonTheme) this._refreshTheme();
         this._syncSubtitles(Math.max(0, this.activeLineIndex));
     }
 
-    onResize(w, h) {
-        if (!this._horology) return;
-        const isSw = Boolean(
-            (typeof window !== 'undefined' && window.__isSoftwareRenderer)
-            || (typeof document !== 'undefined' && document.documentElement && document.documentElement.classList.contains('is-software-renderer'))
-        );
-        const maxDpr = isSw ? 0.65 : (this._perfLow || this._isPreview() ? 1.0 : 1.5);
-        this._horology.resize(w, h, maxDpr);
+    _syncSubtitles(idx) {
+        const line = idx >= 0 ? this.lines[idx] : null;
+        const roma = (this.opts.showRomaji && line?.romaji) ? String(line.romaji).trim() : '';
+        const trans = (this.opts.showTranslation && line?.translation) ? String(line.translation).trim() : '';
+        if (this._romaEl) {
+            this._romaEl.textContent = roma;
+            this._romaEl.style.display = roma ? '' : 'none';
+        }
+        if (this._transEl) {
+            this._transEl.textContent = trans;
+            this._transEl.style.display = trans ? '' : 'none';
+        }
+        if (this._subWrapEl) {
+            this._subWrapEl.style.display = (roma || trans) ? '' : 'none';
+        }
     }
 
-    onLineChange(idx) {
-        this._impulse = 1.0;
-        if (this._horology) this._horology.emitMechanicalSparks(12);
-        this._renderDeck(idx, true);
+    _cacheUnitGeometry() {
+        this._unitGeom = [];
+        if (!this._heroEl || !this._unitEls.length) return;
+        const host = this._heroEl.parentElement;
+        if (!host) return;
+        const hostRect = host.getBoundingClientRect();
+        if (hostRect.width <= 0) return;
+        for (let i = 0; i < this._unitEls.length; i++) {
+            const el = this._unitEls[i];
+            const r = el.getBoundingClientRect();
+            this._unitGeom.push({
+                x: r.left - hostRect.left,
+                y: r.top - hostRect.top,
+                w: r.width,
+                h: r.height,
+            });
+        }
     }
 
-    _renderMiniRail(el, tag, lineText) {
-        if (!el) return;
-        const clean = String(lineText || '').trim();
-        if (!clean) {
-            el.innerHTML = '';
-            el.style.opacity = '0';
+    _renderPlate(idx, animate) {
+        if (!this._heroEl) return;
+        if (idx === this._activeRenderedIdx) return;
+        this._activeRenderedIdx = idx;
+        this._lastLitIdx = -1;
+        this._unitGeom = [];
+
+        const total = this.lines.length;
+        const compIdx = idx >= 0 ? (idx % MONOGRAPH_COMPOSITIONS.length) : 0;
+        const comp = MONOGRAPH_COMPOSITIONS[compIdx];
+        this._comp = comp;
+
+        if (this._stageFieldEl) {
+            for (const c of MONOGRAPH_COMPOSITIONS) {
+                this._stageFieldEl.classList.remove(c.cls);
+            }
+            this._stageFieldEl.classList.add(comp.cls);
+        }
+
+        const numStr = idx >= 0 ? String(idx + 1).padStart(2, '0') : '00';
+        const totStr = String(Math.max(0, total)).padStart(2, '0');
+        if (this._figTagEl) this._figTagEl.textContent = `FIG. ${numStr}`;
+        if (this._ghostNumEl) this._ghostNumEl.textContent = numStr;
+        if (this._indexEl) this._indexEl.textContent = `${numStr} / ${totStr}`;
+
+        const prevText = idx > 0 ? getLineText(this.lines[idx - 1]) : '';
+        const nextText = (idx >= 0 && idx + 1 < total) ? getLineText(this.lines[idx + 1]) : '';
+        if (this._prevLineEl) {
+            this._prevLineEl.textContent = prevText ? `←  ${prevText}` : '';
+            this._prevLineEl.style.display = prevText ? '' : 'none';
+        }
+        if (this._nextLineEl) {
+            this._nextLineEl.textContent = nextText ? `→  ${nextText}` : '';
+            this._nextLineEl.style.display = nextText ? '' : 'none';
+        }
+
+        if (idx < 0 || !this.lines[idx]) {
+            const sd = typeof globalThis !== 'undefined' ? globalThis.currentSongData : null;
+            const title = String(sd?.title || sd?.song || 'AUTOMATON').trim();
+            this._units = [];
+            this._unitEls = [];
+            this._unitLitEls = [];
+            this._heroEl.className = 'auto-hero-lines is-idle';
+            this._heroEl.innerHTML = `<div class="auto-line-row"><span class="auto-unit is-idle-glyph">${esc(title)}</span></div>`;
+            if (this._vernierEl) this._vernierEl.style.opacity = '0';
+            this._syncSubtitles(-1);
             return;
         }
-        el.style.opacity = '';
-        const chars = Array.from(clean.slice(0, 18));
-        el.innerHTML = `<span class="auto-rail-tag">${esc(tag)}</span>` + chars.map((ch) => (
-            /^\s$/.test(ch)
-                ? '<span class="auto-mini-space"></span>'
-                : `<span class="auto-mini-tile">${esc(ch)}</span>`
-        )).join('');
-    }
 
-    _renderDeck(activeIdx, animateFlap) {
-        if (!this._deckEl) return;
-        if (activeIdx === this._activeRenderedIdx) return;
-        this._activeRenderedIdx = activeIdx;
-        this._clearFlipTimers();
-        this._cells = [];
-        this._cellEls = [];
-        this._lastLensIdx = -1;
+        const line = this.lines[idx];
+        const { start, end } = getLineTiming(line, idx, this.lines);
+        const units = buildEditorialUnits(line, start, end, this._emotionSet);
+        this._units = units;
 
-        if (this._hudLineEl) {
-            const curN = String(Math.max(0, activeIdx + 1)).padStart(2, '0');
-            const totN = String(this.lines.length).padStart(2, '0');
-            this._hudLineEl.textContent = `LINE ${curN} / ${totN}`;
-        }
-        if (this._rigEl) {
-            const shot = AUTO_SHOTS[Math.max(0, activeIdx) % AUTO_SHOTS.length];
-            this._rigEl.className = `auto-board-rig ${shot}`;
-        }
-        const prevTxt = activeIdx > 0 && this.lines[activeIdx - 1] ? getLineText(this.lines[activeIdx - 1]) : '';
-        const nextTxt = activeIdx >= 0 && activeIdx + 1 < this.lines.length ? getLineText(this.lines[activeIdx + 1]) : '';
-        this._renderMiniRail(this._prevRailEl, `PREV ${String(Math.max(0, activeIdx)).padStart(2, '0')}`, prevTxt);
-        this._renderMiniRail(this._nextRailEl, `NEXT ${String(activeIdx + 2).padStart(2, '0')}`, nextTxt);
+        const textLen = units.reduce((a, u) => a + u.text.length, 0);
+        const splitAt = findSplitIndex(units, comp.stair);
+        const sizeCls = textLen > 24 ? 'is-long-line' : (textLen > 14 ? 'is-medium-line' : 'is-short-line');
 
-        if (!this.lines || this.lines.length === 0 || activeIdx < 0) {
-            const fallback = (typeof globalThis !== 'undefined' && globalThis.currentSongData?.title) || 'AUTOMATON';
-            this._cells = Array.from(fallback.slice(0, 20)).map((ch) => ({
-                ch,
-                isSpace: /^\s$/.test(ch),
-                isWide: isWideChar(ch),
-                isEmotion: false,
-                start: 0,
-                end: 1000,
-            }));
+        const buildSpan = (u, i) => {
+            if (u.isSpace) {
+                return `<span class="auto-unit is-space" data-u="${i}"> </span>`;
+            }
+            const emoCls = u.isEmotion ? ' is-emotion' : '';
+            const safe = esc(u.text);
+            return `<span class="auto-unit${emoCls}" data-u="${i}"><span class="auto-u-base">${safe}</span><span class="auto-u-lit" aria-hidden="true">${safe}</span></span>`;
+        };
+
+        let html = '';
+        if (splitAt > 0) {
+            const row1 = units.slice(0, splitAt).map((u, i) => buildSpan(u, i)).join('');
+            const row2 = units.slice(splitAt).map((u, j) => buildSpan(u, splitAt + j)).join('');
+            html = `<div class="auto-line-row auto-row-a">${row1}</div><div class="auto-line-row auto-row-b">${row2}</div>`;
         } else {
-            const line = this.lines[activeIdx];
-            const timing = getLineTiming(line, activeIdx, this.lines);
-            this._cells = buildFlapCells(line, timing.start, timing.end, this._emotionSet);
+            const row = units.map((u, i) => buildSpan(u, i)).join('');
+            html = `<div class="auto-line-row auto-row-a">${row}</div>`;
         }
 
-        // 按字数自适应紧凑度，保证长句稳居机械盘面不溢出
-        const count = this._cells.length;
-        this._deckEl.classList.toggle('is-compact', count > 14);
-        this._deckEl.classList.toggle('is-dense', count > 22);
+        this._heroEl.className = `auto-hero-lines ${sizeCls}${animate ? ' is-entering' : ''}`;
+        this._heroEl.innerHTML = html;
 
-        this._deckEl.innerHTML = this._cells.map((c, i) => {
-            if (c.isSpace) return `<span class="auto-space" data-c="${i}"></span>`;
-            const cls = [
-                'auto-flap',
-                c.isWide ? 'is-wide' : 'is-narrow',
-                c.isEmotion ? 'is-emotion' : '',
-            ].filter(Boolean).join(' ');
-            const safe = esc(c.ch);
-            return `<span class="${cls}" data-c="${i}"><span class="auto-flap-top"><span class="auto-g">${safe}</span></span><span class="auto-flap-bot"><span class="auto-g">${safe}</span></span><span class="auto-flap-leaf"><span class="auto-g">${safe}</span></span><i class="auto-flap-seam" aria-hidden="true"></i></span>`;
-        }).join('');
+        this._unitEls = Array.from(this._heroEl.querySelectorAll('.auto-unit'));
+        this._unitLitEls = this._unitEls.map((el) => el.querySelector('.auto-u-lit'));
 
-        this._cellEls = Array.from(this._deckEl.querySelectorAll('.auto-flap'));
-        this._flapMeta = this._cellEls.map((el) => {
-            const cIdx = Number(el.dataset.c);
-            return { el, cell: this._cells[cIdx] || null, state: 0, box: null };
-        });
-
-        /* ★ 2026-11-29 一次性合批测量翻牌坐标：播放期移动游标框 0 次 getBoundingClientRect 强排 */
-        if (this._lensEl && this._cellEls.length > 0 && typeof requestAnimationFrame === 'function') {
-            const deckSnap = this._flapMeta;
+        if (animate) {
+            this._impulse = Math.min(1.3, this._impulse + 0.85);
             requestAnimationFrame(() => {
-                if (this._destroyed || this._flapMeta !== deckSnap || !this._lensEl) return;
-                const chassis = this._lensEl.parentElement;
-                if (!chassis) return;
-                const cr = chassis.getBoundingClientRect();
-                if (cr.width <= 0) return;
-                for (let i = 0; i < deckSnap.length; i++) {
-                    const tr = deckSnap[i].el.getBoundingClientRect();
-                    if (tr.width > 0) {
-                        deckSnap[i].box = {
-                            lx: Math.round(tr.left - cr.left - 4),
-                            ly: Math.round(tr.top - cr.top - 4),
-                            w: Math.round(tr.width + 8),
-                            h: Math.round(tr.height + 8),
-                        };
-                    }
+                if (this._destroyed || !this._heroEl) return;
+                this._heroEl.classList.remove('is-entering');
+                this._cacheUnitGeometry();
+            });
+        } else {
+            requestAnimationFrame(() => {
+                if (this._destroyed) return;
+                this._cacheUnitGeometry();
+            });
+        }
+
+        this._syncSubtitles(idx);
+    }
+
+    _updateClock(timeSec) {
+        const s = Math.max(0, Math.floor(timeSec));
+        if (s === this._lastClockSec) return;
+        this._lastClockSec = s;
+        if (!this._clockEl) return;
+        const mm = String(Math.floor(s / 60)).padStart(2, '0');
+        const ss = String(s % 60).padStart(2, '0');
+        this._clockEl.textContent = `${mm}:${ss}`;
+    }
+
+    _updateKaraoke(timeMs) {
+        if (!this._units.length || !this._unitEls.length) {
+            this._wordProgress = 0;
+            return;
+        }
+        const firstStart = this._units[0].start;
+        const lastEnd = this._units[this._units.length - 1].end;
+        this._wordProgress = clamp((timeMs - firstStart) / Math.max(1, lastEnd - firstStart), 0, 1);
+
+        let curLitIdx = -1;
+        for (let i = 0; i < this._units.length; i++) {
+            const u = this._units[i];
+            const el = this._unitEls[i];
+            const lit = this._unitLitEls[i];
+            if (!el) continue;
+            if (u.isSpace) continue;
+
+            const span = Math.max(1, u.end - u.start);
+            const p = clamp((timeMs - u.start) / span, 0, 1);
+            const pct = (p * 100).toFixed(1);
+            const f = (p > 0.005 && p < 0.995) ? '9%' : '0%';
+            el.style.setProperty('--p', `${pct}%`);
+            el.style.setProperty('--f', f);
+            if (lit) {
+                lit.style.setProperty('--p', `${pct}%`);
+            }
+            const isActive = p > 0 && p < 1;
+            const isDone = p >= 1;
+            el.classList.toggle('is-active', isActive);
+            el.classList.toggle('is-done', isDone);
+            if (isActive || isDone) curLitIdx = i;
+        }
+
+        if (this._vernierEl) {
+            if (!this.opts.automatonLens || curLitIdx < 0) {
+                this._vernierEl.style.opacity = '0';
+            } else {
+                if (!this._unitGeom.length) this._cacheUnitGeometry();
+                const g = this._unitGeom[curLitIdx];
+                if (g && g.w > 0) {
+                    const u = this._units[curLitIdx];
+                    const p = clamp((timeMs - u.start) / Math.max(1, u.end - u.start), 0, 1);
+                    const px = g.x + g.w * p;
+                    this._vernierEl.style.opacity = '1';
+                    // 游标指针稳贴于基线下方滑行，绝不横切字形笔画
+                    this._vernierEl.style.transform = `translate3d(${px.toFixed(1)}px, ${(g.y + g.h + 2).toFixed(1)}px, 0)`;
                 }
-            });
-        }
-
-        // 机械翻页滚筒波浪级联（掠过过渡字符后咔哒锁定目标字）
-        if (animateFlap && !this._perfLow && !this._isPreview()) {
-            const speed = this.opts.automatonFlapSpeed || 1.0;
-            const staggerMs = Math.round(22 / speed);
-            const stepMs = Math.round(68 / speed);
-            this._cellEls.forEach((el, idx) => {
-                const cIdx = Number(el.dataset.c);
-                const cell = this._cells[cIdx];
-                if (!cell || cell.isSpace) return;
-                const drum = cell.isWide ? DRUM_CJK : DRUM_LATIN;
-                const midCh = drum[(cIdx * 7 + activeIdx * 3) % drum.length];
-                const topG = el.querySelector('.auto-flap-top .auto-g');
-                const botG = el.querySelector('.auto-flap-bot .auto-g');
-                const leafG = el.querySelector('.auto-flap-leaf .auto-g');
-                const delay = Math.min(360, idx * staggerMs);
-
-                const t1 = setTimeout(() => {
-                    if (this._destroyed || !el.isConnected) return;
-                    if (topG) topG.textContent = midCh;
-                    if (leafG) leafG.textContent = midCh;
-                    el.classList.add('is-flipping');
-                }, delay);
-                const t2 = setTimeout(() => {
-                    if (this._destroyed || !el.isConnected) return;
-                    if (topG) topG.textContent = cell.ch;
-                    if (botG) botG.textContent = cell.ch;
-                    if (leafG) leafG.textContent = cell.ch;
-                    el.classList.remove('is-flipping');
-                    el.classList.add('is-locked');
-                }, delay + stepMs);
-                this._flipTimers.push(t1, t2);
-            });
-        }
-
-        if (this._lensEl) this._lensEl.style.opacity = '0';
-        this._syncSubtitles(activeIdx);
-    }
-
-    _syncSubtitles(activeIdx) {
-        if (!this._transEl || !this._romaEl || !this._subWrapEl) return;
-        const line = activeIdx >= 0 && activeIdx < this.lines.length ? this.lines[activeIdx] : null;
-        const trans = this.opts.showTranslation && line?.translation ? String(line.translation).trim() : '';
-        const roma = this.opts.showRomaji && line?.romaji ? String(line.romaji).trim() : '';
-        this._transEl.textContent = trans;
-        this._transEl.style.display = trans ? '' : 'none';
-        this._romaEl.textContent = roma;
-        this._romaEl.style.display = roma ? '' : 'none';
-        this._subWrapEl.style.display = (trans || roma) ? '' : 'none';
-    }
-
-    onUpdate(timeMs, timeSec, activeIdx) {
-        this._timeSec = timeSec;
-        if (activeIdx >= 0 && activeIdx !== this._activeRenderedIdx) {
-            this._renderDeck(activeIdx, true);
-        }
-
-        const bucket = Math.floor(timeSec * 12);
-        if (bucket !== this._lastHudBucket && this._hudTimeEl) {
-            this._lastHudBucket = bucket;
-            this._hudTimeEl.textContent = formatChrono(timeSec);
-        }
-
-        const meta = this._flapMeta;
-        if (!meta || meta.length === 0) return;
-
-        let curFlapIdx = -1;
-        for (let i = 0; i < meta.length; i++) {
-            const m = meta[i];
-            const cell = m.cell;
-            if (!cell) continue;
-            const past = timeMs >= cell.end;
-            const active = !past && timeMs >= cell.start;
-            const want = past ? 2 : (active ? 1 : 0);
-            if (want !== m.state) {
-                m.state = want;
-                m.el.classList.toggle('is-lit', want > 0);
-                m.el.classList.toggle('is-current', want === 1);
-            }
-            if (want > 0) curFlapIdx = i;
-        }
-
-        if (this._lensEl && this.opts.automatonLens && curFlapIdx >= 0 && curFlapIdx !== this._lastLensIdx) {
-            this._lastLensIdx = curFlapIdx;
-            const m = meta[curFlapIdx];
-            const box = m && m.box;
-            if (box) {
-                const wStr = `${box.w}px`;
-                const hStr = `${box.h}px`;
-                if (this._lensEl.style.width !== wStr) this._lensEl.style.width = wStr;
-                if (this._lensEl.style.height !== hStr) this._lensEl.style.height = hStr;
-                this._lensEl.style.transform = `translate3d(${box.lx}px, ${box.ly}px, 0)`;
-                if (this._lensEl.style.opacity !== '1') this._lensEl.style.opacity = '1';
             }
         }
+        this._lastLitIdx = curLitIdx;
     }
 
-    _sampleAudio() {
-        let bass = 0;
-        try {
-            const an = typeof globalThis !== 'undefined' ? globalThis.playerAudioAnalyser : null;
-            if (an && typeof an.getByteFrequencyData === 'function') {
-                const len = Math.min(this._freqBuf.length, an.frequencyBinCount || 64);
-                an.getByteFrequencyData(this._freqBuf);
-                for (let i = 0; i < Math.min(8, len); i++) bass += this._freqBuf[i];
-                bass /= Math.max(1, Math.min(8, len)) * 255;
-            }
-        } catch (e) {
-            logCatch('automaton', e);
+    onLineChange(index) {
+        this._renderPlate(index, true);
+    }
+
+    onUpdate(timeMs, timeSec) {
+        const ms = Number.isFinite(timeMs) ? timeMs : 0;
+        this._timeSec = Number.isFinite(timeSec) ? timeSec : (ms / 1000);
+        this._updateClock(this._timeSec);
+        if (this.activeLineIndex >= 0 && this.activeLineIndex !== this._activeRenderedIdx) {
+            this._renderPlate(this.activeLineIndex, true);
         }
-        this._audioBass += (bass - this._audioBass) * 0.16;
+        this._updateKaraoke(ms);
     }
 
     start() {
         super.start();
-        if (this._occluded || this.rafId) return;
         this._lastPerf = 0;
-        this._loop();
+        this.handleResize();
+        if (!this._occluded && !this.rafId) this._loop();
+    }
+
+    stop() {
+        super.stop();
+    }
+
+    onResize(w, h) {
+        if (!this._horology) return;
+        const maxDpr = this._perfLow ? 1.0 : 1.5;
+        this._horology.resize(w, h, maxDpr);
+        this._unitGeom = [];
+    }
+
+    _sampleAudio(dt) {
+        let bass = 0;
+        try {
+            const an = typeof globalThis !== 'undefined' ? globalThis.analyser : null;
+            if (an && typeof an.getByteFrequencyData === 'function') {
+                an.getByteFrequencyData(this._freqBuf);
+                let sum = 0;
+                for (let i = 0; i < 10; i++) sum += this._freqBuf[i];
+                bass = sum / (10 * 255);
+            }
+        } catch (e) {
+            logCatch('automaton', e);
+        }
+        const k = Math.min(1, dt * 8);
+        this._audioBass += (bass - this._audioBass) * k;
+        this._impulse = Math.max(0, this._impulse - dt * 2.2);
     }
 
     _loop() {
-        if (!this.isRunning || this._destroyed || this._occluded) {
-            this.rafId = null;
-            return;
-        }
-        const now = performance.now();
-        const dt = this._lastPerf ? Math.min(0.05, (now - this._lastPerf) / 1000) : 0.016;
-        this._lastPerf = now;
-        this._elapsed += dt;
-        this._impulse = Math.max(0, this._impulse - dt * 2.2);
+        if (!this.isRunning || this._destroyed || this._occluded) return;
+        this.rafId = requestAnimationFrame((now) => {
+            if (!this.isRunning || this._destroyed || this._occluded) return;
+            const dt = this._lastPerf ? Math.min(0.05, Math.max(0.001, (now - this._lastPerf) / 1000)) : 0.016;
+            this._lastPerf = now;
+            this._elapsed += dt;
 
-        this._ptrSmoothX += (this._ptrX - this._ptrSmoothX) * 0.08;
-        this._ptrSmoothY += (this._ptrY - this._ptrSmoothY) * 0.08;
-        this._sampleAudio();
+            this._sampleAudio(dt);
+            const dur = Math.max(1, this._durationSec || 180);
+            const prog = clamp(this._timeSec / dur, 0, 1);
 
-        if (this._horology) {
-            const prog = this._durationSec > 0 ? clamp(this._timeSec / this._durationSec, 0, 1) : 0;
-            this._horology.render({
-                dt,
-                time: this._elapsed,
-                theme: this._theme,
-                complexity: this.opts.automatonGears,
-                audioBass: this._audioBass,
-                audioBins: this._freqBuf,
-                impulse: this._impulse,
-                progress: prog,
-                pointerX: this._ptrSmoothX,
-                pointerY: this._ptrSmoothY,
-            });
-        }
-        this.rafId = requestAnimationFrame(() => this._loop());
+            if (this._horology) {
+                const c = this._comp || MONOGRAPH_COMPOSITIONS[0];
+                this._horology.render({
+                    dt,
+                    time: this._elapsed,
+                    theme: this._theme,
+                    complexity: this.opts.automatonGears,
+                    audioBass: this._audioBass,
+                    audioBins: this._freqBuf,
+                    impulse: this._impulse,
+                    progress: prog,
+                    mechAnchorX: c.mechX,
+                    mechAnchorY: c.mechY,
+                    lyricAnchorX: c.lyricX,
+                    lyricAnchorY: c.lyricY,
+                    wordProgress: this._wordProgress,
+                });
+            }
+            this._loop();
+        });
     }
 
     destroy() {
         this._destroyed = true;
-        this._clearFlipTimers();
-        super.destroy();
-        if (this.container) {
-            this.container.classList.remove('auto-light-dial');
-            if (this._onPtrMove) this.container.removeEventListener('pointermove', this._onPtrMove);
-            if (this._onPtrLeave) this.container.removeEventListener('pointerleave', this._onPtrLeave);
+        this.stop();
+        if (this._ro) {
+            this._ro.disconnect();
+            this._ro = null;
         }
-        if (this._ro) { this._ro.disconnect(); this._ro = null; }
-        if (this._hubMo) { this._hubMo.disconnect(); this._hubMo = null; }
+        if (this._hubMo) {
+            this._hubMo.disconnect();
+            this._hubMo = null;
+        }
         if (this._onVis && typeof document !== 'undefined') {
             document.removeEventListener('visibilitychange', this._onVis);
+            this._onVis = null;
         }
         if (this._horology) {
             this._horology.destroy();
             this._horology = null;
         }
-        this._cells = [];
-        this._cellEls = [];
+        if (this.container) {
+            this.container.classList.remove('auto-light-dial');
+        }
+        this._unitEls = [];
+        this._unitLitEls = [];
+        this._unitGeom = [];
+        super.destroy();
     }
 }

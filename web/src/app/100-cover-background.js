@@ -598,6 +598,28 @@ document.querySelector('.lyrics-container')?.classList.remove('user-scrolling');
             const lyricsContainer = typeof document !== 'undefined' ? document.querySelector('.lyrics-container') : null;
             const scrollTimeoutDelay = 3500;
             let wcZoomTarget = null;
+            /* 「回到当前句」悬浮胶囊：手动滚动浏览歌词时显现，一键立即平滑回正 */
+            const exitManualLyricScroll = () => {
+                if (scrollTimeout) { clearTimeout(scrollTimeout); scrollTimeout = null; }
+                isUserScrolling = false;
+                lyricsContainer?.classList.remove('user-scrolling');
+                for (let i = 0; i < lineElements.length; i++) {
+                    updateLineBlur(i);
+                }
+                updateLyricsHighlight();
+            };
+            if (lyricsContainer && typeof document !== 'undefined' && !document.getElementById('ariaBackToLyricBtn')) {
+                const backBtn = document.createElement('button');
+                backBtn.type = 'button';
+                backBtn.id = 'ariaBackToLyricBtn';
+                backBtn.className = 'aria-back-to-lyric-btn';
+                backBtn.innerHTML = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v4"/><path d="M12 18v4"/><path d="M2 12h4"/><path d="M18 12h4"/></svg><span>回到当前句</span>';
+                backBtn.addEventListener('click', (ev) => {
+                    ev.stopPropagation();
+                    exitManualLyricScroll();
+                });
+                lyricsContainer.appendChild(backBtn);
+            }
             lyricsContainer?.addEventListener('wheel', (e) => {
                 e.preventDefault();
 
@@ -662,15 +684,7 @@ document.querySelector('.lyrics-container')?.classList.remove('user-scrolling');
                     const maxScroll = scrollEl.scrollHeight - lyricsContainer.clientHeight;
                     currentScrollY = Math.max(0, Math.min(currentScrollY + wheelDelta, maxScroll));
                 }
-                scrollTimeout = setTimeout(() => {
-                    isUserScrolling = false;
-                    lyricsContainer.classList.remove('user-scrolling');
-                    /* 恢复模糊状态 */
-                    for (let i = 0; i < lineElements.length; i++) {
-                        updateLineBlur(i);
-                    }
-                    updateLyricsHighlight();
-                }, scrollTimeoutDelay);
+                scrollTimeout = setTimeout(exitManualLyricScroll, scrollTimeoutDelay);
             });
 
             /* ★ 词云模式：长按拖动移动词云（按 rAF 合批防高回报率鼠标刷屏 + 松手轻惯性滑行），短点击切行 */
@@ -761,7 +775,7 @@ document.querySelector('.lyrics-container')?.classList.remove('user-scrolling');
             });
             if (typeof document !== "undefined") document.addEventListener('mousemove', (e) => {
                 if (wcDragState) wcPointerMove(e.clientX, e.clientY);
-            });
+            }, { passive: true });
             if (typeof document !== "undefined") document.addEventListener('mouseup', () => {
                 wcPointerUp();
             });

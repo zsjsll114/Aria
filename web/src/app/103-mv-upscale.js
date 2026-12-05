@@ -68,14 +68,14 @@ export function resetMvUpscaleGuard() {
 
 export function mvUpscaleActive() { return _running; }
 
-/** canvas 内部分辨率跟随窗口。返回是否发生变化。 */
+/** canvas 内部分辨率跟随实际显示框。返回是否发生变化。 */
 function syncCanvasSize(cv) {
     if (typeof window === 'undefined') return false;
     const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-    /* .mv-background 是 112% 窗口尺寸；canvas 没有 object-fit，内部分辨率必须
-       与显示尺寸同比例，否则会被拉伸变形。等比系数同时受 dpr 与上限约束。 */
-    const bw = Math.max(2, window.innerWidth * 1.12);
-    const bh = Math.max(2, window.innerHeight * 1.12);
+    /* 优先读取 canvas 真实 CSS 渲染框（回退 112% 窗口尺寸），确保内部缓冲区宽高比
+       与屏幕显示框 1:1 一致，再由 BLIT_FS 按等比 object-fit: cover 居中裁切，彻底杜绝拉伸。 */
+    const bw = Math.max(2, (cv && cv.clientWidth > 0) ? cv.clientWidth : window.innerWidth * 1.12);
+    const bh = Math.max(2, (cv && cv.clientHeight > 0) ? cv.clientHeight : window.innerHeight * 1.12);
     const k = Math.min(dpr, MAX_W / bw, MAX_H / bh);
     const w = Math.max(2, Math.round(bw * k));
     const h = Math.max(2, Math.round(bh * k));

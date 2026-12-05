@@ -104,38 +104,90 @@
         return [h, s, l];
     }
 
+    function rgbLuminance(rgb) {
+        const lin = (c) => {
+            const v = c / 255;
+            return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+        };
+        return 0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2]);
+    }
+
+    function contrastWithWhite(rgb) {
+        return 1.05 / (rgbLuminance(rgb) + 0.05);
+    }
+
+    /* 浅色模式主色自适应提亮：按真实 WCAG 相对亮度找到最明快且保证 >= 4.5:1 白字可读的 L 值，避免红/橙/蓝被压成暗泥色 */
+    function pickLightPrimaryL(h, s, minContrast) {
+        const target = minContrast || 4.55;
+        let lo = 0.30;
+        let hi = 0.56;
+        let best = 0.44;
+        for (let i = 0; i < 12; i++) {
+            const mid = (lo + hi) * 0.5;
+            const cr = contrastWithWhite(hslToRgb(h, s, mid));
+            if (cr >= target) {
+                best = mid;
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        return best;
+    }
+
     function applyTokenMap(map) {
         for (const k of Object.keys(map)) {
             ctx.setVar(k, map[k]);
         }
         const pri = map['--md-sys-color-primary'];
         const tert = map['--md-sys-color-tertiary'];
+        const onSurf = map['--md-sys-color-on-surface'] || (isLight ? '#1f1829' : '#ede5f5');
+        const onSurfVar = map['--md-sys-color-on-surface-variant'] || (isLight ? '#4b4358' : '#cdc4d9');
+        const onSurfMuted = map['--md-sys-color-on-surface-muted'] || (isLight ? '#6e647c' : '#998fa6');
+        const surfHigh = map['--md-sys-color-surface-container-high'] || (isLight ? '#e8e4ec' : '#2f2a3c');
+        const outlineVar = map['--md-sys-color-outline-variant'] || (isLight ? '#cfc4dc' : '#4d4359');
+        const onSurfRgb = hexToRgbStr(onSurf);
+
+        /* 同步所有 --aria-* 与交互态衍生令牌，彻底杜绝 manifest 静态薰衣草紫令牌残留 */
+        ctx.setVar('--aria-text-1', onSurf);
+        ctx.setVar('--aria-text-2', onSurfVar);
+        ctx.setVar('--aria-text-3', onSurfMuted);
+        ctx.setVar('--aria-glass-bg', surfHigh);
+        ctx.setVar('--aria-glass-border', outlineVar);
+        ctx.setVar('--aria-mod-win-border', outlineVar);
+        ctx.setVar('--md-state-hover', `rgba(${onSurfRgb}, ${isLight ? '0.075' : '0.095'})`);
+        ctx.setVar('--md-state-pressed', `rgba(${onSurfRgb}, ${isLight ? '0.13' : '0.16'})`);
+        ctx.setVar('--md-sys-color-scrim', isLight ? `rgba(${onSurfRgb}, 0.34)` : 'rgba(10, 12, 16, 0.56)');
+        if (!map['--md-dock-btn-bg']) {
+            ctx.setVar('--md-dock-btn-bg', isLight ? 'rgba(255, 255, 255, 0.62)' : 'rgba(255, 255, 255, 0.14)');
+        }
         if (pri) {
             const rgb = hexToRgbStr(pri);
             ctx.setVar('--aria-accent', pri);
             ctx.setVar('--aria-accent-rgb', rgb);
-            ctx.setVar('--md-state-primary-hover', `rgba(${rgb}, ${isLight ? '0.10' : '0.14'})`);
-            ctx.setVar('--md-state-primary-pressed', `rgba(${rgb}, ${isLight ? '0.17' : '0.22'})`);
+            ctx.setVar('--aria-focus-ring', `2px solid ${pri}`);
+            ctx.setVar('--md-state-primary-hover', `rgba(${rgb}, ${isLight ? '0.11' : '0.15'})`);
+            ctx.setVar('--md-state-primary-pressed', `rgba(${rgb}, ${isLight ? '0.18' : '0.24'})`);
         }
         if (tert) {
             ctx.setVar('--md-tertiary-rgb', hexToRgbStr(tert));
         }
         if (typeof ctx.setSplashTheme === 'function') {
-            const bg = map['--md-sys-color-background'] || (isLight ? '#fef7ff' : '#16111d');
-            const fg = map['--md-sys-color-on-surface'] || (isLight ? '#1f1829' : '#ede5f5');
-            const accent = pri || (isLight ? '#6b44c9' : '#d8baff');
+            const bg = map['--md-sys-color-background'] || (isLight ? '#f7f8fa' : '#14171c');
+            const fg = onSurf;
+            const accent = pri || (isLight ? '#1a66c4' : '#9ecaff');
             const rgb = hexToRgbStr(accent);
             ctx.setSplashTheme({
                 mode: isLight ? 'light' : 'dark',
                 bg,
                 fg,
-                muted: map['--md-sys-color-on-surface-muted'] || (isLight ? '#6e647c' : '#998fa6'),
+                muted: onSurfMuted,
                 accent,
                 glow: isLight
                     ? `radial-gradient(circle, rgba(${rgb}, 0.22) 0%, transparent 72%)`
                     : `radial-gradient(circle, rgba(${rgb}, 0.30) 0%, transparent 72%)`,
-                surface: map['--md-sys-color-primary-container'] || (isLight ? '#ebddff' : '#3a2468'),
-                border: map['--md-sys-color-outline-variant'] || (isLight ? '#cfc4dc' : '#4d4359'),
+                surface: map['--md-sys-color-primary-container'] || (isLight ? '#dde8fb' : '#253959'),
+                border: outlineVar,
                 font: '"Google Sans Flex", "Google Sans", "Plus Jakarta Sans", "Segoe UI Variable Display", "Microsoft YaHei UI", sans-serif',
             });
         }
@@ -433,92 +485,104 @@
         },
     };
 
-    /* ---------- SchemeExpressive HCT 鲜活三色调色板生成器（Primary + +42° Secondary + +120° Tertiary） ---------- */
+    /* ---------- SchemeTonalSpot / Expressive 封面同源色板生成器（Primary + +12° 同系 Secondary + +48° 邻近 Tertiary） ---------- */
     function applyTonalSeed(hue, sat) {
         const h = ((hue % 360) + 360) % 360;
-        const hSec = (h + 42) % 360;
-        const hTert = (h + 120) % 360;
-        const ch = Math.max(0.46, Math.min(0.84, (sat || 0.60) * 1.12));
-        const ns = isLight ? 0.30 : 0.20;
-        const nvs = isLight ? 0.22 : 0.20;
+        /* ★ 2026-12-04：收紧副色与第三色色相偏移（原 +42°/+120° 会把蓝/青封面强行漂成薰衣草紫），
+           并按 WCAG 相对亮度自算浅色主色明度，避免红/橙/蓝主按钮偏暗发闷。 */
+        const hSec = (h + 12) % 360;
+        const hTert = (h + 48) % 360;
+        const isNeutralSeed = (sat || 0) < 0.16;
+        const ch = isNeutralSeed ? 0.14 : Math.max(0.46, Math.min(0.84, (sat || 0.60) * 1.12));
+        const ns = isNeutralSeed ? 0.06 : (isLight ? 0.22 : 0.16);
+        const nvs = isNeutralSeed ? 0.08 : (isLight ? 0.18 : 0.18);
 
         if (isLight) {
-            const dockFg = hslHex(h, 0.78, 0.15);
+            const priSat = isNeutralSeed ? 0.18 : Math.min(0.84, ch + 0.12);
+            const priL = pickLightPrimaryL(h, priSat, 4.55);
+            const priHoverL = Math.max(0.28, priL - 0.045);
+            const secSat = isNeutralSeed ? 0.14 : Math.min(0.64, ch * 0.78);
+            const secL = pickLightPrimaryL(hSec, secSat, 4.55);
+            const tertSat = isNeutralSeed ? 0.18 : Math.min(0.66, ch * 0.80);
+            const tertL = pickLightPrimaryL(hTert, tertSat, 4.55);
+            const dockFg = hslHex(h, isNeutralSeed ? 0.16 : 0.72, 0.17);
             const dockFgRgb = hexToRgbStr(dockFg);
             applyTokenMap({
-                '--md-sys-color-primary': hslHex(h, Math.min(0.80, ch + 0.10), 0.38),
-                '--md-sys-color-primary-hover': hslHex(h, Math.min(0.84, ch + 0.12), 0.32),
+                '--md-sys-color-primary': hslHex(h, priSat, priL),
+                '--md-sys-color-primary-hover': hslHex(h, Math.min(0.88, priSat + 0.04), priHoverL),
                 '--md-sys-color-on-primary': '#ffffff',
-                '--md-sys-color-primary-container': hslHex(h, Math.min(0.88, ch + 0.16), 0.89),
+                '--md-sys-color-primary-container': hslHex(h, isNeutralSeed ? 0.16 : Math.min(0.88, ch + 0.14), 0.90),
                 '--md-sys-color-on-primary-container': dockFg,
-                '--md-sys-color-secondary': hslHex(hSec, Math.min(0.62, ch * 0.75), 0.39),
-                '--md-sys-color-secondary-container': hslHex(hSec, Math.min(0.80, ch + 0.08), 0.88),
-                '--md-sys-color-on-secondary-container': hslHex(hSec, 0.72, 0.16),
-                '--md-sys-color-tertiary': hslHex(hTert, 0.56, 0.36),
+                '--md-sys-color-secondary': hslHex(hSec, secSat, secL),
+                '--md-sys-color-secondary-container': hslHex(hSec, isNeutralSeed ? 0.14 : Math.min(0.76, ch + 0.04), 0.89),
+                '--md-sys-color-on-secondary-container': hslHex(hSec, isNeutralSeed ? 0.16 : 0.68, 0.18),
+                '--md-sys-color-tertiary': hslHex(hTert, tertSat, tertL),
                 '--md-sys-color-on-tertiary': '#ffffff',
-                '--md-sys-color-tertiary-container': hslHex(hTert, 0.82, 0.88),
-                '--md-sys-color-on-tertiary-container': hslHex(hTert, 0.72, 0.16),
-                '--md-sys-color-background': hslHex(h, ns, 0.962),
-                '--md-sys-color-surface': hslHex(h, ns * 0.68, 0.994),
-                '--md-sys-color-surface-dim': hslHex(h, ns, 0.885),
+                '--md-sys-color-tertiary-container': hslHex(hTert, isNeutralSeed ? 0.16 : 0.76, 0.89),
+                '--md-sys-color-on-tertiary-container': hslHex(hTert, isNeutralSeed ? 0.16 : 0.68, 0.17),
+                '--md-sys-color-background': hslHex(h, ns, 0.968),
+                '--md-sys-color-surface': hslHex(h, ns * 0.55, 0.995),
+                '--md-sys-color-surface-dim': hslHex(h, ns, 0.895),
                 '--md-sys-color-surface-container-lowest': '#ffffff',
-                '--md-sys-color-surface-container-low': hslHex(h, ns, 0.952),
-                '--md-sys-color-surface-container': hslHex(h, ns * 1.08, 0.926),
-                '--md-sys-color-surface-container-high': hslHex(h, ns * 1.16, 0.892),
-                '--md-sys-color-surface-container-highest': hslHex(h, ns * 1.24, 0.858),
-                '--md-sys-color-on-surface': hslHex(h, 0.18, 0.11),
-                '--md-sys-color-on-surface-variant': hslHex(h, nvs, 0.29),
+                '--md-sys-color-surface-container-low': hslHex(h, ns, 0.958),
+                '--md-sys-color-surface-container': hslHex(h, ns * 1.06, 0.934),
+                '--md-sys-color-surface-container-high': hslHex(h, ns * 1.12, 0.902),
+                '--md-sys-color-surface-container-highest': hslHex(h, ns * 1.18, 0.868),
+                '--md-sys-color-on-surface': hslHex(h, 0.14, 0.12),
+                '--md-sys-color-on-surface-variant': hslHex(h, nvs, 0.30),
                 '--md-sys-color-on-surface-muted': hslHex(h, nvs, 0.45),
-                '--md-sys-color-outline': hslHex(h, nvs, 0.48),
-                '--md-sys-color-outline-variant': hslHex(h, nvs, 0.79),
-                '--md-sys-color-inverse-surface': hslHex(h, 0.18, 0.19),
-                '--md-sys-color-inverse-on-surface': hslHex(h, ns, 0.95),
-                '--md-vibrant-dock-bg': hslHex(h, Math.min(0.86, ch + 0.14), 0.88),
+                '--md-sys-color-outline': hslHex(h, nvs, 0.50),
+                '--md-sys-color-outline-variant': hslHex(h, nvs, 0.80),
+                '--md-sys-color-inverse-surface': hslHex(h, 0.14, 0.20),
+                '--md-sys-color-inverse-on-surface': hslHex(h, ns, 0.96),
+                '--md-vibrant-dock-bg': hslHex(h, isNeutralSeed ? 0.16 : Math.min(0.84, ch + 0.10), 0.90),
                 '--md-vibrant-dock-fg': dockFg,
-                '--md-vibrant-dock-muted': hslHex(h, 0.50, 0.32),
-                '--md-vibrant-dock-track': `rgba(${dockFgRgb}, 0.17)`,
-                '--md-vibrant-fab-bg': hslHex(h, Math.min(0.82, ch + 0.12), 0.38),
-                '--md-vibrant-fab-hover': hslHex(h, Math.min(0.86, ch + 0.14), 0.32),
+                '--md-vibrant-dock-muted': hslHex(h, isNeutralSeed ? 0.14 : 0.46, 0.32),
+                '--md-vibrant-dock-track': `rgba(${dockFgRgb}, 0.16)`,
+                '--md-dock-btn-bg': 'rgba(255, 255, 255, 0.64)',
+                '--md-vibrant-fab-bg': hslHex(h, priSat, priL),
+                '--md-vibrant-fab-hover': hslHex(h, Math.min(0.88, priSat + 0.04), priHoverL),
                 '--md-vibrant-fab-fg': '#ffffff',
             });
         } else {
-            const dockFg = hslHex(h, 0.92, 0.93);
+            const dockFg = hslHex(h, isNeutralSeed ? 0.12 : 0.90, 0.94);
             const dockFgRgb = hexToRgbStr(dockFg);
             applyTokenMap({
-                '--md-sys-color-primary': hslHex(h, Math.min(0.94, ch + 0.20), 0.82),
-                '--md-sys-color-primary-hover': hslHex(h, Math.min(0.96, ch + 0.22), 0.88),
-                '--md-sys-color-on-primary': hslHex(h, 0.76, 0.19),
-                '--md-sys-color-primary-container': hslHex(h, Math.min(0.72, ch + 0.08), 0.34),
+                '--md-sys-color-primary': hslHex(h, isNeutralSeed ? 0.16 : Math.min(0.94, ch + 0.20), 0.83),
+                '--md-sys-color-primary-hover': hslHex(h, isNeutralSeed ? 0.18 : Math.min(0.96, ch + 0.22), 0.89),
+                '--md-sys-color-on-primary': hslHex(h, isNeutralSeed ? 0.16 : 0.76, 0.18),
+                '--md-sys-color-primary-container': hslHex(h, isNeutralSeed ? 0.16 : Math.min(0.72, ch + 0.08), 0.38),
                 '--md-sys-color-on-primary-container': dockFg,
-                '--md-sys-color-secondary': hslHex(hSec, Math.min(0.78, ch + 0.08), 0.81),
-                '--md-sys-color-secondary-container': hslHex(hSec, Math.min(0.54, ch * 0.72), 0.30),
-                '--md-sys-color-on-secondary-container': hslHex(hSec, 0.84, 0.92),
-                '--md-sys-color-tertiary': hslHex(hTert, 0.76, 0.78),
-                '--md-sys-color-on-tertiary': hslHex(hTert, 0.70, 0.18),
-                '--md-sys-color-tertiary-container': hslHex(hTert, 0.56, 0.28),
-                '--md-sys-color-on-tertiary-container': hslHex(hTert, 0.90, 0.90),
-                '--md-sys-color-background': hslHex(h, ns, 0.082),
-                '--md-sys-color-surface': hslHex(h, ns, 0.095),
-                '--md-sys-color-surface-dim': hslHex(h, ns, 0.062),
-                '--md-sys-color-surface-container-lowest': hslHex(h, ns, 0.056),
-                '--md-sys-color-surface-container-low': hslHex(h, ns * 1.12, 0.125),
-                '--md-sys-color-surface-container': hslHex(h, ns * 1.22, 0.158),
-                '--md-sys-color-surface-container-high': hslHex(h, ns * 1.32, 0.202),
-                '--md-sys-color-surface-container-highest': hslHex(h, ns * 1.40, 0.252),
-                '--md-sys-color-on-surface': hslHex(h, 0.18, 0.92),
-                '--md-sys-color-on-surface-variant': hslHex(h, 0.20, 0.80),
-                '--md-sys-color-on-surface-muted': hslHex(h, 0.16, 0.60),
-                '--md-sys-color-outline': hslHex(h, 0.16, 0.60),
-                '--md-sys-color-outline-variant': hslHex(h, 0.20, 0.32),
-                '--md-sys-color-inverse-surface': hslHex(h, 0.18, 0.92),
-                '--md-sys-color-inverse-on-surface': hslHex(h, 0.16, 0.20),
-                '--md-vibrant-dock-bg': hslHex(h, Math.min(0.56, ch * 0.78), 0.22),
+                '--md-sys-color-secondary': hslHex(hSec, isNeutralSeed ? 0.14 : Math.min(0.78, ch + 0.08), 0.82),
+                '--md-sys-color-secondary-container': hslHex(hSec, isNeutralSeed ? 0.16 : Math.min(0.56, ch * 0.74), 0.35),
+                '--md-sys-color-on-secondary-container': hslHex(hSec, isNeutralSeed ? 0.14 : 0.86, 0.93),
+                '--md-sys-color-tertiary': hslHex(hTert, isNeutralSeed ? 0.16 : 0.78, 0.80),
+                '--md-sys-color-on-tertiary': hslHex(hTert, isNeutralSeed ? 0.16 : 0.70, 0.18),
+                '--md-sys-color-tertiary-container': hslHex(hTert, isNeutralSeed ? 0.16 : 0.58, 0.34),
+                '--md-sys-color-on-tertiary-container': hslHex(hTert, isNeutralSeed ? 0.14 : 0.90, 0.92),
+                '--md-sys-color-background': hslHex(h, ns, 0.084),
+                '--md-sys-color-surface': hslHex(h, ns, 0.098),
+                '--md-sys-color-surface-dim': hslHex(h, ns, 0.064),
+                '--md-sys-color-surface-container-lowest': hslHex(h, ns, 0.058),
+                '--md-sys-color-surface-container-low': hslHex(h, ns * 1.12, 0.128),
+                '--md-sys-color-surface-container': hslHex(h, ns * 1.22, 0.164),
+                '--md-sys-color-surface-container-high': hslHex(h, ns * 1.32, 0.215),
+                '--md-sys-color-surface-container-highest': hslHex(h, ns * 1.40, 0.278),
+                '--md-sys-color-on-surface': hslHex(h, 0.16, 0.93),
+                '--md-sys-color-on-surface-variant': hslHex(h, 0.18, 0.82),
+                '--md-sys-color-on-surface-muted': hslHex(h, 0.14, 0.64),
+                '--md-sys-color-outline': hslHex(h, 0.14, 0.62),
+                '--md-sys-color-outline-variant': hslHex(h, 0.18, 0.34),
+                '--md-sys-color-inverse-surface': hslHex(h, 0.16, 0.93),
+                '--md-sys-color-inverse-on-surface': hslHex(h, 0.14, 0.19),
+                '--md-vibrant-dock-bg': hslHex(h, isNeutralSeed ? 0.16 : Math.min(0.56, ch * 0.78), 0.24),
                 '--md-vibrant-dock-fg': dockFg,
-                '--md-vibrant-dock-muted': hslHex(h, 0.42, 0.80),
+                '--md-vibrant-dock-muted': hslHex(h, isNeutralSeed ? 0.14 : 0.42, 0.82),
                 '--md-vibrant-dock-track': `rgba(${dockFgRgb}, 0.22)`,
-                '--md-vibrant-fab-bg': hslHex(hSec, Math.min(0.92, ch + 0.18), 0.82),
-                '--md-vibrant-fab-hover': hslHex(hSec, Math.min(0.96, ch + 0.20), 0.88),
-                '--md-vibrant-fab-fg': hslHex(hSec, 0.76, 0.18),
+                '--md-dock-btn-bg': 'rgba(255, 255, 255, 0.14)',
+                '--md-vibrant-fab-bg': hslHex(h, isNeutralSeed ? 0.18 : Math.min(0.94, ch + 0.18), 0.83),
+                '--md-vibrant-fab-hover': hslHex(h, isNeutralSeed ? 0.20 : Math.min(0.96, ch + 0.20), 0.89),
+                '--md-vibrant-fab-fg': hslHex(h, isNeutralSeed ? 0.16 : 0.76, 0.18),
             });
         }
     }
@@ -596,8 +660,10 @@
                 if (seed) {
                     appliedCoverSrc = src;
                     applyTonalSeed(seed.hue, seed.sat);
-                } else if (!appliedCoverSrc) {
-                    applyTokenMap(isLight ? PRESETS['expressive-berry-light'] : PRESETS['expressive-berry-dark']);
+                } else {
+                    /* 黑白/低饱和封面回落中性冷灰，不回落成薰衣草紫 */
+                    appliedCoverSrc = src;
+                    applyTonalSeed(215, 0.10);
                 }
             });
             return;
@@ -606,15 +672,20 @@
     }
 
     if (isDynamic) {
-        applyTokenMap(isLight ? PRESETS['expressive-berry-light'] : PRESETS['expressive-berry-dark']);
+        /* 动态取色首帧采用中性清透色阶，等待封面像素落地即刻着色，绝不闪出薰衣草紫 */
+        applyTonalSeed(215, 0.10);
         syncCoverPalette();
-        ctx.setTimeout(syncCoverPalette, 450);
-        ctx.setTimeout(syncCoverPalette, 1400);
+        ctx.setTimeout(syncCoverPalette, 350);
+        ctx.setTimeout(syncCoverPalette, 1200);
+        ctx.setTimeout(syncCoverPalette, 2400);
         const coverTargets = [
+            ctx.doc.getElementById('songCover'),
+            ctx.doc.getElementById('songCover2'),
             ctx.doc.getElementById('ariaWsNowCover'),
+            ctx.doc.getElementById('bottomSongCover'),
             ctx.doc.querySelector('.cover-area .song-cover-1'),
             ctx.doc.querySelector('.cover-area .song-cover-2'),
-        ].filter(Boolean);
+        ].filter((el, idx, arr) => Boolean(el) && arr.indexOf(el) === idx);
         for (const t of coverTargets) {
             ctx.on(t, 'load', () => {
                 appliedCoverSrc = '';
@@ -633,7 +704,7 @@
                 }, 90);
             });
             for (const t of coverTargets) {
-                mo.observe(t, { attributes: true, attributeFilter: ['src', 'style'] });
+                mo.observe(t, { attributes: true, attributeFilter: ['src', 'style', 'class'] });
             }
             ctx.onCleanup(() => mo.disconnect());
         }

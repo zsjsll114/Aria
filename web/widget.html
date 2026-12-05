@@ -8,46 +8,48 @@
   :root {
     --w-accent: #fa2d48;
     --w-accent-rgb: 250, 45, 72;
-    --w-bg: rgba(18, 21, 30, 0.78);
-    --w-bg-hi: rgba(30, 35, 50, 0.88);
-    --w-border: rgba(255, 255, 255, 0.18);
+    --w-bg: rgba(16, 18, 26, 0.80);
+    --w-bg-hi: rgba(28, 32, 46, 0.92);
+    --w-border: rgba(255, 255, 255, 0.16);
     --w-border-hi: rgba(255, 255, 255, 0.34);
-    --w-ink-1: rgba(255, 255, 255, 0.96);
+    --w-rim: linear-gradient(135deg, rgba(255, 255, 255, 0.34) 0%, rgba(255, 255, 255, 0.08) 42%, rgba(255, 255, 255, 0.03) 72%, rgba(255, 255, 255, 0.16) 100%);
+    --w-ink-1: rgba(255, 255, 255, 0.97);
     --w-ink-2: rgba(226, 232, 246, 0.72);
-    --w-ink-3: rgba(200, 210, 230, 0.48);
-    --w-well: rgba(255, 255, 255, 0.11);
-    --w-btn: rgba(255, 255, 255, 0.10);
+    --w-ink-3: rgba(196, 206, 226, 0.48);
+    --w-well: rgba(255, 255, 255, 0.12);
+    --w-btn: rgba(255, 255, 255, 0.09);
     --w-btn-hover: rgba(255, 255, 255, 0.20);
     --w-on-accent: #ffffff;
-    --w-shadow: 0 14px 36px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.24);
-    --w-blur: blur(22px) saturate(185%);
+    --w-shadow: 0 14px 34px rgba(0, 0, 0, 0.48), 0 2px 8px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+    --w-blur: blur(26px) saturate(190%);
     --w-font: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'HarmonyOS Sans SC', 'PingFang SC', 'Microsoft YaHei UI', system-ui, sans-serif;
   }
 
   /* 浅色外观 Mod 适配（Liquid Glass Light / M3E Light） */
   html[data-mode="light"] {
-    --w-bg: rgba(248, 250, 255, 0.82);
-    --w-bg-hi: rgba(255, 255, 255, 0.94);
-    --w-border: rgba(15, 23, 42, 0.11);
+    --w-bg: rgba(248, 250, 255, 0.86);
+    --w-bg-hi: rgba(255, 255, 255, 0.96);
+    --w-border: rgba(15, 23, 42, 0.10);
     --w-border-hi: rgba(255, 255, 255, 0.95);
-    --w-ink-1: #16181d;
-    --w-ink-2: rgba(22, 24, 29, 0.68);
-    --w-ink-3: rgba(22, 24, 29, 0.46);
-    --w-well: rgba(15, 23, 42, 0.08);
-    --w-btn: rgba(15, 23, 42, 0.07);
+    --w-rim: linear-gradient(135deg, rgba(255, 255, 255, 0.95) 0%, rgba(255, 255, 255, 0.45) 45%, rgba(15, 23, 42, 0.06) 100%);
+    --w-ink-1: #14171f;
+    --w-ink-2: rgba(20, 23, 31, 0.66);
+    --w-ink-3: rgba(20, 23, 31, 0.44);
+    --w-well: rgba(15, 23, 42, 0.09);
+    --w-btn: rgba(15, 23, 42, 0.065);
     --w-btn-hover: rgba(15, 23, 42, 0.14);
-    --w-shadow: 0 12px 32px rgba(15, 23, 42, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.96);
+    --w-shadow: 0 14px 32px rgba(15, 23, 42, 0.16), 0 2px 8px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.98);
   }
 
-  /* Material 3 Expressive 皮肤特征（无模糊高对比表面容器 + 饱满圆角） */
+  /* Material 3 Expressive 皮肤特征 */
   html[data-mod="google-material-ui"] {
     --w-blur: none;
-    --w-bg: #271f33;
-    --w-bg-hi: #322942;
-    --w-border: rgba(240, 230, 249, 0.10);
+    --w-bg: #251e30;
+    --w-bg-hi: #322842;
+    --w-border: rgba(240, 230, 249, 0.12);
   }
   html[data-mod="google-material-ui"][data-mode="light"] {
-    --w-bg: #f3edf7;
+    --w-bg: #f5effa;
     --w-bg-hi: #ffffff;
     --w-border: rgba(29, 27, 32, 0.09);
   }
@@ -61,12 +63,13 @@
     font-family: var(--w-font);
     color: var(--w-ink-1);
     -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
   }
 
   .stage {
     width: 100%;
     height: 100%;
-    padding: 8px;
+    padding: 9px;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -83,46 +86,77 @@
     box-shadow: var(--w-shadow);
     overflow: hidden;
     cursor: grab;
-    transition: background 0.25s ease, border-color 0.25s ease, border-radius 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+    transition: background 0.25s ease, border-color 0.25s ease;
   }
   .shell:active { cursor: grabbing; }
+
+  /* Liquid Glass 顶部镜面高光环 */
+  .shell::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: 1px;
+    background: var(--w-rim);
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    pointer-events: none;
+    z-index: 6;
+  }
+
+  /* 顶部柔光折射层 */
+  .shell::after {
+    content: '';
+    position: absolute;
+    left: 10%;
+    right: 10%;
+    top: -1px;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.55), transparent);
+    pointer-events: none;
+    z-index: 7;
+    opacity: 0.7;
+  }
 
   /* 专辑氛围晕染底色（柔和透色，不抢文字） */
   .aura-bg {
     position: absolute;
-    inset: -24px;
+    inset: -28px;
     background-size: cover;
     background-position: center;
-    filter: blur(28px) saturate(1.45);
-    opacity: 0.24;
+    filter: blur(32px) saturate(1.55) brightness(0.92);
+    opacity: 0.28;
     pointer-events: none;
-    transition: background-image 0.5s ease, opacity 0.3s ease;
+    transition: background-image 0.55s ease, opacity 0.3s ease;
     z-index: 0;
   }
-  html[data-mode="light"] .aura-bg { opacity: 0.16; filter: blur(28px) brightness(1.22) saturate(1.3); }
-  html[data-mod="google-material-ui"] .aura-bg { opacity: 0.10; }
+  html[data-mode="light"] .aura-bg { opacity: 0.18; filter: blur(30px) brightness(1.18) saturate(1.35); }
+  html[data-mod="google-material-ui"] .aura-bg { opacity: 0.11; }
 
   /* 右上角悬浮微工具栏（置顶 / 穿透锁定 / 关闭） */
   .micro-bar {
     position: absolute;
-    top: 6px;
-    right: 6px;
-    z-index: 20;
+    top: 7px;
+    right: 8px;
+    z-index: 24;
     display: flex;
     align-items: center;
-    gap: 3px;
-    padding: 2px 4px;
+    gap: 2px;
+    padding: 3px 4px;
     border-radius: 999px;
     background: var(--w-bg-hi);
     border: 1px solid var(--w-border);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
     opacity: 0;
-    transform: translateY(-3px);
+    transform: translateY(-4px) scale(0.96);
     pointer-events: none;
-    transition: opacity 0.18s ease, transform 0.18s ease;
+    transition: opacity 0.18s ease, transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
   }
-  .shell:hover .micro-bar {
+  .shell:hover .micro-bar,
+  .shell.is-wallpaper .micro-bar {
     opacity: 1;
-    transform: translateY(0);
+    transform: translateY(0) scale(1);
     pointer-events: auto;
   }
   .m-btn {
@@ -138,19 +172,34 @@
     cursor: pointer;
     flex: 0 0 auto;
     aspect-ratio: 1 / 1;
-    transition: background 0.14s ease, color 0.14s ease;
+    transition: background 0.14s ease, color 0.14s ease, transform 0.12s ease;
   }
-  .m-btn:hover { background: var(--w-btn-hover); color: var(--w-ink-1); }
+  .m-btn:hover { background: var(--w-btn-hover); color: var(--w-ink-1); transform: scale(1.06); }
   .m-btn.is-on { color: var(--w-accent); }
-  .m-btn.close:hover { background: rgba(239, 68, 68, 0.85); color: #fff; }
+  .m-btn.restore {
+    width: auto;
+    aspect-ratio: auto;
+    border-radius: 999px;
+    padding: 0 7px;
+    gap: 4px;
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--w-ink-1);
+  }
+  .shell.is-wallpaper .m-btn.restore {
+    background: var(--w-accent);
+    color: var(--w-on-accent);
+    box-shadow: 0 2px 10px rgba(var(--w-accent-rgb), 0.45);
+  }
+  .m-btn.close:hover { background: rgba(239, 68, 68, 0.88); color: #fff; }
 
   /* 通用圆形播控按键（严格锁 1:1 比例防压缩） */
   .ctrl-btn {
-    width: 28px;
-    height: 28px;
-    min-width: 28px;
+    width: 27px;
+    height: 27px;
+    min-width: 27px;
     border-radius: 50%;
-    border: none;
+    border: 1px solid transparent;
     background: var(--w-btn);
     color: var(--w-ink-1);
     display: inline-flex;
@@ -159,22 +208,23 @@
     cursor: pointer;
     flex: 0 0 auto;
     aspect-ratio: 1 / 1;
-    transition: background 0.15s ease, transform 0.14s ease, color 0.15s ease;
+    transition: background 0.16s ease, transform 0.14s ease, color 0.15s ease, box-shadow 0.16s ease;
   }
-  .ctrl-btn:hover { background: var(--w-btn-hover); transform: scale(1.06); }
-  .ctrl-btn:active { transform: scale(0.94); }
+  .ctrl-btn:hover { background: var(--w-btn-hover); transform: scale(1.07); }
+  .ctrl-btn:active { transform: scale(0.93); }
   .ctrl-btn.primary {
-    width: 34px;
-    height: 34px;
-    min-width: 34px;
-    background: var(--w-accent);
+    width: 33px;
+    height: 33px;
+    min-width: 33px;
+    background: linear-gradient(145deg, var(--w-accent), color-mix(in srgb, var(--w-accent) 78%, #000));
     color: var(--w-on-accent);
-    box-shadow: 0 4px 14px rgba(var(--w-accent-rgb), 0.36);
+    border-color: rgba(255, 255, 255, 0.22);
+    box-shadow: 0 5px 16px rgba(var(--w-accent-rgb), 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.32);
   }
-  .ctrl-btn.primary:hover { filter: brightness(1.08); }
-  .ctrl-btn.fav.is-fav { color: #ff4769; background: rgba(255, 71, 105, 0.16); }
+  .ctrl-btn.primary:hover { filter: brightness(1.08); box-shadow: 0 6px 20px rgba(var(--w-accent-rgb), 0.55); }
+  .ctrl-btn.fav.is-fav { color: #ff4769; background: rgba(255, 71, 105, 0.18); }
 
-  /* 进度条 */
+  /* 进度条（悬停加粗带发光前沿） */
   .prog-track {
     position: relative;
     width: 100%;
@@ -183,13 +233,15 @@
     background: var(--w-well);
     cursor: pointer;
     overflow: hidden;
+    transition: height 0.15s ease;
   }
-  .prog-track:hover { height: 6px; }
+  .prog-track:hover { height: 5.5px; }
   .prog-fill {
     height: 100%;
     width: 0%;
     border-radius: 999px;
-    background: var(--w-accent);
+    background: linear-gradient(90deg, color-mix(in srgb, var(--w-accent) 76%, #fff), var(--w-accent));
+    box-shadow: 0 0 8px rgba(var(--w-accent-rgb), 0.55);
     pointer-events: none;
     transition: width 0.18s linear;
   }
@@ -202,32 +254,38 @@
   }
 
   @keyframes spinSlow { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
-  .spinning { animation: spinSlow 14s linear infinite; }
+  .spinning { animation: spinSlow 15s linear infinite; }
   .spinning.paused { animation-play-state: paused; }
 
   /* ==================== 1. 灵动音乐岛 (island) ==================== */
   .kind-island .shell {
-    border-radius: 30px;
-    padding: 8px 14px;
+    border-radius: 28px;
+    padding: 9px 15px 10px;
     display: flex;
     flex-direction: column;
-    justify-content: center;
-    gap: 8px;
+    justify-content: space-between;
+    gap: 7px;
   }
   .island-top {
     position: relative;
     z-index: 2;
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 11px;
     min-width: 0;
   }
+  .island-cover-wrap {
+    position: relative;
+    width: 38px;
+    height: 38px;
+    flex-shrink: 0;
+  }
   .island-cover {
-    width: 36px;
-    height: 36px;
+    width: 38px;
+    height: 38px;
     border-radius: 50%;
     border: 1.5px solid var(--w-border-hi);
-    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.28);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.34), 0 0 0 2px rgba(var(--w-accent-rgb), 0.22);
   }
   .island-meta {
     flex: 1 1 auto;
@@ -239,6 +297,7 @@
   .island-title {
     font-size: 13px;
     font-weight: 700;
+    letter-spacing: -0.01em;
     color: var(--w-ink-1);
     white-space: nowrap;
     overflow: hidden;
@@ -246,14 +305,15 @@
   }
   .island-lyric {
     font-size: 11px;
+    font-weight: 500;
     color: var(--w-ink-2);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
   .island-eq {
-    width: 32px;
-    height: 20px;
+    width: 34px;
+    height: 22px;
     flex: 0 0 auto;
     display: block;
   }
@@ -262,7 +322,7 @@
     z-index: 2;
     display: flex;
     flex-direction: column;
-    gap: 7px;
+    gap: 6px;
   }
   .island-controls {
     display: flex;
@@ -277,16 +337,17 @@
   }
   .island-time {
     font-size: 10.5px;
+    font-weight: 600;
     font-variant-numeric: tabular-nums;
     color: var(--w-ink-3);
-    min-width: 72px;
+    min-width: 74px;
     text-align: right;
   }
 
   /* ==================== 2. 桌面黑胶唱片机 (vinyl) ==================== */
   .kind-vinyl .shell {
     border-radius: 26px;
-    padding: 14px 14px 12px;
+    padding: 15px 15px 13px;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -296,21 +357,31 @@
   .vinyl-deck {
     position: relative;
     z-index: 2;
-    width: 158px;
-    height: 158px;
+    width: 162px;
+    height: 162px;
     display: flex;
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
   }
+  .vinyl-deck::before {
+    content: '';
+    position: absolute;
+    inset: 4px;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(var(--w-accent-rgb), 0.24) 0%, transparent 68%);
+    filter: blur(10px);
+    pointer-events: none;
+  }
   .vinyl-disc {
-    width: 148px;
-    height: 148px;
+    width: 150px;
+    height: 150px;
     border-radius: 50%;
     background:
-      radial-gradient(circle at center, transparent 33%, rgba(255, 255, 255, 0.06) 34%, transparent 36%),
-      repeating-radial-gradient(circle at center, #14161c 0px, #14161c 2px, #20242e 3px, #14161c 4.5px);
-    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45), inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+      radial-gradient(circle at center, transparent 30%, rgba(255, 255, 255, 0.09) 31%, transparent 32.5%),
+      radial-gradient(circle at center, transparent 48%, rgba(255, 255, 255, 0.05) 49%, transparent 50%),
+      repeating-radial-gradient(circle at center, #111318 0px, #111318 1.8px, #212633 2.6px, #101218 4px);
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.54), inset 0 0 0 1.5px rgba(255, 255, 255, 0.16), inset 0 0 18px rgba(0, 0, 0, 0.65);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -320,40 +391,42 @@
     position: absolute;
     inset: 0;
     border-radius: 50%;
-    background: conic-gradient(from 25deg, transparent 0deg, rgba(255, 255, 255, 0.14) 38deg, transparent 76deg, transparent 180deg, rgba(255, 255, 255, 0.10) 216deg, transparent 254deg);
+    background: conic-gradient(from 22deg, transparent 0deg, rgba(255, 255, 255, 0.18) 32deg, transparent 68deg, transparent 180deg, rgba(255, 255, 255, 0.12) 212deg, transparent 250deg);
     pointer-events: none;
   }
   .vinyl-label {
     width: 64px;
     height: 64px;
     border-radius: 50%;
-    border: 2px solid rgba(255, 255, 255, 0.22);
+    border: 2.5px solid rgba(255, 255, 255, 0.28);
+    box-shadow: 0 0 0 3px rgba(0, 0, 0, 0.45);
     z-index: 2;
   }
   .vinyl-spindle {
     position: absolute;
-    width: 10px;
-    height: 10px;
+    width: 11px;
+    height: 11px;
     border-radius: 50%;
-    background: #d4d8e2;
-    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.55);
+    background: radial-gradient(circle at 35% 35%, #ffffff, #94a3b8 70%, #475569 100%);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
     z-index: 3;
     pointer-events: none;
   }
-  /* 唱臂动效：播放时搭上唱片，暂停时轻抬回位 */
+  /* 唱臂动效：播放时优雅搭上唱片，暂停时抬回底座 */
   .vinyl-arm {
     position: absolute;
-    top: 4px;
-    right: -2px;
-    width: 52px;
-    height: 82px;
-    transform-origin: 40px 10px;
-    transform: rotate(-22deg);
-    transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+    top: 2px;
+    right: -4px;
+    width: 56px;
+    height: 92px;
+    transform-origin: 42px 13px;
+    transform: rotate(-24deg);
+    transition: transform 0.5s cubic-bezier(0.22, 1, 0.36, 1);
     pointer-events: none;
     z-index: 5;
+    filter: drop-shadow(0 4px 6px rgba(0, 0, 0, 0.45));
   }
-  .vinyl-arm.playing { transform: rotate(4deg); }
+  .vinyl-arm.playing { transform: rotate(5deg); }
   .vinyl-info {
     position: relative;
     z-index: 2;
@@ -365,7 +438,8 @@
   }
   .vinyl-title {
     font-size: 13.5px;
-    font-weight: 700;
+    font-weight: 800;
+    letter-spacing: -0.015em;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -398,16 +472,19 @@
     padding: 12px 14px;
     display: flex;
     align-items: center;
-    gap: 12px;
+    gap: 13px;
   }
   .card-cover {
     position: relative;
     z-index: 2;
-    width: 96px;
-    height: 96px;
-    border-radius: 14px;
-    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.30);
+    width: 98px;
+    height: 98px;
+    border-radius: 15px;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.34), 0 0 18px rgba(var(--w-accent-rgb), 0.16);
+    transition: transform 0.25s ease;
   }
+  .card-cover:hover { transform: scale(1.03); }
   .card-body {
     position: relative;
     z-index: 2;
@@ -417,15 +494,16 @@
     display: flex;
     flex-direction: column;
     justify-content: space-between;
-    padding: 2px 0;
+    padding: 1px 0;
   }
   .card-title {
     font-size: 14px;
     font-weight: 800;
+    letter-spacing: -0.015em;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    padding-right: 48px;
+    padding-right: 12px;
   }
   .card-sub {
     font-size: 11.5px;
@@ -433,6 +511,7 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+    margin-top: 1px;
   }
   .card-lyric {
     font-size: 11px;
@@ -441,6 +520,8 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+    margin-top: 3px;
+    min-height: 15px;
   }
   .card-foot {
     display: flex;
@@ -456,14 +537,15 @@
   }
   .card-time {
     font-size: 10.5px;
+    font-weight: 600;
     color: var(--w-ink-3);
     font-variant-numeric: tabular-nums;
   }
 
   /* ==================== 4. 桌面频谱律动条 (spectrum) ==================== */
   .kind-spectrum .shell {
-    border-radius: 20px;
-    padding: 10px 14px;
+    border-radius: 22px;
+    padding: 10px 15px 10px;
     display: flex;
     flex-direction: column;
     justify-content: space-between;
@@ -474,19 +556,33 @@
     z-index: 2;
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 9px;
     padding-right: 54px;
   }
   .spec-cover {
-    width: 24px;
-    height: 24px;
-    border-radius: 6px;
+    width: 26px;
+    height: 26px;
+    border-radius: 7px;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    box-shadow: 0 3px 8px rgba(0, 0, 0, 0.3);
   }
-  .spec-title {
+  .spec-title-wrap {
     flex: 1 1 auto;
     min-width: 0;
-    font-size: 12.5px;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+  .spec-title {
+    font-size: 12px;
     font-weight: 700;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .spec-sub {
+    font-size: 10px;
+    color: var(--w-ink-3);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -495,7 +591,7 @@
     position: relative;
     z-index: 2;
     width: 100%;
-    height: 44px;
+    height: 46px;
     display: block;
   }
 </style>
@@ -550,25 +646,25 @@
     theme: null,
   };
 
-  /* 图标 SVG 工厂 */
   const ICONS = {
     prev: '<svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg>',
     next: '<svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>',
-    play: '<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>',
-    pause: '<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>',
+    play: '<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M8 6.82v10.36c0 .79.87 1.27 1.54.84l8.14-5.18a1 1 0 0 0 0-1.69L9.54 5.98A.998.998 0 0 0 8 6.82z"/></svg>',
+    pause: '<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>',
     heart: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>',
     heartFill: '<svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>',
+    restore: '<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="M21 3l-7 7"/><path d="M3 21l7-7"/></svg>',
     pin: '<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>',
     lock: '<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>',
     close: '<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>',
   };
 
-  const DEFAULT_COVER = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#fa2d48"/><stop offset="100%" stop-color="#5e5ce6"/></linearGradient></defs><rect width="100" height="100" fill="url(#g)"/><circle cx="50" cy="50" r="18" fill="none" stroke="#fff" stroke-width="4" opacity="0.8"/><circle cx="50" cy="50" r="5" fill="#fff"/></svg>');
+  const DEFAULT_COVER = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#fa2d48"/><stop offset="100%" stop-color="#5e5ce6"/></linearGradient></defs><rect width="100" height="100" fill="url(#g)"/><circle cx="50" cy="50" r="18" fill="none" stroke="#fff" stroke-width="4" opacity="0.82"/><circle cx="50" cy="50" r="5" fill="#fff"/></svg>');
 
-  /* 构造对应小组件 DOM */
   const stage = document.getElementById('stage');
   const microHtml = `
     <div class="micro-bar">
+      <button type="button" class="m-btn restore" id="wRestoreBtn" title="恢复 Aria 主窗口 / 退出动态壁纸">${ICONS.restore}<span id="wRestoreLbl">主窗</span></button>
       <button type="button" class="m-btn ${alwaysOnTop ? 'is-on' : ''}" id="wPinBtn" title="置顶 / 贴桌面">${ICONS.pin}</button>
       <button type="button" class="m-btn" id="wLockBtn" title="鼠标穿透锁定（可在 Aria 小组件中心解锁）">${ICONS.lock}</button>
       <button type="button" class="m-btn close" id="wCloseBtn" title="关闭小组件">${ICONS.close}</button>
@@ -581,12 +677,14 @@
         <div class="aura-bg" id="wAura"></div>
         ${microHtml}
         <div class="island-top">
-          <img class="cover-img island-cover spinning paused" id="wCover" src="${DEFAULT_COVER}" alt="">
+          <div class="island-cover-wrap">
+            <img class="cover-img island-cover spinning paused" id="wCover" src="${DEFAULT_COVER}" alt="">
+          </div>
           <div class="island-meta">
             <div class="island-title" id="wTitle">Aria</div>
             <div class="island-lyric" id="wSub">等待播放…</div>
           </div>
-          <canvas class="island-eq" id="wCanvas" width="64" height="40"></canvas>
+          <canvas class="island-eq" id="wCanvas"></canvas>
         </div>
         <div class="island-expand">
           <div class="prog-track" id="wProgTrack"><div class="prog-fill" id="wProgFill"></div></div>
@@ -613,10 +711,19 @@
             <img class="cover-img vinyl-label" id="wCover" src="${DEFAULT_COVER}" alt="">
             <div class="vinyl-spindle"></div>
           </div>
-          <svg class="vinyl-arm" id="wArm" viewBox="0 0 60 96" fill="none">
-            <circle cx="44" cy="12" r="8" fill="#d0d5df" stroke="rgba(0,0,0,0.35)" stroke-width="1.5"/>
-            <path d="M44 12 L40 54 L26 76" stroke="#e5e9f2" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
-            <rect x="20" y="72" width="10" height="14" rx="2.5" transform="rotate(28 25 79)" fill="#fa2d48"/>
+          <svg class="vinyl-arm" id="wArm" viewBox="0 0 64 104" fill="none">
+            <defs>
+              <linearGradient id="armMetal" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#f8fafc"/>
+                <stop offset="50%" stop-color="#cbd5e1"/>
+                <stop offset="100%" stop-color="#64748b"/>
+              </linearGradient>
+            </defs>
+            <circle cx="44" cy="14" r="10" fill="url(#armMetal)" stroke="rgba(0,0,0,0.4)" stroke-width="1.5"/>
+            <circle cx="44" cy="14" r="4" fill="#334155"/>
+            <path d="M44 14 L40 58 L25 81" stroke="url(#armMetal)" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>
+            <rect x="18" y="75" width="11" height="16" rx="3" transform="rotate(28 24 83)" fill="#1e293b" stroke="rgba(255,255,255,0.28)" stroke-width="1"/>
+            <circle cx="21" cy="87" r="2" fill="var(--w-accent)"/>
           </svg>
         </div>
         <div class="vinyl-info">
@@ -641,10 +748,13 @@
         ${microHtml}
         <div class="spec-head">
           <img class="cover-img spec-cover" id="wCover" src="${DEFAULT_COVER}" alt="">
-          <div class="spec-title" id="wTitle">Aria 频谱律动</div>
+          <div class="spec-title-wrap">
+            <div class="spec-title" id="wTitle">Aria 频谱律动</div>
+            <div class="spec-sub" id="wSub">等待播放…</div>
+          </div>
           <button type="button" class="ctrl-btn primary" id="wPlayBtn" style="width:26px;height:26px;min-width:26px;" title="播放 / 暂停">${ICONS.play}</button>
         </div>
-        <canvas class="spec-canvas" id="wCanvas" width="330" height="52"></canvas>
+        <canvas class="spec-canvas" id="wCanvas"></canvas>
       </div>
     `;
   } else {
@@ -690,11 +800,38 @@
   const $progFill = document.getElementById('wProgFill');
   const $time = document.getElementById('wTime');
   const $canvas = document.getElementById('wCanvas');
+  const $restoreBtn = document.getElementById('wRestoreBtn');
+  const $restoreLbl = document.getElementById('wRestoreLbl');
   const $pinBtn = document.getElementById('wPinBtn');
   const $lockBtn = document.getElementById('wLockBtn');
   const $closeBtn = document.getElementById('wCloseBtn');
 
-  /* 原生窗口拖拽 + 拖动结束自动回报位置 */
+  function setWallpaperUi(active) {
+    const on = Boolean(active);
+    $shell?.classList.toggle('is-wallpaper', on);
+    if ($restoreLbl) $restoreLbl.textContent = on ? '退出壁纸' : '主窗';
+    if ($restoreBtn) {
+      $restoreBtn.title = on ? '退出桌面动态壁纸并恢复 Aria 主窗口' : '唤起 Aria 主窗口';
+    }
+  }
+  window.__setWallpaperState = setWallpaperUi;
+  (function initWallpaperStatus() {
+    const invoke = getInvoke();
+    if (!invoke) return;
+    invoke('desktop_wallpaper_status').then((on) => setWallpaperUi(on)).catch(() => { /* ignore */ });
+  })();
+
+  function restoreMainWindow() {
+    const invoke = getInvoke();
+    setWallpaperUi(false);
+    if (invoke) {
+      invoke('desktop_wallpaper_toggle', { enable: false }).catch(() => { /* ignore */ });
+      invoke('desktop_widget_focus_main').catch(() => { /* ignore */ });
+    }
+    sendCmd('focus');
+  }
+
+  /* 原生窗口拖拽 + 拖动结束自动回报合法坐标（过滤 Windows 最小化 -32000 脏值） */
   let _savePosT = 0;
   function saveCurrentPosSoon() {
     clearTimeout(_savePosT);
@@ -703,7 +840,7 @@
       if (!invoke) return;
       try {
         const pos = await invoke('desktop_lyrics_pos');
-        if (Array.isArray(pos) && pos.length === 2) {
+        if (Array.isArray(pos) && pos.length === 2 && pos[0] > -2000 && pos[1] > -2000) {
           sendCmd('pos', { x: Math.round(pos[0]), y: Math.round(pos[1]) });
         }
       } catch (_e) { /* ignore */ }
@@ -712,19 +849,23 @@
 
   $shell.addEventListener('mousedown', (e) => {
     if (e.button !== 0) return;
-    if (e.target.closest('button, .prog-track')) return;
+    /* 排除封面与按钮区，避免首击进入原生拖拽吞掉双击恢复主窗事件 */
+    if (e.detail >= 2 || e.target.closest('button, .prog-track, .micro-bar, #wCover, .island-cover-wrap, .vinyl-disc')) return;
     const invoke = getInvoke();
     if (invoke) {
       invoke('desktop_lyrics_start_drag').then(saveCurrentPosSoon).catch(() => { /* ignore */ });
     }
   });
 
-  /* 双击封面唤起主窗口 */
+  $restoreBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    restoreMainWindow();
+  });
+
+  /* 双击封面唤起主窗口（若处于动态壁纸模式会自动还原主窗口） */
   $cover?.addEventListener('dblclick', (e) => {
     e.stopPropagation();
-    const invoke = getInvoke();
-    if (invoke) invoke('desktop_widget_focus_main').catch(() => { /* ignore */ });
-    else sendCmd('focus');
+    restoreMainWindow();
   });
 
   $playBtn?.addEventListener('click', (e) => { e.stopPropagation(); sendCmd('togglePlay'); });
@@ -790,7 +931,7 @@
 
     if ($title) $title.textContent = state.title || 'Aria';
     if ($sub) {
-      if (KIND === 'island') $sub.textContent = state.lyric || state.artist || '等待播放…';
+      if (KIND === 'island' || KIND === 'spectrum') $sub.textContent = state.lyric || state.artist || '等待播放…';
       else $sub.textContent = state.artist || '未知歌手';
     }
     if ($lyric) $lyric.textContent = state.lyric || '';
@@ -821,48 +962,81 @@
     }
   }
 
-  /* 频谱绘制循环（仅 island / spectrum 启用，省电低开销） */
+  /* HiDPI 频谱绘制循环（渐变光柱 + 重力峰值浮帽，仅 island / spectrum 启用） */
   if ($canvas) {
     const ctx = $canvas.getContext('2d');
-    const barCount = KIND === 'island' ? 5 : 28;
+    const barCount = KIND === 'island' ? 5 : 32;
     const smooth = new Float32Array(barCount);
+    const peaks = new Float32Array(barCount);
     let phase = 0;
 
-    function drawSpectrum() {
-      const w = $canvas.width;
-      const h = $canvas.height;
-      ctx.clearRect(0, 0, w, h);
-      const accent = getComputedStyle(document.documentElement).getPropertyValue('--w-accent').trim() || '#fa2d48';
-      const bins = Array.isArray(state.bins) ? state.bins : null;
-      phase += state.playing ? 0.14 : 0.03;
+    function syncCanvasDpr() {
+      const rect = $canvas.getBoundingClientRect();
+      const dpr = Math.min(2.5, window.devicePixelRatio || 1);
+      const tw = Math.max(24, Math.round((rect.width || (KIND === 'island' ? 34 : 330)) * dpr));
+      const th = Math.max(18, Math.round((rect.height || (KIND === 'island' ? 22 : 46)) * dpr));
+      if ($canvas.width !== tw || $canvas.height !== th) {
+        $canvas.width = tw;
+        $canvas.height = th;
+      }
+      return { w: tw, h: th, dpr };
+    }
 
-      const gap = KIND === 'island' ? 4 : 4;
-      const bw = Math.max(3, (w - gap * (barCount - 1)) / barCount);
+    function drawSpectrum() {
+      const { w, h, dpr } = syncCanvasDpr();
+      ctx.clearRect(0, 0, w, h);
+      const cs = getComputedStyle(document.documentElement);
+      const accent = cs.getPropertyValue('--w-accent').trim() || '#fa2d48';
+      const accentRgb = cs.getPropertyValue('--w-accent-rgb').trim() || '250, 45, 72';
+      const bins = Array.isArray(state.bins) ? state.bins : null;
+      phase += state.playing ? 0.13 : 0.025;
+
+      const gap = (KIND === 'island' ? 3.2 : 3.2) * dpr;
+      const bw = Math.max(2.5 * dpr, (w - gap * (barCount - 1)) / barCount);
+
+      const grad = ctx.createLinearGradient(0, h, 0, 0);
+      grad.addColorStop(0, `rgba(${accentRgb}, 0.38)`);
+      grad.addColorStop(0.55, accent);
+      grad.addColorStop(1, '#ffffff');
 
       for (let i = 0; i < barCount; i++) {
-        let target = 0.12;
+        let target = 0.10;
         if (state.playing) {
           if (bins && bins.length) {
             const idx = Math.min(bins.length - 1, Math.floor((i / barCount) * bins.length));
-            target = Math.max(0.14, Math.min(1, (bins[idx] || 0) / 255));
+            target = Math.max(0.12, Math.min(1, (bins[idx] || 0) / 255));
           } else {
-            target = 0.25 + 0.55 * Math.abs(Math.sin(phase + i * 0.65));
+            const env = 0.45 + 0.55 * Math.sin((i / barCount) * Math.PI);
+            target = (0.18 + 0.62 * Math.abs(Math.sin(phase + i * 0.55))) * env;
           }
         } else {
-          target = 0.10 + 0.04 * Math.sin(phase + i * 0.4);
+          target = 0.09 + 0.04 * Math.sin(phase + i * 0.45);
         }
-        smooth[i] += (target - smooth[i]) * 0.26;
-        const bh = Math.max(4, smooth[i] * (h - 4));
+        smooth[i] += (target - smooth[i]) * 0.28;
+        if (smooth[i] > peaks[i]) peaks[i] = smooth[i];
+        else peaks[i] = Math.max(smooth[i], peaks[i] - 0.014);
+
+        const maxH = h - 4 * dpr;
+        const bh = Math.max(3 * dpr, smooth[i] * maxH);
         const x = i * (bw + gap);
         const y = KIND === 'island' ? (h - bh) / 2 : (h - bh);
-        ctx.fillStyle = accent;
-        ctx.globalAlpha = state.playing ? (0.45 + smooth[i] * 0.55) : 0.30;
+
+        ctx.fillStyle = grad;
+        ctx.globalAlpha = state.playing ? (0.55 + smooth[i] * 0.45) : 0.34;
         if (ctx.roundRect) {
           ctx.beginPath();
           ctx.roundRect(x, y, bw, bh, bw / 2);
           ctx.fill();
         } else {
           ctx.fillRect(x, y, bw, bh);
+        }
+
+        /* 频谱条模式：重力浮帽 */
+        if (KIND === 'spectrum' && state.playing && peaks[i] > 0.14) {
+          const py = Math.max(dpr, h - peaks[i] * maxH - 2.2 * dpr);
+          ctx.fillStyle = accent;
+          ctx.globalAlpha = 0.85;
+          ctx.fillRect(x, py, bw, 1.8 * dpr);
         }
       }
       ctx.globalAlpha = 1;

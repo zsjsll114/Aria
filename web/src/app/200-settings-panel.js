@@ -34,7 +34,8 @@ import { logInfo, logWarn, logCatch } from '../services/log.js';
 import { applyLyricSetting, applySharedSetting, buildAppearanceControls, showModeSection, bindAppearanceEvents, syncGlobalThemeSwatches, syncModeSectionValues, loadAiCacheFromDB } from './202-settings-appearance.js';
 import { initSettingsAI } from './201-settings-ai.js'; // AI 域平铺绑定入口（initSettingsPanel 调用）
 import { initNowPlayingSettings } from './232-nowplaying-follow.js'; // Now Playing 接管配置绑定（initSettingsMisc 调用；232→175→180→200 属既有分片环，运行时才解引用）
-import { renderSettingsNav, refreshSectionAnchors } from '../config/settingsNav.js'; // 设置声明式导航（分组侧栏唯一事实源）+ 节内锚点
+import { renderSettingsNav, refreshSectionAnchors, resolveSettingsTab } from '../config/settingsNav.js'; // 设置声明式导航（分组侧栏唯一事实源）+ 节内锚点 + 历史别名映射
+import { loadGalleryPrefs, saveGalleryPrefs } from '../core/playlistGallery.js';
 import { renderSettingsBody, notifyTabShow } from '../ui/settingsRenderer.js';
 import { conceal } from '../utils/motion.js'; // 分区交叉退场：演完才 display:none
 import { resetWordUpgradeTracker } from './293-word-upgrade.js'; // 开关联动后让当前这首歌重新走一次逐字升级
@@ -75,11 +76,11 @@ function initSettingsPanel() {
             const panel = typeof document !== 'undefined' ? document.getElementById('settingsPanel') : null;
             const bodyWrapper = typeof document !== 'undefined' ? document.getElementById('settingsBodyWrapper') : null;
 
-            /* ★ 由声明式 Schema + settingsRegistry 唯一事实源渲染全部 13 节 DOM + 色板水合 */
+            /* ★ 由声明式 Schema + settingsRegistry 唯一事实源渲染全部 10 节 DOM + 色板水合 */
             if (bodyEl) {
                 try {
                     const initMode = (typeof currentViewMode !== 'undefined' && currentViewMode) ? currentViewMode : 'cover';
-                    renderSettingsBody(bodyEl, { initialTab: 'appearance', initialMode: initMode });
+                    renderSettingsBody(bodyEl, { initialTab: 'interface', initialMode: initMode });
                     hydrateColorRows(bodyEl);
                 } catch (e) {
                     logWarn('settingsPanel', 'renderSettingsBody:', e);
@@ -103,6 +104,11 @@ function initSettingsPanel() {
                                 setTimeout(() => {
                                     const first = bodyEl.querySelector('.settings-section.active .settings-hit');
                                     if (first) {
+                                        let fold = first.closest('details');
+                                        while (fold) {
+                                            fold.open = true;
+                                            fold = fold.parentElement ? fold.parentElement.closest('details') : null;
+                                        }
                                         first.scrollIntoView({ behavior: 'smooth', block: 'center' });
                                         first.classList.add('settings-flash');
                                         setTimeout(() => first.classList.remove('settings-flash'), 1600);
@@ -125,7 +131,7 @@ function initSettingsPanel() {
             /* 打开/关闭 */
             openBtn?.addEventListener('click', () => {
                 overlay.classList.add('visible');
-                const activeTab = tabsEl?.querySelector('.settings-tab.active')?.dataset?.tab || 'appearance';
+                const activeTab = resolveSettingsTab(tabsEl?.querySelector('.settings-tab.active')?.dataset?.tab || 'interface');
                 if (!panel.classList.contains('fullscreen-mode')) panel.classList.add('fullscreen-mode');
                 if (bodyEl) {
                     bodyEl.querySelectorAll('.settings-section').forEach(s => {
@@ -145,11 +151,13 @@ function initSettingsPanel() {
                     _customDropdownsInited = true;
                     initCustomDropdowns();
                 }
-                refreshSettingsUI();
-                /* ★ 2026-11-29 切页流畅度：首帧立刻呈现设置壳层与控件；页签回调延至下一帧，
-                   重型迷你预览引擎延至入场动画平稳后（210ms）再启动，快速切过设置页时零挂载开销 */
+                /* ★ 切页流畅度：首帧立刻启动设置面板入场过渡；refreshSettingsUI 与页签回调延至下一帧，
+                   重型迷你预览引擎延至入场动画平稳后（210ms）再启动，消除打开设置瞬间的同步布局卡顿 */
                 const bootActiveTab = () => {
                     if (!overlay.classList.contains('visible')) return;
+                    try { refreshSettingsUI(); } catch (e) { logCatch('settingsPanel', e); }
+                    try { syncModQuickCard(); } catch (e) { logCatch('settingsPanel', e); }
+                    try { syncGalleryDefaultControls(); } catch (e) { logCatch('settingsPanel', e); }
                     try { notifyTabShow(activeTab); } catch (e) { logCatch('settingsPanel', e); }
                 };
                 if (typeof requestAnimationFrame === 'function') {
@@ -191,9 +199,6 @@ function initSettingsPanel() {
                 }
             };
             document.getElementById('btnOpenOobeGuide2')?.addEventListener('click', triggerOobe);
-            document.getElementById('btnOpenFontsFromInterface')?.addEventListener('click', () => {
-                if (window.switchSettingsTab) window.switchSettingsTab('fonts');
-            });
 
             /* 点击遮罩关闭 */
             overlay?.addEventListener('click', (e) => {
@@ -317,8 +322,9 @@ function initSettingsPanel() {
 
             /* ★ 注册全局主设置 Tab 切换函数（唯一生效版本；显隐切换收敛于此，
                供程序化跳转（如 130-playlists → selfhost 登录引导）与 onclick 共用） */
-            window.switchSettingsTab = function(tabName) {
-                if (!tabName) return;
+            window.switchSettingsTab = function(rawTabName) {
+                if (!rawTabName) return;
+                const tabName = resolveSettingsTab(rawTabName);
                 const tabsEl = typeof document !== 'undefined' ? document.getElementById('settingsTabs') : null;
                 const bodyEl = typeof document !== 'undefined' ? document.getElementById('settingsBody') : null;
                 const panelEl = typeof document !== 'undefined' ? document.getElementById('settingsPanel') : null;
@@ -375,18 +381,27 @@ function initSettingsPanel() {
                     try { refreshSettingsUI(); } catch (e) { logCatch('settingsPanel', e); }
                     if (tabName === 'selfhost') {
                         try { initSelfhostSection(); } catch(e) { logWarn('settingsPanel', e); }
+                        const npFold = document.getElementById('nowPlayingFold');
+                        if (npFold && appSettings.nowPlaying && appSettings.nowPlaying.enabled) npFold.open = true;
                     }
-                    if (tabName === 'fonts') {
+                    if (tabName === 'interface') {
+                        try { syncModQuickCard(); } catch (e) { logCatch('settingsPanel', e); }
+                        try { syncGalleryDefaultControls(); } catch (e) { logCatch('settingsPanel', e); }
+                    }
+                    if (tabName === 'lyrics') {
                         try { renderFontManagerUI(); } catch (e) { logCatch('settingsPanel', e); }
                         try { buildAdvancedFontUI(); } catch (e) { logCatch('settingsPanel', e); }
                         try { initFontUploadBindings(); } catch (e) { logCatch('settingsPanel', e); }
                         try { refreshFontDropdown(); } catch (e) { logCatch('settingsPanel', e); }
-                    }
-                    if (tabName === 'lyrics') {
-                        try { refreshFontDropdown(); } catch (e) { logCatch('settingsPanel', e); }
+                        if (rawTabName === 'fonts') {
+                            setTimeout(() => {
+                                document.getElementById('fontsGroupAnchor')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                            }, 60);
+                        }
                     }
                     if (tabName === 'ai') {
                         try { loadAiCacheFromDB(); } catch (e) { logCatch('settingsPanel', e); }
+                        try { syncAiConnDetailsState(); } catch (e) { logCatch('settingsPanel', e); }
                     }
                 }
                 try { notifyTabShow(tabName); } catch (e) { logCatch('settingsPanel', e); }
@@ -496,7 +511,7 @@ function initSettingsPanel() {
                         appSettings.modeSettings[mode][name] = parsed;
                         const pc = typeof document !== 'undefined' ? document.querySelector('.player-container:not(.preview-player)') : null;
                         const activeMain = (typeof currentViewMode === 'string' && currentViewMode)
-                            || (pc && ['hakoniwa', 'sumi', 'abyss', 'automaton', 'focalcut', 'vitrail', 'astrolabe', 'prism', 'jizura', 'dimension', 'letterpress', 'pv', 'tempera', 'tunnel', 'flyin', 'wordcloud', 'lyrics', 'cover'].find(m => pc.classList.contains(`view-${m}`)))
+                            || (pc && ['hakoniwa', 'sumi', 'automaton', 'focalcut', 'vitrail', 'astrolabe', 'prism', 'jizura', 'dimension', 'letterpress', 'pv', 'tempera', 'tunnel', 'flyin', 'wordcloud', 'lyrics', 'cover'].find(m => pc.classList.contains(`view-${m}`)))
                             || 'cover';
                         if (activeMain === mode) {
                             applyBackgroundSettings(appSettings.modeSettings[mode]);
@@ -562,7 +577,7 @@ function initSettingsPanel() {
                         const playerContainer = typeof document !== 'undefined' ? document.querySelector('.player-container:not(.preview-player)') : null;
                         let mainMode = 'cover';
                         if (playerContainer) {
-                            const modes = ['hakoniwa', 'sumi', 'abyss', 'automaton', 'focalcut', 'vitrail', 'astrolabe', 'prism', 'jizura', 'dimension', 'letterpress', 'pv', 'tempera', 'tunnel', 'flyin', 'wordcloud', 'lyrics', 'cover'];
+                            const modes = ['hakoniwa', 'sumi', 'automaton', 'focalcut', 'vitrail', 'astrolabe', 'prism', 'jizura', 'dimension', 'letterpress', 'pv', 'tempera', 'tunnel', 'flyin', 'wordcloud', 'lyrics', 'cover'];
                             for (const m of modes) {
                                 if (playerContainer.classList.contains(`view-${m}`)) {
                                     mainMode = m;
@@ -621,9 +636,153 @@ function initSettingsPanel() {
             } catch { return false; }
         }
 
+        const GLOBAL_QUALITY_MAP = Object.freeze({
+            standard: { qqPlayback: '128', neteasePlayback: 'standard', kugouPlayback: '128', extraPlayback: 'standard' },
+            high: { qqPlayback: '320', neteasePlayback: 'exhigh', kugouPlayback: '320', extraPlayback: 'high' },
+            lossless: { qqPlayback: 'flac', neteasePlayback: 'lossless', kugouPlayback: 'flac', extraPlayback: 'lossless' },
+            hires: { qqPlayback: 'master', neteasePlayback: 'hires', kugouPlayback: 'high', extraPlayback: 'hires' },
+        });
+
+        function detectGlobalQualityTier() {
+            const q = appSettings.quality || {};
+            if (q.qqPlayback === '128' && q.neteasePlayback === 'standard' && q.kugouPlayback === '128') return 'standard';
+            if (q.qqPlayback === '320' && q.neteasePlayback === 'exhigh' && q.kugouPlayback === '320') return 'high';
+            if (q.qqPlayback === 'flac' && q.neteasePlayback === 'lossless' && q.kugouPlayback === 'flac') return 'lossless';
+            if ((q.qqPlayback === 'atmos' || q.qqPlayback === 'master') && q.neteasePlayback === 'hires' && q.kugouPlayback === 'high') return 'hires';
+            return '';
+        }
+
+        function syncModQuickCard() {
+            if (typeof document === 'undefined') return;
+            const nameEl = document.getElementById('settingsModQuickName');
+            const descEl = document.getElementById('settingsModQuickDesc');
+            const resetBtn = document.getElementById('btnQuickResetNativeMod');
+            if (!nameEl) return;
+            const isEn = Boolean(globalThis.AriaI18n && globalThis.AriaI18n.getLanguage && globalThis.AriaI18n.getLanguage() === 'en-US');
+            const active = (typeof Aria !== 'undefined' && Aria.mods && typeof Aria.mods.getActiveAppearanceMod === 'function')
+                ? Aria.mods.getActiveAppearanceMod()
+                : null;
+            const attrModId = document.documentElement.getAttribute('data-aria-mod-id') || '';
+            const isCustom = Boolean((active && active.id && active.id !== 'aria-original-ui') || (attrModId && attrModId !== 'aria-original-ui'));
+            if (isCustom) {
+                const modName = (active && active.name) || attrModId;
+                nameEl.textContent = modName;
+                if (descEl) {
+                    descEl.textContent = isEn
+                        ? 'Appearance mod active · Manage parameters or switch skins in Mod Marketplace'
+                        : '外观模组已生效 · 可在模组市场调整参数或切换其它皮肤';
+                }
+                if (resetBtn) resetBtn.style.display = '';
+            } else {
+                nameEl.textContent = isEn ? 'Native Obsidian Appearance' : '原生黑曜石外观';
+                if (descEl) {
+                    descEl.textContent = isEn
+                        ? 'Switch to Material 3 Expressive, Liquid Glass or community themes in Mod Marketplace'
+                        : '可通过模组市场切换 Material 3 Expressive、Liquid Glass 或社区外观';
+                }
+                if (resetBtn) resetBtn.style.display = 'none';
+            }
+        }
+
+        function syncGalleryDefaultControls() {
+            if (typeof document === 'undefined') return;
+            const prefs = loadGalleryPrefs();
+            const viewGrp = document.getElementById('setGalleryDefaultView');
+            if (viewGrp) {
+                viewGrp.querySelectorAll('.setting-btn').forEach((b) => {
+                    b.classList.toggle('active', b.dataset.val === prefs.viewStyle);
+                });
+            }
+            const denGrp = document.getElementById('setGalleryDefaultDensity');
+            if (denGrp) {
+                denGrp.querySelectorAll('.setting-btn').forEach((b) => {
+                    b.classList.toggle('active', b.dataset.val === prefs.density);
+                });
+            }
+        }
+
+        function syncAiConnDetailsState() {
+            if (typeof document === 'undefined') return;
+            const details = document.getElementById('aiConnDetails');
+            const badge = document.getElementById('aiConnBadge');
+            const prov = (appSettings.ai && appSettings.ai.provider) || 'gemini';
+            const provCfg = AI_PROVIDERS[prov] || {};
+            const hasKey = Boolean(provCfg.noAuthRequired || (appSettings.ai && appSettings.ai.apiKey && appSettings.ai.apiKey.trim().length >= 5));
+            const isEn = Boolean(globalThis.AriaI18n && globalThis.AriaI18n.getLanguage && globalThis.AriaI18n.getLanguage() === 'en-US');
+            if (badge) {
+                badge.textContent = hasKey ? (isEn ? 'Configured' : '已配置') : (isEn ? 'Setup Needed' : '待配置');
+                badge.classList.toggle('is-active', hasKey);
+            }
+            if (details && details.dataset.userToggled !== '1') {
+                details.open = !hasKey;
+            }
+        }
+
         /* ★ 剩余设置绑定（原 initSettingsPanel 内平铺，收敛为模块级函数） */
         function initSettingsMisc() {
             const overlay = typeof document !== "undefined" ? document.getElementById("settingsOverlay") : null;
+
+            /* ========== 外观模组快捷卡 + 画廊默认偏好 + 动效克制 ========== */
+            syncModQuickCard();
+            if (typeof window !== 'undefined') {
+                window.addEventListener('aria:mods-changed', syncModQuickCard);
+            }
+            document.getElementById('btnOpenModMarketplaceFromSettings')?.addEventListener('click', () => {
+                overlay?.classList.remove('visible');
+                pausePreview();
+                if (typeof Aria !== 'undefined' && Aria.mods && typeof Aria.mods.openHub === 'function') {
+                    Aria.mods.openHub('installed');
+                }
+            });
+            document.getElementById('btnQuickResetNativeMod')?.addEventListener('click', async () => {
+                if (typeof Aria !== 'undefined' && Aria.mods && typeof Aria.mods.resetToNative === 'function') {
+                    const ok = await Aria.mods.resetToNative();
+                    syncModQuickCard();
+                    if (ok) showSettingsHint('已恢复原生外观');
+                }
+            });
+
+            const galleryPrefs = loadGalleryPrefs();
+            bindBtnGroup('setGalleryDefaultView', galleryPrefs.viewStyle, (val) => {
+                saveGalleryPrefs({ viewStyle: val });
+                showSettingsHint('已更新默认歌单视图');
+                try { window.dispatchEvent(new CustomEvent('aria:gallery-prefs-change', { detail: { viewStyle: val } })); } catch (e) { logCatch('settingsPanel', e); }
+            });
+            bindBtnGroup('setGalleryDefaultDensity', galleryPrefs.density, (val) => {
+                saveGalleryPrefs({ density: val });
+                showSettingsHint('已更新默认海报密度');
+                try { window.dispatchEvent(new CustomEvent('aria:gallery-prefs-change', { detail: { density: val } })); } catch (e) { logCatch('settingsPanel', e); }
+            });
+            bindToggle('setReducedMotion', Boolean(appSettings.interface && appSettings.interface.reducedMotion), (v) => {
+                if (!appSettings.interface) appSettings.interface = {};
+                appSettings.interface.reducedMotion = v;
+                if (typeof document !== 'undefined' && document.documentElement) {
+                    document.documentElement.classList.toggle('aria-reduced-motion', v);
+                }
+                applyBackgroundSettings();
+                saveSettings();
+                showSettingsHint(v ? '已开启动效克制模式' : '已关闭动效克制模式');
+            });
+
+            /* ========== 全局优先音质一键映射 ========== */
+            bindBtnGroup('setGlobalQuality', detectGlobalQualityTier(), (tier) => {
+                const preset = GLOBAL_QUALITY_MAP[tier];
+                if (!preset) return;
+                if (!appSettings.quality) appSettings.quality = {};
+                Object.assign(appSettings.quality, preset);
+                saveSettings();
+                refreshSettingsUI();
+                showSettingsHint('已同步各平台播放音质');
+            });
+
+            /* AI 配置折叠框：记录用户手动开关，已配置时默认收起 */
+            const aiDetailsEl = typeof document !== 'undefined' ? document.getElementById('aiConnDetails') : null;
+            if (aiDetailsEl) {
+                aiDetailsEl.addEventListener('toggle', () => {
+                    aiDetailsEl.dataset.userToggled = '1';
+                });
+                syncAiConnDetailsState();
+            }
 
             /* ========== 播放设置 ========== */
             bindToggle('setPreservesPitch', appSettings.playback.preservesPitch, (v) => {
@@ -635,9 +794,16 @@ function initSettingsPanel() {
                 appSettings.playback.autoPlayNext = v;
                 saveSettings();
             });
-            bindToggle('setFadeInOut', appSettings.playback.fadeInOut, (v) => {
-                appSettings.playback.fadeInOut = v;
+            bindToggle('setRememberLastRoute', appSettings.interface?.rememberLastRoute !== false, (v) => {
+                if (!appSettings.interface) appSettings.interface = {};
+                appSettings.interface.rememberLastRoute = v;
                 saveSettings();
+            });
+            bindToggle('setAutoLocalWordAlign', Boolean(appSettings.interface?.autoLocalWordAlign), (v) => {
+                if (!appSettings.interface) appSettings.interface = {};
+                appSettings.interface.autoLocalWordAlign = v;
+                saveSettings();
+                showSettingsHint(v ? '已开启无逐字时自动本地分析' : '已关闭自动本地逐字分析');
             });
             /* ★ 起播淡入（需求 18，2026-10-06）：默认开。行为在 app/307-start-fade.js
                （捕获阶段监听 play，三道触发路径统一）+ core/fadeController.js 的
@@ -646,21 +812,24 @@ function initSettingsPanel() {
                 appSettings.playback.startFade = v;
                 saveSettings();
             });
+            const rowFadeDuration = typeof document !== 'undefined' ? document.getElementById('rowFadeDuration') : null;
             const automixModeRow = typeof document !== 'undefined' ? document.getElementById('automixModeRow') : null;
             const automixSkipAlbumRow = typeof document !== 'undefined' ? document.getElementById('automixSkipAlbumRow') : null;
-            const showAutomixRows = (on) => {
-                if (automixModeRow) automixModeRow.style.display = on ? '' : 'none';
-                if (automixSkipAlbumRow) automixSkipAlbumRow.style.display = on ? '' : 'none';
+            const syncTransitionRows = (mode) => {
+                if (rowFadeDuration) rowFadeDuration.style.display = mode === 'fade' ? '' : 'none';
+                if (automixModeRow) automixModeRow.style.display = mode === 'automix' ? '' : 'none';
+                if (automixSkipAlbumRow) automixSkipAlbumRow.style.display = mode === 'automix' ? '' : 'none';
             };
             const automixCfg = appSettings.playback.automix || {};
-            showAutomixRows(!!automixCfg.enabled);
-            bindToggle('setAutomix', !!automixCfg.enabled, (v) => {
+            const initTransitionMode = automixCfg.enabled ? 'automix' : (appSettings.playback.fadeInOut ? 'fade' : 'direct');
+            syncTransitionRows(initTransitionMode);
+            bindBtnGroup('setTransitionMode', initTransitionMode, (mode) => {
                 appSettings.playback.automix = appSettings.playback.automix || {};
-                appSettings.playback.automix.enabled = v;
-                showAutomixRows(v);
+                appSettings.playback.fadeInOut = mode === 'fade';
+                appSettings.playback.automix.enabled = mode === 'automix';
+                syncTransitionRows(mode);
                 saveSettings();
-                /* 开启且正播放同源/本地音频时轻触建图，让 DJ 低音接力与滤波立即就位 */
-                if (v && audio && audio.src) {
+                if (mode === 'automix' && audio && audio.src) {
                     const src = audio.src;
                     if (src.startsWith('blob:') || src.startsWith('/') || src.includes('localhost:8001') || src.includes('127.0.0.1:8001')) {
                         ensureAudioGraph('automix-toggle').catch((e) => logCatch('settings', e));
@@ -680,16 +849,19 @@ function initSettingsPanel() {
 
             const sfd = typeof document !== 'undefined' ? document.getElementById('setFadeDuration') : null;
             const sfdVal = typeof document !== 'undefined' ? document.getElementById('setFadeDurationVal') : null;
-            sfd.value = appSettings.playback.fadeDuration;
-            sfdVal.textContent = appSettings.playback.fadeDuration;
+            if (sfd) sfd.value = appSettings.playback.fadeDuration;
+            if (sfdVal) sfdVal.textContent = appSettings.playback.fadeDuration;
             sfd?.addEventListener('input', () => {
-                sfdVal.textContent = sfd.value;
+                if (sfdVal) sfdVal.textContent = sfd.value;
                 appSettings.playback.fadeDuration = parseInt(sfd.value);
                 saveSettings();
             });
 
+            const rowRetryCount = typeof document !== 'undefined' ? document.getElementById('rowRetryCount') : null;
+            if (rowRetryCount) rowRetryCount.style.display = appSettings.playback.retryOnFail ? '' : 'none';
             bindToggle('setRetryOnFail', appSettings.playback.retryOnFail, (v) => {
                 appSettings.playback.retryOnFail = v;
+                if (rowRetryCount) rowRetryCount.style.display = v ? '' : 'none';
                 saveSettings();
             });
 
@@ -764,14 +936,29 @@ function initSettingsPanel() {
                     try { previewEngineInstance.applyModeVars(); } catch (e) { logCatch('settingsPanel', e); }
                 }
             };
+            const syncBgConditionalRows = () => {
+                const bgOn = !!appSettings.background.dynamicBg;
+                const swOn = bgOn && !!appSettings.background.swayEnabled;
+                for (const id of ['rowBgBlur', 'rowBgBrightness', 'rowBgSway']) {
+                    const el = typeof document !== 'undefined' ? document.getElementById(id) : null;
+                    if (el) el.style.display = bgOn ? '' : 'none';
+                }
+                for (const id of ['rowBgSwayAmp', 'rowBgSwayDuration']) {
+                    const el = typeof document !== 'undefined' ? document.getElementById(id) : null;
+                    if (el) el.style.display = swOn ? '' : 'none';
+                }
+            };
+            syncBgConditionalRows();
             bindToggle('setDynamicBg', appSettings.background.dynamicBg, (v) => {
                 appSettings.background.dynamicBg = v;
+                syncBgConditionalRows();
                 applyBackgroundSettings();
                 saveSettings();
             });
             bindToggle('setSwayEnabled', appSettings.background.swayEnabled, (v) => {
                 const prev = appSettings.background.swayEnabled;
                 appSettings.background.swayEnabled = v;
+                syncBgConditionalRows();
                 propagateGlobalBg('swayEnabled', prev, v);
                 applyBackgroundSettings();
                 saveSettings();
@@ -842,8 +1029,20 @@ function initSettingsPanel() {
                     Aria.applyMvBgSettings();
                 }
             };
+            const syncMvConditionalRows = () => {
+                const mvOn = appSettings.background.mvBg !== false;
+                const upOn = mvOn && appSettings.background.mvUpscale !== false;
+                for (const id of ['rowMvDim', 'rowMvBlur', 'rowMvUpscale', 'mvAdvancedFold']) {
+                    const el = typeof document !== 'undefined' ? document.getElementById(id) : null;
+                    if (el) el.style.display = mvOn ? '' : 'none';
+                }
+                const tierEl = typeof document !== 'undefined' ? document.getElementById('rowMvUpscaleTier') : null;
+                if (tierEl) tierEl.style.display = upOn ? '' : 'none';
+            };
+            syncMvConditionalRows();
             bindToggle('setMvBg', appSettings.background.mvBg, (v) => {
                 appSettings.background.mvBg = v;
+                syncMvConditionalRows();
                 applyMvBg();
                 saveSettings();
                 /* ★ 刚把开关打开 → 立刻把「正在播的这首」的 MV 铺上（2026-10-03）。
@@ -882,6 +1081,7 @@ function initSettingsPanel() {
                不能只停渲染 —— 那样每次开关都留一个 context 和十几张纹理。 */
             bindToggle('setMvUpscale', appSettings.background.mvUpscale !== false, (v) => {
                 appSettings.background.mvUpscale = v;
+                syncMvConditionalRows();
                 if (v && typeof Aria !== 'undefined' && typeof Aria.resetMvUpscaleGuard === 'function') {
                     /* 用户重新打开 = 再给降级闸一次机会（可能是上次偶发卡顿误判） */
                     Aria.resetMvUpscaleGuard();

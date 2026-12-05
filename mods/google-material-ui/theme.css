@@ -81,6 +81,7 @@ html#ariaRoot {
   --md-dock-fg: var(--md-vibrant-dock-fg);
   --md-dock-muted: var(--md-vibrant-dock-muted);
   --md-dock-track: var(--md-vibrant-dock-track);
+  --md-dock-btn-bg: rgba(255, 255, 255, 0.14);
   --md-dock-fab-bg: var(--md-vibrant-fab-bg);
   --md-dock-fab-hover: var(--md-vibrant-fab-hover);
   --md-dock-fab-fg: var(--md-vibrant-fab-fg);
@@ -98,6 +99,7 @@ html#ariaRoot {
   --md-shape-card: 24px;
   --md-shape-sheet: 32px;
   --md-shape-xl: 32px;
+  --md-shape-pill: 22px;
   --md-shape-full: 9999px;
 
   --md-elev-1: 0 1px 3px rgba(0, 0, 0, 0.26), 0 1px 4px 1px rgba(0, 0, 0, 0.14);
@@ -200,6 +202,7 @@ html#ariaRoot[data-aria-mod-mode="light"] {
   --md-vibrant-dock-fg: #280750;
   --md-vibrant-dock-muted: #553480;
   --md-vibrant-dock-track: rgba(40, 7, 80, 0.16);
+  --md-dock-btn-bg: rgba(255, 255, 255, 0.64);
   --md-vibrant-fab-bg: #7636c2;
   --md-vibrant-fab-hover: #6227aa;
   --md-vibrant-fab-fg: #ffffff;
@@ -344,14 +347,27 @@ html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .vie
 html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .line:not(.active) .word,
 html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .line:not(.active) .word-highlight,
 html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .lyric-line:not(.active) {
-  color: rgba(32, 22, 43, 0.44) !important;
-  text-shadow: 0 1px 10px rgba(255, 255, 255, 0.55) !important;
+  color: rgba(28, 20, 40, 0.86) !important;
+  text-shadow: 0 1px 8px rgba(255, 255, 255, 0.62) !important;
+}
+
+/* 浅色模式下 .line 已由 blur-d* 承担距离透明度，拉高近景可读性防止双重乘法过淡 */
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line:not(.active) { opacity: 0.56; }
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line.blur-d1 { opacity: 0.72; }
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line.blur-d2 { opacity: 0.60; }
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line.blur-d3 { opacity: 0.50; }
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line.blur-d4 { opacity: 0.42; }
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line.blur-d5 { opacity: 0.36; }
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line:hover { background-color: rgba(28, 20, 40, 0.06); }
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line-time {
+  background-color: rgba(28, 20, 40, 0.12);
+  color: rgba(28, 20, 40, 0.88);
 }
 
 html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .line.active .word,
 html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .line.active .word.active {
-  color: rgba(32, 22, 43, 0.44) !important;
-  text-shadow: 0 1px 10px rgba(255, 255, 255, 0.55) !important;
+  color: rgba(28, 20, 40, 0.52) !important;
+  text-shadow: 0 1px 10px rgba(255, 255, 255, 0.62) !important;
 }
 
 html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .line.active .word:not(.word-emotion) > .word-highlight {
@@ -504,11 +520,11 @@ html#ariaRoot .aria-tb-nav-btn {
 }
 
 html#ariaRoot .aria-tb-nav-btn:first-child {
-  border-radius: 9999px 6px 6px 9999px !important;
+  border-radius: 18px 6px 6px 18px !important;
 }
 
 html#ariaRoot .aria-tb-nav-btn:last-child {
-  border-radius: 6px 9999px 9999px 6px !important;
+  border-radius: 6px 18px 18px 6px !important;
 }
 
 html#ariaRoot .aria-tb-nav-btn:hover:not(:disabled) {
@@ -792,7 +808,7 @@ html#ariaRoot #ariaWsRail.aria-rail-peek .aria-ws-rail-item {
   height: 48px;
   padding: 0 16px;
   gap: 12px;
-  border-radius: var(--md-shape-full) !important;
+  border-radius: 24px !important;
   color: var(--md-sys-color-on-surface-variant) !important;
   font-size: 14px;
   font-weight: 500 !important;
@@ -900,7 +916,7 @@ html#ariaRoot[data-aria-mod-rail="m3-rail"] body.aria-ws-ready .aria-ws-rail-ite
   width: 56px !important;
   height: 32px !important;
   flex: 0 0 32px !important;
-  border-radius: var(--md-shape-full) !important;
+  border-radius: 16px !important;
   transition:
     background-color 180ms var(--md-spring-effects-fast),
     color 180ms var(--md-spring-effects-fast),
@@ -1145,7 +1161,7 @@ html#ariaRoot .aria-ws-now-cover {
 }
 
 html#ariaRoot body.aria-ws-playing .aria-ws-now-cover {
-  border-radius: 50% !important;
+  border-radius: 27px !important;
 }
 
 html#ariaRoot .aria-ws-now-left:hover .aria-ws-now-cover {
@@ -1437,8 +1453,8 @@ html#ariaRoot .aria-ws-ctrl-row {
 html#ariaRoot .aria-ws-ctrl-btn {
   width: 38px;
   height: 38px;
-  border-radius: var(--md-shape-full) !important;
-  color: var(--md-dock-muted) !important;
+  border-radius: 20px !important;
+  color: var(--md-dock-fg) !important;
   transition:
     transform var(--md-dur-fast) var(--md-spring-spatial-fast),
     border-radius var(--md-dur-fast) var(--md-spring-spatial-fast),
@@ -1449,16 +1465,16 @@ html#ariaRoot .aria-ws-ctrl-btn {
 html#ariaRoot .aria-ws-ctrl-row > .aria-ws-ctrl-btn:not(.is-play) {
   width: 44px;
   height: 40px;
-  background: var(--md-dock-track) !important;
+  background: var(--md-dock-btn-bg, var(--md-dock-track)) !important;
   color: var(--md-dock-fg) !important;
 }
 
 html#ariaRoot .aria-ws-ctrl-row > .aria-ws-ctrl-btn:first-child {
-  border-radius: 9999px 10px 10px 9999px !important;
+  border-radius: 20px 10px 10px 20px !important;
 }
 
 html#ariaRoot .aria-ws-ctrl-row > .aria-ws-ctrl-btn:last-child {
-  border-radius: 10px 9999px 9999px 10px !important;
+  border-radius: 10px 20px 20px 10px !important;
 }
 
 html#ariaRoot .aria-ws-ctrl-btn:hover {
@@ -1704,20 +1720,25 @@ html#ariaRoot .player-container.view-cover:not(.preview-player) .playback-contro
     background-color 180ms var(--md-spring-effects-fast) !important;
 }
 
+html#ariaRoot[data-aria-mod-mode="light"] .player-container.view-cover:not(.preview-player) .playback-controls .control-button:not(.play-button) {
+  background-color: var(--md-sys-color-surface) !important;
+  box-shadow: var(--md-elev-1) !important;
+}
+
 html#ariaRoot .player-container.view-cover:not(.preview-player) .playback-controls .control-button:not(.play-button):hover {
   background-color: var(--md-sys-color-secondary-container) !important;
   color: var(--md-sys-color-on-secondary-container) !important;
-  border-radius: 50% !important;
+  border-radius: clamp(16px, 7.1cqi, 23px) !important;
   transform: scale(1.07) !important;
 }
 
-/* 舞台主播放键：64×64 M3E Large Morphing FAB（50% 全圆 ↔ 28% 方圆，小窗按 cqi 同步缩放不溢出） */
+/* 舞台主播放键：64×64 M3E Large Morphing FAB（全圆 ↔ 18px 方圆，小窗按 cqi 同步缩放不溢出） */
 html#ariaRoot .player-container.view-cover:not(.preview-player) .play-button,
 html#ariaRoot .bottom-play-btn {
   width: clamp(44px, 19.5cqi, 64px) !important;
   min-width: 0 !important;
   height: clamp(44px, 19.5cqi, 64px) !important;
-  border-radius: 50% !important;
+  border-radius: clamp(22px, 9.75cqi, 32px) !important;
   background: var(--md-sys-color-primary) !important;
   color: var(--md-sys-color-on-primary) !important;
   border: none !important;
@@ -1873,8 +1894,8 @@ html#ariaRoot .bottom-collapse-btn {
 }
 
 html#ariaRoot .bottom-btn {
-  border-radius: var(--md-shape-full) !important;
-  background: var(--md-dock-track) !important;
+  border-radius: var(--md-shape-pill) !important;
+  background: var(--md-dock-btn-bg, var(--md-dock-track)) !important;
   border: none !important;
   color: var(--md-dock-fg) !important;
   font-weight: 600 !important;
@@ -1914,7 +1935,7 @@ html#ariaRoot.aria-bright-backdrop .top-action-buttons {
 
 html#ariaRoot .icon-action-btn {
   color: var(--md-dock-fg) !important;
-  border-radius: var(--md-shape-full) !important;
+  border-radius: var(--md-shape-pill) !important;
   transition:
     transform var(--md-dur-fast) var(--md-spring-spatial-fast),
     border-radius var(--md-dur-fast) var(--md-spring-spatial-fast),
@@ -1962,7 +1983,7 @@ html#ariaRoot .lyric-offset-control {
 }
 
 html#ariaRoot .lyric-offset-btn {
-  background: var(--md-dock-track) !important;
+  background: var(--md-dock-btn-bg, var(--md-dock-track)) !important;
   border: none !important;
   color: var(--md-dock-fg) !important;
   font-weight: 600 !important;
@@ -2033,13 +2054,13 @@ html#ariaRoot .rank-tabs .rank-tab {
 html#ariaRoot .source-toggle .source-btn:first-of-type,
 html#ariaRoot .artist-tabs .artist-tab:first-of-type,
 html#ariaRoot .rank-tabs .rank-tab:first-of-type {
-  border-radius: 9999px 10px 10px 9999px !important;
+  border-radius: 20px 10px 10px 20px !important;
 }
 
 html#ariaRoot .source-toggle .source-btn:last-of-type,
 html#ariaRoot .artist-tabs .artist-tab:last-of-type,
 html#ariaRoot .rank-tabs .rank-tab:last-of-type {
-  border-radius: 10px 9999px 9999px 10px !important;
+  border-radius: 10px 20px 20px 10px !important;
 }
 
 html#ariaRoot .source-toggle .source-btn:hover,
@@ -2069,7 +2090,7 @@ html#ariaRoot .source-toggle:not(.aria-seg-ready) > .source-btn.active,
 html#ariaRoot .rank-tabs > .rank-tab.active {
   color: var(--md-sys-color-on-secondary-container) !important;
   font-weight: 700 !important;
-  border-radius: var(--md-shape-full) !important;
+  border-radius: 20px !important;
 }
 
 html#ariaRoot .source-toggle:not(.aria-seg-ready) > .source-btn.active,
@@ -2106,8 +2127,8 @@ html#ariaRoot .rank-back,
 html#ariaRoot .rank-retry,
 html#ariaRoot .pl-batch-all,
 html#ariaRoot .search-pagination .page-btn {
-  border-radius: var(--md-shape-full) !important;
-  background: var(--md-sys-color-surface-container-high) !important;
+  border-radius: var(--md-shape-pill) !important;
+  background: var(--md-sys-color-surface-container-highest) !important;
   border: none !important;
   color: var(--md-sys-color-on-surface) !important;
   font-weight: 600 !important;
@@ -2118,6 +2139,24 @@ html#ariaRoot .search-pagination .page-btn {
     color 180ms var(--md-spring-effects-fast),
     border-radius var(--md-dur-fast) var(--md-spring-spatial-fast),
     transform var(--md-dur-fast) var(--md-spring-spatial-fast) !important;
+}
+
+html#ariaRoot[data-aria-mod-mode="light"] .setting-btn:not(.primary):not(.active):not(.danger):not(:hover),
+html#ariaRoot[data-aria-mod-mode="light"] .mm-btn:not(.is-primary):not(.is-danger):not(:hover),
+html#ariaRoot[data-aria-mod-mode="light"] .hp-action-btn:not(.is-primary):not(:hover),
+html#ariaRoot[data-aria-mod-mode="light"] .hp-more-btn:not(:hover),
+html#ariaRoot[data-aria-mod-mode="light"] .hp-back-btn:not(:hover),
+html#ariaRoot[data-aria-mod-mode="light"] .roam-head-btn:not(.is-primary):not(:hover),
+html#ariaRoot[data-aria-mod-mode="light"] .pl-head-pill:not(.is-accent):not(:hover),
+html#ariaRoot[data-aria-mod-mode="light"] .playlist-create-btn:not(:hover),
+html#ariaRoot[data-aria-mod-mode="light"] .playlist-back-btn:not(:hover),
+html#ariaRoot[data-aria-mod-mode="light"] .playlist-add-btn:not(:hover),
+html#ariaRoot[data-aria-mod-mode="light"] .plm-clear:not(.plm-dedupe):not(:hover),
+html#ariaRoot[data-aria-mod-mode="light"] .aria-ws-back-btn:not(:hover),
+html#ariaRoot[data-aria-mod-mode="light"] .rank-back:not(:hover),
+html#ariaRoot[data-aria-mod-mode="light"] .rank-retry:not(:hover) {
+  background: var(--md-sys-color-surface) !important;
+  box-shadow: inset 0 0 0 1px var(--md-sys-color-outline-variant) !important;
 }
 
 html#ariaRoot .setting-btn:hover,
@@ -2177,7 +2216,7 @@ html#ariaRoot .plm-undo-btn,
 html#ariaRoot .stats-cta-btn,
 html#ariaRoot .stats-ghost-btn.is-accent,
 html#ariaRoot .font-card-btn.apply-btn {
-  border-radius: var(--md-shape-full) !important;
+  border-radius: var(--md-shape-pill) !important;
   background: var(--md-sys-color-secondary-container) !important;
   border: none !important;
   color: var(--md-sys-color-on-secondary-container) !important;
@@ -2203,7 +2242,7 @@ html#ariaRoot .st-btn-ok,
 html#ariaRoot .welcome-btn,
 html#ariaRoot .search-btn,
 html#ariaRoot .aria-empty-btn:not(.is-ghost) {
-  border-radius: var(--md-shape-full) !important;
+  border-radius: var(--md-shape-pill) !important;
   background: var(--md-sys-color-primary) !important;
   border: none !important;
   color: var(--md-sys-color-on-primary) !important;
@@ -2252,7 +2291,7 @@ html#ariaRoot .setting-btn.danger,
 html#ariaRoot .mm-btn.is-danger,
 html#ariaRoot .font-card-btn.delete-btn,
 html#ariaRoot .vr-danger {
-  border-radius: var(--md-shape-full) !important;
+  border-radius: var(--md-shape-pill) !important;
   background: var(--md-sys-color-error-container) !important;
   border: none !important;
   color: var(--md-sys-color-on-error-container) !important;
@@ -2319,7 +2358,7 @@ html#ariaRoot .rank-chip.active,
 html#ariaRoot .mm-chip.active,
 html#ariaRoot .eq-preset.active,
 html#ariaRoot .lp-pill.active {
-  border-radius: var(--md-shape-full) !important;
+  border-radius: 18px !important;
   background: var(--md-sys-color-secondary-container) !important;
   border-color: transparent !important;
   color: var(--md-sys-color-on-secondary-container) !important;
@@ -2806,21 +2845,18 @@ html#ariaRoot.is-software-renderer .player-container.view-vitrail .bottom-contro
 html#ariaRoot.is-software-renderer .player-container.view-prism .bottom-control-bar,
 html#ariaRoot.is-software-renderer .player-container.view-focalcut .bottom-control-bar,
 html#ariaRoot.is-software-renderer .player-container.view-sumi .bottom-control-bar,
-html#ariaRoot.is-software-renderer .player-container.view-abyss .bottom-control-bar,
 html#ariaRoot.is-software-renderer .player-container.view-automaton .bottom-control-bar,
 html#ariaRoot body.perf-low .player-container .bottom-control-bar,
 html#ariaRoot body.perf-low .player-container.view-vitrail .bottom-control-bar,
 html#ariaRoot body.perf-low .player-container.view-prism .bottom-control-bar,
 html#ariaRoot body.perf-low .player-container.view-focalcut .bottom-control-bar,
 html#ariaRoot body.perf-low .player-container.view-sumi .bottom-control-bar,
-html#ariaRoot body.perf-low .player-container.view-abyss .bottom-control-bar,
 html#ariaRoot body.perf-low .player-container.view-automaton .bottom-control-bar,
 html#ariaRoot body.perf-minimal .player-container .bottom-control-bar,
 html#ariaRoot body.perf-minimal .player-container.view-vitrail .bottom-control-bar,
 html#ariaRoot body.perf-minimal .player-container.view-prism .bottom-control-bar,
 html#ariaRoot body.perf-minimal .player-container.view-focalcut .bottom-control-bar,
 html#ariaRoot body.perf-minimal .player-container.view-sumi .bottom-control-bar,
-html#ariaRoot body.perf-minimal .player-container.view-abyss .bottom-control-bar,
 html#ariaRoot body.perf-minimal .player-container.view-automaton .bottom-control-bar,
 html#ariaRoot.is-software-renderer .player-container .top-action-buttons,
 html#ariaRoot body.perf-low .player-container .top-action-buttons,
@@ -2917,12 +2953,60 @@ html#ariaRoot .setting-btn--warn {
   color: var(--md-sys-color-warning) !important;
 }
 
-html#ariaRoot #hwDetails summary {
+html#ariaRoot #hwDetails summary,
+html#ariaRoot summary.settings-fold-inline-summary {
   color: var(--md-sys-color-on-surface-variant) !important;
 }
 
-html#ariaRoot #hwDetails summary:hover {
+html#ariaRoot #hwDetails summary:hover,
+html#ariaRoot summary.settings-fold-inline-summary:hover {
   color: var(--md-sys-color-primary) !important;
+}
+
+html#ariaRoot .settings-mod-quick-card {
+  background: var(--md-sys-color-surface-container-high) !important;
+  border: none !important;
+  border-radius: 18px !important;
+}
+
+html#ariaRoot .settings-mod-quick-eyebrow {
+  color: var(--md-sys-color-primary) !important;
+}
+
+html#ariaRoot .settings-mod-quick-name {
+  color: var(--md-sys-color-on-surface) !important;
+}
+
+html#ariaRoot .settings-mod-quick-desc,
+html#ariaRoot .settings-sub-title,
+html#ariaRoot details.settings-fold > summary.settings-fold-summary::after {
+  color: var(--md-sys-color-on-surface-variant) !important;
+}
+
+html#ariaRoot .settings-fold-badge {
+  background: var(--md-sys-color-surface-container-highest) !important;
+  color: var(--md-sys-color-on-surface-variant) !important;
+}
+
+html#ariaRoot .settings-fold-badge.is-active {
+  background: var(--md-sys-color-secondary-container) !important;
+  color: var(--md-sys-color-on-secondary-container) !important;
+}
+
+html#ariaRoot details.settings-fold-inline,
+html#ariaRoot .settings-sub-title {
+  border-top-color: var(--md-sys-color-outline-variant) !important;
+}
+
+html#ariaRoot .perf-effects-strip {
+  background: var(--md-sys-color-surface-container-low) !important;
+  border: none !important;
+  border-radius: 14px !important;
+}
+
+html#ariaRoot .perf-effect-pill {
+  background: var(--md-sys-color-surface-container-high) !important;
+  color: var(--md-sys-color-on-surface-variant) !important;
 }
 
 html#ariaRoot .settings-hw-extra {
@@ -2941,6 +3025,7 @@ html#ariaRoot .appearance-preview {
 
 html#ariaRoot #lyricPreviewContainer {
   border-radius: 26px !important;
+  clip-path: inset(0 round 26px) !important;
   border: none !important;
   box-shadow: var(--md-elev-2) !important;
 }
@@ -3424,6 +3509,7 @@ html#ariaRoot .mm-card-title,
 html#ariaRoot .mm-schema-row,
 html#ariaRoot .mm-schema-row label,
 html#ariaRoot .mm-schema-row span,
+html#ariaRoot .roam-channel-card,
 html#ariaRoot .roam-banner-title,
 html#ariaRoot .roam-section-title,
 html#ariaRoot .roam-card-name,
@@ -3485,6 +3571,7 @@ html#ariaRoot .stats-block-title {
 }
 
 html#ariaRoot .artist-name,
+html#ariaRoot .roam-channel-card,
 html#ariaRoot .roam-banner-title,
 html#ariaRoot .hp-detail-title,
 html#ariaRoot .stats-persona-title,
@@ -3732,7 +3819,7 @@ html#ariaRoot .lyric-custom-upload-btn {
 html#ariaRoot[data-aria-mod-mode="light"] .lyric-badge.score-high { color: #146c2e !important; background: rgba(20, 108, 46, 0.14) !important; border-color: transparent !important; }
 html#ariaRoot[data-aria-mod-mode="light"] .lyric-badge.score-med  { color: #0b57d0 !important; background: rgba(11, 87, 208, 0.12) !important; border-color: transparent !important; }
 html#ariaRoot[data-aria-mod-mode="light"] .lyric-badge.score-low  { color: #9a5200 !important; background: rgba(154, 82, 0, 0.14) !important; border-color: transparent !important; }
-html#ariaRoot[data-aria-mod-mode="light"] .lyric-badge.feat-word  { color: #6750a4 !important; background: rgba(103, 80, 164, 0.14) !important; border-color: transparent !important; }
+html#ariaRoot[data-aria-mod-mode="light"] .lyric-badge.feat-word  { color: var(--md-sys-color-primary) !important; background: var(--md-sys-color-primary-container) !important; border-color: transparent !important; }
 html#ariaRoot[data-aria-mod-mode="light"] .lyric-badge.feat-trans { color: #006874 !important; background: rgba(0, 104, 116, 0.14) !important; border-color: transparent !important; }
 html#ariaRoot[data-aria-mod-mode="light"] .rec-platform-tencent { color: #0f766e !important; background: rgba(15, 118, 110, 0.12) !important; border-color: transparent !important; }
 html#ariaRoot[data-aria-mod-mode="light"] .rec-platform-netease { color: #b3261e !important; background: rgba(179, 38, 30, 0.12) !important; border-color: transparent !important; }
@@ -3849,6 +3936,7 @@ html#ariaRoot #lyricPreviewContainer .preview-controls-bar {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
   border-top: none !important;
+  border-radius: 0 0 26px 26px !important;
   box-shadow: var(--md-elev-2) !important;
   color: var(--md-dock-fg) !important;
 }
@@ -4169,8 +4257,13 @@ html#ariaRoot .osd-meter-fill {
   background: var(--md-sys-color-primary) !important;
 }
 
-/* 桌面小组件中心跟随 Material 3 Expressive 色彩角色与曲面圆角 */
-html#ariaRoot #desktopWidgetsOverlay {
+/* 桌面小组件中心与旗舰功能弹窗（MV导出/歌词手账/一起听）跟随 Material 3 Expressive 色彩角色与曲面圆角 */
+html#ariaRoot #desktopWidgetsOverlay,
+html#ariaRoot .aria-feature-overlay {
+  --af-ink-1: var(--md-sys-color-on-surface);
+  --af-ink-2: var(--md-sys-color-on-surface-variant);
+  --af-surface: var(--md-sys-color-surface-container-low);
+  --af-border: var(--md-sys-color-outline-variant);
   --dw-ink-1: var(--md-sys-color-on-surface);
   --dw-ink-2: var(--md-sys-color-on-surface-variant);
   --dw-ink-3: var(--md-sys-color-outline);
@@ -4182,7 +4275,8 @@ html#ariaRoot #desktopWidgetsOverlay {
   --dw-on-accent: var(--md-sys-color-on-primary);
 }
 
-html#ariaRoot #desktopWidgetsOverlay .dw-modal {
+html#ariaRoot #desktopWidgetsOverlay .dw-modal,
+html#ariaRoot .aria-feature-overlay .aria-feature-modal {
   background: var(--md-sys-color-surface-container-high) !important;
   border: none !important;
   border-radius: 28px !important;
@@ -4256,4 +4350,159 @@ html#ariaRoot ::-webkit-scrollbar-thumb:hover {
     left: 8px !important;
     right: 8px !important;
   }
+}
+
+/* 进度条时间预览浮签 / 本地逐字胶囊 / 回到当前句胶囊 / 队列与收藏筛选栏 M3E 适配 */
+html#ariaRoot .aria-ws-prog-tip,
+html#ariaRoot .aria-progress-tip {
+  background: var(--md-sys-color-inverse-surface) !important;
+  color: var(--md-sys-color-inverse-on-surface) !important;
+  border: none !important;
+  box-shadow: var(--md-elev-2) !important;
+  border-radius: 10px !important;
+}
+
+html#ariaRoot .aria-ws-prog-tip-lyric,
+html#ariaRoot .aria-progress-tip-lyric {
+  border-left-color: color-mix(in srgb, var(--md-sys-color-inverse-on-surface) 28%, transparent) !important;
+}
+
+html#ariaRoot .plm-filter-bar,
+html#ariaRoot .fav-filter-bar {
+  background: var(--md-sys-color-surface-container-highest) !important;
+  border: 1px solid var(--md-sys-color-outline-variant) !important;
+  border-radius: 999px !important;
+}
+
+html#ariaRoot .plm-filter-bar:focus-within,
+html#ariaRoot .fav-filter-bar:focus-within {
+  border-color: var(--md-sys-color-primary) !important;
+}
+
+html#ariaRoot .plm-filter-input,
+html#ariaRoot .fav-filter-input {
+  color: var(--md-sys-color-on-surface) !important;
+}
+
+html#ariaRoot .plm-filter-input::placeholder,
+html#ariaRoot .fav-filter-input::placeholder,
+html#ariaRoot .plm-filter-ico,
+html#ariaRoot .fav-filter-ico,
+html#ariaRoot .plm-filter-badge,
+html#ariaRoot .fav-filter-badge {
+  color: var(--md-sys-color-on-surface-variant) !important;
+}
+
+html#ariaRoot .plm-filter-clear,
+html#ariaRoot .fav-filter-clear {
+  background: var(--md-sys-color-secondary-container) !important;
+  color: var(--md-sys-color-on-secondary-container) !important;
+}
+
+html#ariaRoot .plm-dedupe {
+  background: var(--md-sys-color-tertiary-container) !important;
+  color: var(--md-sys-color-on-tertiary-container) !important;
+  border-color: transparent !important;
+}
+
+html#ariaRoot .aria-align-hud {
+  background: var(--md-sys-color-surface-container-high) !important;
+  color: var(--md-sys-color-on-surface) !important;
+  border: 1px solid var(--md-sys-color-outline-variant) !important;
+  box-shadow: var(--md-elev-3) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html#ariaRoot .aria-align-hud-msg {
+  color: var(--md-sys-color-on-surface) !important;
+}
+
+html#ariaRoot .aria-align-seg,
+html#ariaRoot .ls-align-seg {
+  background: var(--md-sys-color-surface-container) !important;
+}
+
+html#ariaRoot .aria-align-seg-btn,
+html#ariaRoot .ls-align-seg-btn {
+  color: var(--md-sys-color-on-surface-variant) !important;
+}
+
+html#ariaRoot .aria-align-seg-btn.active,
+html#ariaRoot .ls-align-seg-btn.active {
+  background: var(--md-sys-color-primary) !important;
+  color: var(--md-sys-color-on-primary) !important;
+}
+
+html#ariaRoot .aria-back-to-lyric-btn {
+  background: var(--md-sys-color-secondary-container) !important;
+  color: var(--md-sys-color-on-secondary-container) !important;
+  border: none !important;
+  box-shadow: var(--md-elev-2) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html#ariaRoot .aria-back-to-lyric-btn:hover {
+  background: var(--md-sys-color-primary) !important;
+  color: var(--md-sys-color-on-primary) !important;
+}
+
+/* 快捷键速查指南 M3E 适配 */
+html#ariaRoot .aria-scguide-overlay {
+  background: var(--md-sys-color-scrim) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html#ariaRoot .aria-scguide-modal {
+  background: var(--md-sys-color-surface-container-high) !important;
+  color: var(--md-sys-color-on-surface) !important;
+  border: none !important;
+  border-radius: 28px !important;
+  box-shadow: var(--md-elev-4) !important;
+}
+
+html#ariaRoot .aria-scguide-header,
+html#ariaRoot .aria-scguide-foot {
+  border-color: var(--md-sys-color-outline-variant) !important;
+}
+
+html#ariaRoot .aria-scguide-ico {
+  background: var(--md-sys-color-primary-container) !important;
+  color: var(--md-sys-color-on-primary-container) !important;
+}
+
+html#ariaRoot .aria-scguide-close {
+  color: var(--md-sys-color-on-surface-variant) !important;
+}
+
+html#ariaRoot .aria-scguide-close:hover {
+  background: var(--md-state-hover) !important;
+  color: var(--md-sys-color-on-surface) !important;
+}
+
+html#ariaRoot .aria-scguide-group {
+  background: var(--md-sys-color-surface-container-low) !important;
+  border: none !important;
+  border-radius: 20px !important;
+}
+
+html#ariaRoot .aria-scguide-group-title {
+  color: var(--md-sys-color-primary) !important;
+}
+
+html#ariaRoot .aria-scguide-desc {
+  color: var(--md-sys-color-on-surface) !important;
+}
+
+html#ariaRoot .aria-scguide-kbd {
+  background: var(--md-sys-color-secondary-container) !important;
+  color: var(--md-sys-color-on-secondary-container) !important;
+  border: none !important;
+  border-radius: 8px !important;
+}
+
+html#ariaRoot .aria-scguide-foot {
+  color: var(--md-sys-color-on-surface-variant) !important;
 }

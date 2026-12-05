@@ -504,9 +504,7 @@ export function mountZenSettingsUI(targetHost) {
         group.innerHTML = `
             <div class="settings-group-title">${esc(title)}</div>
             ${rowHTML(STR.scopeLabel, STR.scopeDesc, '')}
-            ${ZEN_SCOPES.map(scopeRowHTML).join('')}
-            ${rowHTML(STR.keyLabel, STR.keyDesc,
-                `<div class="shortcut-key" id="zenShortcutKey" data-shortcut="zen">${esc(keyDisplay(getZenKey()))}</div>`)}`;
+            ${ZEN_SCOPES.map(scopeRowHTML).join('')}`;
         host.appendChild(group);
 
         group.querySelectorAll('[data-zen-scope]').forEach(btn => {
@@ -519,7 +517,6 @@ export function mountZenSettingsUI(targetHost) {
                 applyScopeAttr();
             });
         });
-        bindZenKeyRecorder(group.querySelector('#zenShortcutKey'));
 
         syncZenSettingsUI();
         applyScopeAttr();
@@ -534,16 +531,23 @@ registerSettingsGroup('lyrics', {
     onShow: syncZenSettingsUI,
 });
 
-registerSettingsHook('interface', {
+registerSettingsHook('about', {
     id: 'zen-shortcut-reset',
     order: 40,
     onMount: (sec) => {
+        const chip = sec?.querySelector('#zenShortcutKey');
+        if (chip && !chip.dataset.zenKeyBound) {
+            chip.dataset.zenKeyBound = '1';
+            bindZenKeyRecorder(chip);
+        }
         const resetBtn = sec?.querySelector('#setResetShortcuts');
         if (resetBtn && !resetBtn.dataset.zenResetBound) {
             resetBtn.dataset.zenResetBound = '1';
             resetBtn.addEventListener('click', syncZenSettingsUI);
         }
+        syncZenSettingsUI();
     },
+    onShow: syncZenSettingsUI,
 });
 
 export function syncZenSettingsUI() {

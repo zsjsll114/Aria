@@ -91,7 +91,7 @@ html#ariaRoot.is-zen[data-zen-scope~="top"] .player-container .top-action-button
     }
 }
 
-html#ariaRoot.is-zen[data-zen-scope~="top"] .player-container .top-action-buttons:not(:has(#zenModeBtn:not(.tb-ctl-hidden))) {
+html#ariaRoot.is-zen[data-zen-scope~="top"] body:not(.aria-ws-slim-tb) .player-container .top-action-buttons:not(:has(#zenModeBtn:not(.tb-ctl-hidden))) {
     opacity: 0 !important;
     visibility: hidden !important;
     pointer-events: none !important;

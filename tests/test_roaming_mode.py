@@ -301,6 +301,8 @@ def main():
         page.wait_for_timeout(350)
         settings_state = page.evaluate("""() => {
             const grp = document.getElementById('roamingSettingsGroup');
+            const trigger = document.querySelector('#roamDefaultChannelDd .setting-dropdown-trigger');
+            if (trigger) trigger.click();
             const dd = document.querySelector('#roamDefaultChannelDd .setting-dropdown-item[data-value="explore"]');
             if (dd) dd.click();
             return {

@@ -362,3 +362,61 @@ export function computeNextQueueDecision(ctx = {}) {
         track,
     };
 }
+
+/**
+ * 统计播放队列中的重复曲目数量（按 trackIdentityKey 判定）。
+ * @param {any[]} queue
+ * @returns {number}
+ */
+export function countPlaylistDuplicates(queue) {
+    if (!Array.isArray(queue) || queue.length < 2) return 0;
+    const seen = new Set();
+    let dups = 0;
+    for (let i = 0; i < queue.length; i++) {
+        const key = trackIdentityKey(queue[i]);
+        if (!key) continue;
+        if (seen.has(key)) dups++;
+        else seen.add(key);
+    }
+    return dups;
+}
+
+/**
+ * 队列原地语义去重（纯函数）：
+ * 按 trackIdentityKey 去重；若当前正在播放的曲目存在重复，优先保留当前播放那一项并精确映射新 currentIndex。
+ * @param {any[]} queue
+ * @param {number} [currentIndex=0]
+ * @returns {{ playlist: any[], currentIndex: number, removedCount: number }}
+ */
+export function dedupePlaylistTracks(queue, currentIndex = 0) {
+    if (!Array.isArray(queue) || queue.length === 0) {
+        return { playlist: [], currentIndex: 0, removedCount: 0 };
+    }
+    const safeCur = Number.isInteger(currentIndex) && currentIndex >= 0 && currentIndex < queue.length
+        ? currentIndex
+        : 0;
+    const curKey = trackIdentityKey(queue[safeCur]);
+    const seen = new Set();
+    /** @type {any[]} */
+    const out = [];
+    let newCurrentIndex = 0;
+    let removedCount = 0;
+
+    for (let i = 0; i < queue.length; i++) {
+        const item = queue[i];
+        const key = trackIdentityKey(item);
+        if (curKey && key === curKey && i !== safeCur) {
+            removedCount++;
+            continue;
+        }
+        if (key && seen.has(key)) {
+            removedCount++;
+            continue;
+        }
+        if (key) seen.add(key);
+        if (i === safeCur) newCurrentIndex = out.length;
+        out.push(item);
+    }
+    if (newCurrentIndex >= out.length) newCurrentIndex = Math.max(0, out.length - 1);
+    return { playlist: out, currentIndex: newCurrentIndex, removedCount };
+}

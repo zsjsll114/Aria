@@ -239,7 +239,6 @@ function renderSpotlightHtml(sp) {
         <section class="stats-spotlight">
             ${cover ? `<img class="stats-spot-bg" src="${esc(cover)}" alt="" aria-hidden="true" loading="lazy" onerror="this.remove()">` : ''}
             <div class="stats-spot-cover-wrap ${cover ? '' : 'no-cover'}">
-                <span class="stats-spot-vinyl" aria-hidden="true"></span>
                 ${cover ? `<img class="stats-spot-cover" src="${esc(cover)}" alt="" loading="lazy" onerror="this.parentElement?.classList.add('no-cover');this.remove()">` : ''}
                 <span class="stats-spot-ph">${musicNoteSvg(24)}</span>
             </div>
@@ -253,7 +252,7 @@ function renderSpotlightHtml(sp) {
                 <div class="stats-spot-stat">${metricsHtml}</div>
             </div>
             <button type="button" class="stats-play-cta" id="statsSpotlightPlayBtn">
-                <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><path d="M7 4l13 8-13 8V4z"/></svg>
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><path d="M8 6.82v10.36c0 .79.87 1.27 1.54.84l8.14-5.18a1 1 0 0 0 0-1.69L9.54 5.98A.998.998 0 0 0 8 6.82z"/></svg>
                 <span>${esc(tx('再听一遍'))}</span>
             </button>
         </section>`;

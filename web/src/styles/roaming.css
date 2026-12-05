@@ -277,6 +277,93 @@ html#ariaRoot .roam-hud-layer.is-menu-open .roam-channel-popover {
     max-width: 100%;
 }
 
+/* ---------- 舞台漫游顶部悬浮胶囊 + 频道切换弹窗：浅色模式完整适配 ---------- */
+html#ariaRoot[data-aria-mod-mode="light"] .roam-stage-pill {
+    background: var(--md-sys-color-surface-container-high, rgba(255, 255, 255, 0.84));
+    border-color: var(--md-sys-color-outline-variant, rgba(18, 22, 32, 0.12));
+    box-shadow: 0 12px 30px rgba(18, 22, 32, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.72);
+    color: var(--md-sys-color-on-surface, rgba(18, 22, 32, 0.94));
+}
+
+html#ariaRoot[data-aria-mod-mode="light"] .roam-hud-channel-btn {
+    background: var(--md-sys-color-secondary-container, rgba(var(--aria-accent-rgb), 0.16));
+    box-shadow: inset 0 0 0 1px rgba(var(--aria-accent-rgb), 0.24);
+    color: var(--md-sys-color-on-secondary-container, var(--aria-accent));
+}
+
+html#ariaRoot[data-aria-mod-mode="light"] .roam-hud-channel-btn:hover {
+    background: var(--md-sys-color-primary-container, rgba(var(--aria-accent-rgb), 0.24));
+}
+
+html#ariaRoot[data-aria-mod-mode="light"] .roam-hud-reason {
+    color: var(--md-sys-color-on-surface-variant, rgba(18, 22, 32, 0.72));
+    text-shadow: none;
+}
+
+html#ariaRoot[data-aria-mod-mode="light"] .roam-hud-sep {
+    background: var(--md-sys-color-outline-variant, rgba(18, 22, 32, 0.16));
+}
+
+html#ariaRoot[data-aria-mod-mode="light"] .roam-hud-act {
+    background: rgba(18, 22, 32, 0.06);
+    color: var(--md-sys-color-on-surface, rgba(18, 22, 32, 0.9));
+}
+
+html#ariaRoot[data-aria-mod-mode="light"] .roam-hud-act:hover {
+    background: rgba(18, 22, 32, 0.12);
+}
+
+html#ariaRoot[data-aria-mod-mode="light"] .roam-hud-act.is-dislike:hover {
+    background: rgba(210, 48, 62, 0.14);
+    color: #b8212f;
+}
+
+html#ariaRoot[data-aria-mod-mode="light"] .roam-hud-act.is-liked {
+    background: rgba(210, 48, 62, 0.15);
+    color: #c62838;
+}
+
+html#ariaRoot[data-aria-mod-mode="light"] .roam-hud-act.is-exit {
+    background: transparent;
+    color: var(--md-sys-color-on-surface-variant, rgba(18, 22, 32, 0.68));
+}
+
+html#ariaRoot[data-aria-mod-mode="light"] .roam-hud-act.is-exit:hover {
+    background: rgba(18, 22, 32, 0.09);
+    color: var(--md-sys-color-on-surface, rgba(18, 22, 32, 0.94));
+}
+
+html#ariaRoot[data-aria-mod-mode="light"] .roam-channel-popover {
+    border-color: var(--md-sys-color-outline-variant, rgba(18, 22, 32, 0.14));
+    background: var(--md-sys-color-surface-container-high, rgba(252, 252, 255, 0.92));
+    box-shadow: 0 20px 44px rgba(18, 22, 32, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+}
+
+html#ariaRoot[data-aria-mod-mode="light"] .roam-pop-item {
+    border-color: var(--md-sys-color-outline-variant, rgba(18, 22, 32, 0.1));
+    background: var(--md-sys-color-surface-container-low, rgba(18, 22, 32, 0.04));
+    box-shadow: none;
+    color: var(--md-sys-color-on-surface, rgba(18, 22, 32, 0.94));
+}
+
+html#ariaRoot[data-aria-mod-mode="light"] .roam-pop-item:hover {
+    background: var(--md-sys-color-surface-container, rgba(18, 22, 32, 0.08));
+    border-color: var(--md-sys-color-outline, rgba(18, 22, 32, 0.2));
+}
+
+html#ariaRoot[data-aria-mod-mode="light"] .roam-pop-item.active {
+    background: var(--md-sys-color-secondary-container, rgba(var(--aria-accent-rgb), 0.16));
+    border-color: rgba(var(--aria-accent-rgb), 0.45);
+}
+
+html#ariaRoot[data-aria-mod-mode="light"] .roam-pop-title {
+    color: var(--md-sys-color-on-surface, rgba(18, 22, 32, 0.94));
+}
+
+html#ariaRoot[data-aria-mod-mode="light"] .roam-pop-desc {
+    color: var(--md-sys-color-on-surface-variant, rgba(18, 22, 32, 0.66));
+}
+
 /* ==================== 2. 发现区 · 听歌漫游工作台（#roamingOverlay） ==================== */
 #roamingOverlay > .search-modal {
     display: flex;
@@ -796,4 +883,13 @@ html#ariaRoot.is-software-renderer .roam-hud-reason,
 html#ariaRoot body.perf-low .roam-hud-reason,
 html#ariaRoot body.perf-minimal .roam-hud-reason {
     text-shadow: none;
+}
+
+html#ariaRoot[data-aria-mod-mode="light"].is-software-renderer .roam-stage-pill,
+html#ariaRoot[data-aria-mod-mode="light"].is-software-renderer .roam-channel-popover,
+html#ariaRoot[data-aria-mod-mode="light"] body.perf-low .roam-stage-pill,
+html#ariaRoot[data-aria-mod-mode="light"] body.perf-low .roam-channel-popover,
+html#ariaRoot[data-aria-mod-mode="light"] body.perf-minimal .roam-stage-pill,
+html#ariaRoot[data-aria-mod-mode="light"] body.perf-minimal .roam-channel-popover {
+    background: var(--md-sys-color-surface-container-high, rgba(248, 249, 252, 0.96));
 }

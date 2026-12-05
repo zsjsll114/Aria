@@ -351,16 +351,6 @@ function resolveFontFamilyInner(fontKey) {
                     sumiLandscape: getMS('sumi', 'sumiLandscape', true),
                     sumiSeal: getMS('sumi', 'sumiSeal', true),
                 }),
-                abyss: Object.assign({}, defaultVisModeVar('abyss'), {
-                    fontFamily: getMS('abyss', 'fontFamily', globalFontKey),
-                    showTranslation: getMS('abyss', 'showTranslation', true),
-                    showRomaji: getMS('abyss', 'showRomaji', true),
-                    abyssWorld: getMS('abyss', 'abyssWorld', 'auto'),
-                    abyssIntensity: getMS('abyss', 'abyssIntensity', 1.0),
-                    abyssReactive: getMS('abyss', 'abyssReactive', 1.0),
-                    abyssDof: getMS('abyss', 'abyssDof', true),
-                    abyssParticles: getMS('abyss', 'abyssParticles', true),
-                }),
                 automaton: Object.assign({}, defaultVisModeVar('automaton'), {
                     fontFamily: getMS('automaton', 'fontFamily', globalFontKey),
                     showTranslation: getMS('automaton', 'showTranslation', true),
@@ -1198,6 +1188,23 @@ function resolveFontFamilyInner(fontKey) {
 
         loop() {
             if (!this.isPlaying) return;
+            /* 窗口最小化或切到后台时自动让出 rAF，恢复可见后由 visibilitychange 续跑 */
+            if (typeof document !== 'undefined' && document.hidden) {
+                this._pausedByHidden = true;
+                this.rafId = null;
+                if (!this._visBound) {
+                    this._visBound = true;
+                    document.addEventListener('visibilitychange', () => {
+                        if (!document.hidden && this._pausedByHidden && this.isPlaying && !this._previewsSuspended && !this.rafId) {
+                            this._pausedByHidden = false;
+                            this._lastPreviewFrame = performance.now();
+                            this.rafId = requestAnimationFrame(() => this.loop());
+                        }
+                    });
+                }
+                return;
+            }
+            this._pausedByHidden = false;
             const now = performance.now();
             const e = now - this.startTime;
             /* ★ 预览引擎限频 ~60fps：外观设置开着时预览与主播放器同时存在，预览让步给主画面，
@@ -1481,7 +1488,7 @@ function resolveFontFamilyInner(fontKey) {
                （浮层没打开时它还是会保持 none，见 _syncPreviewRootVisibility。） */
             this._syncPreviewRootVisibility();
             this._wcLastTransform = '';   /* 切模式后 scrollEl 的 transform 可能被其他模式改写，强制相机重写 */
-            this.playerEl.classList.remove('view-cover', 'view-lyrics', 'view-flyin', 'view-wordcloud', 'view-pv', 'view-tempera', 'view-tunnel', 'view-dimension', 'view-letterpress', 'view-neon', 'view-jizura', 'view-prism', 'view-astrolabe', 'view-vitrail', 'view-focalcut', 'view-sumi', 'view-abyss', 'view-automaton', 'view-hakoniwa');
+            this.playerEl.classList.remove('view-cover', 'view-lyrics', 'view-flyin', 'view-wordcloud', 'view-pv', 'view-tempera', 'view-tunnel', 'view-dimension', 'view-letterpress', 'view-neon', 'view-jizura', 'view-prism', 'view-astrolabe', 'view-vitrail', 'view-focalcut', 'view-sumi', 'view-automaton', 'view-hakoniwa');
 
             const ca = this.playerEl.querySelector('.preview-cover-area');
             if (ca) ca.style.display = (mode === 'cover') ? '' : 'none';

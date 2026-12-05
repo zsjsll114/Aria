@@ -23,6 +23,8 @@ fn main() {
             "desktop_widget_click_through",
             "desktop_widget_resize",
             "desktop_widget_focus_main",
+            "desktop_wallpaper_toggle",
+            "desktop_wallpaper_status",
             "reset_mic_permission",
             "open_mic_settings",
             /* 原生音频引擎（Phase 2b）。★ 这个清单必须与 lib.rs 的

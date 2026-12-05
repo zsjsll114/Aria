@@ -15,6 +15,7 @@
 import Aria from './000-aria-ns.js';
 import { audio } from './20-lyrics-render.js';
 import { state } from '../infrastructure/state.js';
+import { registerAudioListener } from '../core/dualDeck.js';
 import { getActiveModStyleIds } from '../core/modRuntime.js';
 import { translatePhrase, applyLanguageToUiRoots } from '../core/i18n.js';
 import { logCatch } from '../services/log.js';
@@ -229,19 +230,34 @@ function readCurrentTrackSnapshot(forceTheme = false) {
         cover = `${window.location.origin}${cover}`;
     }
 
+    const curSec = (audio && Number.isFinite(audio.currentTime)) ? audio.currentTime : ((Number(state.currentTime) || 0) / 1000);
     let lyric = '';
     const lyr = Array.isArray(state.lyrics) ? state.lyrics : globalThis.lyrics;
     const actIdx = typeof state.activeLineIndex === 'number' ? state.activeLineIndex : globalThis.activeLineIndex;
-    if (Array.isArray(lyr) && lyr.length && typeof actIdx === 'number' && actIdx >= 0 && actIdx < lyr.length) {
-        const line = lyr[actIdx];
-        if (line) lyric = String(line.original || line.text || '').trim();
+    if (Array.isArray(lyr) && lyr.length) {
+        if (typeof actIdx === 'number' && actIdx >= 0 && actIdx < lyr.length) {
+            const line = lyr[actIdx];
+            if (line) lyric = String(line.original || line.text || '').trim();
+        }
+        /* 若当前模式未维护 activeLineIndex，按播放时间戳兜底扫描 */
+        if (!lyric) {
+            const curMs = curSec * 1000 + 150;
+            let best = null;
+            for (let i = 0; i < lyr.length; i++) {
+                const ln = lyr[i];
+                if (!ln) continue;
+                const st = Number.isFinite(Number(ln.start)) ? Number(ln.start) : (Number(ln.time || 0) * 1000);
+                if (st <= curMs) best = ln;
+                else break;
+            }
+            if (best) lyric = String(best.original || best.text || '').trim();
+        }
     }
 
     const favBtn = document.getElementById('favoriteBtn') || document.getElementById('ariaWsFavBtn');
     const favorite = Boolean(favBtn && (favBtn.classList.contains('is-favorited') || favBtn.classList.contains('active') || favBtn.getAttribute('aria-pressed') === 'true'));
 
     const playing = Boolean(audio && !audio.paused && !state.isBuffering && !globalThis.isBuffering);
-    const curSec = (audio && Number.isFinite(audio.currentTime)) ? audio.currentTime : ((Number(state.currentTime) || 0) / 1000);
     const durSec = (audio && Number.isFinite(audio.duration) && audio.duration > 0) ? audio.duration : (Number(tr.duration) || 0);
 
     return {
@@ -343,12 +359,6 @@ export async function openDesktopWidget(kind) {
     const def = WIDGET_MAP[kind];
     if (!def) return false;
     const item = cfg[kind] || (cfg[kind] = defaultWidgetEntry());
-    item.enabled = true;
-    saveConfig();
-
-    openKinds.add(kind);
-    syncRuntimeLoops();
-    pushSnapshot(true);
 
     const invoke = getInvoke();
     if (invoke) {
@@ -366,16 +376,40 @@ export async function openDesktopWidget(kind) {
             }
         } catch (e) {
             logCatch(TAG, e);
+            item.enabled = false;
+            openKinds.delete(kind);
+            saveConfig();
+            refreshToolbarBtn();
+            renderModalIfOpen();
+            if (typeof globalThis.showToast === 'function') {
+                globalThis.showToast(tx('无法打开桌面小组件（请确认已使用最新桌面版 Aria）'));
+            }
+            return false;
         }
     } else {
-        /* 浏览器预览模式兜底：打开独立尺寸小窗 */
+        /* 浏览器预览模式兜底：打开独立尺寸小窗，拦截时明确提示而非假显示运行中 */
         try {
             const url = `${window.location.origin}/widget.html?kind=${encodeURIComponent(kind)}`;
             const feat = `width=${def.width + 16},height=${def.height + 36},menubar=no,toolbar=no,location=no,status=no,resizable=yes`;
             const pop = window.open(url, `aria_widget_${kind}`, feat);
-            if (pop) browserPopups.set(kind, pop);
-        } catch (e) { logCatch(TAG, e); }
+            if (!pop) {
+                if (typeof globalThis.showToast === 'function') {
+                    globalThis.showToast(tx('桌面独立悬浮小组件需要 Aria 桌面版，或请在浏览器中允许本页弹出窗口'));
+                }
+                return false;
+            }
+            browserPopups.set(kind, pop);
+        } catch (e) {
+            logCatch(TAG, e);
+            return false;
+        }
     }
+
+    item.enabled = true;
+    saveConfig();
+    openKinds.add(kind);
+    syncRuntimeLoops();
+    pushSnapshot(true);
 
     setTimeout(() => pushSnapshot(true), 320);
     setTimeout(() => pushSnapshot(true), 900);
@@ -448,10 +482,22 @@ async function resetAllWidgetPositions() {
         }
     }
     saveConfig();
+    const invoke = getInvoke();
     const activeList = Array.from(openKinds);
     for (const k of activeList) {
-        await closeDesktopWidget(k);
-        await openDesktopWidget(k);
+        const def = WIDGET_MAP[k];
+        if (!def) continue;
+        if (invoke) {
+            /* 原地复位移位，无需销毁再重建 WebView2，避免同名窗口竞态与闪屏 */
+            await invoke('desktop_widget_open', {
+                kind: k,
+                width: def.width,
+                height: def.height,
+                x: null,
+                y: null,
+                alwaysOnTop: cfg[k]?.alwaysOnTop !== false,
+            }).catch((e) => logCatch(TAG, e));
+        }
     }
     renderModalIfOpen();
 }
@@ -548,10 +594,16 @@ function handleWidgetCommand(msg) {
         saveConfig();
         syncRuntimeLoops();
         refreshToolbarBtn();
+        if (wallpaperActive && openKinds.size === 0) {
+            void toggleWallpaperMode(false);
+        }
         renderModalIfOpen();
         return;
     }
     if (action === 'focus') {
+        if (wallpaperActive) {
+            void toggleWallpaperMode(false);
+        }
         try { window.focus(); } catch (e) { logCatch(TAG, e); }
     }
 }
@@ -610,11 +662,96 @@ function previewArtworkHtml(kind) {
     </div>`;
 }
 
+let wallpaperActive = false;
+let wallpaperAutoSwitchedFromCover = false;
+
+function _applyWallpaperUiState(active) {
+    wallpaperActive = Boolean(active);
+    document.body.classList.toggle('aria-wallpaper-mode', wallpaperActive);
+    if (wallpaperActive) {
+        /* 确保只展示纯净的歌词/视觉舞台，不留 Hub 页面与任何播放控制栏 */
+        try {
+            if (Aria.workspace && typeof Aria.workspace.goStage === 'function') {
+                Aria.workspace.goStage();
+            }
+        } catch (e) { logCatch(TAG, e); }
+        try {
+            const curMode = /** @type {any} */ (globalThis).currentViewMode;
+            if ((!curMode || curMode === 'cover') && typeof /** @type {any} */ (globalThis).switchView === 'function') {
+                wallpaperAutoSwitchedFromCover = true;
+                /** @type {any} */ (globalThis).switchView('lyrics');
+            }
+        } catch (e) { logCatch(TAG, e); }
+    } else if (wallpaperAutoSwitchedFromCover) {
+        wallpaperAutoSwitchedFromCover = false;
+        try {
+            if (typeof /** @type {any} */ (globalThis).switchView === 'function') {
+                /** @type {any} */ (globalThis).switchView('cover');
+            }
+        } catch (e) { logCatch(TAG, e); }
+    }
+}
+
+export async function toggleWallpaperMode(forceState) {
+    const invoke = getInvoke();
+    if (!invoke) {
+        if (typeof globalThis.showToast === 'function') {
+            globalThis.showToast(tx('动态壁纸模式需要 Aria Windows 桌面版'));
+        }
+        return false;
+    }
+    const target = typeof forceState === 'boolean' ? forceState : !wallpaperActive;
+    try {
+        if (target && openKinds.size === 0) {
+            /* 自动唤起灵动音乐岛作为「一键退出壁纸 / 恢复主窗口」的安全浮窗 */
+            await openDesktopWidget('island');
+        }
+        const active = await invoke('desktop_wallpaper_toggle', { enable: target });
+        _applyWallpaperUiState(Boolean(active));
+        if (wallpaperActive) {
+            closeDesktopWidgets();
+            if (typeof globalThis.showToast === 'function') {
+                globalThis.showToast(tx('已进入桌面动态壁纸模式 · 点击小组件「恢复主窗」或关闭小组件可随时退出'));
+            }
+        } else if (typeof globalThis.showToast === 'function') {
+            globalThis.showToast(tx('已退出动态壁纸模式'));
+        }
+        renderModalIfOpen();
+        return wallpaperActive;
+    } catch (e) {
+        logCatch(TAG, e);
+        if (typeof globalThis.showToast === 'function') {
+            globalThis.showToast(tx('切换动态壁纸失败') + ': ' + String(e || ''));
+        }
+        return wallpaperActive;
+    }
+}
+
 function renderModalContent(overlay) {
     const body = overlay.querySelector('#dwModalBody');
     if (!body) return;
     const activeCount = openKinds.size;
-    const cardsHtml = WIDGET_DEFS.map((d) => {
+    const wallpaperCardHtml = `
+        <div class="dw-card dw-card-wallpaper ${wallpaperActive ? 'is-active' : ''}" data-dw-kind="wallpaper">
+            <div class="dw-art dw-art-wallpaper">
+                <div class="dw-mini-wall">
+                    <span class="dw-mini-wall-glow"></span>
+                    <span class="dw-mini-wall-icons"><i></i><i></i><i></i></span>
+                </div>
+            </div>
+            <div class="dw-card-main">
+                <div class="dw-card-head">
+                    <div class="dw-card-title">${esc(tx('桌面动态壁纸模式'))}</div>
+                    <span class="dw-status-pill ${wallpaperActive ? 'is-on' : ''}">${esc(wallpaperActive ? tx('壁纸运行中') : tx('未开启'))}</span>
+                </div>
+                <div class="dw-card-desc">${esc(tx('将 Aria 视觉舞台设为 Windows 桌面动态壁纸（位于图标后方），自动附带悬浮灵动岛方便随时双击还原'))}</div>
+                <div class="dw-card-actions">
+                    <button type="button" class="dw-primary-btn ${wallpaperActive ? 'is-open' : ''}" data-dw-action="wallpaper" data-dw-kind="wallpaper">${esc(wallpaperActive ? tx('退出壁纸') : tx('设为壁纸'))}</button>
+                </div>
+            </div>
+        </div>
+    `;
+    const cardsHtml = wallpaperCardHtml + WIDGET_DEFS.map((d) => {
         const item = cfg[d.kind] || defaultWidgetEntry();
         const isOpen = openKinds.has(d.kind);
         const isLocked = isOpen && Boolean(item.locked);
@@ -675,8 +812,8 @@ function ensureOverlay() {
                 <div class="dw-head-actions">
                     <button type="button" class="dw-ghost-btn" id="dwResetPosBtn">${esc(tx('重置位置'))}</button>
                     <button type="button" class="dw-ghost-btn" id="dwCloseAllBtn">${esc(tx('全部关闭'))}</button>
-                    <button type="button" class="search-close-btn" id="dwCloseModalBtn" aria-label="${esc(tx('关闭'))}">
-                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                    <button type="button" class="search-close" id="dwCloseModalBtn" aria-label="${esc(tx('关闭'))}">
+                        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
                             <line x1="18" y1="6" x2="6" y2="18"></line>
                             <line x1="6" y1="6" x2="18" y2="18"></line>
                         </svg>
@@ -704,7 +841,8 @@ function ensureOverlay() {
         const action = btn.getAttribute('data-dw-action');
         const kind = btn.getAttribute('data-dw-kind');
         if (!kind) return;
-        if (action === 'toggle') toggleDesktopWidget(kind);
+        if (action === 'wallpaper') toggleWallpaperMode();
+        else if (action === 'toggle') toggleDesktopWidget(kind);
         else if (action === 'pin') setWidgetAlwaysOnTop(kind, !(cfg[kind]?.alwaysOnTop !== false));
         else if (action === 'unlock') unlockWidgetClickThrough(kind);
     });
@@ -730,6 +868,14 @@ function renderModalIfOpen() {
 
 export function openDesktopWidgets() {
     const overlay = ensureOverlay();
+    const invoke = getInvoke();
+    if (invoke) {
+        invoke('desktop_wallpaper_status').then((active) => {
+            wallpaperActive = Boolean(active);
+            document.body.classList.toggle('aria-wallpaper-mode', wallpaperActive);
+            renderModalIfOpen();
+        }).catch((e) => logCatch(TAG, e));
+    }
     renderModalContent(overlay);
     overlay.classList.add('visible');
 }
@@ -764,19 +910,24 @@ window.addEventListener('aria:languagechange', () => {
     renderModalIfOpen();
 });
 
-/* 播放事件即时触发快照推送（仅当有开启的小组件时生效） */
-if (audio && typeof audio.addEventListener === 'function') {
-    for (const evName of ['play', 'pause', 'loadedmetadata', 'seeked']) {
-        audio.addEventListener(evName, () => {
-            if (openKinds.size > 0) pushSnapshot(false);
-        });
-    }
+/* 播放事件即时触发快照推送（走 dualDeck 常驻监听，跨 Automix/WASAPI 切轨自动搬运） */
+for (const evName of ['play', 'pause', 'loadedmetadata', 'seeked']) {
+    registerAudioListener(evName, () => {
+        if (openKinds.size > 0) pushSnapshot(false);
+    });
 }
+
+window.addEventListener('aria:wallpaper-change', (ev) => {
+    const active = Boolean(ev && ev.detail && ev.detail.active);
+    _applyWallpaperUiState(active);
+    renderModalIfOpen();
+});
 
 /* 挂载到 Aria 命名空间供命令面板/外部模块调用 */
 Aria.openDesktopWidgets = openDesktopWidgets;
 Aria.closeDesktopWidgets = closeDesktopWidgets;
 Aria.toggleDesktopWidget = toggleDesktopWidget;
+Aria.toggleWallpaperMode = toggleWallpaperMode;
 
 if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', bindEntry);

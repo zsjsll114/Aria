@@ -9,7 +9,7 @@ import { triggerAiAnalysisIfNeeded, updateAiSettingsPreview } from '../services/
 import { state } from '../infrastructure/state.js';
 import { AI_PROVIDERS, EQ_STORAGE_KEY, SETTINGS_STORAGE_KEY } from '../config/constants.js';
 import { createAiProviderIconEl } from '../config/aiProviderIcons.js';
-import { formatTime } from '../utils/formatters.js';
+import { esc, formatTime } from '../utils/formatters.js';
 import { volumePercentToGain } from '../utils/volumeCurve.js';
 import { aiCacheCount } from '../services/aiCache.js';
 import { buildShapeFieldHTML } from '../core/shapeField.js';
@@ -40,6 +40,7 @@ globalThis.recordingShortcut = null;
 
 function initShortcutRecording() {
 document.querySelectorAll('.shortcut-key').forEach(el => {
+                if (el.dataset && el.dataset.customRecorder === '1') return;
                 el?.addEventListener('click', () => {
                     if (recordingShortcut) recordingShortcut.classList.remove('recording');
                     recordingShortcut = el;
@@ -119,13 +120,35 @@ function refreshSettingsUI() {
             if (setAutoPlayNext && appSettings.playback) {
                 setAutoPlayNext.classList.toggle('on', !!appSettings.playback.autoPlayNext);
             }
-            const setFadeInOut = document.getElementById('setFadeInOut');
-            if (setFadeInOut && appSettings.playback) {
-                setFadeInOut.classList.toggle('on', !!appSettings.playback.fadeInOut);
+            const setStartFade = document.getElementById('setStartFade');
+            if (setStartFade && appSettings.playback) {
+                setStartFade.classList.toggle('on', appSettings.playback.startFade !== false);
             }
-            const setAutomix = document.getElementById('setAutomix');
-            if (setAutomix && appSettings.playback) {
-                setAutomix.classList.toggle('on', !!(appSettings.playback.automix && appSettings.playback.automix.enabled));
+            const setHearingGuard = document.getElementById('setHearingGuard');
+            if (setHearingGuard && appSettings.playback) {
+                setHearingGuard.classList.toggle('on', appSettings.playback.hearingGuard !== false);
+            }
+            const setPracticeMode = document.getElementById('setPracticeMode');
+            if (setPracticeMode && appSettings.playback) {
+                const pmOn = appSettings.playback.practiceMode === true;
+                setPracticeMode.classList.toggle('on', pmOn);
+                const prRow = document.getElementById('practiceRateRow');
+                if (prRow) prRow.style.display = pmOn ? '' : 'none';
+            }
+            const setTransitionMode = document.getElementById('setTransitionMode');
+            if (setTransitionMode && appSettings.playback) {
+                const tMode = (appSettings.playback.automix && appSettings.playback.automix.enabled)
+                    ? 'automix'
+                    : (appSettings.playback.fadeInOut ? 'fade' : 'direct');
+                setTransitionMode.querySelectorAll('.setting-btn').forEach(b => {
+                    b.classList.toggle('active', b.dataset.val === tMode);
+                });
+                const fadeRow = document.getElementById('rowFadeDuration');
+                if (fadeRow) fadeRow.style.display = tMode === 'fade' ? '' : 'none';
+                const amRow = document.getElementById('automixModeRow');
+                if (amRow) amRow.style.display = tMode === 'automix' ? '' : 'none';
+                const amSkipRow = document.getElementById('automixSkipAlbumRow');
+                if (amSkipRow) amSkipRow.style.display = tMode === 'automix' ? '' : 'none';
             }
             const setFadeDuration = document.getElementById('setFadeDuration');
             const setFadeDurationVal = document.getElementById('setFadeDurationVal');
@@ -136,12 +159,45 @@ function refreshSettingsUI() {
             const setRetryOnFail = document.getElementById('setRetryOnFail');
             if (setRetryOnFail && appSettings.playback) {
                 setRetryOnFail.classList.toggle('on', !!appSettings.playback.retryOnFail);
+                const rowRc = document.getElementById('rowRetryCount');
+                if (rowRc) rowRc.style.display = appSettings.playback.retryOnFail ? '' : 'none';
             }
             const setRetryCount = document.getElementById('setRetryCount');
             const setRetryCountVal = document.getElementById('setRetryCountVal');
             if (setRetryCount && appSettings.playback) {
                 setRetryCount.value = appSettings.playback.retryCount ?? 2;
                 if (setRetryCountVal) setRetryCountVal.textContent = setRetryCount.value;
+            }
+            const setRememberLastRoute = document.getElementById('setRememberLastRoute');
+            if (setRememberLastRoute && appSettings.interface) {
+                setRememberLastRoute.classList.toggle('on', appSettings.interface.rememberLastRoute !== false);
+            }
+            const setAutoLocalWordAlign = document.getElementById('setAutoLocalWordAlign');
+            if (setAutoLocalWordAlign && appSettings.interface) {
+                setAutoLocalWordAlign.classList.toggle('on', Boolean(appSettings.interface.autoLocalWordAlign));
+            }
+            const setReducedMotion = document.getElementById('setReducedMotion');
+            if (setReducedMotion && appSettings.interface) {
+                setReducedMotion.classList.toggle('on', Boolean(appSettings.interface.reducedMotion));
+            }
+            const setGlobalQuality = document.getElementById('setGlobalQuality');
+            if (setGlobalQuality && appSettings.quality) {
+                const q = appSettings.quality;
+                let activeTier = '';
+                if (q.qqPlayback === '128' && q.neteasePlayback === 'standard' && q.kugouPlayback === '128') activeTier = 'standard';
+                else if (q.qqPlayback === '320' && q.neteasePlayback === 'exhigh' && q.kugouPlayback === '320') activeTier = 'high';
+                else if (q.qqPlayback === 'flac' && q.neteasePlayback === 'lossless' && q.kugouPlayback === 'flac') activeTier = 'lossless';
+                else if ((q.qqPlayback === 'atmos' || q.qqPlayback === 'master') && q.neteasePlayback === 'hires' && q.kugouPlayback === 'high') activeTier = 'hires';
+                setGlobalQuality.querySelectorAll('.setting-btn').forEach(b => {
+                    b.classList.toggle('active', b.dataset.val === activeTier);
+                });
+            }
+            const npBadge = document.getElementById('nowPlayingFoldBadge');
+            if (npBadge && appSettings.nowPlaying) {
+                const enLang = (globalThis.AriaI18n && globalThis.AriaI18n.getLanguage() === 'en-US');
+                const npOn = Boolean(appSettings.nowPlaying.enabled);
+                npBadge.textContent = npOn ? (enLang ? 'Active' : '已启用') : (enLang ? 'Off' : '未启用');
+                npBadge.classList.toggle('is-active', npOn);
             }
 
             // 2. 背景设置
@@ -170,13 +226,25 @@ function refreshSettingsUI() {
             const setSwayAmpVal = document.getElementById('setSwayAmpVal');
             if (setSwayAmp && appSettings.background) {
                 setSwayAmp.value = appSettings.background.swayAmp ?? 12;
-                if (setSwayAmpVal) setSwayAmpVal.textContent = setSwayAmp.value + 'px';
+                if (setSwayAmpVal) setSwayAmpVal.textContent = setSwayAmp.value + '°';
             }
             const setSwayDuration = document.getElementById('setSwayDuration');
             const setSwayDurationVal = document.getElementById('setSwayDurationVal');
             if (setSwayDuration && appSettings.background) {
                 setSwayDuration.value = appSettings.background.swayDuration ?? 16;
                 if (setSwayDurationVal) setSwayDurationVal.textContent = setSwayDuration.value + 's';
+            }
+            if (appSettings.background) {
+                const bgOn = !!appSettings.background.dynamicBg;
+                const swOn = bgOn && !!appSettings.background.swayEnabled;
+                for (const id of ['rowBgBlur', 'rowBgBrightness', 'rowBgSway']) {
+                    const row = document.getElementById(id);
+                    if (row) row.style.display = bgOn ? '' : 'none';
+                }
+                for (const id of ['rowBgSwayAmp', 'rowBgSwayDuration']) {
+                    const row = document.getElementById(id);
+                    if (row) row.style.display = swOn ? '' : 'none';
+                }
             }
             /* MV 动态背景（2026-10-03）：开关默认视为**开**（与 101 的 bgSettings 同口径），
                压暗 percent / 模糊 px 的换算也只在这里写一次。 */
@@ -201,6 +269,20 @@ function refreshSettingsUI() {
             const setMvUpscale = document.getElementById('setMvUpscale');
             if (setMvUpscale && appSettings.background) {
                 setMvUpscale.classList.toggle('on', appSettings.background.mvUpscale !== false);
+            }
+            const setMvSync = document.getElementById('setMvSync');
+            if (setMvSync && appSettings.background) {
+                setMvSync.classList.toggle('on', appSettings.background.mvSync !== false);
+            }
+            if (appSettings.background) {
+                const mvOn = appSettings.background.mvBg !== false;
+                const upOn = mvOn && appSettings.background.mvUpscale !== false;
+                for (const id of ['rowMvDim', 'rowMvBlur', 'rowMvUpscale', 'mvAdvancedFold']) {
+                    const row = document.getElementById(id);
+                    if (row) row.style.display = mvOn ? '' : 'none';
+                }
+                const tierRow = document.getElementById('rowMvUpscaleTier');
+                if (tierRow) tierRow.style.display = upOn ? '' : 'none';
             }
 
             // 3. 界面设置
@@ -589,39 +671,22 @@ function refreshPerformanceUI() {
                 debugBtn.classList.toggle('on', Boolean(appSettings && appSettings.interface && appSettings.interface.perfDebugHud));
             }
 
-            /* 更新当前配置效果显示 */
+            /* 更新当前配置效果紧凑摘要条（单行药丸，替代原 7 行大只读块） */
             const p = PERFORMANCE_PROFILES[profile];
-            const effectsHtml = `
-                <div style="display: flex; justify-content: space-between; margin-bottom: 4px;">
-                    <span style="color: rgba(255,255,255,0.5)" data-i18n="perf.dynamicBg">动态背景</span>
-                    <span>${p.background.dynamicBg ? (p.background.swayEnabled ? (isEn ? 'On (sway)' : '开（带摇摆）') : (isEn ? 'On' : '开')) : (isEn ? 'Off' : '关')}</span>
-                </div>
-                <div style="display: flex; justify-content: space-between; margin-bottom: 4px;">
-                    <span style="color: rgba(255,255,255,0.5)" data-i18n="perf.bgBlur">背景模糊</span>
-                    <span>${p.background.blur}px</span>
-                </div>
-                <div style="display: flex; justify-content: space-between; margin-bottom: 4px;">
-                    <span style="color: rgba(255,255,255,0.5)" data-i18n="perf.lyricBlur">歌词模糊</span>
-                    <span>${p.lyrics.blurLevel}${isEn ? ' lvl' : '级'}</span>
-                </div>
-                <div style="display: flex; justify-content: space-between; margin-bottom: 4px;">
-                    <span style="color: rgba(255,255,255,0.5)" data-i18n="perf.showTrans">显示翻译</span>
-                    <span>${p.lyrics.showTranslation ? yes : no}</span>
-                </div>
-                <div style="display: flex; justify-content: space-between; margin-bottom: 4px;">
-                    <span style="color: rgba(255,255,255,0.5)" data-i18n="perf.showRomaji">显示罗马音</span>
-                    <span>${p.lyrics.showRomaji ? yes : no}</span>
-                </div>
-                <div style="display: flex; justify-content: space-between; margin-bottom: 4px;">
-                    <span style="color: rgba(255,255,255,0.5)" data-i18n="perf.glass">毛玻璃强度</span>
-                    <span>${p.interface.glassStrength}px</span>
-                </div>
-                <div style="display: flex; justify-content: space-between;">
-                    <span style="color: rgba(255,255,255,0.5)" data-i18n="perf.compact">紧凑模式</span>
-                    <span>${p.interface.compactMode ? yes : no}</span>
-                </div>
-            `;
-document.getElementById('profileEffectItems').innerHTML = effectsHtml;
+            const peEl = document.getElementById('profileEffectItems');
+            if (peEl && p) {
+                const bgState = p.background.dynamicBg
+                    ? (p.background.swayEnabled ? (isEn ? 'Dynamic BG · Sway' : '动态背景 · 摇摆') : (isEn ? 'Dynamic BG' : '动态背景'))
+                    : (isEn ? 'Static BG' : '静态背景');
+                const pills = [
+                    bgState,
+                    `${isEn ? 'Blur' : '背景模糊'} ${p.background.blur}px`,
+                    `${isEn ? 'Glass' : '毛玻璃'} ${p.interface.glassStrength}px`,
+                    `${isEn ? 'Lyric Blur' : '歌词模糊'} ${p.lyrics.blurLevel}`,
+                    `${isEn ? 'Trans' : '译文'} ${p.lyrics.showTranslation ? yes : no}`,
+                ];
+                peEl.innerHTML = pills.map((label) => `<span class="perf-effect-pill">${esc(label)}</span>`).join('');
+            }
 
             /* 更新按钮组选中状态 */
             const btnGroup = typeof document !== 'undefined' ? document.getElementById('setPerformanceProfile') : null;
@@ -733,7 +798,7 @@ function importData(data) {
 function showSettingsHint(text) {
             const hint = document.createElement('div');
             hint.textContent = text;
-            hint.style.cssText = 'position:fixed;bottom:30px;left:50%;transform:translateX(-50%);background:rgba(0,0,0,0.8);color:var(--theme-color);padding:8px 20px;border-radius:8px;font-size:13px;z-index:10001;backdrop-filter:blur(20px);transition:opacity 0.3s';
+            hint.style.cssText = 'position:fixed;bottom:84px;left:50%;transform:translateX(-50%);background:rgba(0,0,0,0.82);color:var(--aria-accent, var(--theme-color));padding:8px 20px;border-radius:10px;font-size:13px;z-index:10001;backdrop-filter:blur(20px);transition:opacity 0.3s;pointer-events:none';
             document.body.appendChild(hint);
             setTimeout(() => { hint.style.opacity = '0'; setTimeout(() => hint.remove(), 300); }, 2000);
         }
@@ -787,6 +852,8 @@ if (typeof window !== "undefined") window.addEventListener('load', function() {
             let lastSavedViewMode = '';
 
             function switchView(mode) {
+                /* 已移除的旧模式（abyss）自动平滑回落到 cover */
+                if (mode === 'abyss') mode = 'cover';
                 /* ★ 轻量中性柔光切换提示：取消全屏主题色实底遮罩（避免切玻璃龛等延迟编译模式时全屏闪一下主题色空屏） */
                 const wasFlyin = playerContainer.classList.contains('view-flyin') || currentViewMode === 'flyin';
                 const wasWordcloud = playerContainer.classList.contains('view-wordcloud')
@@ -799,7 +866,7 @@ if (typeof window !== "undefined") window.addEventListener('load', function() {
                 const isManagedVis = !!(mainVisManager && mainVisManager.has(mode));
                 const keepViewLyrics = mode === 'lyrics' || mode === 'flyin' || mode === 'wordcloud';
                 /* ★ 精确差量更新 view-* 类：避免切歌词/飞入/词云时先删再加 view-lyrics 引发额外全树重排 */
-                const removable = ['view-flyin', 'view-wordcloud', 'view-pv', 'view-tunnel', 'view-dimension', 'view-letterpress', 'view-neon', 'view-tempera', 'view-jizura', 'view-prism', 'view-astrolabe', 'view-vitrail', 'view-focalcut', 'view-sumi', 'view-abyss', 'view-automaton', 'view-hakoniwa'];
+                const removable = ['view-flyin', 'view-wordcloud', 'view-pv', 'view-tunnel', 'view-dimension', 'view-letterpress', 'view-neon', 'view-tempera', 'view-jizura', 'view-prism', 'view-astrolabe', 'view-vitrail', 'view-focalcut', 'view-sumi', 'view-automaton', 'view-hakoniwa'];
                 if (!keepViewLyrics) removable.push('view-lyrics');
                 playerContainer.classList.remove(...removable);
                 Array.from(playerContainer.classList).forEach(cls => {
@@ -1185,7 +1252,7 @@ setTimeout(() => { if (typeof flyinAutoScaleFont === 'function') flyinAutoScaleF
                 viewModeOverlay.classList.add('visible');
                 if (!_vmIdlePreloadStarted && mainVisManager && typeof mainVisManager.preload === 'function') {
                     _vmIdlePreloadStarted = true;
-                    const queue = ['vitrail', 'prism', 'jizura', 'astrolabe', 'focalcut', 'sumi', 'abyss', 'automaton'];
+                    const queue = ['vitrail', 'prism', 'jizura', 'astrolabe', 'focalcut', 'sumi', 'automaton'];
                     const sched = typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function'
                         ? (fn) => window.requestIdleCallback(fn, { timeout: 600 })
                         : (fn) => setTimeout(fn, 60);
@@ -1327,17 +1394,33 @@ setTimeout(() => { if (typeof flyinAutoScaleFont === 'function') flyinAutoScaleF
             if (songCover2El) songObserver.observe(songCover2El, { attributes: true, attributeFilter: ['src', 'style'] });
 
             /* ========== 底部进度条同步 ========== */
+            let _lastBottomCurStr = '';
+            let _lastBottomDurStr = '';
+            let _lastBottomPctStr = '';
             function syncBottomProgress() {
                 if (isDraggingBottomProgress || (typeof window !== 'undefined' && window.Aria && window.Aria.__draggingProgress)) return;
+                /* Hub 浏览页覆盖时舞台底栏不可见，跳过冗余 DOM 写入 */
+                if (typeof document !== 'undefined' && document.body && document.body.classList.contains('aria-hub-open')) return;
                 /* ★ Number.isFinite 而非 truthy 判断：在线流未拿到 Content-Length 时
                    duration 是 Infinity——truthy 会放过去，算出 pct=0 并把
                    formatTime(Infinity) 写成「Infinity:NaN」。宁可不写。 */
                 const dur = audio.duration;
                 if (!Number.isFinite(dur) || dur <= 0) return;
-                const pct = (audio.currentTime / dur) * 100;
-                bottomProgressBar.style.width = pct + '%';
-                bottomCurrentTimeEl.textContent = formatTime(audio.currentTime * 1000).replace(/^0/, '');
-                bottomTotalTimeEl.textContent = formatTime(dur * 1000).replace(/^0/, '');
+                const pctStr = ((audio.currentTime / dur) * 100).toFixed(2) + '%';
+                if (pctStr !== _lastBottomPctStr) {
+                    _lastBottomPctStr = pctStr;
+                    bottomProgressBar.style.width = pctStr;
+                }
+                const curStr = formatTime(audio.currentTime * 1000).replace(/^0/, '');
+                if (curStr !== _lastBottomCurStr) {
+                    _lastBottomCurStr = curStr;
+                    bottomCurrentTimeEl.textContent = curStr;
+                }
+                const durStr = formatTime(dur * 1000).replace(/^0/, '');
+                if (durStr !== _lastBottomDurStr) {
+                    _lastBottomDurStr = durStr;
+                    bottomTotalTimeEl.textContent = durStr;
+                }
             }
 
             /* 监听原有进度更新 */
@@ -1378,7 +1461,7 @@ setTimeout(() => { if (typeof flyinAutoScaleFont === 'function') flyinAutoScaleF
             });
             if (typeof document !== "undefined") document.addEventListener('mousemove', (e) => {
                 if (isDraggingBottomProgress) previewBottomProgressFromEvent(e);
-            });
+            }, { passive: true });
             if (typeof document !== "undefined") document.addEventListener('mouseup', () => {
                 if (isDraggingBottomProgress) {
                     isDraggingBottomProgress = false;

@@ -317,3 +317,212 @@
 .settings-registry-slot {
     display: contents;
 }
+
+/* ============================================================
+ * 设置 IA 重构组件：外观模组快捷卡 / 折叠组 / 紧凑性能摘要条 / 动效克制
+ * ============================================================ */
+.settings-mod-quick-card {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 14px 16px;
+    margin-bottom: 10px;
+    border-radius: 14px;
+    background: linear-gradient(135deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.025));
+    border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.settings-mod-quick-info {
+    min-width: 0;
+    flex: 1;
+}
+
+.settings-mod-quick-eyebrow {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    color: var(--aria-accent, #68C79F);
+    margin-bottom: 3px;
+}
+
+.settings-mod-quick-name {
+    font-size: 15px;
+    font-weight: 700;
+    color: rgba(255, 255, 255, 0.94);
+    line-height: 1.3;
+}
+
+.settings-mod-quick-desc {
+    font-size: 12px;
+    color: rgba(255, 255, 255, 0.56);
+    margin-top: 3px;
+    line-height: 1.45;
+}
+
+.settings-mod-quick-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+}
+
+/* 折叠大组（与视觉工坊 .ws-tier 一致） */
+details.settings-fold {
+    interpolate-size: allow-keywords;
+}
+
+details.settings-fold > summary.settings-fold-summary {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    cursor: pointer;
+    user-select: none;
+    list-style: none;
+    outline: none;
+    margin-bottom: 0;
+}
+
+details.settings-fold[open] > summary.settings-fold-summary {
+    margin-bottom: 12px;
+}
+
+details.settings-fold > summary.settings-fold-summary::-webkit-details-marker {
+    display: none;
+}
+
+details.settings-fold > summary.settings-fold-summary::after {
+    content: '▸';
+    margin-left: auto;
+    font-size: 11px;
+    color: rgba(255, 255, 255, 0.45);
+    transition: transform var(--d-base, 200ms) var(--e-enter, ease);
+}
+
+details.settings-fold[open] > summary.settings-fold-summary::after {
+    transform: rotate(90deg);
+}
+
+.settings-fold-badge {
+    font-size: 11px;
+    font-weight: 500;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.07);
+    color: rgba(255, 255, 255, 0.56);
+    letter-spacing: 0.02em;
+}
+
+.settings-fold-badge.is-active {
+    background: color-mix(in srgb, var(--aria-accent, #68C79F) 18%, transparent);
+    color: var(--aria-accent, #68C79F);
+}
+
+.settings-fold-body {
+    padding-top: 2px;
+}
+
+/* 卡片内次级折叠（如按平台音质 / MV 同步 / 自动备份） */
+.settings-group > .setting-row:has(+ details.settings-fold-inline),
+.settings-group > .setting-row:has(+ input + details.settings-fold-inline) {
+    border-bottom: none !important;
+}
+
+details.settings-fold-inline {
+    margin-top: 8px;
+    padding-top: 10px;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    interpolate-size: allow-keywords;
+}
+
+summary.settings-fold-inline-summary {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    user-select: none;
+    list-style: none;
+    outline: none;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.62);
+    padding: 4px 2px;
+    transition: color var(--d-fast, 140ms) ease;
+}
+
+summary.settings-fold-inline-summary::-webkit-details-marker {
+    display: none;
+}
+
+summary.settings-fold-inline-summary::before {
+    content: '▸';
+    display: inline-block;
+    font-size: 10px;
+    transition: transform var(--d-base, 200ms) var(--e-enter, ease);
+}
+
+details.settings-fold-inline[open] > summary.settings-fold-inline-summary::before {
+    transform: rotate(90deg);
+}
+
+summary.settings-fold-inline-summary:hover {
+    color: rgba(255, 255, 255, 0.92);
+}
+
+.settings-fold-inline-body {
+    margin-top: 8px;
+}
+
+.settings-sub-title {
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: rgba(255, 255, 255, 0.5);
+    margin: 12px 0 4px;
+    padding-top: 8px;
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.settings-fold-inline-body > .settings-sub-title:first-child {
+    margin-top: 2px;
+    padding-top: 0;
+    border-top: none;
+}
+
+/* 紧凑性能档位摘要药丸条 */
+.perf-effects-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 2px 0 10px;
+    padding: 8px 10px;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.035);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.perf-effect-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.72);
+    background: rgba(255, 255, 255, 0.06);
+}
+
+/* 动效克制模式（用户主动开启：减弱非必要动画与 3D 卡片倾斜，保留高画质模糊与配色） */
+html#ariaRoot.aria-reduced-motion *,
+html#ariaRoot.aria-reduced-motion *::before,
+html#ariaRoot.aria-reduced-motion *::after {
+    scroll-behavior: auto !important;
+}
+
+html#ariaRoot.aria-reduced-motion .pl-sleeve-card .pl-sleeve-inner,
+html#ariaRoot.aria-reduced-motion .pl-gal-aura,
+html#ariaRoot.aria-reduced-motion .pl-detail-aura,
+html#ariaRoot.aria-reduced-motion .pl-uni-aura {
+    transition-duration: 1ms !important;
+    animation-duration: 1ms !important;
+}

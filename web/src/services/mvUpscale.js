@@ -37,14 +37,45 @@ void main(){
     gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
 }`;
 
-/* 把最终纹理缩放到 canvas。缩放比通常只有 1.0~1.3（Anime4K 已做完主要放大），
-   双线性足够，不值得再上一档 CNN。 */
+/* 把最终纹理按等比 object-fit: cover 裁剪居中绘制到 canvas，杜绝窗口/MV 宽高比不同时的拉伸变形。 */
 const BLIT_FS = `#version 300 es
 precision highp float;
 in vec2 v_uv;
 out vec4 o;
 uniform sampler2D u_tex;
-void main(){ o = vec4(texture(u_tex, v_uv).rgb, 1.0); }`;
+uniform vec2 u_uvScale;
+uniform vec2 u_uvOffset;
+void main(){
+    vec2 uv = v_uv * u_uvScale + u_uvOffset;
+    o = vec4(texture(u_tex, uv).rgb, 1.0);
+}`;
+
+/**
+ * 计算源视频(srcW×srcH)绘制到目标画布(dstW×dstH)时的居中 object-fit: cover UV 裁剪参数
+ * @param {number} srcW
+ * @param {number} srcH
+ * @param {number} dstW
+ * @param {number} dstH
+ * @returns {{ scaleX: number, scaleY: number, offsetX: number, offsetY: number }}
+ */
+export function computeCoverCropUv(srcW, srcH, dstW, dstH) {
+    if (!(srcW > 0 && srcH > 0 && dstW > 0 && dstH > 0)) {
+        return { scaleX: 1, scaleY: 1, offsetX: 0, offsetY: 0 };
+    }
+    const srcAspect = srcW / srcH;
+    const dstAspect = dstW / dstH;
+    if (Math.abs(srcAspect - dstAspect) < 1e-4) {
+        return { scaleX: 1, scaleY: 1, offsetX: 0, offsetY: 0 };
+    }
+    if (srcAspect > dstAspect) {
+        /* 源视频更宽（如 21:9 播在 16:10 屏）：保留全高，左右等量居中裁切 */
+        const scaleX = dstAspect / srcAspect;
+        return { scaleX, scaleY: 1, offsetX: (1 - scaleX) * 0.5, offsetY: 0 };
+    }
+    /* 源视频更高（如 4:3 或竖屏 MV 播在宽屏）：保留全宽，上下等量居中裁切 */
+    const scaleY = srcAspect / dstAspect;
+    return { scaleX: 1, scaleY, offsetX: 0, offsetY: (1 - scaleY) * 0.5 };
+}
 
 /** 缓存能力探测结果（探测本身要建一次 context，别每帧做） */
 /** @type {boolean|null} */
@@ -156,6 +187,8 @@ export function createUpscaler(canvas, tier = 'S') {
     let uniforms = /** @type {any} */ (null);
     /** @type {any} */
     let blitProg = null;
+    /** @type {{ tex: any, uvScale: any, uvOffset: any }} */
+    let blitUniforms = { tex: null, uvScale: null, uvOffset: null };
     /** @type {any} */
     let vao = null;
     try {
@@ -169,6 +202,11 @@ export function createUpscaler(canvas, tier = 'S') {
             g,
         })));
         blitProg = makeProgram(gl, BLIT_FS);
+        blitUniforms = {
+            tex: gl.getUniformLocation(blitProg, 'u_tex'),
+            uvScale: gl.getUniformLocation(blitProg, 'u_uvScale'),
+            uvOffset: gl.getUniformLocation(blitProg, 'u_uvOffset'),
+        };
         vao = gl.createVertexArray();
     } catch (/** @type {any} */ e) {
         logWarn('mvUpscale', '[MV] Anime4K shader 初始化失败: ' + e.message);
@@ -304,13 +342,17 @@ export function createUpscaler(canvas, tier = 'S') {
             gl.drawArrays(gl.TRIANGLES, 0, 3);
         }
 
-        /* 唯一一次不定比缩放：中间结果 → canvas */
+        /* 等比居中 object-fit: cover 输出到 canvas，严格保持源 MV 原始宽高比，杜绝拉伸 */
+        const finSize = sizeOf.get(finalTex) || { w: srcW, h: srcH };
+        const crop = computeCoverCropUv(finSize.w, finSize.h, canvas.width, canvas.height);
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
         gl.viewport(0, 0, canvas.width, canvas.height);
         gl.useProgram(blitProg);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, textures.get(finalTex));
-        gl.uniform1i(gl.getUniformLocation(blitProg, 'u_tex'), 0);
+        gl.uniform1i(blitUniforms.tex, 0);
+        gl.uniform2f(blitUniforms.uvScale, crop.scaleX, crop.scaleY);
+        gl.uniform2f(blitUniforms.uvOffset, crop.offsetX, crop.offsetY);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
         gl.bindVertexArray(null);
 

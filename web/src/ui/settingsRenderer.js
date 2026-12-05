@@ -502,7 +502,7 @@ export function notifyTabShow(tabName) {
  */
 export function renderSettingsBody(bodyEl, options = {}) {
   if (!bodyEl) return;
-  const initialTab = options.initialTab || 'appearance';
+  const initialTab = options.initialTab || 'interface';
   const initialMode = options.initialMode || 'cover';
   const tabs = listSchemaTabs();
   _mountedKeys.clear();

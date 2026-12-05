@@ -227,7 +227,6 @@ function applyModeSettings(mode) {
                     vitrail: { fontSize: 1.0, highlightColor: '#f3d58b', showTranslation: true, showRomaji: true, fontFamily: 'default', vitrailPreset: 'auto', vitrailArchitecture: 'auto', vitrailCamera: 0.85, vitrailLighting: 0.90, vitrailReflection: true, vitrailParticles: true, vitrailParallax: true, vitrailQuality: 'auto' },
                     focalcut: { fontSize: 1.0, highlightColor: '', showTranslation: true, showRomaji: true, fontFamily: 'default', focalcutPolarity: 'auto', focalcutCutRate: 'normal', focalcutSplitLens: true, focalcutCamera: 0.90, focalcutGuides: true, focalcutRackFocus: true },
                     sumi: { fontSize: 1.0, highlightColor: '', showTranslation: true, showRomaji: true, fontFamily: 'default', emotionGlow: 10, sumiPalette: 'auto', sumiLayout: 'auto', sumiBleed: 0.75, sumiGold: 0.72, sumiLandscape: true, sumiSeal: true },
-                    abyss: { fontSize: 1.0, highlightColor: '', showTranslation: true, showRomaji: true, fontFamily: 'default', emotionGlow: 12, abyssWorld: 'auto', abyssIntensity: 1.0, abyssReactive: 1.0, abyssDof: true, abyssParticles: true },
                     automaton: { fontSize: 1.0, highlightColor: '', showTranslation: true, showRomaji: true, fontFamily: 'default', emotionGlow: 10, automatonTheme: 'auto', automatonFlapSpeed: 1.0, automatonGears: 1.0, automatonLens: true, automatonTelemetry: true },
                     hakoniwa: { fontSize: 1.0, highlightColor: '', showTranslation: true, showRomaji: true, fontFamily: 'default', emotionGlow: 10, hakoniwaScene: 'auto', hakoniwaCamera: 'narrative', hakoniwaStyle: 'auto', hakoniwaDensity: 'ultra', hakoniwaDiegetic: true, hakoniwaLyricPos: 'top-left' }
                 };
@@ -333,19 +332,24 @@ function applyModeSettings(mode) {
 function applyThemeColor(color) {
             if (!color || typeof document === 'undefined') return;
             const root = document.documentElement;
-            if (_lastThemeColorApplied === color && root.style.getPropertyValue('--aria-accent') === color) {
+            const modOwnsAccent = root.getAttribute('data-aria-mod-dyncolor') === '1' && Boolean(root.getAttribute('data-aria-mod-id'));
+            if (_lastThemeColorApplied === color && (modOwnsAccent || root.style.getPropertyValue('--aria-accent') === color)) {
                 return;
             }
             _lastThemeColorApplied = color;
-            /* ★ P1（2026-10-05）：写入口统一到 --aria-accent（勿写 --theme-color） */
-            _setRootVarIfChanged(root, '--aria-accent', color);
-            let hex = color.replace('#', '');
-            if (hex.length === 3) hex = hex.split('').map(c => c + c).join('');
-            if (hex.length === 6) {
-                const r = parseInt(hex.slice(0, 2), 16);
-                const g = parseInt(hex.slice(2, 4), 16);
-                const b = parseInt(hex.slice(4, 6), 16);
-                _setRootVarIfChanged(root, '--aria-accent-rgb', `${r}, ${g}, ${b}`);
+            /* ★ L2+ 动态取色模组（M3E / Liquid Glass）启用时由模组全权托管 --aria-accent，
+               避免启动后字体异步注册触发 __reapplyFontSettings 把封面动态色覆盖回静态主题色 */
+            if (!modOwnsAccent) {
+                /* ★ P1（2026-10-05）：写入口统一到 --aria-accent（勿写 --theme-color） */
+                _setRootVarIfChanged(root, '--aria-accent', color);
+                let hex = color.replace('#', '');
+                if (hex.length === 3) hex = hex.split('').map(c => c + c).join('');
+                if (hex.length === 6) {
+                    const r = parseInt(hex.slice(0, 2), 16);
+                    const g = parseInt(hex.slice(2, 4), 16);
+                    const b = parseInt(hex.slice(4, 6), 16);
+                    _setRootVarIfChanged(root, '--aria-accent-rgb', `${r}, ${g}, ${b}`);
+                }
             }
             _setRootVarIfChanged(root, '--vis-theme-color', color);
             _setRootVarIfChanged(root, '--pv-emotion-color', color);
@@ -438,12 +442,13 @@ function applyBackgroundSettings(modeOverride = null) {
             /* 摇摆动画 - 两个层保持同步（无显卡虚拟机或极简档下彻底停止动画，消除每帧旋转消耗） */
             const isMinimal = typeof document !== 'undefined' && document.body && document.body.classList.contains('perf-minimal');
             const isSw = typeof document !== 'undefined' && (document.documentElement.classList.contains('is-software-renderer') || Boolean(window.__isSoftwareRenderer));
-            const animStr = (b.swayEnabled && !isMinimal && !isSw)
+            const isReduced = Boolean(appSettings.interface && appSettings.interface.reducedMotion);
+            const animStr = (b.swayEnabled && !isMinimal && !isSw && !isReduced)
                 ? `bgSway ${b.swayDuration}s ease-in-out infinite`
                 : 'none';
             layers.forEach(bg => { if (bg.style.animation !== animStr) bg.style.animation = animStr; });
 
-            if (b.swayEnabled && !isMinimal && !isSw) {
+            if (b.swayEnabled && !isMinimal && !isSw && !isReduced) {
                 /* 动态注入摇摆幅度（相同规则跳过 CSSOM 写入） */
                 _writeStyleIfChanged('bg-sway-style', `@keyframes bgSway { 0%,100% { transform: rotate(-${b.swayAmp}deg) scale(1.1); } 50% { transform: rotate(${b.swayAmp}deg) scale(1.1); } }`);
             }
@@ -454,6 +459,9 @@ function applyInterfaceSettings() {
             applyThemeColor(i.themeColor);
             applyGlassStrength(i.glassStrength);
             applyFontFamily(i.fontFamily);
+            if (typeof document !== 'undefined' && document.documentElement) {
+                document.documentElement.classList.toggle('aria-reduced-motion', Boolean(i.reducedMotion));
+            }
             try { applyAppearanceTokens(i.appearanceTokens); } catch (e) { logCatch('settingsFontsize', e); }
             let css = '';
             if (i.compactMode) {

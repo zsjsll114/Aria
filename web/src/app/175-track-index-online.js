@@ -7,9 +7,9 @@ import { API_BASE } from '../config/constants.js';
 import { playerConfig } from '../config/defaults.js';
 import { getCoverLayers } from '../infrastructure/dom.js';
 import { detectAndParseLyrics, mergeLyrics } from '../parsers/lyricMerger.js';
-import { checkAudioUrlPlayable, fetchAggSameSongUrl, fetchKugouLyric, fetchKuwoPic, fetchKuwoSearch, fetchKuwoUrl, fetchLyricWithFallback, fetchQQSongMid, fetchSameSongUrlFrom, getKugouPlayInfo, getKuwoPlayInfo, intervalToSec, qqResolveInfo, qqResolveUrl, rankCrossSourceCandidates } from '../services/musicApi.js';
+import { checkAudioUrlPlayable, checkAudioUrlPlayableDetail, fetchAggSameSongUrl, fetchKugouLyric, fetchKuwoPic, fetchKuwoSearch, fetchKuwoUrl, fetchLyricWithFallback, fetchQQSongMid, fetchSameSongUrlFrom, getKugouPlayInfo, getKuwoPlayInfo, intervalToSec, qqResolveInfo, qqResolveUrl, rankCrossSourceCandidates } from '../services/musicApi.js';
 import { getCachedResolvedPlay, invalidateResolvedPlayByTrack, isProviderInCooldown, makeResolveCacheKey, recordProviderFailure, recordProviderSuccess, setCachedResolvedPlay } from '../core/resolveCache.js';
-import { selfhostQQPlayUrl, selfhostNeteasePlayUrl } from './selfhost-runtime.js';
+import { getTrialFallbackUrl, selfhostQQPlayUrl, selfhostNeteasePlayUrl } from './selfhost-runtime.js';
 import { volumePercentToGain } from '../utils/volumeCurve.js';
 import { audio, renderLyrics } from './20-lyrics-render.js';
 import { currentTimeEl, progressEl, searchResultsEl, songArtistEl, songTitleEl, totalTimeEl, volumeBar } from './30-dom-refs.js';
@@ -74,10 +74,12 @@ function _hasLyricContent(d) {
    ★ 2026-09-29 用户裁定：ygking.top 已死（5 音质连续 Failed to fetch，每次白等 ~3s），
    从 QQ 链路整体移除；公网兜底只留 vkeys（/tencent 元数据链 + 播放性探测）。 */
 
-/* QQ：取 mid 与预取链接（/tencent?id= 服务端接口） */
+/* QQ：取 mid 与预取链接（/tencent?id= 服务端接口，带 2.8s 超时防无限挂起） */
 async function _fetchQQMeta(songId, { verbose = false } = {}) {
+    const ctl = new AbortController();
+    const tid = setTimeout(() => ctl.abort(), 2800);
     try {
-        const urlJson = await fetch(`${API_BASE}/tencent?id=${songId}`).then(r => r.json());
+        const urlJson = await fetch(`${API_BASE}/tencent?id=${songId}`, { signal: ctl.signal }).then(r => r.json());
         return {
             mid: (urlJson.code === 200 && urlJson.data && urlJson.data.mid) ? urlJson.data.mid : null,
             url: (urlJson.code === 200 && urlJson.data && urlJson.data.url) ? urlJson.data.url : null
@@ -85,13 +87,15 @@ async function _fetchQQMeta(songId, { verbose = false } = {}) {
     } catch (e) {
         if (verbose) logWarn('trackIndexOnline', '获取 QQ 音乐 mid 失败:', e);
         return { mid: null, url: null };
+    } finally {
+        clearTimeout(tid);
     }
 }
 
-/* byfuns 音质阶梯：网易云公网兜底，串行试错，返回 {url, level} 或 null */
+/* byfuns 音质阶梯：网易云公网兜底，最多试 2 档（目标档 + standard）防长时间卡死，返回 {url, level} 或 null */
 async function _tryByfunsLevels(id, orderedLevels, {
     songId, songName = '', expSec = 0, verbose = false,
-    fetchImpl = fetch, probe = null
+    fetchImpl = fetch, probe = null, onTrial = null
 } = {}) {
     /* 测试注入自定义 fetchImpl 时不受全局冷却态干扰 */
     const useCooldown = fetchImpl === fetch;
@@ -99,14 +103,16 @@ async function _tryByfunsLevels(id, orderedLevels, {
         if (verbose) logInfo('trackIndexOnline', '[Netease] byfuns 处于冷却期，跳过并直落外链/跨源');
         return null;
     }
-    const ping = probe || ((url, sid, _ref, sec) => checkAudioUrlPlayable(url, sid, _ref, sec));
-    for (const level of orderedLevels) {
+    const levelsToTry = (useCooldown && orderedLevels.length > 2)
+        ? [orderedLevels[0], orderedLevels.includes('standard') ? 'standard' : orderedLevels[orderedLevels.length - 1]]
+        : orderedLevels;
+    for (const level of levelsToTry) {
         const controller = new AbortController();
-        /* ★ 3.5s 超时（2026-09-22）：byfuns 公网上游经常整体失联，8s×5 档拖死播放链 */
-        const timeout = setTimeout(() => controller.abort(), 3500);
+        /* ★ 2.4s 超时：byfuns 公网上游经常整体失联，严控总等待时间 */
+        const timeout = setTimeout(() => controller.abort(), 2400);
         try {
             const resp = await fetchImpl(`https://api.byfuns.top/1/?id=${id}&level=${level}`, { signal: controller.signal });
-            if (typeof resp.status === 'number' && (resp.status === 429 || resp.status >= 500)) {
+            if (typeof resp.status === 'number' && (resp.status === 401 || resp.status === 403 || resp.status === 429 || resp.status >= 500)) {
                 if (useCooldown && recordProviderFailure('byfuns', `HTTP ${resp.status}`)) break;
                 continue;
             }
@@ -115,9 +121,13 @@ async function _tryByfunsLevels(id, orderedLevels, {
             /* byfuns API 返回纯文本直链（非 JSON），需校验是有效URL */
             if (text && text.startsWith('http')) {
                 const u = text.trim();
-                /* VIP 歌 byfuns 常给 30s 试听链，探测整曲时长后不合格则换下一音质/跨源 */
-                if (await ping(u, songId, '', expSec)) {
-                    return { url: u, level };
+                /* VIP 歌 byfuns 常给 30s 试听链，探测整曲时长后不合格则暂存试听兜底并继续 */
+                if (probe) {
+                    if (await probe(u, songId, '', expSec)) return { url: u, level };
+                } else {
+                    const detail = await checkAudioUrlPlayableDetail(u, songId, '', expSec);
+                    if (detail.ok) return { url: u, level };
+                    if (detail.preview && typeof onTrial === 'function') onTrial(u, 'byfuns');
                 }
                 if (verbose) logWarn('trackIndexOnline', `byfuns API ${level} 为试听/不可播，换下一音质`);
             }
@@ -135,16 +145,24 @@ async function _tryByfunsLevels(id, orderedLevels, {
 }
 
 /* 网易云：自建 /song/url/v1 直链优先（本机秒回），失败返回 null */
-async function _tryNeteaseSelfhost(id, level, { songName = '', songId = '', expSec = 0, verifyWithProbe = false } = {}) {
+async function _tryNeteaseSelfhost(id, level, { songName = '', songId = '', expSec = 0, verifyWithProbe = false, onTrial = null } = {}) {
     const ctl = new AbortController();
-    const tid = setTimeout(() => ctl.abort(), 8000);
+    const tid = setTimeout(() => ctl.abort(), 4500);
     try {
         const url = await selfhostNeteasePlayUrl(id, level, ctl.signal, { expSec });
-        if (!url) return null;
-        /* ★ JSON 已带 freeTrialInfo 与 time 时长校验；首放直接秒出，仅在 _isRetry 重试时再发服务器探测 */
-        if (verifyWithProbe && expSec && !(await checkAudioUrlPlayable(url, songId, 'https://music.163.com/', expSec))) {
-            logWarn('trackIndexOnline', `[Netease] 自建直链为试听/不可播（期望约 ${Math.round(expSec)}s），走公网阶梯: ${songName || songId || id}`);
+        if (!url) {
+            const shTrial = getTrialFallbackUrl('netease', id);
+            if (shTrial && typeof onTrial === 'function') onTrial(shTrial, 'selfhostNetease');
             return null;
+        }
+        /* ★ JSON 已带 freeTrialInfo 与 time 时长校验；首放直接秒出，仅在 _isRetry 重试时再发服务器探测 */
+        if (verifyWithProbe && expSec) {
+            const detail = await checkAudioUrlPlayableDetail(url, songId, 'https://music.163.com/', expSec);
+            if (!detail.ok) {
+                if (detail.preview && typeof onTrial === 'function') onTrial(url, 'selfhostNetease');
+                logWarn('trackIndexOnline', `[Netease] 自建直链为试听/不可播（期望约 ${Math.round(expSec)}s），走公网阶梯: ${songName || songId || id}`);
+                return null;
+            }
         }
         logInfo('trackIndexOnline', '[Netease] 自建 song/url/v1 直链命中:', songName || songId || id);
         return url;
@@ -188,13 +206,18 @@ function _crossKuwoChannelOf(hit, direct = false) {
     return tbl[p] || (direct ? 'kuwo' : 'crossKuwo');
 }
 
-/* 跨源同名歌：酷狗 / 网易云 → 返回 {url, cover, provider} 或 null */
-async function _resolveSameSong(platform, songName, singer, { songId, expSec = 0, verbose = false } = {}) {
+/* 跨源同名歌：酷狗 / 网易云 / QQ → 返回 {url, cover, provider} 或 null（同时回调暂存试听） */
+async function _resolveSameSong(platform, songName, singer, { songId, expSec = 0, verbose = false, onTrial = null } = {}) {
     try {
         const same = await fetchSameSongUrlFrom(platform, songName, singer || '', { expSec });
         if (same && same.url) {
-            if (await checkAudioUrlPlayable(same.url, songId, '', expSec)) {
+            const ref = (platform === 'tencent' || platform === 'qq') ? 'https://y.qq.com/' : (platform === 'netease' ? 'https://music.163.com/' : '');
+            const chk = await checkAudioUrlPlayableDetail(same.url, songId, ref, expSec);
+            if (chk.ok) {
                 return { url: same.url, cover: same.cover || '', provider: same.provider || '' };
+            }
+            if (chk.preview && typeof onTrial === 'function') {
+                onTrial(same.url, same.provider || platform);
             }
             if (verbose) logWarn('trackIndexOnline', `[跨源] ${platform} 同名歌链接探测不可播，继续下一源`);
         }
@@ -202,22 +225,68 @@ async function _resolveSameSong(platform, songName, singer, { songId, expSec = 0
     return null;
 }
 
-/* 兜底尾部：酷我同名歌（严格歌名+歌手+时长过滤，依次尝试前2个可信候选）→ 返回 {url, cover, provider} 或 null */
-async function _resolveKuwoByName(songName, singer, { songId, expSec = 0, verbose = false } = {}) {
+/* 兜底尾部：酷我同名歌（仅直连酷我，禁止递归再查 QQ；带探测）→ 返回 {url, cover, provider} 或 null */
+async function _resolveKuwoByName(songName, singer, { songId, expSec = 0, verbose = false, onTrial = null } = {}) {
     try {
         const query = [songName, singer].filter(Boolean).join(' ').trim();
         const kwList = await fetchKuwoSearch(query, 8, 1);
         const matched = rankCrossSourceCandidates(kwList, songName, singer || '', { expSec });
         for (const kwBest of matched.slice(0, 2)) {
             if (!kwBest || !kwBest.id) continue;
-            const kwInfo = await getKuwoPlayInfo(String(kwBest.id), songName, singer || '');
-            if (kwInfo && kwInfo.url && await checkAudioUrlPlayable(kwInfo.url, songId, '', expSec)) {
-                return { url: kwInfo.url, cover: kwInfo.cover || '', provider: kwInfo.provider || 'kuwo' };
+            const kwInfo = await getKuwoPlayInfo(String(kwBest.id), songName, singer || '', { directOnly: true });
+            if (kwInfo && kwInfo.url) {
+                const chk = await checkAudioUrlPlayableDetail(kwInfo.url, songId, '', expSec);
+                if (chk.ok) {
+                    return { url: kwInfo.url, cover: kwInfo.cover || '', provider: kwInfo.provider || 'kuwo' };
+                }
+                if (chk.preview && typeof onTrial === 'function') onTrial(kwInfo.url, 'crossKuwo');
             }
             if (verbose) logWarn('trackIndexOnline', `[跨源] 酷我候选 ${kwBest.song} - ${kwBest.singer} 不可播，尝试下一匹配`);
         }
     } catch (e) { /* 酷我兜底失败，放弃 */ }
     return null;
+}
+
+/* 通用并发竞速（硬上限 budgetMs）：先命中有效对象者胜出，超时自动收束 */
+async function _raceFirstValid(taskFns, budgetMs = 5000) {
+    if (!Array.isArray(taskFns) || !taskFns.length) return null;
+    const tasks = taskFns.map((fn) => (async () => {
+        const res = await fn();
+        if (res && res.url) return res;
+        throw new Error('miss');
+    })());
+    let timerId = null;
+    const timeoutGuard = new Promise((resolve) => {
+        timerId = setTimeout(() => resolve(null), budgetMs);
+    });
+    const firstHit = Promise.any(tasks).catch(() => null);
+    try {
+        return await Promise.race([firstHit, timeoutGuard]);
+    } finally {
+        if (timerId) clearTimeout(timerId);
+    }
+}
+
+/* 跨源并发竞速兜底（硬上限 5.0s）：把原先 3 个平台 35~60s 串行轮询收敛到 ≤5.0s，先命中整曲者胜出 */
+async function _resolveCrossSourceRace(platforms, songName, singer, { songId, expSec = 0, verbose = false, budgetMs = 5000, onTrial = null } = {}) {
+    if (!songName || !Array.isArray(platforms) || !platforms.length) return null;
+    const fns = platforms.map((plat) => async () => {
+        const hit = plat === 'kuwo'
+            ? await _resolveKuwoByName(songName, singer || '', { songId, expSec, verbose, onTrial })
+            : await _resolveSameSong(plat, songName, singer || '', { songId, expSec, verbose, onTrial });
+        return (hit && hit.url) ? { ...hit, _racePlatform: plat } : null;
+    });
+    return await _raceFirstValid(fns, budgetMs);
+}
+
+function _channelForRaceHit(hit) {
+    if (!hit) return 'crossNetease';
+    const p = hit._racePlatform;
+    if (p === 'kugou') return 'crossKugou';
+    if (p === 'netease') return _crossNeteaseChannelOf(hit);
+    if (p === 'tencent' || p === 'qq') return _crossQQChannelOf(hit);
+    if (p === 'kuwo') return _crossKuwoChannelOf(hit, false);
+    return 'crossNetease';
 }
 
 function _qualityKeyForSource(source) {
@@ -426,73 +495,53 @@ async function fetchPlayUrlForPreload(songId, songMid, source, songName, durSec,
                         }
                     }
                 }
-                /* 跨源同名歌兜底（与 loadOnlineSong 主链一致）：酷狗 → 网易云 → 酷我（用户规定的退回链尾部） */
+                /* 跨源同名歌兜底（并发竞速，避免后台预载长时间占满连接池） */
                 if (!playUrl && songName) {
-                    const hit = await _resolveSameSong('kugou', songName, singer || '', { songId, expSec });
-                    if (hit) { playUrl = hit.url; resolvedChannel = 'crossKugou'; }
-                }
-                if (!playUrl && songName) {
-                    const hit = await _resolveSameSong('netease', songName, singer || '', { songId, expSec });
-                    if (hit) { playUrl = hit.url; resolvedChannel = _crossNeteaseChannelOf(hit); }
-                }
-                /* 兜底尾部：酷我同名歌（搜索 → 官方取链，带探测） */
-                if (!playUrl && songName) {
-                    const hit = await _resolveKuwoByName(songName, singer || '', { songId, expSec });
-                    if (hit) { playUrl = hit.url; resolvedChannel = _crossKuwoChannelOf(hit, false); }
+                    const hit = await _resolveCrossSourceRace(['netease', 'kugou', 'kuwo'], songName, singer || '', { songId, expSec, budgetMs: 4500 });
+                    if (hit) { playUrl = hit.url; resolvedChannel = _channelForRaceHit(hit); }
                 }
             } else if (normSrc === 'netease') {
                 const userLevel = (appSettings.quality && appSettings.quality.neteasePlayback) || 'exhigh';
                 const QUALITY_LEVELS = ['hires', 'lossless', 'exhigh', 'higher', 'standard'];
                 const orderedLevels = [userLevel, ...QUALITY_LEVELS.filter(q => q !== userLevel)];
                 const expSec = durSec || 0;
-                /* ★ 上游参考项目 对齐：本机自建网易云 /song/url/v1 一次直链优先（本机+登录cookie 秒回），
-                   自建离线才走公网 byfuns 串行音质试错
-                   ★ 2026-10-07 补 expSec：上一步刚算好却没传下来，
-                   于是**预加载这条**仍会把 30 秒试听链当"D+"的备用地址存起来
-                   （主链与预加载同口径）。 */
                 if (!playUrl) {
                     playUrl = await _tryNeteaseSelfhost(songId, userLevel, { songName, songId, expSec });
                     if (playUrl) resolvedChannel = 'selfhostNetease';
                 }
                 if (!playUrl) {
-                    const hit = await _tryByfunsLevels(songId, orderedLevels, { songId, songName, expSec });
-                    if (hit) { playUrl = hit.url; resolvedChannel = 'byfuns'; }
-                }
-                if (!playUrl) {
-                    const outerUrl = `https://music.163.com/song/media/outer/url?id=${songId}`;
-                    if (await checkAudioUrlPlayable(outerUrl, songId, 'https://music.163.com/', expSec)) {
-                        playUrl = outerUrl;
-                        resolvedChannel = 'neteaseOuter';
+                    const preNmTasks = [
+                        async () => {
+                            const hit = await _tryByfunsLevels(songId, orderedLevels, { songId, songName, expSec });
+                            return hit ? { url: hit.url, _ch: 'byfuns' } : null;
+                        },
+                        async () => {
+                            const outerUrl = `https://music.163.com/song/media/outer/url?id=${songId}`;
+                            return (await checkAudioUrlPlayable(outerUrl, songId, 'https://music.163.com/', expSec))
+                                ? { url: outerUrl, _ch: 'neteaseOuter' }
+                                : null;
+                        },
+                    ];
+                    if (songName) {
+                        preNmTasks.push(async () => {
+                            const hit = await _resolveCrossSourceRace(['tencent', 'kugou', 'kuwo'], songName, singer, { songId, expSec, budgetMs: 4500 });
+                            return hit ? { url: hit.url, _ch: _channelForRaceHit(hit) } : null;
+                        });
                     }
-                }
-                if (!playUrl && songName) {
-                    const hit = await _resolveSameSong('tencent', songName, singer, { songId, expSec });
-                    if (hit) { playUrl = hit.url; resolvedChannel = _crossQQChannelOf(hit); }
-                }
-                if (!playUrl && songName) {
-                    const hit = await _resolveSameSong('kugou', songName, singer, { songId, expSec });
-                    if (hit) { playUrl = hit.url; resolvedChannel = 'crossKugou'; }
-                }
-                if (!playUrl && songName) {
-                    const hit = await _resolveKuwoByName(songName, singer, { songId, expSec });
-                    if (hit) { playUrl = hit.url; resolvedChannel = _crossKuwoChannelOf(hit, false); }
+                    const win = await _raceFirstValid(preNmTasks, 4500);
+                    if (win) { playUrl = win.url; resolvedChannel = win._ch; }
                 }
             } else if (normSrc === 'kugou') {
                 const expSec = durSec || 0;
                 const userQuality = (appSettings.quality && appSettings.quality.kugouPlayback) || '320';
-                const kgInfo = await getKugouPlayInfo(songMid || songId, songName, singer, userQuality);
+                const kgInfo = await getKugouPlayInfo(songMid || songId, songName, singer, userQuality, { directOnly: true });
                 if (kgInfo && kgInfo.url && await checkAudioUrlPlayable(kgInfo.url, songId, '', expSec)) {
                     playUrl = kgInfo.url;
                     resolvedChannel = kgInfo.provider || 'kugou';
                 }
-                const _kgTriedNetease = !!(kgInfo && (kgInfo.provider === 'selfhostNetease' || kgInfo.provider === 'byfuns' || kgInfo.provider === 'neteaseOuter'));
-                if (!playUrl && songName && !_kgTriedNetease) {
-                    const hit = await _resolveSameSong('netease', songName, singer, { songId, expSec });
-                    if (hit) { playUrl = hit.url; resolvedChannel = _crossNeteaseChannelOf(hit); }
-                }
                 if (!playUrl && songName) {
-                    const hit = await _resolveKuwoByName(songName, singer, { songId, expSec });
-                    if (hit) { playUrl = hit.url; resolvedChannel = _crossKuwoChannelOf(hit, false); }
+                    const hit = await _resolveCrossSourceRace(['tencent', 'netease', 'kuwo'], songName, singer, { songId, expSec, budgetMs: 4500 });
+                    if (hit) { playUrl = hit.url; resolvedChannel = _channelForRaceHit(hit); }
                 }
             } else if (isExtraSource(normSrc)) {
                 const exRes = await resolveExtraSource(normSrc, {
@@ -659,8 +708,8 @@ async function preloadNextSong() {
                 if (!myFlag.aborted) {
                     nextSongPreload = preloadData;
                     logInfo('trackIndexOnline', '[Preload] 预加载完成:', preloadTitle, { hasUrl: !!preloadData.url, hasLyrics: !!preloadData.lyricData, hasChorus: !!preloadData.chorusSegments, hasAI: !!preloadData.aiTheme });
-                    /* ★ 邻近曲目 [next 2, prev 1] 轻预热进 LRU 取链缓存，快切连按直接零等待 */
-                    const neighborIndices = _getNeighborWarmIndices(nextIdx);
+                    /* ★ 仅当下一首预载命中时再轻预热邻近曲目，避免全网受限时后台连续空转占满连接池 */
+                    const neighborIndices = preloadData.url ? _getNeighborWarmIndices(nextIdx) : [];
                     for (const idx of neighborIndices) {
                         if (myFlag.aborted) break;
                         const t = playlist[idx];
@@ -911,6 +960,13 @@ document.querySelectorAll('.chorus-marker').forEach(el => {
                 /* 获取播放链接 */
                 let playUrl;
                 let extraResolveErr = '';
+                let trialFallback = null;
+                let isTrialFallbackPlay = false;
+                const rememberTrial = (u, ch) => {
+                    if (!trialFallback && u && String(u).startsWith('http')) {
+                        trialFallback = { url: String(u), channel: ch || 'trialFallback' };
+                    }
+                };
                 const hasTrustedDirectUrl = !!(songInfo.url && (
                     songInfo.source === 'local'
                     || songInfo.isRandomApi
@@ -936,31 +992,16 @@ document.querySelectorAll('.chorus-marker').forEach(el => {
                     if (_cachedPlayHit.songMid && !songInfo.mid) songInfo.mid = _cachedPlayHit.songMid;
                     logInfo('trackIndexOnline', `[ResolveCache] 命中缓存直链 (${_cachedPlayHit.channel || 'cache'}): ${songInfo.song}`);
                 } else if (effSource === 'kugou') {
-                    /* 酷狗音乐：通过 hash 获取播放直链（含多源回退与用户音质参数） */
+                    /* 酷狗音乐：先直连酷狗官方 playInfo（≤2.8s，不走旧隐藏 40s 串行回退），未得整曲立刻并发竞速跨源 */
                     const hash = songInfo.hash || songMid || songId;
                     const expSec = _expectedDurationSec(songInfo);
                     const userQuality = (appSettings.quality && appSettings.quality.kugouPlayback) || '320';
-                    const kgInfo = await getKugouPlayInfo(hash, songInfo.song || songInfo.title || songInfo.name, songInfo.singer || songInfo.artist, userQuality);
+                    const kgInfo = await getKugouPlayInfo(hash, songInfo.song || songInfo.title || songInfo.name, songInfo.singer || songInfo.artist, userQuality, { directOnly: true });
                     if (kgInfo && kgInfo.url) {
-                        /* VIP 未开通时酷狗常给 30s 试听链，须探测整曲时长后决定是否回退跨源 */
-                        if (await checkAudioUrlPlayable(kgInfo.url, songId, '', expSec)) {
+                        const kgChk = await checkAudioUrlPlayableDetail(kgInfo.url, songId, '', expSec);
+                        if (kgChk.ok) {
                             playUrl = kgInfo.url;
-                            const kgProv = kgInfo.provider || 'kugou';
-                            const KG_CHANNEL = {
-                                kugou: 'kugou',
-                                selfhostQQ: 'selfhostQQ',
-                                selfhostNetease: 'selfhostNetease',
-                                qqResolve: 'qqResolve',
-                                vkeysPrefetch: 'vkeysPrefetch',
-                                byfuns: 'crossNetease',
-                                neteaseOuter: 'crossNetease',
-                            };
-                            recordResolveHit(KG_CHANNEL[kgProv] || 'kugou', playUrl,
-                                kgProv === 'kugou' ? userQuality : '');
-                            if (kgProv !== 'kugou') {
-                                logInfo('trackIndexOnline',
-                                    `[KuGou] 官方直链不可用，跨源 ${kgProv} 命中: ${songInfo.song}`);
-                            }
+                            recordResolveHit('kugou', playUrl, userQuality);
                             if (kgInfo.mvHash && !songInfo.mvHash) songInfo.mvHash = kgInfo.mvHash;
                             if (kgInfo.cover && !songInfo.cover) {
                                 songInfo.cover = kgInfo.cover;
@@ -969,22 +1010,18 @@ document.querySelectorAll('.chorus-marker').forEach(el => {
                             }
                             logInfo('trackIndexOnline', `酷狗音乐获取成功: ${songInfo.song}`);
                         } else {
-                            logWarn('trackIndexOnline', `[KuGou] ${songInfo.song} 链接为试听/不可播，回退跨源`);
-                        }
-                    }
-                    const _kgTriedNetease = !!(kgInfo && (kgInfo.provider === 'selfhostNetease' || kgInfo.provider === 'byfuns' || kgInfo.provider === 'neteaseOuter'));
-                    if (!playUrl && songInfo.song && !_kgTriedNetease) {
-                        const kgSame = await fetchSameSongUrlFrom('netease', songInfo.song, songInfo.singer || '').catch(() => null);
-                        if (kgSame && kgSame.url && await checkAudioUrlPlayable(kgSame.url, songId, '', expSec)) {
-                            playUrl = kgSame.url;
-                            recordResolveHit(_crossNeteaseChannelOf(kgSame), playUrl);
+                            if (kgChk.preview) rememberTrial(kgInfo.url, 'kugou');
+                            logWarn('trackIndexOnline', `[KuGou] ${songInfo.song} 链接为试听/不可播，并发竞速跨源`);
                         }
                     }
                     if (!playUrl && songInfo.song) {
-                        const kwHit = await _resolveKuwoByName(songInfo.song, songInfo.singer || '', { songId, expSec, verbose: true });
-                        if (kwHit) {
-                            playUrl = kwHit.url;
-                            recordResolveHit(_crossKuwoChannelOf(kwHit, false), playUrl);
+                        const kgRaceHit = await _resolveCrossSourceRace(['tencent', 'netease', 'kuwo'], songInfo.song, songInfo.singer || '', {
+                            songId, expSec, verbose: true, budgetMs: 5000, onTrial: rememberTrial,
+                        });
+                        if (kgRaceHit) {
+                            playUrl = kgRaceHit.url;
+                            recordResolveHit(_channelForRaceHit(kgRaceHit), playUrl);
+                            if (kgRaceHit.cover && !songInfo.cover) songInfo.cover = kgRaceHit.cover;
                         }
                     }
                 } else if (effSource === 'kuwo') {
@@ -1043,121 +1080,130 @@ document.querySelectorAll('.chorus-marker').forEach(el => {
                        任何失败/未启用/未登录返回 null，安全落回下方原链
                        ★ 传期望整曲时长，无 VIP 账号拿到的 30s 试听链会被判不可播并回退 */
                     const shDurSec = _expectedDurationSec(songInfo);
+                    /* 步骤0+1 并行发射：QQ 自建与本地解析池(vkeys q8/q10/q14 + 官方)同时起跑；
+                       有绿钻 VIP 时自建胜出，无 VIP 时解析池 ~300ms 直接接棒，绝不白等自建 2 秒后再起解析池 */
                     if (effectiveMid && !playUrl) {
-                        const shUrl = await selfhostQQPlayUrl(effectiveMid, userQuality, songInfo.mediaMid || '');
-                        if (shUrl && await checkAudioUrlPlayable(shUrl, songId, 'https://y.qq.com/', shDurSec)) {
-                            playUrl = shUrl;
-                            recordResolveHit('selfhostQQ', playUrl, userQuality);
-                            logInfo('trackIndexOnline', `[SelfHost] QQ 自建服务命中: ${songInfo.song}`);
-                        } else if (shUrl) {
-                            logWarn('trackIndexOnline', '[SelfHost] QQ 自建服务链接探测不可播/试听，落回原链');
+                        const qqPrimaryWin = await _raceFirstValid([
+                            async () => {
+                                const shUrl = await selfhostQQPlayUrl(effectiveMid, userQuality, songInfo.mediaMid || '');
+                                if (!shUrl) return null;
+                                const shChk = await checkAudioUrlPlayableDetail(shUrl, songId, 'https://y.qq.com/', shDurSec);
+                                if (shChk.ok) return { _kind: 'selfhostQQ', url: shUrl };
+                                if (shChk.preview) rememberTrial(shUrl, 'selfhostQQ');
+                                logWarn('trackIndexOnline', '[SelfHost] QQ 自建服务链接探测不可播/试听，交棒解析池');
+                                return null;
+                            },
+                            async () => {
+                                const info = await qqResolveInfo(effectiveMid, shDurSec, userQuality, { onTrial: rememberTrial });
+                                return info ? { _kind: 'qqResolve', url: info.url, info } : null;
+                            },
+                        ], 5200);
+                        if (qqPrimaryWin) {
+                            if (qqPrimaryWin._kind === 'selfhostQQ') {
+                                playUrl = qqPrimaryWin.url;
+                                recordResolveHit('selfhostQQ', playUrl, userQuality);
+                                logInfo('trackIndexOnline', `[SelfHost] QQ 自建服务命中: ${songInfo.song}`);
+                            } else if (qqPrimaryWin.info) {
+                                playUrl = qqPrimaryWin.url;
+                                recordResolveHit('qqResolve', playUrl, qqPrimaryWin.info.quality, {
+                                    provider: qqPrimaryWin.info.provider, ext: qqPrimaryWin.info.ext, cached: qqPrimaryWin.info.cached, tried: qqPrimaryWin.info.tried,
+                                });
+                                logInfo('trackIndexOnline', `[QQResolve] 本地解析池命中: ${songInfo.song}`);
+                            }
                         }
                     } else if (!effectiveMid && !playUrl) {
                         logWarn('trackIndexOnline', `[SelfHost] 缺 QQ mid，自建取链被跳过（也未能从 /api/qq/mid 或 /tencent?id= 补齐）: ${songInfo.song} / ${songInfo.singer || ''}`);
                     }
-                    if (effectiveMid && !playUrl) {
-                        const durSec = _expectedDurationSec(songInfo);
-                        const info = await qqResolveInfo(effectiveMid, durSec, userQuality);
-                        if (info) {
-                            playUrl = info.url;
-                            recordResolveHit('qqResolve', playUrl, info.quality, {
-                                provider: info.provider, ext: info.ext, cached: info.cached, tried: info.tried,
-                            });
-                            logInfo('trackIndexOnline', `[QQResolve] 本地解析池命中: ${songInfo.song}`);
-                        }
-                    }
-
-                    /* ★ 2026-09-29：ygking.top 音质阶梯已移除（上游死亡，5 音质连续
-                       Failed to fetch 每次白等 ~3s）。解析池未命中直接落 vkeys。 */
-
-                    /* 步骤2: 解析池失败，回退到 vkeys.cn 接口 */
+                    /* 步骤2: QQ 主链与解析池均未得整曲时，并发竞速 vkeys 预取 + 跨源同名歌(网易/酷狗/酷我) */
                     if (!playUrl) {
-                        /* vkeys 试听链常对VIP歌不可播，须先探测再采用（用户策略核心闭环） */
-                        if (vkeysUrl && await checkAudioUrlPlayable(vkeysUrl, songId, 'https://y.qq.com/')) {
-                            playUrl = vkeysUrl;
-                            recordResolveHit('vkeysPrefetch', playUrl);
-                            logInfo('trackIndexOnline', `vkeys 预取链接可用: ${songInfo.song}`);
-                        } else if (vkeysUrl) {
-                            logWarn('trackIndexOnline', 'vkeys 预取链接探测不可播(疑似失效/试听链)，走跨源');
-                        } else {
-                            const fetchController = new AbortController();
-                            const fetchTimeout = setTimeout(() => fetchController.abort(), 4500);
-                            try {
-                                const urlJson = await fetch(`${API_BASE}/tencent?id=${songId}`, { signal: fetchController.signal }).then(r => r.json());
-                                const fetchedUrl = (urlJson.code === 200 && urlJson.data && urlJson.data.url) ? urlJson.data.url : null;
-                                if (fetchedUrl && await checkAudioUrlPlayable(fetchedUrl, songId, 'https://y.qq.com/')) {
-                                    playUrl = fetchedUrl;
-                                    recordResolveHit('vkeys', playUrl);
-                                    logInfo('trackIndexOnline', `vkeys 获取成功: ${songInfo.song}`);
-                                } else if (fetchedUrl) {
-                                    logWarn('trackIndexOnline', 'vkeys 返回链接探测不可播，走跨源');
-                                }
-                            } catch (fetchErr) {
-                                logWarn('trackIndexOnline', 'QQ音乐 vkeys 请求失败:', fetchErr);
-                            } finally {
-                                clearTimeout(fetchTimeout);
+                        const qqFallbackTasks = [];
+                        if (vkeysUrl) {
+                            qqFallbackTasks.push(async () => {
+                                const vkChk = await checkAudioUrlPlayableDetail(vkeysUrl, songId, 'https://y.qq.com/', shDurSec);
+                                if (vkChk.ok) return { _kind: 'vkeysPrefetch', url: vkeysUrl };
+                                if (vkChk.preview) rememberTrial(vkeysUrl, 'vkeysPrefetch');
+                                return null;
+                            });
+                        }
+                        if (songInfo.song) {
+                            for (const plat of ['netease', 'kugou', 'kuwo']) {
+                                qqFallbackTasks.push(async () => {
+                                    const hit = plat === 'kuwo'
+                                        ? await _resolveKuwoByName(songInfo.song, songInfo.singer || '', { songId, expSec: shDurSec, verbose: true, onTrial: rememberTrial })
+                                        : await _resolveSameSong(plat, songInfo.song, songInfo.singer || '', { songId, expSec: shDurSec, verbose: true, onTrial: rememberTrial });
+                                    return (hit && hit.url) ? { _kind: 'cross', ...hit, _racePlatform: plat } : null;
+                                });
+                            }
+                        }
+                        const qqWin = await _raceFirstValid(qqFallbackTasks, 6000);
+                        if (qqWin) {
+                            if (qqWin._kind === 'vkeysPrefetch') {
+                                playUrl = qqWin.url;
+                                recordResolveHit('vkeysPrefetch', playUrl);
+                                logInfo('trackIndexOnline', `vkeys 预取链接可用: ${songInfo.song}`);
+                            } else {
+                                playUrl = qqWin.url;
+                                recordResolveHit(_channelForRaceHit(qqWin), playUrl);
+                                if (qqWin.cover && !songInfo.cover) songInfo.cover = qqWin.cover;
                             }
                         }
                     }
-                    /* 步骤3-5: QQ/vkeys 均取不到或不可播，走退回链：酷狗 → 网易云 → 酷我 */
-                    if (!playUrl) {
-                        logWarn('trackIndexOnline', 'QQ源全部失败，尝试酷狗同名歌...');
-                        const kgHit = await _resolveSameSong('kugou', songInfo.song, songInfo.singer, { songId, expSec: shDurSec, verbose: true });
-                        if (kgHit) { playUrl = kgHit.url; recordResolveHit('crossKugou', playUrl); if (kgHit.cover && !songInfo.cover) songInfo.cover = kgHit.cover; }
-                    }
-                    if (!playUrl) {
-                        logWarn('trackIndexOnline', '酷狗也未命中，尝试网易云同名歌...');
-                        const ncmHit = await _resolveSameSong('netease', songInfo.song, songInfo.singer, { songId, expSec: shDurSec, verbose: true });
-                        if (ncmHit) { playUrl = ncmHit.url; recordResolveHit(_crossNeteaseChannelOf(ncmHit), playUrl); if (ncmHit.cover && !songInfo.cover) songInfo.cover = ncmHit.cover; }
-                    }
-                    if (!playUrl) {
-                        logWarn('trackIndexOnline', '网易云也未命中，最后尝试酷我同名歌...');
-                        const kwHit = await _resolveKuwoByName(songInfo.song, songInfo.singer, { songId, expSec: shDurSec, verbose: true });
-                        if (kwHit) { playUrl = kwHit.url; recordResolveHit(_crossKuwoChannelOf(kwHit, false), playUrl); if (kwHit.cover && !songInfo.cover) songInfo.cover = kwHit.cover; }
-                    }
                 } else if (effSource === 'netease') {
-                    /* 网易云：★ 上游参考项目 对齐先试本机自建 /song/url/v1 直链（秒回），失败再走公网 byfuns 音质阶梯 */
+                    /* 网易云：★ 先试本机自建 /song/url/v1 直链（秒回），未得整曲时把 byfuns / 外链 / 跨源(QQ/酷狗/酷我) 合并单轮并发竞速（≤5.0s） */
                     const userLevel = (appSettings.quality && appSettings.quality.neteasePlayback) || 'exhigh';
                     const QUALITY_LEVELS = ['hires', 'lossless', 'exhigh', 'higher', 'standard'];
                     const orderedLevels = [userLevel, ...QUALITY_LEVELS.filter(q => q !== userLevel)];
                     const nmExpSec = _expectedDurationSec(songInfo);
                     if (!playUrl) {
-                        playUrl = await _tryNeteaseSelfhost(songId, userLevel, { songName: songInfo.song, songId, expSec: nmExpSec, verifyWithProbe: !!_isRetry });
+                        playUrl = await _tryNeteaseSelfhost(songId, userLevel, {
+                            songName: songInfo.song, songId, expSec: nmExpSec, verifyWithProbe: !!_isRetry, onTrial: rememberTrial,
+                        });
                         if (playUrl) recordResolveHit('selfhostNetease', playUrl, userLevel);
                     }
                     if (!playUrl) {
-                        const byfHit = await _tryByfunsLevels(songId, orderedLevels, {
-                            songId, songName: songInfo.song, expSec: nmExpSec, verbose: true
-                        });
-                        if (byfHit) {
-                            playUrl = byfHit.url;
-                            recordResolveHit('byfuns', playUrl, byfHit.level);
-                            logInfo('trackIndexOnline', `byfuns API 获取成功 (音质: ${byfHit.level}): ${songInfo.song}`);
+                        const nmFallbackTasks = [
+                            async () => {
+                                const byfHit = await _tryByfunsLevels(songId, orderedLevels, {
+                                    songId, songName: songInfo.song, expSec: nmExpSec, verbose: true, onTrial: rememberTrial,
+                                });
+                                return byfHit ? { _kind: 'byfuns', url: byfHit.url, level: byfHit.level } : null;
+                            },
+                        ];
+                        /* 若自建未明确返回试听，同时竞速网易云官方外链；已确认 VIP 试听时跳过必败外链省一次探测 */
+                        if (!trialFallback) {
+                            nmFallbackTasks.push(async () => {
+                                const outerUrl = `https://music.163.com/song/media/outer/url?id=${songId}`;
+                                const outerChk = await checkAudioUrlPlayableDetail(outerUrl, songId, 'https://music.163.com/', nmExpSec);
+                                if (outerChk.ok) return { _kind: 'neteaseOuter', url: outerUrl };
+                                if (outerChk.preview) rememberTrial(outerUrl, 'neteaseOuter');
+                                return null;
+                            });
                         }
-                    }
-                    /* byfuns 全部失败时，仅在探测确认非 404/试听后才采用网易云外链，否则放行跨源兜底 */
-                    if (!playUrl) {
-                        const outerUrl = `https://music.163.com/song/media/outer/url?id=${songId}`;
-                        if (await checkAudioUrlPlayable(outerUrl, songId, 'https://music.163.com/', nmExpSec)) {
-                            logWarn('trackIndexOnline', 'byfuns API 全部音质失败，网易云外链可用，已启用');
-                            playUrl = outerUrl;
-                            recordResolveHit('neteaseOuter', playUrl);
-                        } else {
-                            logWarn('trackIndexOnline', 'byfuns API 全部音质失败且网易云外链不可播/试听，尝试跨源兜底');
+                        if (songInfo.song) {
+                            for (const plat of ['tencent', 'kugou', 'kuwo']) {
+                                nmFallbackTasks.push(async () => {
+                                    const hit = plat === 'kuwo'
+                                        ? await _resolveKuwoByName(songInfo.song, songInfo.singer || '', { songId, expSec: nmExpSec, verbose: true, onTrial: rememberTrial })
+                                        : await _resolveSameSong(plat, songInfo.song, songInfo.singer || '', { songId, expSec: nmExpSec, verbose: true, onTrial: rememberTrial });
+                                    return (hit && hit.url) ? { _kind: 'cross', ...hit, _racePlatform: plat } : null;
+                                });
+                            }
                         }
-                    }
-                    /* VIP 试听/外链不可播时跨源兜底：QQ(自建优先) → 酷狗 → 酷我 */
-                    if (!playUrl && songInfo.song) {
-                        const qqHit = await _resolveSameSong('tencent', songInfo.song, songInfo.singer, { songId, expSec: nmExpSec });
-                        if (qqHit) { playUrl = qqHit.url; recordResolveHit(_crossQQChannelOf(qqHit), playUrl); }
-                    }
-                    if (!playUrl && songInfo.song) {
-                        const kgHit = await _resolveSameSong('kugou', songInfo.song, songInfo.singer, { songId, expSec: nmExpSec });
-                        if (kgHit) { playUrl = kgHit.url; recordResolveHit('crossKugou', playUrl); }
-                    }
-                    if (!playUrl && songInfo.song) {
-                        const kwHit = await _resolveKuwoByName(songInfo.song, songInfo.singer, { songId, expSec: nmExpSec });
-                        if (kwHit) { playUrl = kwHit.url; recordResolveHit(_crossKuwoChannelOf(kwHit, false), playUrl); }
+                        const nmWin = await _raceFirstValid(nmFallbackTasks, 6000);
+                        if (nmWin) {
+                            if (nmWin._kind === 'byfuns') {
+                                playUrl = nmWin.url;
+                                recordResolveHit('byfuns', playUrl, nmWin.level);
+                                logInfo('trackIndexOnline', `byfuns API 获取成功 (音质: ${nmWin.level}): ${songInfo.song}`);
+                            } else if (nmWin._kind === 'neteaseOuter') {
+                                playUrl = nmWin.url;
+                                recordResolveHit('neteaseOuter', playUrl);
+                            } else {
+                                playUrl = nmWin.url;
+                                recordResolveHit(_channelForRaceHit(nmWin), playUrl);
+                                if (nmWin.cover && !songInfo.cover) songInfo.cover = nmWin.cover;
+                            }
+                        }
                     }
                 } else if (isExtraSource(effSource)) {
                     /* 新增 8 平台严格走本机 GitHub 仓库侧车 / 自建直连，绝不回退公网第三方代理 */
@@ -1187,6 +1233,16 @@ document.querySelectorAll('.chorus-marker').forEach(el => {
                         clearTimeout(fetchTimeout);
                     }
                 }
+                /* ★ 最终试听保底：全部整曲与跨源均无 VIP 权限时，直接播放暂存的官方试听片段，绝不白等 1 分钟再报失败 */
+                if (!playUrl && trialFallback && trialFallback.url) {
+                    playUrl = trialFallback.url;
+                    isTrialFallbackPlay = true;
+                    recordResolveHit(trialFallback.channel || 'trialFallback', playUrl, 'preview');
+                    logWarn('trackIndexOnline', `[TrialFallback] 全平台无整曲权限，启用试听片段: ${songInfo.song}`);
+                    if (!preloadOnly && typeof setHint === 'function') {
+                        setHint('当前曲目需平台会员，已播放试听片段');
+                    }
+                }
                 if (!playUrl) {
                     /* 静默预加载（如启动预加载首曲）取链失败时仅回退 preloadedSongReady=null，不挂起前台重试 */
                     if (preloadOnly) { preloadedSongReady = null; return; }
@@ -1204,7 +1260,7 @@ document.querySelectorAll('.chorus-marker').forEach(el => {
                 /* 代际检查：网络请求期间用户可能已切歌，放弃本次加载 */
                 if (gen !== playbackGeneration) return;
 
-                if (_resolveCacheKey && !hasTrustedDirectUrl && !(_cachedPlayHit && _cachedPlayHit.url)
+                if (_resolveCacheKey && !isTrialFallbackPlay && !hasTrustedDirectUrl && !(_cachedPlayHit && _cachedPlayHit.url)
                     && playUrl.startsWith('http') && !playUrl.includes('music.163.com/song/media/outer/')) {
                     setCachedResolvedPlay(_resolveCacheKey, {
                         url: playUrl,

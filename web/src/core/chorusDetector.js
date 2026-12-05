@@ -139,7 +139,9 @@ function _computeBandEnergy(samples, fftSize, hopSize, numBands) {
             var mag = Math.sqrt(rv * rv + iv * iv);
             var bandIdx = Math.min(numBands - 1, Math.floor(b / binsPerBand));
             bands[bandIdx] = /** @type {number} */ (bands[bandIdx]) + mag;
-            totalEnergy += mag;
+            /* ★ 人声/主旋律临场频段（~300Hz–4.5kHz，band 1..9）加权 1.45×，削弱纯底鼓/低频隆隆对副歌判定的误导 */
+            var weight = (bandIdx >= 1 && bandIdx <= 9) ? 1.45 : (bandIdx === 0 ? 0.65 : 0.9);
+            totalEnergy += mag * weight;
         }
         frames.push({ bands: bands, energy: totalEnergy });
     }
@@ -436,15 +438,34 @@ function _identifyChorus(frames, hopSize, sampleRate, duration, onProgress) {
         log('    [' + vs.label + '] ' + vs.start.toFixed(1) + 's - ' + vs.end.toFixed(1) + 's (能量=' + vs.energy.toFixed(3) + ')');
     }
 
-    /* ─── 第7步：频谱重复检测 ─── */
+    /* ─── 第7步：去均值频谱对比重复检测（消除所有段落因共同频谱倾斜导致的 0.95 假阳性相似度） ─── */
+    var meanSig = new Array(NUM_BANDS).fill(0);
+    for (var msI = 0; msI < valid.length; msI++) {
+        var msSeg = /** @type {Segment} */ (valid[msI]);
+        for (var msB = 0; msB < NUM_BANDS; msB++) {
+            meanSig[msB] += (msSeg.signature[msB] || 0);
+        }
+    }
+    if (valid.length > 0) {
+        for (var msB2 = 0; msB2 < NUM_BANDS; msB2++) meanSig[msB2] /= valid.length;
+    }
+    var centeredSigs = valid.map(function(s) {
+        return s.signature.map(function(v, idx) { return v - (meanSig[idx] || 0); });
+    });
+
     /** @type {number[]} */
     var repetitionCount = new Array(valid.length).fill(0);
     for (var ri = 0; ri < valid.length; ri++) {
         var sri = /** @type {Segment} */ (valid[ri]);
+        var csRi = centeredSigs[ri] || sri.signature;
         for (var rj = ri + 1; rj < valid.length; rj++) {
             var srj = /** @type {Segment} */ (valid[rj]);
-            var sim = _cosineSim(sri.signature, srj.signature);
-            if (sim > 0.88) {
+            /* 副歌复现通常至少相隔 20 秒 */
+            if (srj.start - sri.start < 20) continue;
+            var rawSim = _cosineSim(sri.signature, srj.signature);
+            var diffSim = _cosineSim(csRi, centeredSigs[rj] || srj.signature);
+            /* 同时要求原始频谱相近且去均值特征同向（真正同结构段落而非泛相似） */
+            if (rawSim > 0.90 && diffSim > 0.42) {
                 repetitionCount[ri] = /** @type {number} */ (repetitionCount[ri]) + 1;
                 repetitionCount[rj] = /** @type {number} */ (repetitionCount[rj]) + 1;
             }
@@ -458,27 +479,31 @@ function _identifyChorus(frames, hopSize, sampleRate, duration, onProgress) {
         }
     }
 
-    /* ─── 第8步：高潮判定（收紧：高能量必须同时满足重复，或能量极高）─── */
+    /* ─── 第8步：高潮判定（引入结构位置先验：排除前 10% 前奏与后 7% 尾奏淡出，拒绝普通主歌误标）─── */
     /** @type {ChorusSegment[]} */
     var chorusSegments = [];
     for (var ci = 0; ci < valid.length; ci++) {
         var seg3 = /** @type {Segment} */ (valid[ci]);
         var rep3 = /** @type {number} */ (repetitionCount[ci]);
+        var midRatio = ((seg3.start + seg3.end) * 0.5) / Math.max(1, duration);
+        var segDur3 = seg3.end - seg3.start;
+        /* 跳过纯前奏（中点在 10% 以前）与尾奏淡出（起点在 92% 以后） */
+        if (duration > 40 && (midRatio < 0.10 || seg3.start > duration * 0.92)) continue;
         var isChorus = false, reason = '';
         /* 高能量 + 重复 = 确定高潮 */
         if (seg3.label === 2 && rep3 >= 1) {
             isChorus = true;
             reason = '高能量+重复(×' + rep3 + ')';
         }
-        /* 高能量 + 能量极高（>0.85）= 也算高潮（即使没重复） */
-        else if (seg3.label === 2 && seg3.energy > 0.85) {
+        /* 高能量 + 能量极高（>0.84）且处于核心结构区（18%~88%）= 也算高潮 */
+        else if (seg3.label === 2 && seg3.energy > 0.84 && midRatio >= 0.16 && midRatio <= 0.90 && segDur3 >= 8) {
             isChorus = true;
-            reason = '极高能量';
+            reason = '极高能量核心段';
         }
-        /* 中等能量 + 重复 = 高潮 */
-        else if (seg3.label === 1 && rep3 >= 1) {
+        /* 接近高阈值的强重复段（拒绝低能量主歌误标） */
+        else if (seg3.label === 1 && rep3 >= 1 && seg3.energy >= highThresh * 0.88 && midRatio >= 0.18 && midRatio <= 0.88) {
             isChorus = true;
-            reason = '中能量+重复(×' + rep3 + ')';
+            reason = '强能量+重复(×' + rep3 + ')';
         }
         if (isChorus) {
             chorusSegments.push({ start: seg3.start, end: seg3.end, energy: seg3.energy, label: seg3.label, reason: reason });
@@ -1182,14 +1207,15 @@ const ChorusDetector = {
             var c2End = Math.round(Math.min(c2Start + 35, dur * 0.82));
 
             var fallbackSegments = [
-                { start: c1Start, end: c1End, duration: c1End - c1Start, energy: 0.88 },
-                { start: c2Start, end: c2End, duration: c2End - c2Start, energy: 0.95 }
+                { start: c1Start, end: c1End, duration: c1End - c1Start, energy: 0.88, source: 'timeline-fallback', reason: '结构估算高潮' },
+                { start: c2Start, end: c2End, duration: c2End - c2Start, energy: 0.95, source: 'timeline-fallback', reason: '结构估算高潮' }
             ];
 
             log('  [智能副歌兜底] 生成 ' + fallbackSegments.length + ' 个高潮副歌标记');
 
             return {
                 duration: dur,
+                isFallback: true,
                 chorusSegments: fallbackSegments,
                 allSegments: fallbackSegments.map(function(s) { return { start: s.start, end: s.end, label: 2 }; })
             };

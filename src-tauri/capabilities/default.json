@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Capability for the main window",
-  "windows": ["main", "desktop_lyrics"],
+  "windows": ["main", "desktop_lyrics", "widget_island", "widget_vinyl", "widget_card", "widget_spectrum"],
   "permissions": [
     "core:default",
     "opener:default",

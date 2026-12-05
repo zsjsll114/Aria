@@ -15,7 +15,7 @@ import {
   APPEARANCE_SECTIONS,
   collectSchemaModeVars,
 } from '../../web/src/config/appearanceSchema.js';
-import { SETTINGS_NAV } from '../../web/src/config/settingsNav.js';
+import { SETTINGS_NAV, SETTINGS_TAB_ALIASES, resolveSettingsTab } from '../../web/src/config/settingsNav.js';
 import { SETTINGS_SECTIONS_SCHEMA } from '../../web/src/config/settingsSchema.js';
 import { MODE_FIELDS_BY_MODE, VIEW_MODES } from '../../web/src/core/vfxRecipe.js';
 import { listSchemaTabs } from '../../web/src/ui/settingsRenderer.js';
@@ -30,7 +30,7 @@ test('AS1 视觉工坊定义 4 家族、完整模式清单、3 分层，ID 唯�
   );
   const familyModes = APPEARANCE_FAMILIES.flatMap((f) => f.modes);
   assert.equal(APPEARANCE_MODES.length, familyModes.length);
-  assert.ok(APPEARANCE_MODES.length >= 18);
+  assert.ok(APPEARANCE_MODES.length >= 17);
   assert.deepEqual(Object.keys(APPEARANCE_TIER_META), ['core', 'advanced', 'override']);
 
   const famIds = new Set(APPEARANCE_FAMILIES.map((f) => f.id));
@@ -56,11 +56,11 @@ test('AS2 全 13 模式的 Schema 变量全收录于 MODE_FIELDS_BY_MODE，且�
   }
 });
 
-test('AS3 SETTINGS_NAV 的 4 组 13 页签与 SETTINGS_SECTIONS_SCHEMA / listSchemaTabs 严格 1:1', () => {
-  assert.equal(SETTINGS_NAV.length, 4);
+test('AS3 SETTINGS_NAV 的 3 组 10 页签与 SETTINGS_SECTIONS_SCHEMA / listSchemaTabs 严格 1:1', () => {
+  assert.equal(SETTINGS_NAV.length, 3);
   const navTabs = SETTINGS_NAV.flatMap((g) => g.items.map((it) => it.tab));
-  assert.equal(navTabs.length, 13);
-  assert.equal(new Set(navTabs).size, 13, 'SETTINGS_NAV 存在重复页签');
+  assert.equal(navTabs.length, 10);
+  assert.equal(new Set(navTabs).size, 10, 'SETTINGS_NAV 存在重复页签');
   assert.deepEqual(listSchemaTabs(), navTabs);
 
   const nonAppearance = navTabs.filter((t) => t !== 'appearance');
@@ -71,7 +71,22 @@ test('AS3 SETTINGS_NAV 的 4 组 13 页签与 SETTINGS_SECTIONS_SCHEMA / listSch
     .map((g) => g.html || '')
     .join('\n');
   assert.ok(allSchemaHtml.includes('data-var="themeColor"'), '全局 themeColor 必须仍在 interface schema 中');
-  assert.ok(allSchemaHtml.includes('id="btnOpenFontsFromInterface"'), 'interface 页签需含前往字体管理的快捷按钮');
+  assert.ok(!allSchemaHtml.includes('id="btnOpenFontsFromInterface"'), '已合并至歌词与字体，不应保留冗余字体跳转卡');
+  assert.ok(allSchemaHtml.includes('id="settingsModQuickCard"'), 'interface 页签需含外观模组快捷卡');
+  assert.ok(allSchemaHtml.includes('id="setTransitionMode"'), 'playback 页签需含切歌过渡三选一分段控件');
+  assert.ok(allSchemaHtml.includes('id="setGlobalQuality"'), 'audio 页签需含全局优先音质快捷切换');
+  assert.ok(allSchemaHtml.includes('id="zenShortcutKey"'), 'about 页签需收口专注模式快捷键');
+});
+
+test('AS6 历史设置页签别名（quality/data/fonts）准确映射到新页签', () => {
+  assert.equal(SETTINGS_TAB_ALIASES.quality, 'audio');
+  assert.equal(SETTINGS_TAB_ALIASES.data, 'performance');
+  assert.equal(SETTINGS_TAB_ALIASES.fonts, 'lyrics');
+  assert.equal(resolveSettingsTab('quality'), 'audio');
+  assert.equal(resolveSettingsTab('data'), 'performance');
+  assert.equal(resolveSettingsTab('fonts'), 'lyrics');
+  assert.equal(resolveSettingsTab('interface'), 'interface');
+  assert.equal(resolveSettingsTab(''), 'interface');
 });
 
 test('AS4 appearanceSchema 与 settingsSchema 不得包含手抄十六进制色块', () => {

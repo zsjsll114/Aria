@@ -1242,200 +1242,1273 @@ export function createTactileTexture(pixel = false) {
     return toTexture(canvas, { repeat: [1, 1], pixel });
 }
 
-/* ==================== 街角山田酒店专属像素图文贴图 ==================== */
+/* ==================== 街角山田酒店专属像素图文贴图（严格复刻 frame_001..004！） ==================== */
 
-/** 街角像素墙砖 + 密布防犯海报 / 黑猫贴纸 / 禁烟牌 / 街头涂鸦（复刻 frame_001.jpg！） */
+/** 街角建筑 4 种专属微缩像素墙砖与天台贴图（front 暖米陶砖 / alley 侧巷方块釉砖+涂鸦 / side 后侧瓷砖 / rooftop 混凝土天台） */
+export function createCornerTileWallTexture(variant = 'alley') {
+    return cachedSign(`corner_wall_v2:${variant}`, () => {
+        const w = 384;
+        const h = variant === 'rooftop' ? 384 : 512;
+        const { canvas, ctx } = makeCanvas(w, h);
+        const rng = makeRng(variant === 'front' ? 1101 : (variant === 'alley' ? 1102 : (variant === 'rooftop' ? 1104 : 1103)));
+
+        if (variant === 'rooftop') {
+            ctx.fillStyle = '#c4c0ce';
+            ctx.fillRect(0, 0, w, h);
+            // 混凝土屋顶防水分格缝、微细像素颗粒与深浅积水旧斑
+            ctx.strokeStyle = 'rgba(56,50,78,0.44)';
+            ctx.lineWidth = 3;
+            for (let x = 0; x <= w; x += 96) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); }
+            for (let y = 0; y <= h; y += 96) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
+            for (let i = 0; i < 620; i++) {
+                ctx.fillStyle = rng() > 0.5 ? 'rgba(255,250,244,0.16)' : 'rgba(54,48,74,0.14)';
+                ctx.fillRect(Math.floor(rng() * 96) * 4, Math.floor(rng() * 96) * 4, 4, 4);
+            }
+            // 女儿墙脚青苔水渍 + 角落圆形排水漏斗
+            ctx.strokeStyle = 'rgba(66,70,84,0.32)';
+            ctx.lineWidth = 24;
+            ctx.strokeRect(12, 12, w - 24, h - 24);
+            ctx.fillStyle = 'rgba(54,50,70,0.34)';
+            ctx.beginPath(); ctx.arc(62, h - 62, 28, 0, Math.PI * 2); ctx.fill();
+            ctx.fillStyle = '#302e3c';
+            ctx.beginPath(); ctx.arc(62, h - 62, 11, 0, Math.PI * 2); ctx.fill();
+            return toTexture(canvas, { pixel: true });
+        }
+
+        const isFront = variant === 'front';
+        const isAlley = variant === 'alley';
+        // 复刻 frame_001 暖奶油象牙日照前墙 × 清爽浅薰衣草灰侧巷瓷砖（让阳光面明亮通透、背光面呈现优雅冷紫！）
+        const baseHex = isFront ? '#e4dbd0' : (isAlley ? '#dad6e4' : '#d2cee0');
+        ctx.fillStyle = baseHex;
+        ctx.fillRect(0, 0, w, h);
+
+        // 错缝/正缝手工像素砖块（含细腻明暗色调波动 + 每块砖像素高光边与暗底边！）
+        const cw = isFront ? 32 : 24;
+        const ch = isFront ? 16 : 24;
+        for (let row = 0; row * ch < h; row++) {
+            const shift = isFront ? (row % 2) * (cw * 0.5) : 0;
+            for (let col = -1; col * cw < w + cw; col++) {
+                const tx = col * cw + shift;
+                const ty = row * ch;
+                const d = (rng() - 0.48) * 26;
+                ctx.fillStyle = d > 0
+                    ? `rgba(255,252,244,${(d / 135).toFixed(3)})`
+                    : `rgba(60,50,86,${(-d / 128).toFixed(3)})`;
+                ctx.fillRect(tx + 1, ty + 1, cw - 2, ch - 2);
+                // 砖块顶微亮高光线，呈现微缩陶瓷立体感
+                ctx.fillStyle = 'rgba(255,254,248,0.24)';
+                ctx.fillRect(tx + 2, ty + 2, cw - 4, 2);
+            }
+        }
+        ctx.strokeStyle = isFront ? 'rgba(92,76,66,0.44)' : 'rgba(84,76,112,0.44)';
+        ctx.lineWidth = 2;
+        for (let y = 0; y <= h; y += ch) {
+            ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+        }
+        for (let row = 0; row * ch < h; row++) {
+            const shift = isFront ? (row % 2) * (cw * 0.5) : 0;
+            for (let x = shift; x <= w; x += cw) {
+                ctx.beginPath(); ctx.moveTo(x, row * ch); ctx.lineTo(x, (row + 1) * ch); ctx.stroke();
+            }
+        }
+
+        // 顶部女儿墙檐下自然暗影与雨水挂痕（瞬间赋予老街建筑岁月温度！）
+        const topAo = ctx.createLinearGradient(0, 0, 0, 62);
+        topAo.addColorStop(0, 'rgba(54,44,82,0.38)');
+        topAo.addColorStop(1, 'rgba(54,44,82,0)');
+        ctx.fillStyle = topAo;
+        ctx.fillRect(0, 0, w, 62);
+        for (let i = 0; i < 20; i++) {
+            const rx = Math.floor(rng() * 48) * 8;
+            const rLen = 30 + Math.floor(rng() * 76);
+            const dg = ctx.createLinearGradient(0, 0, 0, rLen);
+            dg.addColorStop(0, 'rgba(58,48,84,0.24)');
+            dg.addColorStop(1, 'rgba(58,48,84,0)');
+            ctx.fillStyle = dg;
+            ctx.fillRect(rx, 0, 4, rLen);
+        }
+
+        // 正立面：上部招牌后灰泥压框 + 雨棚下方柔和暗带
+        if (isFront) {
+            ctx.fillStyle = 'rgba(242,236,232,0.40)';
+            ctx.fillRect(0, 0, w, 118);
+            ctx.fillStyle = 'rgba(62,52,82,0.30)';
+            ctx.fillRect(0, 116, w, 6);
+        }
+
+        // 侧巷面（+X）：右上角醒目黑色街头喷漆涂鸦 + 墙面复古小贴纸与岁月水渍（填满上部留白，复刻 frame_001/003！）
+        if (isAlley) {
+            ctx.save();
+            ctx.strokeStyle = '#1e1a2a';
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            ctx.lineWidth = 8;
+            ctx.beginPath();
+            ctx.moveTo(212, 84);
+            ctx.bezierCurveTo(234, 24, 256, 94, 280, 40);
+            ctx.bezierCurveTo(302, 12, 318, 86, 344, 34);
+            ctx.bezierCurveTo(356, 20, 366, 62, 376, 40);
+            ctx.stroke();
+            ctx.lineWidth = 4.5;
+            ctx.beginPath();
+            ctx.moveTo(226, 96);
+            ctx.bezierCurveTo(278, 86, 320, 68, 368, 62);
+            ctx.stroke();
+            // 涂鸦滴漆与星形点缀
+            ctx.fillStyle = '#1e1a2a';
+            for (const [gx, gy, gh] of [[236, 98, 18], [274, 78, 14], [312, 82, 22], [344, 62, 16], [364, 58, 12]]) {
+                ctx.fillRect(gx, gy, 4, gh);
+            }
+            // 左上墙面小型电工检定贴纸与旧胶带痕
+            ctx.fillStyle = '#d84c44';
+            ctx.fillRect(46, 56, 24, 16);
+            ctx.fillStyle = '#f8f2e4';
+            ctx.fillRect(50, 60, 16, 8);
+            ctx.fillStyle = '#2c64b0';
+            ctx.fillRect(82, 62, 32, 14);
+            ctx.fillStyle = '#e8c436';
+            ctx.fillRect(142, 48, 22, 22);
+            ctx.fillStyle = '#201c2c';
+            ctx.fillRect(148, 54, 10, 10);
+            ctx.restore();
+        }
+
+        // 墙脚深灰水泥踢脚线与地面反溅潮湿暗痕
+        ctx.fillStyle = '#7c788a';
+        ctx.fillRect(0, h - 30, w, 30);
+        ctx.fillStyle = 'rgba(38,32,54,0.42)';
+        ctx.fillRect(0, h - 32, w, 3);
+        const dirt = ctx.createLinearGradient(0, h - 104, 0, h - 30);
+        dirt.addColorStop(0, 'rgba(54,46,76,0)');
+        dirt.addColorStop(1, 'rgba(54,46,76,0.28)');
+        ctx.fillStyle = dirt;
+        ctx.fillRect(0, h - 104, w, 74);
+
+        return toTexture(canvas, { pixel: true });
+    });
+}
+
+/** 兼容旧调用 */
 export function createCornerAlleyWallTexture() {
-    const { canvas, ctx } = makeCanvas(384, 512);
-    // 浅灰瓷砖外墙网格
-    ctx.fillStyle = '#e4e2e8';
-    ctx.fillRect(0, 0, 384, 512);
-    ctx.strokeStyle = 'rgba(130,132,148,0.34)';
-    ctx.lineWidth = 2;
-    for (let y = 0; y <= 512; y += 24) {
-        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(384, y); ctx.stroke();
-    }
-    for (let x = 0; x <= 384; x += 32) {
-        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, 512); ctx.stroke();
-    }
-
-    // 1. 左上黄色「防犯カメラ作動中」
-    ctx.fillStyle = '#f0c430';
-    ctx.fillRect(16, 130, 56, 128);
-    ctx.strokeStyle = '#20222a';
-    ctx.lineWidth = 3;
-    ctx.strokeRect(16, 130, 56, 128);
-    ctx.fillStyle = '#1d1f26';
-    ctx.font = '900 18px "Noto Sans SC", sans-serif';
-    ctx.textAlign = 'center';
-    ['防', '犯', 'カ', 'メ', 'ラ'].forEach((c, i) => ctx.fillText(c, 44, 152 + i * 22));
-
-    // 2. 旁侧窄黄牌「危険」
-    ctx.fillStyle = '#e8bc2c';
-    ctx.fillRect(84, 132, 34, 96);
-    ctx.strokeRect(84, 132, 34, 96);
-    ctx.fillStyle = '#1e2026';
-    ctx.fillText('危', 101, 165);
-    ctx.fillText('険', 101, 200);
-
-    // 3. 中部可爱「黒い猫 クロ」像素海报
-    ctx.fillStyle = '#faf6ee';
-    ctx.fillRect(132, 108, 72, 88);
-    ctx.strokeStyle = '#a8342e';
-    ctx.strokeRect(132, 108, 72, 88);
-    ctx.fillStyle = '#c8342c';
-    ctx.fillRect(134, 110, 68, 20);
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '700 12px "Noto Sans SC", sans-serif';
-    ctx.fillText('黒い猫', 168, 124);
-    ctx.fillStyle = '#1c1e24';
-    ctx.beginPath(); ctx.arc(162, 162, 18, 0, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.moveTo(148, 150); ctx.lineTo(154, 134); ctx.lineTo(164, 148); ctx.fill();
-    ctx.beginPath(); ctx.moveTo(164, 148); ctx.lineTo(174, 134); ctx.lineTo(178, 150); ctx.fill();
-
-    // 4. 红色「禁煙」标牌
-    ctx.fillStyle = '#f8f6f2';
-    ctx.fillRect(228, 76, 48, 60);
-    ctx.strokeStyle = '#333';
-    ctx.strokeRect(228, 76, 48, 60);
-    ctx.strokeStyle = '#d4302c';
-    ctx.lineWidth = 4;
-    ctx.beginPath(); ctx.arc(252, 98, 13, 0, Math.PI * 2); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(242, 88); ctx.lineTo(262, 108); ctx.stroke();
-    ctx.fillStyle = '#c82c28';
-    ctx.font = '800 13px "Noto Sans SC", sans-serif';
-    ctx.fillText('禁煙', 252, 127);
-
-    // 5. 右上角街头手写黑色涂鸦（复刻原视频墙角涂鸦细节！）
-    ctx.strokeStyle = '#252730';
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.moveTo(278, 66);
-    ctx.bezierCurveTo(298, 32, 315, 76, 336, 42);
-    ctx.bezierCurveTo(352, 18, 362, 58, 376, 36);
-    ctx.stroke();
-
-    // 墙脚轻度潮湿灰痕
-    const dirt = ctx.createLinearGradient(0, 420, 0, 512);
-    dirt.addColorStop(0, 'rgba(50,52,64,0)');
-    dirt.addColorStop(1, 'rgba(50,52,64,0.22)');
-    ctx.fillStyle = dirt;
-    ctx.fillRect(0, 420, 384, 92);
-
-    return toTexture(canvas, { pixel: true });
+    return createCornerTileWallTexture('alley');
 }
 
-/** 街角贩卖机侧面日系饮品广告涂装（アオ / お茶 / NEW） */
+/** 街角实体 3D 挂墙小海报与标牌贴图包（防犯カメラ / 危険 / 黒い猫 クロ / ねこ / 禁煙 / 复古啤酒画 / 酒徽 / 512电箱） */
+export function createCornerPosterTexture(kind = 'cctv') {
+    return cachedSign(`corner_poster_v1:${kind}`, () => {
+        if (kind === 'cctv') {
+            const { canvas, ctx } = makeCanvas(96, 192);
+            ctx.fillStyle = '#e8ba28';
+            ctx.fillRect(0, 0, 96, 192);
+            ctx.strokeStyle = '#221e2c';
+            ctx.lineWidth = 6;
+            ctx.strokeRect(3, 3, 90, 186);
+            ctx.fillStyle = '#221e2c';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.font = '900 26px "Noto Sans SC", sans-serif';
+            ['防', '犯', 'カ', 'メ', 'ラ'].forEach((ch, i) => ctx.fillText(ch, 62, 26 + i * 32));
+            ctx.fillStyle = '#b42220';
+            ctx.font = '900 22px "Noto Sans SC", sans-serif';
+            ['作', '動', '中'].forEach((ch, i) => ctx.fillText(ch, 26, 46 + i * 36));
+            ctx.fillStyle = '#221e2c';
+            ctx.fillRect(14, 152, 24, 16);
+            ctx.fillStyle = '#e82820';
+            ctx.fillRect(18, 156, 6, 6);
+            return toTexture(canvas, { pixel: true });
+        }
+        if (kind === 'danger') {
+            const { canvas, ctx } = makeCanvas(64, 144);
+            ctx.fillStyle = '#e4b626';
+            ctx.fillRect(0, 0, 64, 144);
+            ctx.fillStyle = '#221e2c';
+            for (let x = -16; x < 80; x += 16) {
+                ctx.fillRect(x, 0, 8, 14);
+                ctx.fillRect(x, 130, 8, 14);
+            }
+            ctx.strokeStyle = '#221e2c';
+            ctx.lineWidth = 4;
+            ctx.strokeRect(2, 2, 60, 140);
+            ctx.fillStyle = '#221e2c';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.font = '900 32px "Noto Sans SC", sans-serif';
+            ctx.fillText('危', 32, 52);
+            ctx.fillText('険', 32, 98);
+            return toTexture(canvas, { pixel: true });
+        }
+        if (kind === 'blackcat') {
+            const { canvas, ctx } = makeCanvas(128, 144);
+            ctx.fillStyle = '#f4eee0';
+            ctx.fillRect(0, 0, 128, 144);
+            ctx.strokeStyle = '#2c2638';
+            ctx.lineWidth = 4;
+            ctx.strokeRect(2, 2, 124, 140);
+            ctx.fillStyle = '#c42e28';
+            ctx.fillRect(6, 6, 116, 28);
+            ctx.fillStyle = '#ffffff';
+            ctx.font = '900 18px "Noto Sans SC", sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('黒い猫', 64, 21);
+            // 像素黑猫剪影 + 亮黄圆眼
+            ctx.fillStyle = '#1e1c26';
+            ctx.beginPath(); ctx.arc(54, 88, 26, 0, Math.PI * 2); ctx.fill();
+            ctx.beginPath(); ctx.moveTo(32, 72); ctx.lineTo(38, 48); ctx.lineTo(54, 66); ctx.fill();
+            ctx.beginPath(); ctx.moveTo(54, 66); ctx.lineTo(68, 48); ctx.lineTo(76, 72); ctx.fill();
+            ctx.fillStyle = '#f2cc38';
+            ctx.fillRect(42, 82, 8, 8);
+            ctx.fillRect(60, 82, 8, 8);
+            ctx.fillStyle = '#242030';
+            ctx.font = '900 22px "Noto Sans SC", sans-serif';
+            ctx.fillText('ク', 102, 66);
+            ctx.fillText('ロ', 102, 94);
+            ctx.fillStyle = '#6c6678';
+            ctx.fillRect(14, 124, 100, 6);
+            return toTexture(canvas, { pixel: true });
+        }
+        if (kind === 'neko') {
+            const { canvas, ctx } = makeCanvas(96, 112);
+            ctx.fillStyle = '#f6f0e4';
+            ctx.fillRect(0, 0, 96, 112);
+            ctx.strokeStyle = '#484258';
+            ctx.lineWidth = 3;
+            ctx.strokeRect(2, 2, 92, 108);
+            ctx.fillStyle = '#d48642';
+            ctx.beginPath(); ctx.arc(48, 46, 20, 0, Math.PI * 2); ctx.fill();
+            ctx.beginPath(); ctx.moveTo(30, 36); ctx.lineTo(34, 20); ctx.lineTo(46, 30); ctx.fill();
+            ctx.beginPath(); ctx.moveTo(50, 30); ctx.lineTo(62, 20); ctx.lineTo(66, 36); ctx.fill();
+            ctx.fillStyle = '#242030';
+            ctx.fillRect(39, 44, 5, 5);
+            ctx.fillRect(52, 44, 5, 5);
+            ctx.font = '900 18px "Noto Sans SC", sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText('ねこ', 48, 84);
+            // 底部虚线撕条
+            for (let x = 10; x < 86; x += 14) {
+                ctx.fillStyle = '#8c8698';
+                ctx.fillRect(x, 96, 2, 12);
+            }
+            return toTexture(canvas, { pixel: true });
+        }
+        if (kind === 'nosmoking') {
+            const { canvas, ctx } = makeCanvas(96, 112);
+            ctx.fillStyle = '#f4f2ec';
+            ctx.fillRect(0, 0, 96, 112);
+            ctx.strokeStyle = '#2c2638';
+            ctx.lineWidth = 4;
+            ctx.strokeRect(2, 2, 92, 108);
+            // 香烟图标
+            ctx.fillStyle = '#d69442';
+            ctx.fillRect(24, 42, 14, 10);
+            ctx.fillStyle = '#dcdad6';
+            ctx.fillRect(38, 42, 34, 10);
+            ctx.strokeStyle = '#cf2a26';
+            ctx.lineWidth = 7;
+            ctx.beginPath(); ctx.arc(48, 47, 26, 0, Math.PI * 2); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(30, 29); ctx.lineTo(66, 65); ctx.stroke();
+            ctx.fillStyle = '#b82420';
+            ctx.font = '900 22px "Noto Sans SC", sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText('禁煙', 48, 96);
+            return toTexture(canvas, { pixel: true });
+        }
+        if (kind === 'beer_poster') {
+            const { canvas, ctx } = makeCanvas(96, 128);
+            ctx.fillStyle = '#f2e0a2';
+            ctx.fillRect(0, 0, 96, 128);
+            ctx.fillStyle = '#c42e28';
+            for (let a = 0; a < 8; a++) {
+                ctx.beginPath();
+                ctx.moveTo(48, 56);
+                ctx.arc(48, 56, 70, a * Math.PI / 4, a * Math.PI / 4 + 0.24);
+                ctx.closePath();
+                ctx.fill();
+            }
+            // 复古生啤杯
+            ctx.fillStyle = '#e0981c';
+            ctx.fillRect(28, 44, 40, 52);
+            ctx.fillStyle = '#fffaf0';
+            ctx.fillRect(26, 30, 44, 18);
+            ctx.strokeStyle = '#2c2432';
+            ctx.lineWidth = 4;
+            ctx.strokeRect(2, 2, 92, 124);
+            ctx.fillStyle = '#241c18';
+            ctx.font = '900 16px "Noto Sans SC", sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText('生ビール', 48, 114);
+            return toTexture(canvas, { pixel: true });
+        }
+        if (kind === 'sake_crest') {
+            const { canvas, ctx } = makeCanvas(96, 96);
+            ctx.fillStyle = '#9e2224';
+            ctx.fillRect(0, 0, 96, 96);
+            ctx.strokeStyle = '#f2e6ce';
+            ctx.lineWidth = 5;
+            ctx.strokeRect(5, 5, 86, 86);
+            ctx.fillStyle = '#f8f0dc';
+            ctx.beginPath(); ctx.arc(48, 48, 28, 0, Math.PI * 2); ctx.fill();
+            ctx.fillStyle = '#9e2224';
+            ctx.font = '900 32px "Noto Serif SC", serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('酒', 48, 50);
+            return toTexture(canvas, { pixel: true });
+        }
+        // 'meter_box': 侧巷 512 电力配电柜面板
+        const { canvas, ctx } = makeCanvas(128, 256);
+        ctx.fillStyle = '#d2d4dc';
+        ctx.fillRect(0, 0, 128, 256);
+        ctx.strokeStyle = '#484c5c';
+        ctx.lineWidth = 5;
+        ctx.strokeRect(3, 3, 122, 250);
+        ctx.strokeStyle = '#7c8294';
+        ctx.lineWidth = 3;
+        ctx.strokeRect(12, 12, 104, 232);
+        // 散热百叶缝
+        ctx.fillStyle = '#5a6070';
+        for (let y = 26; y < 74; y += 10) ctx.fillRect(24, y, 80, 4);
+        // 黄色高压警示三角
+        ctx.fillStyle = '#eab824';
+        ctx.beginPath(); ctx.moveTo(64, 98); ctx.lineTo(44, 134); ctx.lineTo(84, 134); ctx.closePath(); ctx.fill();
+        ctx.strokeStyle = '#24222c';
+        ctx.lineWidth = 3;
+        ctx.stroke();
+        ctx.fillStyle = '#24222c';
+        ctx.font = '900 18px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('⚡', 64, 128);
+        ctx.font = '900 22px monospace';
+        ctx.fillStyle = '#464a58';
+        ctx.fillText('512', 64, 174);
+        // 柜门把手
+        ctx.fillStyle = '#3a3e4c';
+        ctx.fillRect(94, 132, 10, 32);
+        return toTexture(canvas, { pixel: true });
+    });
+}
+
+/** 街角贩卖机侧面日系饮品广告涂装（NEW お茶 + 大号红字「アオ」+ 蓝白底部，复刻 frame_001/004！） */
 export function createVendingSideTexture() {
-    const { canvas, ctx } = makeCanvas(160, 320);
-    ctx.fillStyle = '#f2f0ec';
-    ctx.fillRect(0, 0, 160, 320);
-    // 左半绿茶标 + 右半红字「アオ」
-    ctx.fillStyle = '#3a8848';
-    ctx.fillRect(14, 48, 56, 135);
-    ctx.fillStyle = '#d63434';
-    ctx.fillRect(14, 18, 56, 26);
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '900 16px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('NEW', 42, 36);
-    ctx.font = '900 32px "Noto Sans SC", sans-serif';
-    ctx.fillText('お', 42, 92);
-    ctx.fillText('茶', 42, 138);
+    return cachedSign('corner_vend_side_v2', () => {
+        const { canvas, ctx } = makeCanvas(160, 320);
+        ctx.fillStyle = '#f2f0ec';
+        ctx.fillRect(0, 0, 160, 320);
+        ctx.strokeStyle = '#322e42';
+        ctx.lineWidth = 4;
+        ctx.strokeRect(2, 2, 156, 316);
+        // 左半绿茶标 + 红顶 NEW
+        ctx.fillStyle = '#c82628';
+        ctx.fillRect(14, 16, 56, 26);
+        ctx.fillStyle = '#308040';
+        ctx.fillRect(14, 46, 56, 140);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '900 16px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('NEW', 42, 34);
+        ctx.font = '900 34px "Noto Sans SC", sans-serif';
+        ctx.fillText('お', 42, 92);
+        ctx.fillText('茶', 42, 144);
 
-    ctx.fillStyle = '#d63434';
-    ctx.font = '900 54px "Noto Sans SC", sans-serif';
-    ctx.fillText('ア', 116, 108);
-    ctx.fillText('オ', 116, 174);
+        // 右半大号朱红「アオ」
+        ctx.fillStyle = '#c82628';
+        ctx.font = '900 56px "Noto Sans SC", sans-serif';
+        ctx.fillText('ア', 116, 104);
+        ctx.fillText('オ', 116, 168);
 
-    ctx.fillStyle = '#2c3b7a';
-    ctx.fillRect(14, 210, 132, 86);
-    ctx.fillStyle = '#f8f6f0';
-    ctx.font = '800 22px "Noto Sans SC", sans-serif';
-    ctx.fillText('110円', 80, 260);
-    return toTexture(canvas, { pixel: true });
+        // 下部清爽深蓝 + 红「HOT」标贴
+        ctx.fillStyle = '#22468a';
+        ctx.fillRect(14, 204, 132, 96);
+        ctx.fillStyle = '#c82628';
+        ctx.fillRect(24, 214, 48, 22);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '800 12px sans-serif';
+        ctx.fillText('HOT', 48, 229);
+        ctx.fillStyle = '#f8f6f0';
+        ctx.font = '900 26px "Noto Sans SC", sans-serif';
+        ctx.fillText('110円', 80, 274);
+        return toTexture(canvas, { pixel: true });
+    });
 }
 
-/** 街角双孔饮料瓶回收箱正面（RECYCLE / ペットボトル / かん・びん） */
+/** 街角贩卖机顶堆柑橘纸箱正面像素贴图（「みかん」+ 橙子绿叶徽标，复刻 frame_001/003！） */
+export function createMikanBoxTexture() {
+    return cachedSign('corner_mikan_box_v1', () => {
+        const { canvas, ctx } = makeCanvas(160, 128);
+        ctx.fillStyle = '#c89e64';
+        ctx.fillRect(0, 0, 160, 128);
+        ctx.strokeStyle = '#6c4e28';
+        ctx.lineWidth = 4;
+        ctx.strokeRect(2, 2, 156, 124);
+        // 纸箱中缝胶带
+        ctx.fillStyle = '#b4884e';
+        ctx.fillRect(0, 0, 160, 14);
+        // 右侧鲜橙柑橘与两片绿叶
+        ctx.fillStyle = '#e67818';
+        ctx.beginPath(); ctx.arc(106, 68, 26, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#f8a638';
+        ctx.beginPath(); ctx.arc(98, 60, 8, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#2d7a36';
+        ctx.beginPath(); ctx.ellipse(112, 38, 14, 6, -0.4, 0, Math.PI * 2); ctx.fill();
+        // 左侧竖/横「みかん」印刷绿字
+        ctx.fillStyle = '#2b6a32';
+        ctx.font = '900 22px "Noto Sans SC", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('みかん', 44, 66);
+        ctx.fillStyle = '#70441c';
+        ctx.font = '800 12px monospace';
+        ctx.fillText('特選 5kg', 44, 94);
+        return toTexture(canvas, { pixel: true });
+    });
+}
+
+/** 街角像素啤酒箱格栅侧面贴图（SAKURA 红箱 / 黄箱 / 蓝箱，复刻 frame_001/004！） */
+export function createSakeCrateTexture(bg = '#c22a2e', label = 'SAKURA') {
+    return cachedSign(`corner_crate_v1:${bg}:${label}`, () => {
+        const { canvas, ctx } = makeCanvas(160, 96);
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, 160, 96);
+        // 上下加厚塑胶加强筋
+        ctx.fillStyle = 'rgba(255,255,255,0.18)';
+        ctx.fillRect(0, 0, 160, 14);
+        ctx.fillStyle = 'rgba(24,14,20,0.28)';
+        ctx.fillRect(0, 82, 160, 14);
+        // 中部镂空槽格暗示 + 提手孔
+        ctx.fillStyle = 'rgba(26,16,20,0.42)';
+        ctx.fillRect(54, 18, 52, 16);
+        for (let x = 10; x < 150; x += 24) {
+            ctx.fillRect(x, 66, 14, 12);
+        }
+        if (label) {
+            ctx.fillStyle = '#f8f2e4';
+            ctx.font = '900 22px "Arial Black", sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(label, 80, 50);
+        }
+        ctx.strokeStyle = 'rgba(24,14,20,0.52)';
+        ctx.lineWidth = 4;
+        ctx.strokeRect(2, 2, 156, 92);
+        return toTexture(canvas, { pixel: true });
+    });
+}
+
+/** 街角双孔饮料瓶回收箱正面（RECYCLE / ペットボトル / かん・びん，孔洞做在 3D 斜顶盖上，正面清爽分色！） */
 export function createRecyclingBinTexture() {
-    const { canvas, ctx } = makeCanvas(160, 224);
-    ctx.fillStyle = '#b4bad4';
-    ctx.fillRect(0, 0, 160, 224);
-    ctx.strokeStyle = '#383d52';
-    ctx.lineWidth = 4;
-    ctx.strokeRect(2, 2, 156, 220);
+    return cachedSign('corner_recycle_bin_v2', () => {
+        const { canvas, ctx } = makeCanvas(160, 224);
+        ctx.fillStyle = '#b4b8d0';
+        ctx.fillRect(0, 0, 160, 224);
+        ctx.strokeStyle = '#322e42';
+        ctx.lineWidth = 5;
+        ctx.strokeRect(2, 2, 156, 220);
 
-    // 顶部双圆形投口
-    ctx.fillStyle = '#282c3a';
-    ctx.beginPath(); ctx.arc(46, 52, 22, 0, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.arc(114, 52, 22, 0, Math.PI * 2); ctx.fill();
+        // 顶部提示带
+        ctx.fillStyle = '#8b92b2';
+        ctx.fillRect(6, 6, 148, 28);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '800 13px "Noto Sans SC", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('あきかん・ペット', 80, 24);
 
-    // 左侧绿色 RECYCLE 标签
-    ctx.fillStyle = '#3d9954';
-    ctx.fillRect(14, 94, 58, 96);
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '800 12px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('RECYCLE', 43, 148);
+        // 左侧绿色 RECYCLE 标签 + 三角回收徽标
+        ctx.fillStyle = '#348c4c';
+        ctx.fillRect(14, 46, 58, 154);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '900 28px sans-serif';
+        ctx.fillText('♻', 43, 98);
+        ctx.font = '800 11px sans-serif';
+        ctx.fillText('RECYCLE', 43, 142);
 
-    // 右侧蓝橙分区（ペットボトル / かん・びん）
-    ctx.fillStyle = '#3a78c4';
-    ctx.fillRect(84, 94, 62, 46);
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '800 13px "Noto Sans SC", sans-serif';
-    ctx.fillText('ペット', 115, 114);
-    ctx.fillText('ボトル', 115, 132);
+        // 右侧蓝橙分区（ペットボトル / かん・びん）
+        ctx.fillStyle = '#2e6ec0';
+        ctx.fillRect(82, 46, 64, 72);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '800 14px "Noto Sans SC", sans-serif';
+        ctx.fillText('ペット', 114, 74);
+        ctx.fillText('ボトル', 114, 96);
 
-    ctx.fillStyle = '#e07a32';
-    ctx.fillRect(84, 146, 62, 44);
-    ctx.fillStyle = '#ffffff';
-    ctx.fillText('かん', 115, 165);
-    ctx.fillText('びん', 115, 182);
+        ctx.fillStyle = '#d86e24';
+        ctx.fillRect(82, 128, 64, 72);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText('かん', 114, 156);
+        ctx.fillText('びん', 114, 178);
 
-    return toTexture(canvas, { pixel: true });
+        return toTexture(canvas, { pixel: true });
+    });
 }
 
-/** 东京彩绘花卉圆形井盖贴图（复刻 frame_001.jpg 左下角彩绘井盖！） */
+/** 东京彩绘花卉圆形井盖贴图（高饱和鲜艳彩釉，复刻 frame_001 左下角彩绘井盖！） */
 export function createFloralManholeTexture() {
-    const { canvas, ctx } = makeCanvas(160, 160);
-    ctx.fillStyle = '#3e4252';
-    ctx.beginPath(); ctx.arc(80, 80, 76, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = '#242733';
-    ctx.lineWidth = 6;
-    ctx.stroke();
+    return cachedSign('corner_floral_manhole_v2', () => {
+        const { canvas, ctx } = makeCanvas(160, 160);
+        ctx.fillStyle = '#3a384a';
+        ctx.beginPath(); ctx.arc(80, 80, 76, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#201c2c';
+        ctx.lineWidth = 6;
+        ctx.stroke();
+        ctx.strokeStyle = '#70748a';
+        ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.arc(80, 80, 62, 0, Math.PI * 2); ctx.stroke();
 
-    const cols = ['#e66a88', '#68b4e6', '#f2cf52', '#70c47e'];
-    for (let i = 0; i < 6; i++) {
-        const a = (i / 6) * Math.PI * 2;
-        ctx.fillStyle = cols[i % cols.length];
-        ctx.beginPath();
-        ctx.arc(80 + Math.cos(a) * 34, 80 + Math.sin(a) * 34, 16, 0, Math.PI * 2);
-        ctx.fill();
-    }
-    ctx.fillStyle = '#f6e078';
-    ctx.beginPath(); ctx.arc(80, 80, 18, 0, Math.PI * 2); ctx.fill();
-    return toTexture(canvas, { pixel: true });
+        const cols = ['#e65c84', '#4fa8e6', '#f0c63a', '#5ec072', '#e87846', '#9e76dc'];
+        for (let i = 0; i < 6; i++) {
+            const a = (i / 6) * Math.PI * 2;
+            ctx.fillStyle = cols[i % cols.length];
+            ctx.beginPath();
+            ctx.arc(80 + Math.cos(a) * 33, 80 + Math.sin(a) * 33, 17, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = '#242030';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+        }
+        ctx.fillStyle = '#f8dc62';
+        ctx.beginPath(); ctx.arc(80, 80, 17, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#242030';
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+        return toTexture(canvas, { pixel: true });
+    });
 }
 
-/** 昭和出租车门贴图（ことり + 小红鸟徽章） */
+/** 昭和出租车门贴图（沉稳东京芥末金黄漆面 + 精细车门缝与腰线装饰条 + 红圆白鸟徽章 + 粗体「ことり」，复刻 frame_001/004！） */
 export function createTaxiDoorTexture() {
-    const { canvas, ctx } = makeCanvas(256, 96);
-    ctx.fillStyle = '#e6be38';
-    ctx.fillRect(0, 0, 256, 96);
-    ctx.strokeStyle = '#3a3420';
-    ctx.lineWidth = 4;
-    ctx.strokeRect(4, 4, 248, 88);
-    // 红白小圆徽章
-    ctx.fillStyle = '#c83430';
-    ctx.beginPath(); ctx.arc(62, 48, 22, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#fff8e6';
-    ctx.beginPath(); ctx.arc(62, 48, 10, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#3a2c12';
-    ctx.font = '900 38px "Noto Sans SC", "Yu Gothic", sans-serif';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('ことり', 98, 50);
-    return toTexture(canvas, { pixel: true });
+    return cachedSign('corner_taxi_door_v3', () => {
+        const { canvas, ctx } = makeCanvas(256, 96);
+        const g = ctx.createLinearGradient(0, 0, 0, 96);
+        g.addColorStop(0, '#dcb036');
+        g.addColorStop(0.55, '#d09e28');
+        g.addColorStop(1, '#b6841c');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, 256, 96);
+        // 车门下防擦黑条 + 昭和复古东京出租车朱红×象牙白双道腰线 + 前后车门分隔缝
+        ctx.fillStyle = '#302c3c';
+        ctx.fillRect(0, 74, 256, 9);
+        ctx.fillStyle = '#b82a26';
+        ctx.fillRect(0, 62, 256, 7);
+        ctx.fillStyle = '#fbf3de';
+        ctx.fillRect(0, 69, 256, 4);
+        ctx.fillStyle = 'rgba(255,248,224,0.45)';
+        ctx.fillRect(0, 12, 256, 3);
+        ctx.strokeStyle = '#2d2312';
+        ctx.lineWidth = 3;
+        ctx.strokeRect(4, 4, 248, 86);
+        ctx.beginPath(); ctx.moveTo(128, 4); ctx.lineTo(128, 90); ctx.stroke();
+        // 镀铬车门拉手
+        ctx.fillStyle = '#2c2618';
+        ctx.fillRect(92, 18, 24, 8);
+        ctx.fillRect(214, 18, 24, 8);
+        ctx.fillStyle = '#e0e4ec';
+        ctx.fillRect(94, 19, 20, 5);
+        ctx.fillRect(216, 19, 20, 5);
+        // 经典「ことり」红圆小鸟徽章 + 粗体车企名
+        ctx.fillStyle = '#be2a26';
+        ctx.beginPath(); ctx.arc(62, 46, 19, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#3a2810';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.fillStyle = '#fff6e0';
+        ctx.beginPath(); ctx.arc(62, 46, 9, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#281e0c';
+        ctx.font = '900 33px "Noto Sans SC", "Yu Gothic", sans-serif';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('ことり', 138, 48);
+        return toTexture(canvas, { pixel: true });
+    });
+}
+
+/** 街角像素出租车立体钢圈轮毂贴图（深凹轮胎壁 + 同心镀铬钢圈 + 五颗螺栓孔，彻底告别纯白圆盘！） */
+export function createTaxiWheelTexture() {
+    return cachedSign('corner_taxi_wheel_v1', () => {
+        const { canvas, ctx } = makeCanvas(128, 128);
+        ctx.fillStyle = '#24222c';
+        ctx.fillRect(0, 0, 128, 128);
+        ctx.strokeStyle = '#383644';
+        ctx.lineWidth = 4;
+        ctx.beginPath(); ctx.arc(64, 64, 54, 0, Math.PI * 2); ctx.stroke();
+        // 哑光银灰钢圈外盘
+        ctx.fillStyle = '#a8aebc';
+        ctx.beginPath(); ctx.arc(64, 64, 38, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#262432';
+        ctx.lineWidth = 4;
+        ctx.stroke();
+        // 内部深凹通风孔环
+        ctx.fillStyle = '#484c5c';
+        for (let i = 0; i < 8; i++) {
+            const a = (i / 8) * Math.PI * 2;
+            ctx.beginPath();
+            ctx.arc(64 + Math.cos(a) * 25, 64 + Math.sin(a) * 25, 4.5, 0, Math.PI * 2);
+            ctx.fill();
+        }
+        // 中央圆弧镀铬盖帽 + 高光点
+        ctx.fillStyle = '#cfd4e0';
+        ctx.beginPath(); ctx.arc(64, 64, 15, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#363846';
+        ctx.lineWidth = 3;
+        ctx.stroke();
+        ctx.fillStyle = '#eef2fa';
+        ctx.beginPath(); ctx.arc(59, 59, 4, 0, Math.PI * 2); ctx.fill();
+        return toTexture(canvas, { pixel: true });
+    });
+}
+
+/** 街角像素空调外机精密正面格栅贴图（同心金属防护网 + 内部三叶扇影 + 品牌蓝标 + 面板拼缝，彻底告别纯黑大窟窿！） */
+export function createPixelACFrontTexture() {
+    return cachedSign('corner_pixel_ac_front_v1', () => {
+        const { canvas, ctx } = makeCanvas(192, 128);
+        const bg = ctx.createLinearGradient(0, 0, 0, 128);
+        bg.addColorStop(0, '#e0dde6');
+        bg.addColorStop(1, '#c8c4d2');
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, 192, 128);
+        ctx.strokeStyle = '#383448';
+        ctx.lineWidth = 4;
+        ctx.strokeRect(2, 2, 188, 124);
+
+        // 右侧维修盖板拼缝 + 散热百叶 + 蓝色品牌小铭牌
+        ctx.strokeStyle = 'rgba(60,56,78,0.45)';
+        ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(132, 8); ctx.lineTo(132, 120); ctx.stroke();
+        ctx.fillStyle = '#3268b8';
+        ctx.fillRect(142, 18, 34, 10);
+        ctx.fillStyle = '#5a586a';
+        for (let y = 44; y < 108; y += 8) ctx.fillRect(144, y, 32, 3);
+
+        // 左侧深凹风机腔 + 内部三片风叶 + 精密同心铁丝防护网与十字支架
+        const cx = 68;
+        const cy = 64;
+        ctx.fillStyle = '#242230';
+        ctx.beginPath(); ctx.arc(cx, cy, 46, 0, Math.PI * 2); ctx.fill();
+        // 内部微亮三叶扇剪影
+        ctx.fillStyle = '#3c3a4c';
+        for (let k = 0; k < 3; k++) {
+            ctx.save();
+            ctx.translate(cx, cy);
+            ctx.rotate(k * (Math.PI * 2 / 3) + 0.4);
+            ctx.beginPath(); ctx.ellipse(18, 0, 19, 10, 0.25, 0, Math.PI * 2); ctx.fill();
+            ctx.restore();
+        }
+        ctx.fillStyle = '#585668';
+        ctx.beginPath(); ctx.arc(cx, cy, 10, 0, Math.PI * 2); ctx.fill();
+
+        // 清晰银灰同心铁丝网环 + 十字加强丝
+        ctx.strokeStyle = '#9ca0b0';
+        ctx.lineWidth = 2;
+        for (const r of [16, 26, 36, 45]) {
+            ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
+        }
+        ctx.beginPath();
+        ctx.moveTo(cx - 46, cy); ctx.lineTo(cx + 46, cy);
+        ctx.moveTo(cx, cy - 46); ctx.lineTo(cx, cy + 46);
+        ctx.stroke();
+
+        // 底部轻微雨水旧痕
+        const grime = ctx.createLinearGradient(0, 96, 0, 128);
+        grime.addColorStop(0, 'rgba(48,42,68,0)');
+        grime.addColorStop(1, 'rgba(48,42,68,0.24)');
+        ctx.fillStyle = grime;
+        ctx.fillRect(0, 96, 192, 32);
+        return toTexture(canvas, { pixel: true });
+    });
+}
+
+/** 街角像素贩卖机橱窗柔灰烘焙 AO 背板 + 价签按钮条（彻底告别惨白塑料背板与空色条！） */
+export function createCornerVendingBackdropTexture() {
+    return cachedSign('corner_vend_backdrop_v1', () => {
+        const { canvas, ctx } = makeCanvas(256, 256);
+        const bg = ctx.createLinearGradient(0, 0, 0, 256);
+        bg.addColorStop(0, '#dde0ec');
+        bg.addColorStop(0.5, '#c8ccd8');
+        bg.addColorStop(1, '#aeb2c4');
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, 256, 256);
+        // 3 层货架投下暗影 + 7 列瓶后柔和接触阴影柱
+        for (const ry of [0, 86, 172]) {
+            const sh = ctx.createLinearGradient(0, ry, 0, ry + 26);
+            sh.addColorStop(0, 'rgba(46,40,68,0.34)');
+            sh.addColorStop(1, 'rgba(46,40,68,0)');
+            ctx.fillStyle = sh;
+            ctx.fillRect(0, ry, 256, 26);
+        }
+        const cw = 256 / 7;
+        for (let c = 0; c < 7; c++) {
+            ctx.fillStyle = 'rgba(48,44,70,0.12)';
+            ctx.fillRect(c * cw + 6, 10, cw - 12, 236);
+        }
+        ctx.strokeStyle = 'rgba(72,68,94,0.22)';
+        ctx.lineWidth = 2;
+        for (let c = 1; c < 7; c++) {
+            ctx.beginPath(); ctx.moveTo(c * cw, 0); ctx.lineTo(c * cw, 256); ctx.stroke();
+        }
+        return toTexture(canvas, { pixel: true });
+    });
+}
+
+export function createCornerVendingRailTexture(isHot = false) {
+    return cachedSign(`corner_vend_rail_v1:${isHot ? 'hot' : 'cold'}`, () => {
+        const { canvas, ctx } = makeCanvas(256, 36);
+        ctx.fillStyle = '#242230';
+        ctx.fillRect(0, 0, 256, 36);
+        ctx.fillStyle = isHot ? '#cc2c28' : '#226cc4';
+        ctx.fillRect(2, 2, 252, 16);
+        const cw = 252 / 7;
+        for (let i = 0; i < 7; i++) {
+            const x = 2 + i * cw;
+            ctx.fillStyle = '#f8f4e8';
+            ctx.fillRect(x + 5, 5, cw - 10, 10);
+            ctx.fillStyle = '#221e2c';
+            ctx.font = '900 9px monospace';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('110', x + cw * 0.5, 10.5);
+            // 下方选物小按钮与绿/红灯点
+            ctx.fillStyle = '#d4d6e0';
+            ctx.fillRect(x + 6, 22, cw - 12, 10);
+            ctx.fillStyle = (isHot && i === 4) ? '#ff3a30' : '#2ce076';
+            ctx.fillRect(x + cw * 0.5 - 3, 25, 6, 4);
+        }
+        return toTexture(canvas, { pixel: true });
+    });
+}
+
+/** 街角像素盲道转角圆点提示砖（点字ブロック，与直条导引砖区分开！） */
+export function createTactileDotTexture() {
+    return cachedSign('corner_tactile_dot_v1', () => {
+        const sz = 64;
+        const { canvas, ctx } = makeCanvas(sz, sz);
+        ctx.fillStyle = '#deb830';
+        ctx.fillRect(0, 0, sz, sz);
+        ctx.strokeStyle = '#a88418';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(1, 1, sz - 2, sz - 2);
+        for (let r = 0; r < 4; r++) {
+            for (let c = 0; c < 4; c++) {
+                const cx = 10 + c * 14.5;
+                const cy = 10 + r * 14.5;
+                ctx.fillStyle = '#b48e1a';
+                ctx.beginPath(); ctx.arc(cx + 1, cy + 1.5, 4.2, 0, Math.PI * 2); ctx.fill();
+                ctx.fillStyle = '#f6d854';
+                ctx.beginPath(); ctx.arc(cx, cy, 4, 0, Math.PI * 2); ctx.fill();
+            }
+        }
+        return toTexture(canvas, { repeat: [1, 1], pixel: true });
+    });
+}
+
+/** 街角山田酒店专属精工像素沥青路面贴图（精准对齐 7.90×8.10 紧凑底座：清爽薰衣草石板灰沥青 + 排水边沟 + 白色外側線 + 斑马线 + 止まれ！） */
+export function createCornerRoadTexture() {
+    return cachedSign('corner_road_v1', () => {
+        const w = 512;
+        const h = 512;
+        const { canvas, ctx } = makeCanvas(w, h);
+        const rng = makeRng(7748);
+        // 复刻 frame_001 清爽柔雅的晴日石板紫灰沥青（绝不沉闷发黑！）
+        ctx.fillStyle = '#7c7a8d';
+        ctx.fillRect(0, 0, w, h);
+
+        // 细腻像素级沥青骨料颗粒与柔和胎迹
+        for (let i = 0; i < 1400; i++) {
+            const x = Math.floor(rng() * 128) * 4;
+            const y = Math.floor(rng() * 128) * 4;
+            ctx.fillStyle = rng() > 0.5 ? 'rgba(235,232,248,0.08)' : 'rgba(34,30,52,0.09)';
+            ctx.fillRect(x, y, 4, 4);
+        }
+
+        // 坐标系映射：world X ∈ [-3.95, +3.95] (7.90m), world Z ∈ [-4.05, +4.05] (8.10m)
+        const toX = (wx) => ((wx + 3.95) / 7.90) * w;
+        const toY = (wz) => ((wz + 4.05) / 8.10) * h;
+
+        // 紧贴圆角人行道路缘石外侧的排水浅灰混凝土侧沟（側溝）与细暗拼缝
+        ctx.fillStyle = '#9492a6';
+        ctx.beginPath();
+        ctx.moveTo(0, toY(2.22));
+        ctx.lineTo(toX(1.06), toY(2.22));
+        ctx.quadraticCurveTo(toX(1.64), toY(2.22), toX(1.64), toY(1.64));
+        ctx.lineTo(toX(1.64), 0);
+        ctx.lineTo(toX(1.88), 0);
+        ctx.lineTo(toX(1.88), toY(1.74));
+        ctx.quadraticCurveTo(toX(1.88), toY(2.46), toX(1.14), toY(2.46));
+        ctx.lineTo(0, toY(2.46));
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(42,36,64,0.52)';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        for (let wx = -3.6; wx <= 1.05; wx += 0.65) {
+            ctx.beginPath(); ctx.moveTo(toX(wx), toY(2.22)); ctx.lineTo(toX(wx), toY(2.46)); ctx.stroke();
+        }
+        for (let wz = -3.8; wz <= 1.65; wz += 0.65) {
+            ctx.beginPath(); ctx.moveTo(toX(1.64), toY(wz)); ctx.lineTo(toX(1.88), toY(wz)); ctx.stroke();
+        }
+
+        // 清晰干练的白色道路外側線（顺着圆角街角丝滑弯转！）
+        ctx.strokeStyle = 'rgba(248,246,250,0.94)';
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        ctx.moveTo(0, toY(2.50));
+        ctx.lineTo(toX(1.22), toY(2.50));
+        ctx.quadraticCurveTo(toX(1.92), toY(2.50), toX(1.92), toY(1.80));
+        ctx.lineTo(toX(1.92), 0);
+        ctx.stroke();
+
+        // 右侧车道横向白色停止线（位于出租车正前方！）
+        ctx.fillStyle = 'rgba(246,244,248,0.94)';
+        ctx.fillRect(toX(1.92), toY(2.14), toX(3.86) - toX(1.92), 11);
+
+        // 右前路口 5 道工整斑马线
+        for (let i = 0; i < 5; i++) {
+            const sx = toX(2.02 + i * 0.39);
+            ctx.fillRect(sx, toY(2.58), 14, toY(3.74) - toY(2.58));
+        }
+
+        // 前侧车道停止线 + 醒目白色日式道路漆字「止まれ」（清晰坐落于底前路缘，绝不被遮挡！）
+        ctx.fillRect(toX(1.42), toY(2.54), 10, toY(3.92) - toY(2.54));
+        ctx.save();
+        ctx.translate(toX(-0.18), toY(3.26));
+        ctx.scale(1.06, 1.24);
+        ctx.fillStyle = 'rgba(246,245,250,0.94)';
+        ctx.font = '900 32px "Yu Gothic", "Meiryo", "Noto Sans SC", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ['止', 'ま', 'れ'].forEach((ch, idx) => ctx.fillText(ch, (idx - 1) * 34, 0));
+        ctx.restore();
+
+        // 路面微妙像素磨损斑点，让白漆自然融进沥青
+        for (let i = 0; i < 360; i++) {
+            ctx.fillStyle = 'rgba(116,114,134,0.34)';
+            ctx.fillRect(Math.floor(rng() * 128) * 4, Math.floor(rng() * 128) * 4, 4, 4);
+        }
+        return toTexture(canvas, { pixel: true });
+    });
+}
+
+/** 街角门店前瓦楞送货纸箱贴图（牛皮纸箱 + 封箱胶带 + 红标「取扱注意 / ↑↑」+「山田酒販 24本」，零纯色白板箱！） */
+export function createShippingCartonTexture() {
+    return cachedSign('corner_shipping_carton_v1', () => {
+        const { canvas, ctx } = makeCanvas(128, 96);
+        ctx.fillStyle = '#c69a62';
+        ctx.fillRect(0, 0, 128, 96);
+        ctx.strokeStyle = '#5c4020';
+        ctx.lineWidth = 4;
+        ctx.strokeRect(2, 2, 124, 92);
+        // 顶部牛皮封箱胶带
+        ctx.fillStyle = '#a87c44';
+        ctx.fillRect(4, 4, 120, 14);
+        // 左侧红框「取扱注意」与向上双箭头
+        ctx.fillStyle = '#b82c26';
+        ctx.fillRect(10, 26, 48, 22);
+        ctx.fillStyle = '#fff4e4';
+        ctx.font = '900 11px "Noto Sans SC", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('取扱注意', 34, 37);
+        ctx.fillStyle = '#3c2a18';
+        ctx.font = '900 16px sans-serif';
+        ctx.fillText('↑↑', 102, 36);
+        // 中下货运印刷字 + 条形码
+        ctx.textAlign = 'left';
+        ctx.font = '900 13px "Noto Sans SC", sans-serif';
+        ctx.fillText('清酒 24本入', 12, 66);
+        ctx.fillStyle = '#f2eadc';
+        ctx.fillRect(82, 56, 36, 26);
+        ctx.fillStyle = '#241c18';
+        for (let bx = 86; bx < 114; bx += 4) ctx.fillRect(bx, 60, bx % 8 === 0 ? 2 : 1, 18);
+        return toTexture(canvas, { pixel: true });
+    });
+}
+
+/** 街角微缩底座建筑剖面侧壁贴图（沥青表层 + 浅灰碎石混凝土基层 + 地下排水管截面 + 深靛底框，赋予手工建筑模型级截面精度！） */
+export function createCornerPedestalSideTexture() {
+    return cachedSign('corner_pedestal_side_v1', () => {
+        const w = 512;
+        const h = 64;
+        const { canvas, ctx } = makeCanvas(w, h);
+        const rng = makeRng(8831);
+        // 顶层 10px 沥青薄层剖面
+        ctx.fillStyle = '#5c5a6c';
+        ctx.fillRect(0, 0, w, 10);
+        ctx.fillStyle = '#2d2640';
+        ctx.fillRect(0, 10, w, 2);
+        // 中层浅石混凝土路基剖面（带细微骨料颗粒与伸缩缝）
+        const g = ctx.createLinearGradient(0, 12, 0, 56);
+        g.addColorStop(0, '#9c98ac');
+        g.addColorStop(1, '#848096');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 12, w, 44);
+        for (let i = 0; i < 240; i++) {
+            ctx.fillStyle = rng() > 0.5 ? 'rgba(248,245,255,0.14)' : 'rgba(38,32,58,0.16)';
+            ctx.fillRect(Math.floor(rng() * 128) * 4, 14 + Math.floor(rng() * 10) * 4, 4, 4);
+        }
+        ctx.strokeStyle = 'rgba(46,40,68,0.34)';
+        ctx.lineWidth = 2;
+        for (let x = 64; x < w; x += 128) {
+            ctx.beginPath(); ctx.moveTo(x, 12); ctx.lineTo(x, 56); ctx.stroke();
+        }
+        // 两处剖开的地下市政排水管圆形断面（画龙点睛的模型彩蛋！）
+        for (const px of [146, 388]) {
+            ctx.fillStyle = '#625e74';
+            ctx.beginPath(); ctx.arc(px, 34, 11, 0, Math.PI * 2); ctx.fill();
+            ctx.fillStyle = '#262034';
+            ctx.beginPath(); ctx.arc(px, 34, 7, 0, Math.PI * 2); ctx.fill();
+            ctx.strokeStyle = '#c4c0d4';
+            ctx.lineWidth = 2;
+            ctx.beginPath(); ctx.arc(px, 34, 11, Math.PI * 1.1, Math.PI * 1.9); ctx.stroke();
+        }
+        // 底部深靛压边底座
+        ctx.fillStyle = '#48445c';
+        ctx.fillRect(0, 56, w, 8);
+        return toTexture(canvas, { pixel: true });
+    });
+}
+
+/** 街角像素黄色铸铁「消火栓」路面阀门盖贴图（告别纯黄方块！） */
+export function createCornerHydrantPlateTexture() {
+    return cachedSign('corner_hydrant_plate_v1', () => {
+        const { canvas, ctx } = makeCanvas(128, 80);
+        ctx.fillStyle = '#dfb42c';
+        ctx.fillRect(0, 0, 128, 80);
+        ctx.strokeStyle = '#3a2c14';
+        ctx.lineWidth = 5;
+        ctx.strokeRect(3, 3, 122, 74);
+        ctx.strokeStyle = '#9c7818';
+        ctx.lineWidth = 3;
+        ctx.strokeRect(10, 10, 108, 60);
+        ctx.fillStyle = '#2e2412';
+        ctx.font = '900 22px "Noto Sans SC", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('消火栓', 64, 41);
+        return toTexture(canvas, { pixel: true });
+    });
+}
+
+/** 街角像素铸铁镂空下水格栅贴图（细腻真实防滑条槽！） */
+export function createStormGrateTexture() {
+    return cachedSign('corner_storm_grate_v1', () => {
+        const { canvas, ctx } = makeCanvas(128, 64);
+        ctx.fillStyle = '#4c4e60';
+        ctx.fillRect(0, 0, 128, 64);
+        ctx.strokeStyle = '#22202e';
+        ctx.lineWidth = 4;
+        ctx.strokeRect(2, 2, 124, 60);
+        ctx.fillStyle = '#181622';
+        for (let x = 10; x < 118; x += 12) {
+            ctx.fillRect(x, 8, 6, 20);
+            ctx.fillRect(x, 36, 6, 20);
+        }
+        return toTexture(canvas, { pixel: true });
+    });
+}
+
+/** 街角店头迷你木制立式特卖小看板贴图（「本日特売 / 地酒 · 生ビール」） */
+export function createMiniSaleSignTexture() {
+    return cachedSign('corner_mini_sale_v1', () => {
+        const { canvas, ctx } = makeCanvas(96, 128);
+        ctx.fillStyle = '#f4ecd8';
+        ctx.fillRect(0, 0, 96, 128);
+        ctx.strokeStyle = '#6c482a';
+        ctx.lineWidth = 6;
+        ctx.strokeRect(3, 3, 90, 122);
+        ctx.fillStyle = '#bc2624';
+        ctx.fillRect(10, 10, 76, 30);
+        ctx.fillStyle = '#fff6e0';
+        ctx.font = '900 18px "Noto Sans SC", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('特売', 48, 26);
+        ctx.fillStyle = '#282230';
+        ctx.font = '900 16px "Noto Serif SC", serif';
+        ctx.fillText('地酒', 48, 62);
+        ctx.fillStyle = '#a42422';
+        ctx.font = '900 18px monospace';
+        ctx.fillText('¥380', 48, 94);
+        return toTexture(canvas, { pixel: true });
+    });
+}
+
+/** 街角像素出租车风挡/侧窗斜向反光紫蓝玻璃贴图（带东京出租车标志性隐约白色蕾丝头枕套与反光高光，复刻 frame_001/004！） */
+export function createTaxiGlassTexture() {
+    return cachedSign('corner_taxi_glass_v2', () => {
+        const { canvas, ctx } = makeCanvas(160, 128);
+        const g = ctx.createLinearGradient(0, 0, 0, 128);
+        g.addColorStop(0, '#323254');
+        g.addColorStop(0.55, '#44446a');
+        g.addColorStop(1, '#24243e');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, 160, 128);
+        // 玻璃内隐约可见的深色座椅与东京出租车白色蕾丝头枕剪影（绝不透黄车身！）
+        ctx.fillStyle = 'rgba(26,24,42,0.55)';
+        ctx.fillRect(24, 68, 42, 54);
+        ctx.fillRect(94, 68, 42, 54);
+        ctx.fillStyle = 'rgba(232,228,242,0.34)';
+        ctx.fillRect(30, 56, 30, 20);
+        ctx.fillRect(100, 56, 30, 20);
+        // 方向盘隐约圆弧
+        ctx.strokeStyle = 'rgba(22,20,36,0.65)';
+        ctx.lineWidth = 4;
+        ctx.beginPath(); ctx.arc(46, 98, 16, Math.PI * 1.1, Math.PI * 1.9); ctx.stroke();
+        // 两条利落的像素风斜向白紫反光带
+        ctx.fillStyle = 'rgba(228,230,255,0.26)';
+        ctx.beginPath();
+        ctx.moveTo(22, 0); ctx.lineTo(54, 0); ctx.lineTo(14, 128); ctx.lineTo(-10, 128); ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = 'rgba(228,230,255,0.16)';
+        ctx.beginPath();
+        ctx.moveTo(64, 0); ctx.lineTo(78, 0); ctx.lineTo(38, 128); ctx.lineTo(24, 128); ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = '#1e1c2a';
+        ctx.lineWidth = 6;
+        ctx.strokeRect(3, 3, 154, 122);
+        return toTexture(canvas, { pixel: true });
+    });
+}
+
+/** 街角像素贩卖机 3D 凸起投币控制台正面贴图（清晰红字 110 + 银圆投币口 + 1000円纸币口，告别纯黑盖块！） */
+export function createCornerCoinConsoleTexture() {
+    return cachedSign('corner_coin_console_v1', () => {
+        const { canvas, ctx } = makeCanvas(96, 72);
+        ctx.fillStyle = '#242230';
+        ctx.fillRect(0, 0, 96, 72);
+        ctx.strokeStyle = '#48465c';
+        ctx.lineWidth = 3;
+        ctx.strokeRect(2, 2, 92, 68);
+        // 红色 LED 金额窗「110」
+        ctx.fillStyle = '#0e090c';
+        ctx.fillRect(8, 8, 46, 24);
+        ctx.fillStyle = '#ff4234';
+        ctx.font = '900 18px monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('110', 31, 21);
+        // 右侧银色圆投币口
+        ctx.fillStyle = '#9aa2b2';
+        ctx.beginPath(); ctx.arc(74, 22, 11, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#16141e';
+        ctx.fillRect(72, 15, 4, 14);
+        // 左下纸币口 + 绿指示灯 + 退币口
+        ctx.fillStyle = '#14141e';
+        ctx.fillRect(8, 42, 46, 18);
+        ctx.fillStyle = '#2ce076';
+        ctx.fillRect(12, 45, 8, 4);
+        ctx.fillStyle = '#0a0a10';
+        ctx.fillRect(12, 52, 38, 4);
+        ctx.fillStyle = '#101018';
+        ctx.fillRect(62, 42, 24, 20);
+        return toTexture(canvas, { pixel: true });
+    });
+}
+
+/** 街角日本 2 灯像素行人红绿灯面板贴图（红站立小人 / 绿行走小人，复刻 frame_001..004！） */
+export function createPedestrianSignalFaceTexture(isGreen = false) {
+    return cachedSign(`corner_ped_signal_v1:${isGreen ? 'grn' : 'red'}`, () => {
+        const { canvas, ctx } = makeCanvas(96, 176);
+        ctx.fillStyle = '#282634';
+        ctx.fillRect(0, 0, 96, 176);
+        ctx.strokeStyle = '#161420';
+        ctx.lineWidth = 5;
+        ctx.strokeRect(2.5, 2.5, 91, 171);
+
+        // 上灯框（红站立小人）
+        ctx.fillStyle = '#12101a';
+        ctx.fillRect(14, 14, 68, 68);
+        ctx.fillStyle = isGreen ? '#381c20' : '#ff3a32';
+        ctx.beginPath(); ctx.arc(48, 28, 7, 0, Math.PI * 2); ctx.fill();
+        ctx.fillRect(42, 37, 12, 20);
+        ctx.fillRect(36, 39, 5, 16);
+        ctx.fillRect(55, 39, 5, 16);
+        ctx.fillRect(42, 57, 5, 18);
+        ctx.fillRect(49, 57, 5, 18);
+
+        // 下灯框（绿行走小人）
+        ctx.fillStyle = '#12101a';
+        ctx.fillRect(14, 94, 68, 68);
+        ctx.fillStyle = isGreen ? '#28ec84' : '#183428';
+        ctx.beginPath(); ctx.arc(48, 108, 7, 0, Math.PI * 2); ctx.fill();
+        ctx.fillRect(42, 117, 12, 18);
+        // 摆臂与迈步双腿
+        ctx.save();
+        ctx.strokeStyle = isGreen ? '#28ec84' : '#183428';
+        ctx.lineWidth = 6;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(48, 122); ctx.lineTo(34, 134);
+        ctx.moveTo(48, 122); ctx.lineTo(62, 132);
+        ctx.moveTo(46, 135); ctx.lineTo(34, 154);
+        ctx.moveTo(50, 135); ctx.lineTo(62, 154);
+        ctx.stroke();
+        ctx.restore();
+
+        return toTexture(canvas, { pixel: true });
+    });
+}
+
+/** 街角酒红雨棚正面独立垂边贴图（YAMADA SAKETEN · TEL 3785-0815，不再挤压进斜面！） */
+export function createAwningValanceTexture(sub = 'YAMADA SAKETEN · TEL 3785-0815') {
+    return cachedSign(`corner_awning_valance:${sub}`, () => {
+        const { canvas, ctx } = makeCanvas(384, 56);
+        ctx.fillStyle = '#7e181c';
+        ctx.fillRect(0, 0, 384, 56);
+        ctx.fillStyle = '#f2e6d0';
+        ctx.fillRect(0, 0, 384, 4);
+        ctx.fillStyle = '#5a1014';
+        ctx.fillRect(0, 48, 384, 8);
+        ctx.fillStyle = '#fbf4e4';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.font = '800 18px monospace';
+        ctx.fillText(sub, 192, 28);
+        return toTexture(canvas, { pixel: true });
+    });
+}
+
+/** 街角 2×2 扭蛋机卡头插画贴图（4 款不同像素卡通主题 + 200円/300円/100円 醒目价签，复刻 frame_001/003！） */
+export function createGachaponDisplayCardTexture(variant = 0, price = '200円') {
+    return cachedSign(`corner_gacha_card_v1:${variant}:${price}`, () => {
+        const { canvas, ctx } = makeCanvas(128, 128);
+        const themes = [
+            { bg: '#fff3d4', head: '#e45e38', mascot: '#d88836', title: 'しばいぬ' },
+            { bg: '#ffe8f0', head: '#d84c82', mascot: '#f4f0ea', title: 'うさぎ' },
+            { bg: '#e4f8ea', head: '#349452', mascot: '#60b858', title: 'かえる' },
+            { bg: '#e4f2ff', head: '#2b6ec0', mascot: '#e8b62c', title: 'ロボ' },
+        ];
+        const th = themes[variant % themes.length];
+        ctx.fillStyle = th.bg;
+        ctx.fillRect(0, 0, 128, 128);
+        ctx.fillStyle = th.head;
+        ctx.fillRect(0, 0, 128, 30);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '900 18px "Noto Sans SC", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(th.title, 64, 16);
+
+        // 中央可爱像素角色圆头像
+        ctx.fillStyle = th.mascot;
+        ctx.beginPath(); ctx.arc(64, 68, 26, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#282234';
+        ctx.lineWidth = 3;
+        ctx.stroke();
+        ctx.fillStyle = '#242030';
+        ctx.fillRect(52, 62, 6, 6);
+        ctx.fillRect(70, 62, 6, 6);
+        ctx.fillStyle = '#e86878';
+        ctx.fillRect(46, 70, 6, 4);
+        ctx.fillRect(76, 70, 6, 4);
+
+        // 右下醒目价格徽章
+        ctx.fillStyle = '#f6d438';
+        ctx.fillRect(58, 96, 64, 26);
+        ctx.strokeStyle = '#282234';
+        ctx.lineWidth = 3;
+        ctx.strokeRect(58, 96, 64, 26);
+        ctx.fillStyle = '#b41c1c';
+        ctx.font = '900 16px "Noto Sans SC", sans-serif';
+        ctx.fillText(price, 90, 110);
+
+        ctx.strokeStyle = '#282234';
+        ctx.lineWidth = 4;
+        ctx.strokeRect(2, 2, 124, 124);
+        return toTexture(canvas, { pixel: true });
+    });
+}
+
+/** 街角贩卖机顶部红色「110円」横幅贴图（复刻 frame_001/003 醒目像素 110円 与小熊徽标！） */
+export function createCornerVendingHeaderTexture() {
+    return cachedSign('corner_vend_header_v1', () => {
+        const { canvas, ctx } = makeCanvas(256, 64);
+        ctx.fillStyle = '#cc2c28';
+        ctx.fillRect(0, 0, 256, 64);
+        ctx.strokeStyle = '#281c24';
+        ctx.lineWidth = 4;
+        ctx.strokeRect(2, 2, 252, 60);
+        // 左侧超大暖黄白字「110円」
+        ctx.fillStyle = '#fff3b8';
+        ctx.font = '900 42px "Noto Sans SC", sans-serif';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('110円', 16, 34);
+        // 右侧可爱小棕熊/猫吉祥物圆标
+        ctx.fillStyle = '#f8e6c4';
+        ctx.beginPath(); ctx.arc(216, 32, 21, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#b46834';
+        ctx.beginPath(); ctx.arc(216, 34, 14, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(204, 22, 6, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(228, 22, 6, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#1e1818';
+        ctx.fillRect(210, 31, 4, 4);
+        ctx.fillRect(220, 31, 4, 4);
+        return toTexture(canvas, { pixel: true });
+    });
+}
+
+/** 街角贩卖机下半正面贴图（COLD / HOT 双色标 + 投币口 110 + 取出口文字，复刻 frame_001/003！） */
+export function createCornerVendingLowerTexture() {
+    return cachedSign('corner_vend_lower_v1', () => {
+        const { canvas, ctx } = makeCanvas(256, 176);
+        ctx.fillStyle = '#eceaf2';
+        ctx.fillRect(0, 0, 256, 176);
+        ctx.strokeStyle = '#322c42';
+        ctx.lineWidth = 4;
+        ctx.strokeRect(2, 2, 252, 172);
+
+        // 左上蓝色 COLD + 红色 HOT 徽章
+        ctx.fillStyle = '#226ac4';
+        ctx.fillRect(14, 14, 118, 30);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '900 18px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('COLD', 73, 30);
+
+        ctx.fillStyle = '#cc2a28';
+        ctx.fillRect(14, 48, 118, 30);
+        ctx.fillStyle = '#fff4d8';
+        ctx.fillText('HOT', 73, 64);
+
+        // 右上深炭投币面板 + 红字「110」
+        ctx.fillStyle = '#22202c';
+        ctx.fillRect(148, 14, 92, 64);
+        ctx.fillStyle = '#0c080a';
+        ctx.fillRect(156, 22, 46, 22);
+        ctx.fillStyle = '#ff4032';
+        ctx.font = '900 18px monospace';
+        ctx.fillText('110', 179, 34);
+        ctx.fillStyle = '#8c94a2';
+        ctx.beginPath(); ctx.arc(222, 34, 10, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#14141c';
+        ctx.fillRect(156, 52, 42, 16);
+        ctx.fillRect(212, 52, 20, 18);
+
+        // 下部深黑取出口框 + 白字「取出口」
+        ctx.fillStyle = '#1d1b26';
+        ctx.fillRect(16, 92, 224, 68);
+        ctx.strokeStyle = '#5c5a6e';
+        ctx.lineWidth = 4;
+        ctx.strokeRect(16, 92, 224, 68);
+        ctx.fillStyle = '#c8cad6';
+        ctx.font = '800 20px "Noto Sans SC", sans-serif';
+        ctx.fillText('取 出 口', 128, 128);
+        return toTexture(canvas, { pixel: true });
+    });
+}
+
+/** 街角像素出租车挡风玻璃内「空車」红字灯牌贴图 */
+export function createTaxiVacantTexture() {
+    return cachedSign('corner_taxi_vacant_v1', () => {
+        const { canvas, ctx } = makeCanvas(96, 40);
+        ctx.fillStyle = '#1a1216';
+        ctx.fillRect(0, 0, 96, 40);
+        ctx.strokeStyle = '#48343a';
+        ctx.lineWidth = 4;
+        ctx.strokeRect(2, 2, 92, 36);
+        ctx.fillStyle = '#ff3b32';
+        ctx.font = '900 26px "Noto Sans SC", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('空車', 48, 21);
+        return toTexture(canvas, { pixel: true });
+    });
 }
 
 /* ==================== 雨夜旧站专属做旧看板与海报 ==================== */
@@ -3633,65 +4706,92 @@ export function createShopFasciaTexture(shopName, subText) {
     return toTexture(canvas, { pixel: true });
 }
 
-export function createAwningTexture(mainText = '酒・たばこ', sub = 'YAMADA SAKETEN · TEL 3785-0815') {
-    const { canvas, ctx } = makeCanvas(384, 192);
-    ctx.fillStyle = '#a82c2c';
-    ctx.fillRect(0, 0, 384, 192);
-    ctx.fillStyle = 'rgba(255,255,255,0.06)';
-    for (let x = 0; x < 384; x += 24) ctx.fillRect(x, 0, 8, 192);
-    ctx.fillStyle = '#8e2020';
-    ctx.fillRect(0, 146, 384, 46);
-    ctx.strokeStyle = '#f2e6d0';
-    ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.moveTo(0, 146); ctx.lineTo(384, 146); ctx.stroke();
-    ctx.fillStyle = '#fbf4e4';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.font = '900 48px "Noto Serif SC", serif';
-    ctx.fillText(mainText, 192, 78);
-    ctx.font = '700 15px monospace';
-    ctx.fillText(sub, 192, 169);
-    return toTexture(canvas, { pixel: true });
+export function createAwningTexture(mainText = '酒・たばこ') {
+    return cachedSign(`corner_awning_top_v3:${mainText}`, () => {
+        const { canvas, ctx } = makeCanvas(384, 160);
+        // 丝绒复古深酒红帆布底色（压住强日照不泛亮粉，带真实帆布压缝明暗与精致白缝边！）
+        const gr = ctx.createLinearGradient(0, 0, 0, 160);
+        gr.addColorStop(0, '#781418');
+        gr.addColorStop(0.50, '#921e22');
+        gr.addColorStop(1, '#7a161a');
+        ctx.fillStyle = gr;
+        ctx.fillRect(0, 0, 384, 160);
+        // 纵向帆布拼幅高光与凹缝阴影
+        for (let x = 0; x < 384; x += 32) {
+            ctx.fillStyle = 'rgba(255,238,224,0.08)';
+            ctx.fillRect(x + 2, 0, 10, 160);
+            ctx.fillStyle = 'rgba(24,4,8,0.22)';
+            ctx.fillRect(x, 0, 2, 160);
+        }
+        // 上下精致双道米白缝线滚边
+        ctx.fillStyle = '#f2e6d0';
+        ctx.fillRect(0, 6, 384, 3);
+        ctx.fillRect(0, 148, 384, 5);
+        ctx.fillStyle = '#fbf4e4';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.font = '900 54px "Noto Serif SC", serif';
+        ctx.fillText(mainText, 192, 82);
+        return toTexture(canvas, { pixel: true });
+    });
 }
 
 export function createShutterTexture() {
-    const { canvas, ctx } = makeCanvas(320, 384);
-    ctx.fillStyle = '#c8c6cc';
-    ctx.fillRect(0, 0, 320, 384);
-    for (let y = 0; y < 384; y += 12) {
-        ctx.fillStyle = 'rgba(70,74,88,0.22)';
-        ctx.fillRect(0, y, 320, 3);
-        ctx.fillStyle = 'rgba(255,255,255,0.24)';
-        ctx.fillRect(0, y + 3, 320, 2);
-    }
-    ctx.fillStyle = '#ece9ee';
-    ctx.fillRect(22, 34, 276, 64);
-    ctx.strokeStyle = '#40485e';
-    ctx.lineWidth = 4;
-    ctx.strokeRect(22, 34, 276, 64);
-    ctx.fillStyle = '#b92e2e';
-    ctx.beginPath(); ctx.arc(54, 66, 18, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#2b3348';
-    ctx.font = '900 32px "Noto Sans SC", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('山田酒店', 180, 68);
-    ctx.textAlign = 'left';
-    ctx.fillStyle = '#323a4d';
-    ctx.font = '800 28px "Noto Sans SC", sans-serif';
-    ctx.fillText('営業時間', 32, 146);
-    ctx.font = '700 22px monospace';
-    ctx.fillText('AM 9:00 - PM 9:00', 32, 182);
-    ctx.font = '800 30px "Noto Sans SC", sans-serif';
-    ctx.fillText('定休日', 32, 234);
-    ctx.fillStyle = '#c43430';
-    ctx.fillText('日曜', 142, 234);
-    ctx.strokeStyle = '#c43430';
-    ctx.lineWidth = 4;
-    ctx.strokeRect(32, 266, 154, 38);
-    ctx.font = '800 22px "Noto Sans SC", sans-serif';
-    ctx.fillText('駐車禁止', 58, 286);
-    return toTexture(canvas, { pixel: true });
+    return cachedSign('corner_shutter_v3', () => {
+        const { canvas, ctx } = makeCanvas(320, 384);
+        ctx.fillStyle = '#b8b4c4';
+        ctx.fillRect(0, 0, 320, 384);
+        for (let y = 0; y < 384; y += 12) {
+            ctx.fillStyle = 'rgba(46,40,68,0.42)';
+            ctx.fillRect(0, y, 320, 3);
+            ctx.fillStyle = 'rgba(255,252,248,0.34)';
+            ctx.fillRect(0, y + 3, 320, 2);
+        }
+        // 顶部柔和雨棚投下深薰衣草暗带（强化卷帘门内凹纵深感！）
+        const topSh = ctx.createLinearGradient(0, 0, 0, 82);
+        topSh.addColorStop(0, 'rgba(42,34,68,0.44)');
+        topSh.addColorStop(1, 'rgba(42,34,68,0)');
+        ctx.fillStyle = topSh;
+        ctx.fillRect(0, 0, 320, 82);
+
+        ctx.fillStyle = '#f2eef4';
+        ctx.fillRect(20, 28, 280, 66);
+        ctx.strokeStyle = '#242038';
+        ctx.lineWidth = 4;
+        ctx.strokeRect(20, 28, 280, 66);
+        ctx.fillStyle = '#b42628';
+        ctx.beginPath(); ctx.arc(52, 61, 19, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#fff8ec';
+        ctx.font = '900 18px "Noto Serif SC", serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('山', 52, 62);
+
+        ctx.fillStyle = '#242a40';
+        ctx.font = '900 34px "Noto Sans SC", sans-serif';
+        ctx.fillText('山田酒店', 180, 62);
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#282e44';
+        ctx.font = '900 28px "Noto Sans SC", sans-serif';
+        ctx.fillText('営業時間', 28, 138);
+        ctx.font = '800 21px monospace';
+        ctx.fillText('AM 9:00 - PM 9:00', 28, 174);
+        ctx.font = '900 32px "Noto Sans SC", sans-serif';
+        ctx.fillText('定休日', 28, 228);
+        ctx.fillStyle = '#bc2826';
+        ctx.fillText('日曜', 142, 228);
+        ctx.strokeStyle = '#bc2826';
+        ctx.lineWidth = 4;
+        ctx.strokeRect(28, 260, 158, 38);
+        ctx.font = '900 23px "Noto Sans SC", sans-serif';
+        ctx.fillText('駐車禁止', 54, 280);
+        // 卷帘门底边深色金属横锁梁与拉手槽
+        ctx.fillStyle = '#5c5a6c';
+        ctx.fillRect(0, 364, 320, 20);
+        ctx.fillStyle = '#262434';
+        ctx.fillRect(124, 344, 72, 12);
+        return toTexture(canvas, { pixel: true });
+    });
 }
 
 export function drawOpenPlaqueCanvas(canvas, isPlaying = true) {

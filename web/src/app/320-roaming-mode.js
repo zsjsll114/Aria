@@ -663,7 +663,7 @@ function ensureOverlayMounted() {
                     <button type="button" class="roam-head-btn" id="roamSeedHeadBtn">${esc(tx('从当前歌漫游'))}</button>
                     <button type="button" class="roam-head-btn is-primary" id="roamQuickStartBtn">${esc(tx('一键漫游'))}</button>
                 </div>
-                <button class="search-close-btn" id="roamingCloseBtn" type="button" aria-label="${esc(tx('关闭'))}">${ICONS.close}</button>
+                <button class="search-close" id="roamingCloseBtn" type="button" aria-label="${esc(tx('关闭'))}">${ICONS.close}</button>
             </div>
             <div class="roam-body" id="roamHubBody"></div>
         </div>
@@ -1000,7 +1000,7 @@ async function renderHubBody() {
         </div>
       </div>`;
 
-    const playSmallSvg = '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>';
+    const playSmallSvg = '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 6.82v10.36c0 .79.87 1.27 1.54.84l8.14-5.18a1 1 0 0 0 0-1.69L9.54 5.98A.998.998 0 0 0 8 6.82z"/></svg>';
 
     body.innerHTML = `
         <div class="roam-banner${roamState.active ? ' is-playing' : ''}">

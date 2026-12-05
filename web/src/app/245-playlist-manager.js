@@ -5,12 +5,13 @@
  * ============================================================ */
 import { loadPlaylistTrack, openAddToPlaylist } from './135-crossfade.js';
 import { audio } from './20-lyrics-render.js';
-import { getFavorites, makeSongKey, toggleFavCore } from './120-search-results.js';
+import { getFavoriteKeySet, makeSongKey, toggleFavCore } from './120-search-results.js';
 import { setPlayMode } from './75-play-mode.js';
 import { esc } from '../utils/formatters.js';
 import { songSourceIconHtml } from '../utils/platformIcons.js';
 import { registerAudioListener } from '../core/dualDeck.js';
-import { enqueuePlayNext, formatQueueTrackDuration } from '../core/playlistQueue.js';
+import { countPlaylistDuplicates, dedupePlaylistTracks, enqueuePlayNext, formatQueueTrackDuration } from '../core/playlistQueue.js';
+import { harmonicTrackKey, loadHarmonicMetaMap, sortQueueHarmonically } from '../core/harmonicSort.js';
 import { logCatch } from '../services/log.js';
 
 (function () {
@@ -26,12 +27,48 @@ import { logCatch } from '../services/log.js';
   let drag = null;
   let _clearedUndo = null;
   let _clearedUndoTimer = null;
+  let _filterQuery = '';
   function clearUndoState() {
     _clearedUndo = null;
     if (_clearedUndoTimer) { clearTimeout(_clearedUndoTimer); _clearedUndoTimer = null; }
   }
   function getPlaylist() { return globalThis.playlist || (globalThis.playlist = []); }
   function isOpen() { return panel.classList.contains('visible'); }
+
+  /* ---- 队列快捷搜索栏（曲目 >= 6 首自动显现，支持按歌名/歌手瞬时过滤） ---- */
+  const filterWrap = document.createElement('div');
+  filterWrap.id = 'plmFilterBar';
+  filterWrap.className = 'plm-filter-bar';
+  filterWrap.style.display = 'none';
+  filterWrap.innerHTML = `<svg class="plm-filter-ico" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><line x1="20" y1="20" x2="16.65" y2="16.65"></line></svg><input type="text" id="plmFilterInput" class="plm-filter-input" placeholder="筛选队列歌曲或歌手..." autocomplete="off" spellcheck="false" /><span id="plmFilterBadge" class="plm-filter-badge"></span><button type="button" id="plmFilterClear" class="plm-filter-clear" title="清空筛选" aria-label="清空筛选" style="display:none">&times;</button>`;
+  if (listEl && listEl.parentNode === panel) {
+    panel.insertBefore(filterWrap, listEl);
+  }
+  const filterInput = /** @type {HTMLInputElement|null} */ (filterWrap.querySelector('#plmFilterInput'));
+  const filterClear = /** @type {HTMLButtonElement|null} */ (filterWrap.querySelector('#plmFilterClear'));
+  const filterBadge = /** @type {HTMLElement|null} */ (filterWrap.querySelector('#plmFilterBadge'));
+  function setFilterQuery(nextQ) {
+    _filterQuery = String(nextQ || '').trim();
+    if (filterInput && filterInput.value !== nextQ) filterInput.value = String(nextQ || '');
+    if (filterClear) filterClear.style.display = _filterQuery ? 'inline-flex' : 'none';
+    render();
+  }
+  filterInput?.addEventListener('input', () => {
+    setFilterQuery(filterInput.value);
+  });
+  filterInput?.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && _filterQuery) {
+      e.preventDefault();
+      e.stopPropagation();
+      setFilterQuery('');
+    }
+  });
+  filterClear?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    setFilterQuery('');
+    filterInput?.focus();
+  });
+
   function scrollToCurrentTrack(smooth = false) {
     const activeEl = listEl.querySelector('.now-playing-active');
     if (!activeEl) return false;
@@ -54,7 +91,6 @@ import { logCatch } from '../services/log.js';
   function close() { panel.classList.remove('visible'); mask.classList.remove('visible'); dragCleanup(); }
 
   /* ---- 收藏 ---- */
-  function isFav(track) { return getFavorites().some(f => f.key === makeSongKey(track)); }
   function toggleFav(track) {
     toggleFavCore(track);
     render();
@@ -72,29 +108,54 @@ import { logCatch } from '../services/log.js';
       countEl.textContent = pl.length ? `${pl.length} 首` : '0 首';
     }
     clearBtn.style.display = pl.length ? 'inline-flex' : 'none';
+    const showFilter = pl.length >= 6 || Boolean(_filterQuery);
+    filterWrap.style.display = showFilter ? 'flex' : 'none';
+    if (!showFilter && _filterQuery) _filterQuery = '';
     syncHeaderButtons();
     if (!pl.length) {
+      if (filterBadge) filterBadge.textContent = '';
       listEl.innerHTML = _clearedUndo
         ? '<div class="plm-empty"><span>队列已清空</span><button type="button" class="plm-undo-btn" id="plmUndoClearBtn">撤销清空</button></div>'
         : '<div class="plm-empty">队列为空</div>';
       return;
     }
+    const qLower = _filterQuery.toLowerCase();
+    const isFiltered = Boolean(qLower);
+    const favKeySet = getFavoriteKeySet();
     let html = '';
+    let matchedCount = 0;
+    const harmonicMap = loadHarmonicMetaMap();
     pl.forEach((t, i) => {
+      const rawTitle = String((t && (t.title || t.song || t.name)) || '未知歌曲');
+      const rawArtist = String((t && (t.artist || t.singer)) || '未知歌手');
+      if (isFiltered) {
+        if (!rawTitle.toLowerCase().includes(qLower) && !rawArtist.toLowerCase().includes(qLower)) {
+          return;
+        }
+      }
+      matchedCount++;
       const active = (i === cur);
-      const title = esc((t && (t.title || t.song || t.name)) || '未知歌曲');
-      const artist = esc((t && (t.artist || t.singer)) || '未知歌手');
+      const title = esc(rawTitle);
+      const artist = esc(rawArtist);
       const durLabel = formatQueueTrackDuration(t);
+      const hMeta = harmonicMap[harmonicTrackKey(t)];
+      const hTagParts = [];
+      if (hMeta && hMeta.camelot) hTagParts.push(hMeta.camelot);
+      if (hMeta && hMeta.bpm) hTagParts.push(`${hMeta.bpm}BPM`);
+      const hBadge = hTagParts.length ? ` <span class="plm-harmonic-badge">${esc(hTagParts.join(' · '))}</span>` : '';
       const cover = esc((t && t.cover) || '');
       const srcIconHtml = songSourceIconHtml(t, 13);
-      const fav = isFav(t);
+      const fav = favKeySet.has(makeSongKey(t));
       const n = String(i + 1).padStart(2, '0');
-      html += `<div class="result-item plm-item${active ? ' now-playing-active' : ''}${drag && drag.srcIdx === i ? ' plm-source' : ''}" data-idx="${i}" data-play="${i}" title="${active ? '正在播放，拖拽可排序' : '点击播放，拖拽可排序'}">
+      const tipText = isFiltered
+        ? (active ? '正在播放（清空筛选后可拖拽排序）' : '点击播放（清空筛选后可拖拽排序）')
+        : (active ? '正在播放，拖拽可排序' : '点击播放，拖拽可排序');
+      html += `<div class="result-item plm-item${active ? ' now-playing-active' : ''}${isFiltered ? ' plm-filtered' : ''}${drag && drag.srcIdx === i ? ' plm-source' : ''}" data-idx="${i}" data-play="${i}" title="${tipText}">
         <span class="plm-rank">${n}</span>
-        <img class="result-cover" src="${cover}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">
+        <img class="result-cover" src="${cover}" alt="" loading="lazy" decoding="async" onerror="this.style.visibility='hidden'">
         <div class="result-info">
           <div class="result-title">${title}</div>
-          <div class="result-artist result-artist-with-src">${srcIconHtml}<span class="result-artist-txt">${artist}${durLabel ? ` <span class="plm-dur">· ${esc(durLabel)}</span>` : ''}</span></div>
+          <div class="result-artist result-artist-with-src">${srcIconHtml}<span class="result-artist-txt">${artist}${durLabel ? ` <span class="plm-dur">· ${esc(durLabel)}</span>` : ''}${hBadge}</span></div>
         </div>
         <span class="result-status">${active ? '正在播放' : ''}</span>
         <div class="result-actions">
@@ -106,6 +167,13 @@ import { logCatch } from '../services/log.js';
         </div>
       </div>`;
     });
+    if (filterBadge) {
+      filterBadge.textContent = isFiltered ? `${matchedCount}/${pl.length}` : '';
+    }
+    if (isFiltered && matchedCount === 0) {
+      listEl.innerHTML = `<div class="plm-empty"><span>没有匹配的歌曲</span><button type="button" class="plm-undo-btn" id="plmResetFilterBtn">清空筛选</button></div>`;
+      return;
+    }
     listEl.innerHTML = html;
   }
 
@@ -152,21 +220,48 @@ import { logCatch } from '../services/log.js';
     });
   }
 
+  function refreshDragMetrics() {
+    if (!drag) return;
+    const others = Array.from(listEl.querySelectorAll('.plm-item')).filter((el) => +el.dataset.idx !== drag.srcIdx);
+    drag.midYs = others.map((el) => {
+      const rr = el.getBoundingClientRect();
+      return rr.top + rr.height / 2;
+    });
+    drag.otherCount = others.length;
+  }
+
+  listEl.addEventListener('scroll', () => {
+    if (drag && drag.moved) refreshDragMetrics();
+  }, { passive: true });
+
   listEl.addEventListener('pointerdown', (e) => {
+    if (_filterQuery) return;
     const item = e.target.closest('.plm-item');
     if (!item) return;
     if (e.target.closest('button')) return;
     if (e.target.closest('.result-status')) return;
-    drag = { srcIdx: +item.dataset.idx, target: +item.dataset.idx, startX: e.clientX, startY: e.clientY, grabX: e.clientX - item.getBoundingClientRect().left, grabY: e.clientY - item.getBoundingClientRect().top, moved: false };
-
     const r = item.getBoundingClientRect();
+    drag = {
+      srcIdx: +item.dataset.idx,
+      target: +item.dataset.idx,
+      startX: e.clientX,
+      startY: e.clientY,
+      grabX: e.clientX - r.left,
+      grabY: e.clientY - r.top,
+      moved: false,
+      midYs: [],
+      otherCount: 0,
+    };
+    refreshDragMetrics();
+
     ghost = item.cloneNode(true);
     ghost.classList.remove('plm-source', 'now-playing-active');
     ghost.classList.add('plm-ghost');
     ghost.style.width = r.width + 'px';
     ghost.style.height = r.height + 'px';
-    ghost.style.left = r.left + 'px';
-    ghost.style.top = r.top + 'px';
+    ghost.style.left = '0px';
+    ghost.style.top = '0px';
+    ghost.style.transform = `translate3d(${r.left}px, ${r.top}px, 0)`;
     document.body.appendChild(ghost);
     item.classList.add('plm-source');
     e.preventDefault();
@@ -176,20 +271,22 @@ import { logCatch } from '../services/log.js';
     if (!drag || !ghost) return;
     const dx = e.clientX - drag.startX, dy = e.clientY - drag.startY;
     if (!drag.moved && Math.hypot(dx, dy) > 8) drag.moved = true;
-    ghost.style.left = (e.clientX - drag.grabX) + 'px';
-    ghost.style.top = (e.clientY - drag.grabY) + 'px';
+    ghost.style.transform = `translate3d(${e.clientX - drag.grabX}px, ${e.clientY - drag.grabY}px, 0)`;
     if (!drag.moved) return;
 
     const gy = e.clientY;
-    const others = Array.from(listEl.querySelectorAll('.plm-item')).filter(el => +el.dataset.idx !== drag.srcIdx);
+    const midYs = drag.midYs || [];
     let target = 0;
-    for (const el of others) { const rr = el.getBoundingClientRect(); if (gy > rr.top + rr.height / 2) target++; }
-    target = Math.max(0, Math.min(target, others.length));
+    for (let i = 0; i < midYs.length; i++) {
+      if (gy > midYs[i]) target++;
+    }
+    target = Math.max(0, Math.min(target, drag.otherCount));
     if (target !== drag.target) {
       drag.target = target;
       reorderPreview(target);
+      requestAnimationFrame(() => refreshDragMetrics());
     }
-  });
+  }, { passive: true });
 
   window.addEventListener('pointerup', () => { commit(); });
   window.addEventListener('pointercancel', () => { dragCleanup(); render(); });
@@ -247,9 +344,35 @@ import { logCatch } from '../services/log.js';
     }
   }
 
+  function harmonicSortQueue() {
+    const pl = getPlaylist();
+    if (pl.length < 3) {
+      if (typeof window.showToast === 'function') window.showToast('至少需要 3 首曲目才能执行调性顺排');
+      return;
+    }
+    const cur = typeof globalThis.currentTrackIndex === 'number' ? globalThis.currentTrackIndex : 0;
+    const res = sortQueueHarmonically(pl, cur);
+    pl.splice(0, pl.length, ...res.sortedPlaylist);
+    globalThis.currentTrackIndex = res.newCurrentIndex;
+    const switched = (globalThis.playMode === 'random');
+    if (switched) setPlayMode('sequence');
+    render();
+    requestAnimationFrame(() => scrollToCurrentTrack(false));
+    if (typeof window.showToast === 'function') {
+      if (res.analyzedCount >= 2) {
+        window.showToast(`调性顺排完成 · 已衔接 ${res.analyzedCount} 首调性/BPM · 顺滑度 ${res.smoothnessScore}%`);
+      } else {
+        window.showToast('已按可用节拍顺排 · 在「音轨混音 → AI 曲目解析」解析更多曲目可启用 Camelot 调性混音');
+      }
+    }
+  }
+
   if (typeof window !== 'undefined') {
     /* 130-playlists「当前播放」详情页复用同一份洗牌逻辑 */
     globalThis.__shufflePlayQueue = shuffleQueue;
+    if (typeof Aria !== 'undefined') {
+      Aria.harmonicSortQueue = harmonicSortQueue;
+    }
   }
 
   function restoreClearedQueue() {
@@ -339,14 +462,61 @@ import { logCatch } from '../services/log.js';
       globalThis.showToast('当前队列为空');
     }
   });
+  const harmonicBtn = document.createElement('button');
+  harmonicBtn.type = 'button';
+  harmonicBtn.className = 'plm-clear plm-harmonic';
+  harmonicBtn.textContent = '调性顺排';
+  harmonicBtn.title = 'Harmonic Automix 2.0：按 Camelot 调性轮与 BPM 连续性智能重排当前队列，让切歌更丝滑';
+  harmonicBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    harmonicSortQueue();
+  });
+
+  function dedupeQueue() {
+    const pl = getPlaylist();
+    if (pl.length < 2) return;
+    const cur = typeof globalThis.currentTrackIndex === 'number' ? globalThis.currentTrackIndex : 0;
+    const res = dedupePlaylistTracks(pl, cur);
+    if (res.removedCount <= 0) {
+      if (typeof window.showToast === 'function') window.showToast('当前队列没有重复曲目');
+      return;
+    }
+    pl.splice(0, pl.length, ...res.playlist);
+    globalThis.currentTrackIndex = res.currentIndex;
+    render();
+    requestAnimationFrame(() => scrollToCurrentTrack(false));
+    if (typeof window.showToast === 'function') {
+      window.showToast(`已移除 ${res.removedCount} 首重复曲目`);
+    }
+  }
+
+  const dedupeBtn = document.createElement('button');
+  dedupeBtn.type = 'button';
+  dedupeBtn.id = 'plmDedupe';
+  dedupeBtn.className = 'plm-clear plm-dedupe';
+  dedupeBtn.textContent = '去重';
+  dedupeBtn.title = '移除队列中重复曲目（保留当前正在播放的条目）';
+  dedupeBtn.style.display = 'none';
+  dedupeBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    dedupeQueue();
+  });
+
   function syncHeaderButtons() {
-    const len = getPlaylist().length;
+    const pl = getPlaylist();
+    const len = pl.length;
+    const dupCount = len >= 2 ? countPlaylistDuplicates(pl) : 0;
     shuffleBtn.style.display = len >= 2 ? 'inline-flex' : 'none';
+    harmonicBtn.style.display = len >= 3 ? 'inline-flex' : 'none';
     locateBtn.style.display = len >= 2 ? 'inline-flex' : 'none';
+    dedupeBtn.style.display = dupCount > 0 ? 'inline-flex' : 'none';
+    if (dupCount > 0) dedupeBtn.textContent = `去重 (${dupCount})`;
   }
   syncHeaderButtons();
   if (headerEl && document.getElementById('plmClear')) {
     headerEl.insertBefore(locateBtn, refillBtn);
+    headerEl.insertBefore(dedupeBtn, document.getElementById('plmClear'));
+    headerEl.insertBefore(harmonicBtn, document.getElementById('plmClear'));
     headerEl.insertBefore(shuffleBtn, document.getElementById('plmClear'));
   }
   /* 队列长度变化时同步显隐（render 是模块内函数，借 play 事件与开面板时机刷新） */
@@ -378,6 +548,11 @@ import { logCatch } from '../services/log.js';
     if (e.target.closest('#plmUndoClearBtn')) {
       e.stopPropagation();
       restoreClearedQueue();
+      return;
+    }
+    if (e.target.closest('#plmResetFilterBtn')) {
+      e.stopPropagation();
+      setFilterQuery('');
       return;
     }
     if (lastWasDrag) return;

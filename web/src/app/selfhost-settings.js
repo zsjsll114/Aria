@@ -9,7 +9,7 @@
  * - 偏好持久化到 localStorage：selfhost_prefs
  * 依赖 server.py 的 /api/selfhost/* 路由 + 各平台 vendor 副进程。
  * ============================================================ */
-const PLATFORMS = ['kugou', 'qq', 'netease'];
+const PLATFORMS = ['qq', 'netease', 'kugou'];
 import { getSelfhostOptions, invalidateSelfhostCaches, kugouTodayStr, saveSelfhostOption, startSelfhostService, updateSelfHostBadge } from './selfhost-runtime.js';
 import { togglePlatformSource } from '../services/extraSourcesApi.js';
 import { mountDropdown } from '../ui/settingsPrimitives.js';

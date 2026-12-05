@@ -24,6 +24,8 @@ import { applyPlayTick, createTickTracker, resetTickForTrack } from '../core/lis
 import { loadStoredStats, saveStoredStats, openListenStatsOverlay, closeListenStatsOverlay } from './256-listen-stats.js';
 import { collectCoverUrls, preloadImages, registerRoutePrewarmer } from '../services/hubPreloader.js';
 import { sourceTabInnerHtml } from '../utils/platformIcons.js';
+import { bindUniversalSleeveEffects, enhanceDetailContainer, mountUniversalGalleryControls } from '../ui/playlistDetailShell.js';
+import { pickDeterministicRgb, rgbTupleToCssVar } from '../core/playlistGallery.js';
 
 const $ = (id) => typeof document !== 'undefined' ? document.getElementById(id) : null;
 
@@ -77,20 +79,13 @@ let rankState = {
 };
 
 /* ================= 榜单音源顺序与切换按钮渲染 ================= */
-/* 顺序规范（用户指定）：QQ → 酷狗 → 网易云。
-   ★ 未启用自建 vendor 的平台**往后延**（用户要求"没有这些自建服务的 vendor 就往后延"）：
-     用稳定排序把「已启用」的整组排到前面，组内仍保持 QQ→酷狗→网易云的次序。
-   ⚠ 这里只影响**按钮顺序**，不隐藏任何音源——榜单数据走 /api/rank/*（公网），
-     未启用自建也能取到，隐藏反而会让用户以为坏了。 */
-const RANK_SRC_ORDER = ['qq', 'kugou', 'netease'];
-const RANK_SRC_LABEL = { qq: 'QQ音乐', kugou: '酷狗音乐', netease: '网易云音乐' };
+/* 全站统一音源切换顺序：QQ音乐 → 网易云音乐 → 酷狗音乐（与搜索/收藏/热门歌单/设置页完全一致）。
+   ⚠ 不隐藏任何音源，也不按自建开关动态打乱位置，保证跨页面肌肉记忆稳定。 */
+const RANK_SRC_ORDER = ['qq', 'netease', 'kugou'];
+const RANK_SRC_LABEL = { qq: 'QQ音乐', netease: '网易云音乐', kugou: '酷狗音乐' };
 
 function orderedRankSources() {
-    const enabled = (src) => {
-        try { return !!(typeof selfhostEnabled === 'function' && selfhostEnabled(src)); }
-        catch { return false; }
-    };
-    return [...RANK_SRC_ORDER].sort((a, b) => (enabled(b) ? 1 : 0) - (enabled(a) ? 1 : 0));
+    return [...RANK_SRC_ORDER];
 }
 
 /* 弹窗左上角标题：随视图切换（此前是写死的「榜单」，导致每日推荐页标题错成"榜单"）。
@@ -274,7 +269,7 @@ function renderDailyRowsInto(listEl, mineEntryHtml, songs) {
     const playAllRow = `
         <div class="rank-list-head">
             <div class="rank-playall" id="dailyRowPlayAll">
-                <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M8 5v14l11-7z"></path></svg>播放全部
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M8 6.82v10.36c0 .79.87 1.27 1.54.84l8.14-5.18a1 1 0 0 0 0-1.69L9.54 5.98A.998.998 0 0 0 8 6.82z"></path></svg>播放全部
             </div>
             <span class="rank-head-meta">${songs.length} 首今日精选</span>
         </div>`;
@@ -288,7 +283,7 @@ function renderDailyRowsInto(listEl, mineEntryHtml, songs) {
         const durText = esc(formatTrackTimeSec(s.interval || s.duration));
         const isFav = favs.has(makeSongKey(s));
         const coverHtml = cover
-            ? `<img class="result-cover" src="${esc(cover)}" alt="" loading="eager" onerror="this.style.visibility='hidden'">`
+            ? `<img class="result-cover" src="${esc(cover)}" alt="" loading="lazy" decoding="async" onerror="this.style.visibility='hidden'">`
             : `<div class="result-cover" style="display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,0.1);"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="rgba(255,255,255,0.4)" stroke-width="2"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg></div>`;
         rows += `<div class="result-item" data-i="${i}">
             ${coverHtml}
@@ -313,6 +308,14 @@ function renderDailyRowsInto(listEl, mineEntryHtml, songs) {
     listEl.innerHTML = mineEntryHtml + playAllRow + rows;
     preloadImages(collectCoverUrls(songs, 20), { limit: 20 });
     Aria.__mountSongView?.(listEl);
+    listEl.classList.remove('pl-uni-aura-host');
+    enhanceDetailContainer(listEl, {
+        title: '每日推荐',
+        badge: '今日精选',
+        songs,
+        cover: (songs.find(s => s && s.cover) || {}).cover || '',
+        afterSelector: '#dailyBackToMine',
+    });
     const mineRow = listEl.querySelector('#dailyBackToMine');
     if (mineRow) mineRow.onclick = () => renderPlaylistsView();
     const playAll = listEl.querySelector('#dailyRowPlayAll');
@@ -393,9 +396,8 @@ globalThis.Aria.__fetchHotBoardQueue = async function (cap = 30) {
     return queue.slice(0, cap * 3);
 };
 
-/* 每日推荐：分栏（QQ / 酷狗 / 网易云）
-   ★ 顺序：QQ 优先 → 酷狗 → 网易云（聚合与日推 tab 都读这个数组）。 */
-const dailySrcOrder = ['qq', 'kugou', 'netease'];
+/* 每日推荐：分栏（QQ音乐 / 网易云音乐 / 酷狗音乐，与全站音源栏顺序一致）。 */
+const dailySrcOrder = ['qq', 'netease', 'kugou'];
 const DAILY_SRC_LABEL = { netease: '网易云音乐', qq: 'QQ音乐', kugou: '酷狗音乐' };
 const DAILY_CACHE_TTL_MS = 300000;
 let dailyState = { src: 'netease', loading: false, cache: {}, cacheAt: {}, inFlight: {} };
@@ -702,18 +704,47 @@ function renderBoards(preserveScroll) {
        它是**歌单列表**的功能，榜单列表（各榜封面宫格）不需要，用户已明确要求移除。
        但仍调用 __bindCardsCarouselBar 以**沿用用户已保存的布局偏好**
        （无按钮时它只做 apply，不再显示切换入口）。 */
-    listEl.innerHTML = `<div class="rank-board-grid">${rankState.boards.map((b, i) => `
-        <div class="rank-board-card" data-i="${i}" title="${esc(b.name)}">
-            ${b.cover
-                ? `<img class="rank-board-bg" src="${esc(b.cover)}" alt="" loading="lazy" decoding="async" onerror="this.style.visibility='hidden'">`
-                : `<span class="rank-board-ph" style="background:linear-gradient(150deg,${pal[b.hue % pal.length]},${pal[(b.hue + 4) % pal.length]});"></span>`}
-            <div class="rank-board-meta">
-                <div class="rank-board-name">${esc(b.name)}</div>
-                <div class="rank-board-count">${boardMeta(b)}</div>
+    listEl.classList.remove('pl-detail-enhanced');
+    listEl.classList.add('pl-uni-aura-host');
+    const srcLabel = ({ qq: 'QQ', kugou: '酷狗', netease: '网易' })[rankState.src] || '';
+    listEl.innerHTML = `<div class="pl-uni-aura" aria-hidden="true"></div><div class="rank-board-grid is-sleeve-grid">${rankState.boards.map((b, i) => {
+        const auraRgb = rgbTupleToCssVar(pickDeterministicRgb(b.name || String(i)));
+        return `
+        <article class="rank-board-card pl-sleeve-card" data-i="${i}" title="${esc(b.name)}" tabindex="0" style="--card-aura-rgb:${auraRgb};">
+            <div class="pl-sleeve-inner">
+                <div class="pl-sleeve-stage">
+                    <div class="pl-sleeve-art">
+                        ${b.cover
+                            ? `<div class="pl-art-fallback" style="background:linear-gradient(150deg,${pal[b.hue % pal.length]},${pal[(b.hue + 4) % pal.length]});"></div><img class="pl-art-img is-overlay" src="${esc(b.cover)}" alt="" loading="lazy" decoding="async" onerror="this.style.display='none'">`
+                            : `<div class="pl-art-fallback" style="background:linear-gradient(150deg,${pal[b.hue % pal.length]},${pal[(b.hue + 4) % pal.length]});"></div>`}
+                        <div class="pl-sleeve-glint" aria-hidden="true"></div>
+                        ${srcLabel ? `<span class="pl-sleeve-badge">${esc(srcLabel)}</span>` : ''}
+                    </div>
+                </div>
+                <div class="pl-sleeve-body rank-board-meta">
+                    <div class="pl-sleeve-head">
+                        <div class="rank-board-name pl-sleeve-title">${esc(b.name)}</div>
+                        <div class="rank-board-count pl-sleeve-meta">${boardMeta(b)}</div>
+                    </div>
+                </div>
             </div>
-            <span class="rank-card-src">${({ qq: 'QQ', kugou: '酷狗', netease: '网易' })[rankState.src] || ''}</span>
-        </div>`).join('')}</div>`;
+        </article>`;
+    }).join('')}</div>`;
     lastRankRenderSig = boardSig;
+    const rankGrid = listEl.querySelector('.rank-board-grid');
+    if (rankGrid) {
+        bindUniversalSleeveEffects(rankGrid, { cardSelector: '.rank-board-card', coverSelector: '.pl-art-img', auraHost: listEl });
+        mountUniversalGalleryControls(listEl, rankGrid, {
+            items: rankState.boards.map((b) => ({
+                title: b.name || '',
+                subtitle: boardMeta(b),
+                badge: srcLabel || RANK_SRC_LABEL[rankState.src] || '排行榜',
+                cover: b.cover || '',
+            })),
+            openLabel: '查看榜单',
+            onOpen: (i) => openBoard(i),
+        });
+    }
     Aria.__bindCardsCarouselBar(listEl);
     listEl.querySelectorAll('.rank-board-card').forEach(card => {
         card.onclick = () => openBoard(Number(card.dataset.i));
@@ -782,6 +813,7 @@ function renderSongs(songs) {
     lastDailyRenderSig = '';
     resetRankScroll();
     if (!Array.isArray(songs) || !songs.length) {
+        listEl.classList.remove('pl-detail-enhanced', 'pl-uni-aura-host');
         Aria.__clearSongView?.(listEl, false);
         listEl.innerHTML = '<div class="rank-empty">该榜单暂无歌曲</div>';
         return;
@@ -791,7 +823,7 @@ function renderSongs(songs) {
     listEl.innerHTML = `
         <div class="rank-list-head">
             <div class="rank-playall">
-                <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M8 5v14l11-7z"></path></svg>播放全部
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M8 6.82v10.36c0 .79.87 1.27 1.54.84l8.14-5.18a1 1 0 0 0 0-1.69L9.54 5.98A.998.998 0 0 0 8 6.82z"></path></svg>播放全部
             </div>
             <span class="rank-head-meta">${songs.length} 首歌曲</span>
             <button class="setting-btn icon-btn" id="rankPlayAllDl" style="width:34px;height:34px;padding:0;display:inline-flex;align-items:center;justify-content:center;" title="批量下载整单歌曲" aria-label="批量下载">
@@ -836,6 +868,15 @@ function renderSongs(songs) {
     /* ★ 榜内歌单恢复 行式⇄宫格 切换（用户要求；与歌单/收藏列表同一套 B1 规范）。
        按钮必须在 innerHTML 注入之后挂载，否则 .rank-list-head 取到旧节点。 */
     Aria.__mountSongView(listEl);
+    listEl.classList.remove('pl-uni-aura-host');
+    const isDaily = rankState.view === 'daily';
+    const curBoard = isDaily ? {} : (rankState.boards[rankState.boardIdx] || {});
+    enhanceDetailContainer(listEl, {
+        title: isDaily ? '每日推荐' : (curBoard.name || '榜单详情'),
+        badge: isDaily ? (DAILY_SRC_LABEL[dailyState.src] || '今日精选') : (RANK_SRC_LABEL[rankState.src] || '排行榜'),
+        songs,
+        cover: isDaily ? ((songs.find(s => s && s.cover) || {}).cover || '') : (curBoard.cover || (songs[0] && songs[0].cover) || ''),
+    });
     const playAllBar = listEl.querySelector('.rank-playall');
     if (playAllBar) playAllBar.onclick = () => playAllRankSongs(songs);
     const dlBtn = document.getElementById('rankPlayAllDl');
@@ -1094,6 +1135,7 @@ function openRecent() {
     }
     lastRecentRenderSig = recentSig;
     if (!list.length) {
+        listEl.classList.remove('pl-detail-enhanced', 'pl-uni-aura-host');
         Aria.__clearSongView?.(listEl, false);
         listEl.innerHTML = `
             <div class="aria-empty-state">
@@ -1118,7 +1160,7 @@ function openRecent() {
     listEl.innerHTML = `
         <div class="rank-list-head">
             <div class="play-all-btn" id="recentPlayAllBtn">
-                <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M6 4l14 8-14 8V4z"></path></svg>
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M8 6.82v10.36c0 .79.87 1.27 1.54.84l8.14-5.18a1 1 0 0 0 0-1.69L9.54 5.98A.998.998 0 0 0 8 6.82z"></path></svg>
                 <span>播放全部</span>
             </div>
             <span class="rank-head-meta">${list.length} 条播放记录</span>
@@ -1147,6 +1189,13 @@ function openRecent() {
                 </div>`;
         }).join('')}`;
     Aria.__mountSongView(listEl);
+    listEl.classList.remove('pl-uni-aura-host');
+    enhanceDetailContainer(listEl, {
+        title: '最近播放',
+        badge: '历史记录',
+        songs: list,
+        cover: (list.find(it => it && it.cover) || {}).cover || '',
+    });
     const playAllBtn = $('recentPlayAllBtn');
     if (playAllBtn) {
         playAllBtn.onclick = () => {

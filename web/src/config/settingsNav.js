@@ -7,65 +7,68 @@
 
 import { esc } from '../utils/formatters.js';
 
+export const SETTINGS_TAB_ALIASES = Object.freeze({
+  quality: 'audio',
+  data: 'performance',
+  fonts: 'lyrics',
+});
+
+/**
+ * 将历史或别名页签 ID 规范化为当前 10 页签中的合法 ID。
+ * @param {string} tabName
+ * @returns {string}
+ */
+export function resolveSettingsTab(tabName) {
+  const key = String(tabName || '').trim();
+  if (!key) return 'interface';
+  return SETTINGS_TAB_ALIASES[/** @type {keyof typeof SETTINGS_TAB_ALIASES} */ (key)] || key;
+}
+
 export const SETTINGS_NAV = [
-  { group: '外观与视觉', groupEn: 'Appearance & Visuals', items: [
+  { group: '外观与呈现', groupEn: 'Appearance & Display', items: [
     {
-      tab: 'appearance', label: '视觉模式', labelEn: 'Visual Modes',
-      keywords: '外观 预览 工坊 视觉模式 主题 色板 调制器 vfx recipe preview workshop',
+      tab: 'interface', label: '外观与界面', labelEn: 'Appearance & UI',
+      keywords: '外观 界面 模组 皮肤 主题 强调色 毛玻璃 画廊 歌单视图 密度 动效克制 语言 引导 oobe 工具栏 toolbar mod theme',
     },
     {
-      tab: 'lyrics', label: '歌词', labelEn: 'Lyrics',
-      keywords: '逐字 音节 桌面歌词 专注模式 zen per-char highlight',
+      tab: 'appearance', label: '视觉工坊', labelEn: 'Visual Workshop',
+      keywords: '视觉模式 预览 工坊 歌词视觉 色板 配方 vfx recipe preview workshop',
     },
     {
-      tab: 'background', label: '背景', labelEn: 'Background',
-      keywords: '背景 模糊 亮度 摇曳 封面 颜色 blur brightness sway',
+      tab: 'background', label: '背景与 MV', labelEn: 'Background & MV',
+      keywords: '背景 模糊 亮度 摇摆 封面 mv 超分 画质增强 音画偏移 blur brightness sway anime4k',
     },
     {
-      tab: 'fonts', label: '字体', labelEn: 'Fonts',
-      keywords: '字体 多语言 本地字体 字重 font cjk fontpack',
-    },
-  ] },
-  { group: '播放与性能', groupEn: 'Playback & Performance', items: [
-    {
-      tab: 'playback', label: '播放', labelEn: 'Playback',
-      keywords: '音量 渐变 快进 淡入淡出 预告 next up seek crossfade',
-    },
-    {
-      tab: 'quality', label: '音质', labelEn: 'Audio Quality',
-      keywords: '音质 无损 音源 音乐平台 now playing bitrate source flac',
-    },
-    {
-      tab: 'audio', label: '音效', labelEn: 'Audio Effects',
-      keywords: '均衡器 eq 音效 音调 声道 输出设备 exclusive',
-    },
-    {
-      tab: 'performance', label: '性能', labelEn: 'Performance',
-      keywords: '性能 降级 帧率 特效 强度 gpu hardware fps',
+      tab: 'lyrics', label: '歌词与字体', labelEn: 'Lyrics & Fonts',
+      keywords: '歌词 逐字 音节 本地逐字 对齐 桌面歌词 专注模式 zen 字体 多语言 本地字体 上传 font cjk per-char',
     },
   ] },
-  { group: '服务与数据', groupEn: 'Services & Data', items: [
+  { group: '播放与声学', groupEn: 'Playback & Acoustics', items: [
     {
-      tab: 'selfhost', label: '自建服务', labelEn: 'Self-Hosted',
-      keywords: '自建 音源 平台 qq 网易 酷狗 波点 汽水 飞牛 洛雪 spotify apple youtube navidrome cookie 扫码 短信',
+      tab: 'playback', label: '播放体验', labelEn: 'Playback',
+      keywords: '播放 模式 倍速 练习模式 切歌过渡 淡入淡出 智能混音 automix 起播 预告 next up 漫游 听力保护 重试 跳转 启动页面 seek crossfade',
     },
     {
-      tab: 'ai', label: 'AI 分析', labelEn: 'AI Analysis',
-      keywords: 'ai 分析 情绪 模型 api key 代理 worker gemini',
-    },
-    {
-      tab: 'data', label: '数据', labelEn: 'Data',
-      keywords: '数据 缓存 存储 备份 恢复 迁移 backup cache',
+      tab: 'audio', label: '声音与设备', labelEn: 'Sound & Devices',
+      keywords: '音质 无损 flac hi-res qq 网易 酷狗 输出设备 独占输出 wasapi 声道 均衡器 eq autoeq 空间音频 虚拟声场 spatial stage',
     },
   ] },
-  { group: '界面与关于', groupEn: 'Interface & About', items: [
+  { group: '音源、AI 与系统', groupEn: 'Services & System', items: [
     {
-      tab: 'interface', label: '界面', labelEn: 'Interface',
-      keywords: '界面 快捷键 toolbar 顶栏 底部栏 语言 引导 oobe shortcut',
+      tab: 'selfhost', label: '音源与服务', labelEn: 'Sources & Services',
+      keywords: '自建 音源 连通性 探测 平台 qq 网易 酷狗 cookie 扫码 短信 外接播放 now playing 接管',
     },
     {
-      tab: 'about', label: '关于', labelEn: 'About',
-      keywords: '关于 版本 更新 协议 作者 changelog license',
+      tab: 'ai', label: 'AI 情绪分析', labelEn: 'AI Mood Analysis',
+      keywords: 'ai 分析 情绪 模型 api key 代理 反代 worker gemini 缓存',
+    },
+    {
+      tab: 'performance', label: '性能与存储', labelEn: 'Performance & Storage',
+      keywords: '性能 降级 帧率 特效 动效强度 渲染缩放 调试 fps gpu 硬件 数据 备份 恢复 迁移 自动备份 存储空间 缓存清理 backup cache storage',
+    },
+    {
+      tab: 'about', label: '快捷键与关于', labelEn: 'Shortcuts & About',
+      keywords: '快捷键 热键 专注快捷键 shortcut keybind 关于 版本 协议 作者 github star folia license',
     },
   ] },
 ];
@@ -123,7 +126,7 @@ export function renderSettingsNav(container) {
     if (typeof document !== 'undefined') {
       /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('.settings-section')).forEach(sec => {
         let n = 0;
-        sec.querySelectorAll('.setting-label, .setting-desc, .settings-group-title, .ws-tier-summary, .vr-settings-bar').forEach(l => {
+        sec.querySelectorAll('.setting-label, .setting-desc, .settings-group-title, .ws-tier-summary, .settings-fold-summary, .vr-settings-bar').forEach(l => {
           const hit = deep && l.textContent.toLowerCase().includes(q);
           l.classList.toggle('settings-hit', hit);
           if (hit) n++;

@@ -520,7 +520,7 @@ if (typeof document !== 'undefined') {
     if (document.readyState === 'complete') boot();
     else window.addEventListener('load', boot, { once: true });
 
-    registerSettingsHook('data', {
+    registerSettingsHook('performance', {
         id: 'storage-backup',
         order: 10,
         onMount: () => { boot(); },

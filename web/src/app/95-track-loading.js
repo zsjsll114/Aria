@@ -31,12 +31,13 @@ const _postLoadTasks = (opts) => {
             setTimeout(() => { if (isCurrent()) triggerAiAnalysisIfNeeded(); }, 5000);
         }
         if (typeof detectChorus === 'function') {
-            const chorusSrc = audio.src;  /* 提前取快照，避免 6s 后 src 已切换 */
-            setTimeout(() => { if (isCurrent()) detectChorus(chorusSrc); }, 6000);
+            const chorusSrc = audio.currentSrc || audio.src;  /* 提前取快照，避免切换后 src 变化 */
+            /* 1.6s 轻错峰：足够避开起播首帧，又让自建官方副歌接口与 MV 导出秒级拿到高潮区间 */
+            setTimeout(() => { if (isCurrent()) detectChorus(chorusSrc || audio.currentSrc || audio.src); }, 1600);
         }
     } else {
         if (typeof triggerAiAnalysisIfNeeded === 'function') triggerAiAnalysisIfNeeded();
-        if (typeof detectChorus === 'function') detectChorus(audio.src);
+        if (typeof detectChorus === 'function') detectChorus(audio.currentSrc || audio.src);
     }
 };
 globalThis.triggerPostLoadTasks = _postLoadTasks;

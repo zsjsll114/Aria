@@ -16,6 +16,7 @@
  * ============================================================ */
 import Aria from './000-aria-ns.js';
 import { audio } from './20-lyrics-render.js';
+import { registerAudioListener } from '../core/dualDeck.js';
 import { setStageOccluded } from '../core/backgroundThrottle.js';
 import { translatePhrase } from '../core/i18n.js';
 import {
@@ -33,6 +34,8 @@ import { logCatch } from '../services/log.js';
 import { overlayDepth } from '../ui/overlay.js';
 import { esc } from '../utils/formatters.js';
 import { hydrateSourceToggleIcons } from '../utils/platformIcons.js';
+import { findLyricSnippetAtMs } from '../core/progressPreview.js';
+import { closeShortcutGuide, isShortcutGuideOpen, openShortcutGuide, toggleShortcutGuide } from '../ui/shortcutGuide.js';
 
 const TAG = 'workspaceHub';
 const LAST_ROUTE_KEY = 'aria_last_workspace_route';
@@ -290,6 +293,58 @@ function initWorkspaceHub() {
         });
     }
 
+    /* 舞台右上角「⋯」菜单统一 15px 线性 SVG 图标表（零 emoji，与左侧导轨视觉一致） */
+    const _mkMenuIco = (body) =>
+        `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+
+    const STAGE_MENU_ICONS = {
+        speed: _mkMenuIco('<path d="M12 14l4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>'),
+        eq: _mkMenuIco('<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="2" y1="14" x2="6" y2="14"/><line x1="10" y1="8" x2="14" y2="8"/><line x1="18" y1="16" x2="22" y2="16"/>'),
+        'stem-studio': _mkMenuIco('<path d="M2 10v3"/><path d="M6 6v11"/><path d="M10 3v18"/><path d="M14 8v7"/><path d="M18 5v13"/><path d="M22 10v3"/>'),
+        'pitch-coach': _mkMenuIco('<path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/>'),
+        'word-align': _mkMenuIco('<path d="M3 6h12"/><path d="M3 12h9"/><path d="M3 18h14"/><path d="m17 10 1.4 2.8L21 14l-2.6 1.2L17 18l-1.4-2.8L13 14l2.6-1.2Z"/>'),
+        'word-align-toggle': _mkMenuIco('<path d="m16 3 4 4-4 4"/><path d="M20 7H4"/><path d="m8 21-4-4 4-4"/><path d="M4 17h16"/>'),
+        'mv-export': _mkMenuIco('<rect x="2" y="4" width="20" height="16" rx="2.5"/><path d="M7 4v16"/><path d="M17 4v16"/><path d="M2 12h20"/><path d="M2 8h5"/><path d="M2 16h5"/><path d="M17 8h5"/><path d="M17 16h5"/>'),
+        'lyric-notes': _mkMenuIco('<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>'),
+        'listen-together': _mkMenuIco('<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>'),
+        'ab-line': _mkMenuIco('<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/><path d="M11 10h1v4"/>'),
+        'ab-mark': _mkMenuIco('<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>'),
+        bilingual: _mkMenuIco('<path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/>'),
+        lyricsource: _mkMenuIco('<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/>'),
+        'lyric-poster': _mkMenuIco('<rect x="3" y="3" width="18" height="18" rx="2.5"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.09-3.09a2 2 0 0 0-2.82 0L6 21"/>'),
+        'lyric-download': _mkMenuIco('<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><polyline points="14 2 14 8 20 8"/><path d="M12 12v6"/><path d="m9.5 15.5 2.5 2.5 2.5-2.5"/>'),
+        download: _mkMenuIco('<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>'),
+        'play-source': _mkMenuIco('<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>'),
+        diagnostics: _mkMenuIco('<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>'),
+        roamingEntry: _mkMenuIco('<circle cx="12" cy="12" r="9"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/>'),
+        'roaming-seed': _mkMenuIco('<path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9"/><path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5"/><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"/><path d="M19.1 4.9C23 8.8 23 15.1 19.1 19"/>'),
+        desktopWidgetsBtn: _mkMenuIco('<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/>'),
+        npQuickToggle: _mkMenuIco('<rect x="2" y="4" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="18" x2="12" y2="21"/>'),
+        sleepTimerBtn: _mkMenuIco('<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>'),
+        readabilityBtn: _mkMenuIco('<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>'),
+        zenModeBtn: _mkMenuIco('<path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/>'),
+        'customize-toolbar': _mkMenuIco('<line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/><circle cx="8" cy="6" r="2" fill="currentColor"/><circle cx="16" cy="12" r="2" fill="currentColor"/><circle cx="10" cy="18" r="2" fill="currentColor"/>'),
+        'shortcut-guide': _mkMenuIco('<rect x="2" y="5" width="20" height="14" rx="3"/><line x1="6" y1="9" x2="6.01" y2="9"/><line x1="10" y1="9" x2="10.01" y2="9"/><line x1="14" y1="9" x2="14.01" y2="9"/><line x1="18" y1="9" x2="18.01" y2="9"/><line x1="8" y1="15" x2="16" y2="15"/>'),
+        openSettingsBtn: _mkMenuIco('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09c-.66 0-1.25.4-1.51 1Z"/>'),
+        fallback: _mkMenuIco('<circle cx="12" cy="12" r="3.5"/><circle cx="12" cy="12" r="9"/>'),
+    };
+
+    function getStageMenuIcon(idOrKey) {
+        if (idOrKey && STAGE_MENU_ICONS[idOrKey]) return STAGE_MENU_ICONS[idOrKey];
+        if (idOrKey) {
+            const btn = byId(idOrKey);
+            const svg = btn && btn.querySelector ? btn.querySelector('svg') : null;
+            if (svg) {
+                const clone = svg.cloneNode(true);
+                clone.setAttribute('width', '15');
+                clone.setAttribute('height', '15');
+                clone.setAttribute('aria-hidden', 'true');
+                return clone.outerHTML;
+            }
+        }
+        return STAGE_MENU_ICONS.fallback;
+    }
+
     const STAGE_OVERFLOW_ITEMS = [
         {
             key: 'eq',
@@ -319,6 +374,39 @@ function initWorkspaceHub() {
             },
             onClick: () => {
                 try { if (Aria.openStemMixer) Aria.openStemMixer(); } catch (e) { logCatch(TAG, e); }
+            },
+        },
+        {
+            key: 'pitch-coach',
+            label: 'AI 实时练歌打分',
+            isAvailable: () => Boolean(window.Aria && typeof Aria.openStemMixer === 'function'),
+            onClick: () => {
+                try { if (Aria.openStemMixer) Aria.openStemMixer('pitch'); } catch (e) { logCatch(TAG, e); }
+            },
+        },
+        {
+            key: 'mv-export',
+            label: '高潮 30 秒 MV 导出',
+            isAvailable: () => Boolean(window.Aria && typeof Aria.openMvExporter === 'function'),
+            onClick: () => {
+                try { if (Aria.openMvExporter) Aria.openMvExporter(); } catch (e) { logCatch(TAG, e); }
+            },
+        },
+        {
+            key: 'lyric-notes',
+            label: '歌词批注手账',
+            isAvailable: () => Boolean(window.Aria && typeof Aria.openLyricNotes === 'function'),
+            onClick: () => {
+                try { if (Aria.openLyricNotes) Aria.openLyricNotes(); } catch (e) { logCatch(TAG, e); }
+            },
+        },
+        {
+            key: 'listen-together',
+            label: '一起听 · 共振空间',
+            isAvailable: () => Boolean(window.Aria && typeof Aria.openListenTogether === 'function'),
+            isActive: () => Boolean(window.Aria && typeof Aria.isInListenTogetherRoom === 'function' && Aria.isInListenTogetherRoom()),
+            onClick: () => {
+                try { if (Aria.openListenTogether) Aria.openListenTogether(); } catch (e) { logCatch(TAG, e); }
             },
         },
         {
@@ -356,6 +444,21 @@ function initWorkspaceHub() {
         {
             key: 'lyricsource',
             label: '切换歌词来源',
+            badge: () => {
+                try {
+                    const st = window.Aria && Aria.getOfflineWordAlignState && Aria.getOfflineWordAlignState();
+                    if (!st) return '';
+                    if (st.busy) return `逐字 ${Math.round((st.progress || 0) * 100)}%`;
+                    if (st.hasAligned && st.activeMode === 'aligned') return '本地逐字';
+                    return '';
+                } catch (e) { logCatch(TAG, e); return ''; }
+            },
+            isActive: () => {
+                try {
+                    const st = window.Aria && Aria.getOfflineWordAlignState && Aria.getOfflineWordAlignState();
+                    return Boolean(st && (st.busy || (st.hasAligned && st.activeMode === 'aligned')));
+                } catch (e) { logCatch(TAG, e); return false; }
+            },
             onClick: () => {
                 const st = window.Aria && Aria.stageTools;
                 if (st && typeof st.switchLyricSource === 'function') st.switchLyricSource();
@@ -440,6 +543,12 @@ function initWorkspaceHub() {
                 }
             },
         },
+        {
+            key: 'shortcut-guide',
+            label: '快捷键指南',
+            badge: () => '?',
+            onClick: () => openShortcutGuide(),
+        },
         { id: 'openSettingsBtn', label: '设置', activeCls: [] },
     ];
 
@@ -461,7 +570,7 @@ function initWorkspaceHub() {
         const speedHtml = st ? `
             <div class="aria-stage-menu-speed-block" role="group" aria-label="${esc(tx('播放倍速'))}">
                 <div class="aria-stage-menu-speed-head">
-                    <span>${esc(tx('播放倍速'))}</span>
+                    <span class="aria-stage-menu-speed-title"><span class="aria-stage-menu-ico">${STAGE_MENU_ICONS.speed}</span><span>${esc(tx('播放倍速'))}</span></span>
                     <button type="button" class="aria-stage-speed-pill${pitchOn ? ' is-on' : ''}" data-stage-pitch="1">${esc(tx('不变调'))}</button>
                 </div>
                 <div class="aria-stage-menu-speed-pills">
@@ -472,6 +581,7 @@ function initWorkspaceHub() {
             </div>
         ` : '';
 
+        const isSlimBar = Boolean(document.body && document.body.classList.contains('aria-ws-slim-tb'));
         const emittedIds = new Set();
         const itemsHtml = STAGE_OVERFLOW_ITEMS.map((item) => {
             if (item.divider) return '<div class="aria-stage-menu-sep" role="separator"></div>';
@@ -479,8 +589,10 @@ function initWorkspaceHub() {
             if (typeof item.onClick === 'function') {
                 const isOn = Boolean(typeof item.isActive === 'function' && item.isActive());
                 const badgeText = typeof item.badge === 'function' ? item.badge() : '';
+                const icoHtml = getStageMenuIcon(item.key || '');
                 return `
                     <button type="button" class="aria-stage-menu-item${isOn ? ' is-on' : ''}" data-stage-key="${esc(item.key || '')}" role="menuitem">
+                        <span class="aria-stage-menu-ico" aria-hidden="true">${icoHtml}</span>
                         <span class="aria-stage-menu-lbl">${esc(tx(item.label || ''))}</span>
                         ${badgeText ? `<span class="aria-stage-menu-badge">${esc(tx(badgeText))}</span>` : ''}
                         <span class="aria-stage-menu-dot" aria-hidden="true"></span>
@@ -489,23 +601,29 @@ function initWorkspaceHub() {
             }
             const btn = item.id ? byId(item.id) : null;
             if (!btn) return '';
+            /* 非精简（完整工具栏）模式下，用户显式隐藏的按钮统一由下方 extraOverflow 以 .tb-overflow-item
+               完整形态（含短名、悬停长说明、勾选图标与 data-toolbar-id）承载，避免两份分叉 */
+            if (!isSlimBar && item.id && tbOverflowMap.has(item.id)) return '';
             if (item.id) emittedIds.add(item.id);
             /* 用户已经把该按钮显式摆在右上角工具栏时，不再在「⋯」里重复显示 */
             const isHiddenOnBar = btn.classList.contains('tb-ctl-hidden') || tbOverflowMap.has(item.id);
             if (!isHiddenOnBar) return '';
             const isOn = Boolean(item.activeCls && item.activeCls.some((c) => btn.classList.contains(c)));
+            const icoHtml = getStageMenuIcon(item.id || '');
             return `
                 <button type="button" class="aria-stage-menu-item${isOn ? ' is-on' : ''}" data-stage-target="${esc(item.id || '')}" role="menuitem">
+                    <span class="aria-stage-menu-ico" aria-hidden="true">${icoHtml}</span>
                     <span class="aria-stage-menu-lbl">${esc(tx(item.label || ''))}</span>
                     <span class="aria-stage-menu-dot" aria-hidden="true"></span>
                 </button>
             `;
         }).join('');
 
-        const extraOverflow = tbOverflow.filter((it) => !emittedIds.has(it.id) && !RAIL_COVERED_TB_IDS.has(it.id));
+        const extraOverflow = tbOverflow.filter((it) => !emittedIds.has(it.id) && (!isSlimBar || !RAIL_COVERED_TB_IDS.has(it.id)));
         const extraHtml = extraOverflow.length
             ? `<div class="aria-stage-menu-sep tb-overflow-sep" role="separator"></div>` + extraOverflow.map((ctrl) => `
                 <button type="button" class="aria-stage-menu-item tb-overflow-item${ctrl.on ? ' is-on' : ''}" data-toolbar-id="${esc(ctrl.id)}" data-on="${ctrl.on ? '1' : '0'}"${ctrl.tip && ctrl.tip !== ctrl.label ? ` data-tooltip="${esc(ctrl.tip)}"` : ''} role="menuitem">
+                    <span class="aria-stage-menu-ico" aria-hidden="true">${getStageMenuIcon(ctrl.id)}</span>
                     <span class="aria-stage-menu-lbl tb-overflow-label">${esc(ctrl.label)}</span>
                     ${ctrl.on ? '<span class="tb-overflow-check" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span>' : '<span class="aria-stage-menu-dot" aria-hidden="true"></span>'}
                 </button>
@@ -635,7 +753,7 @@ function initWorkspaceHub() {
         }, 295);
     }
 
-    const STAGE_BACKDROP_MODAL_SEL = '#viewModeOverlay.visible, #lyricSourceOverlay.visible, #playSourceOverlay.visible, #diagnosticsOverlay.visible, #lyricDownloadOverlay.visible, #colorPickerOverlay.visible, #aiModelsOverlay.visible, #aiTestResultOverlay.visible, #sleepTimerOverlay.visible, #addToPlaylistOverlay.visible, #importPlaylistOverlay.visible, #createPlaylistModalOverlay.visible, #selfFavOverlay.visible, #desktopWidgetsOverlay.visible, .aria-dialog-overlay, .aria-modal-backdrop.visible';
+    const STAGE_BACKDROP_MODAL_SEL = '#viewModeOverlay.visible, #lyricSourceOverlay.visible, #playSourceOverlay.visible, #diagnosticsOverlay.visible, #lyricDownloadOverlay.visible, #colorPickerOverlay.visible, #aiModelsOverlay.visible, #aiTestResultOverlay.visible, #sleepTimerOverlay.visible, #addToPlaylistOverlay.visible, #importPlaylistOverlay.visible, #createPlaylistModalOverlay.visible, #selfFavOverlay.visible, #desktopWidgetsOverlay.visible, #ariaMvExportOverlay.visible, #ariaLyricNotesOverlay.visible, #ariaRoomOverlay.visible, .aria-dialog-overlay, .aria-modal-backdrop.visible';
 
     function isCompactRailMode() {
         const modRail = document.documentElement.getAttribute('data-aria-mod-rail') || '';
@@ -742,19 +860,22 @@ function initWorkspaceHub() {
         syncRailTooltips(router.snapshot().inHub || isCompactRailMode());
         wakeStageRail();
     });
+    let lastMouseWakeAt = 0;
     document.addEventListener('mousemove', (e) => {
-        if (!router.snapshot().inHub) {
-            /* 收起过渡期间（wing 区域 pointer-events: none 让位弹窗点击），若指针回到 56px 导轨则立即响应再展开 */
-            if (!isCompactRailMode() && railCloseTimer && !suppressPeekUntilLeave && window.innerWidth > 820 && e.clientX <= 56 && e.clientY >= 48) {
-                railHovered = true;
-                clearRailIdle();
-                if (railIdleTimer) { clearTimeout(railIdleTimer); railIdleTimer = 0; }
-                clearRailClosing();
-                setRailPeek(true);
-                return;
-            }
-            wakeStageRail();
+        if (document.body.classList.contains('aria-hub-open')) return;
+        /* 收起过渡期间（wing 区域 pointer-events: none 让位弹窗点击），若指针回到 56px 导轨则立即响应再展开 */
+        if (railCloseTimer && !isCompactRailMode() && !suppressPeekUntilLeave && window.innerWidth > 820 && e.clientX <= 56 && e.clientY >= 48) {
+            railHovered = true;
+            clearRailIdle();
+            if (railIdleTimer) { clearTimeout(railIdleTimer); railIdleTimer = 0; }
+            clearRailClosing();
+            setRailPeek(true);
+            return;
         }
+        const now = performance.now();
+        if (now - lastMouseWakeAt < 180) return;
+        lastMouseWakeAt = now;
+        wakeStageRail();
     }, { passive: true });
 
     /* ==================== 6. 既有浮层联动与路由执行 ==================== */
@@ -1420,7 +1541,11 @@ function initWorkspaceHub() {
             }
         };
         legacySearchInput.addEventListener('input', syncLegacyToGlobal);
-        byId('searchOverlay')?.addEventListener('click', () => setTimeout(syncLegacyToGlobal, 40));
+        byId('searchOverlay')?.addEventListener('click', (e) => {
+            const target = /** @type {HTMLElement|null} */ (e.target instanceof Element ? e.target : null);
+            if (!target || !target.closest('#searchHistory .history-chip, #searchHistory .suggest-item')) return;
+            setTimeout(syncLegacyToGlobal, 40);
+        });
     }
 
     /* ==================== 8. 同步壳层文案 / 侧栏选中态 / 后退前进 / 记忆位置 ==================== */
@@ -1809,8 +1934,8 @@ function initWorkspaceHub() {
         byId('volumeIcon')?.click();
         setTimeout(syncBottomBarVolume, 20);
     });
-    byId('ariaWsVolSlider')?.addEventListener('input', (e) => {
-        const val = Math.max(0, Math.min(100, Number(/** @type {HTMLInputElement} */ (e.target).value) || 0));
+    const applyWsVolume = (nextVal) => {
+        const val = Math.max(0, Math.min(100, Math.round(nextVal)));
         if (typeof globalThis.updateVolume === 'function') {
             globalThis.updateVolume(val);
         } else {
@@ -1822,39 +1947,113 @@ function initWorkspaceHub() {
             if (vb) vb.style.width = `${val}%`;
         }
         syncBottomBarVolume();
+    };
+    byId('ariaWsVolSlider')?.addEventListener('input', (e) => {
+        applyWsVolume(Number(/** @type {HTMLInputElement} */ (e.target).value) || 0);
     });
+    /* 底栏音量区支持鼠标滚轮顺滑微调（±5%），免拖拽单手控音 */
+    const wsVolWrap = byId('ariaWsVolSlider')?.closest('.aria-ws-vol-wrap') || byId('ariaWsVolSlider')?.parentElement;
+    wsVolWrap?.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        const slider = /** @type {HTMLInputElement|null} */ (byId('ariaWsVolSlider'));
+        const cur = slider ? (Number(slider.value) || 0) : (typeof volume === 'number' ? volume : 80);
+        const step = e.deltaY < 0 ? 5 : -5;
+        applyWsVolume(cur + step);
+    }, { passive: false });
     {
         const progTrack = byId('ariaWsProgTrack');
         if (progTrack) {
             const scrubRow = progTrack.closest('.aria-ws-scrubber-row');
+            const fillEl = byId('ariaWsProgFill');
+            const curTimeEl = byId('ariaWsTimeCur');
+            /* 悬停/拖拽时间与歌词预览浮签：精准预判跳转落点且拖动全程缓存轨道几何，零每像素回流 */
+            let progTip = progTrack.querySelector('.aria-ws-prog-tip');
+            let progTipTime = progTip?.querySelector('.aria-ws-prog-tip-time') || null;
+            let progTipLyric = progTip?.querySelector('.aria-ws-prog-tip-lyric') || null;
+            if (!progTip) {
+                progTip = document.createElement('span');
+                progTip.className = 'aria-ws-prog-tip';
+                progTip.setAttribute('aria-hidden', 'true');
+                progTipTime = document.createElement('span');
+                progTipTime.className = 'aria-ws-prog-tip-time';
+                progTipLyric = document.createElement('span');
+                progTipLyric.className = 'aria-ws-prog-tip-lyric';
+                progTip.appendChild(progTipTime);
+                progTip.appendChild(progTipLyric);
+                progTrack.appendChild(progTip);
+            }
             let scrubbing = false;
             let pendingSeekSec = null;
-            const previewSeekClientX = (clientX) => {
-                if (!audio || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
-                const rect = progTrack.getBoundingClientRect();
-                const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
-                pendingSeekSec = ratio * audio.duration;
-                const fill = byId('ariaWsProgFill');
-                const curEl = byId('ariaWsTimeCur');
-                if (fill) fill.style.width = `${(ratio * 100).toFixed(2)}%`;
-                if (curEl) curEl.textContent = formatBottomTime(pendingSeekSec);
+            /** @type {DOMRect|null} */
+            let cachedTrackRect = null;
+            const showTipAt = (clientX, rect) => {
+                if (!audio || !Number.isFinite(audio.duration) || audio.duration <= 0) {
+                    progTip.classList.remove('visible');
+                    return null;
+                }
+                const w = Math.max(1, rect.width);
+                const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / w));
+                const sec = ratio * audio.duration;
+                const txt = formatBottomTime(sec);
+                const lyrPool = Array.isArray(/** @type {any} */ (globalThis).lyrics) ? /** @type {any} */ (globalThis).lyrics : null;
+                const snippet = findLyricSnippetAtMs(lyrPool, sec * 1000, 20);
+                if (progTipTime) {
+                    if (progTipTime.textContent !== txt) progTipTime.textContent = txt;
+                } else if (progTip.textContent !== txt) {
+                    progTip.textContent = txt;
+                }
+                if (progTipLyric) {
+                    if (progTipLyric.textContent !== snippet) progTipLyric.textContent = snippet;
+                    progTip.classList.toggle('has-lyric', Boolean(snippet));
+                }
+                const edgePad = snippet ? 16 : 4;
+                const clampedPct = Math.max(edgePad, Math.min(100 - edgePad, ratio * 100));
+                progTip.style.left = `${clampedPct.toFixed(2)}%`;
+                progTip.classList.add('visible');
+                return { ratio, sec };
             };
+            const previewSeekClientX = (clientX) => {
+                const rect = cachedTrackRect || progTrack.getBoundingClientRect();
+                const hit = showTipAt(clientX, rect);
+                if (!hit) return;
+                pendingSeekSec = hit.sec;
+                if (fillEl) fillEl.style.width = `${(hit.ratio * 100).toFixed(2)}%`;
+                const txt = formatBottomTime(pendingSeekSec);
+                if (curTimeEl && curTimeEl.textContent !== txt) curTimeEl.textContent = txt;
+            };
+            progTrack.addEventListener('pointerenter', () => {
+                cachedTrackRect = progTrack.getBoundingClientRect();
+            }, { passive: true });
+            progTrack.addEventListener('pointerleave', () => {
+                if (!scrubbing) {
+                    cachedTrackRect = null;
+                    progTip.classList.remove('visible');
+                }
+            }, { passive: true });
             progTrack.addEventListener('pointerdown', (e) => {
                 if (e.button !== 0) return;
                 scrubbing = true;
+                cachedTrackRect = progTrack.getBoundingClientRect();
                 Aria.__draggingProgress = true;
                 scrubRow?.classList.add('is-scrubbing');
                 try { progTrack.setPointerCapture(e.pointerId); } catch (_err) { /* ignore */ }
                 previewSeekClientX(e.clientX);
             });
             progTrack.addEventListener('pointermove', (e) => {
-                if (scrubbing) previewSeekClientX(e.clientX);
-            });
+                if (scrubbing) {
+                    previewSeekClientX(e.clientX);
+                } else {
+                    const rect = cachedTrackRect || (cachedTrackRect = progTrack.getBoundingClientRect());
+                    showTipAt(e.clientX, rect);
+                }
+            }, { passive: true });
             const endScrub = (commit) => {
                 if (!scrubbing) return;
                 scrubbing = false;
+                cachedTrackRect = null;
                 Aria.__draggingProgress = false;
                 scrubRow?.classList.remove('is-scrubbing');
+                progTip.classList.remove('visible');
                 const target = pendingSeekSec;
                 pendingSeekSec = null;
                 if (commit && target !== null && audio && Number.isFinite(audio.duration) && audio.duration > 0) {
@@ -1878,11 +2077,16 @@ function initWorkspaceHub() {
         }
     });
 
+    let resizeRaf = 0;
     window.addEventListener('resize', () => {
-        if (dropOpen) positionSearchDrop();
-        if (window.innerWidth <= 820 && railPeeking) setRailPeek(false);
-        syncRailIndicator({ animate: false });
-        syncAllSegmentedHosts({ animate: false });
+        if (resizeRaf) return;
+        resizeRaf = window.requestAnimationFrame(() => {
+            resizeRaf = 0;
+            if (dropOpen) positionSearchDrop();
+            if (window.innerWidth <= 820 && railPeeking) setRailPeek(false);
+            syncRailIndicator({ animate: false });
+            syncAllSegmentedHosts({ animate: false });
+        });
     }, { passive: true });
 
     /* 桌面鼠标侧键（后退 / 前进） */
@@ -1923,18 +2127,38 @@ function initWorkspaceHub() {
         return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
     }
 
+    const wsProgFillEl = byId('ariaWsProgFill');
+    const wsTimeCurEl = byId('ariaWsTimeCur');
+    const wsTimeDurEl = byId('ariaWsTimeDur');
+    const wsNowLyricEl = byId('ariaWsNowLyric');
+    let lastWsPct = '';
+    let lastWsCurStr = '';
+    let lastWsDurStr = '';
+    let lastWsMuted = null;
+
     function syncBottomBarProgress() {
         if (Aria.__draggingProgress) return;
-        const fill = byId('ariaWsProgFill');
-        const curEl = byId('ariaWsTimeCur');
-        const durEl = byId('ariaWsTimeDur');
+        const fill = wsProgFillEl || byId('ariaWsProgFill');
+        const curEl = wsTimeCurEl || byId('ariaWsTimeCur');
+        const durEl = wsTimeDurEl || byId('ariaWsTimeDur');
         if (!audio) return;
         const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0;
         const cur = Number.isFinite(audio.currentTime) && audio.currentTime > 0 ? audio.currentTime : 0;
-        const pct = dur > 0 ? Math.max(0, Math.min(100, (cur / dur) * 100)) : 0;
-        if (fill) fill.style.width = `${pct.toFixed(2)}%`;
-        if (curEl) curEl.textContent = formatBottomTime(cur);
-        if (durEl) durEl.textContent = dur > 0 ? formatBottomTime(dur) : '00:00';
+        const pctStr = `${(dur > 0 ? Math.max(0, Math.min(100, (cur / dur) * 100)) : 0).toFixed(2)}%`;
+        if (fill && pctStr !== lastWsPct) {
+            lastWsPct = pctStr;
+            fill.style.width = pctStr;
+        }
+        const curStr = formatBottomTime(cur);
+        if (curEl && curStr !== lastWsCurStr) {
+            lastWsCurStr = curStr;
+            curEl.textContent = curStr;
+        }
+        const durStr = dur > 0 ? formatBottomTime(dur) : '00:00';
+        if (durEl && durStr !== lastWsDurStr) {
+            lastWsDurStr = durStr;
+            durEl.textContent = durStr;
+        }
     }
 
     function syncBottomBarVolume() {
@@ -1949,7 +2173,10 @@ function initWorkspaceHub() {
             if (document.activeElement !== slider) slider.value = String(pct);
             slider.style.setProperty('--vol-pct', `${pct}%`);
         }
-        if (btn) btn.innerHTML = muted ? ICON_VOL_MUTE : ICON_VOL;
+        if (btn && lastWsMuted !== muted) {
+            lastWsMuted = muted;
+            btn.innerHTML = muted ? ICON_VOL_MUTE : ICON_VOL;
+        }
     }
     Aria.__syncBottomBarVolume = syncBottomBarVolume;
 
@@ -1990,19 +2217,18 @@ function initWorkspaceHub() {
         }
     }
 
-    if (audio) {
-        audio.addEventListener('timeupdate', () => {
-            if (!router.snapshot().inHub) return;
-            syncBottomBarProgress();
-            const lyricEl = byId('ariaWsNowLyric');
-            const lyricStr = readCurrentLyricText();
-            if (lyricEl && lyricEl.textContent !== lyricStr) lyricEl.textContent = lyricStr;
-        });
-        audio.addEventListener('play', syncBottomBarNowPlaying);
-        audio.addEventListener('pause', syncBottomBarNowPlaying);
-        audio.addEventListener('loadedmetadata', syncBottomBarNowPlaying);
-        audio.addEventListener('volumechange', syncBottomBarVolume);
-    }
+    /* 走 dualDeck 常驻监听：Automix 交叉淡入或切换 WASAPI 原生输出后底栏进度与播控仍实时同步 */
+    registerAudioListener('timeupdate', () => {
+        if (!document.body.classList.contains('aria-hub-open')) return;
+        syncBottomBarProgress();
+        const lyricEl = wsNowLyricEl || byId('ariaWsNowLyric');
+        const lyricStr = readCurrentLyricText();
+        if (lyricEl && lyricEl.textContent !== lyricStr) lyricEl.textContent = lyricStr;
+    });
+    registerAudioListener('play', syncBottomBarNowPlaying);
+    registerAudioListener('pause', syncBottomBarNowPlaying);
+    registerAudioListener('loadedmetadata', syncBottomBarNowPlaying);
+    registerAudioListener('volumechange', syncBottomBarVolume);
 
     try {
         const metaObs = new MutationObserver(() => {
@@ -2150,8 +2376,27 @@ function initWorkspaceHub() {
             if (key === '1') { e.preventDefault(); navigateTo('stage'); return; }
             if (key === '2') { e.preventDefault(); navigateTo('daily'); return; }
             if (key === '3') { e.preventDefault(); navigateTo('playlists'); return; }
+            if (key === '4') { e.preventDefault(); navigateTo('favorites'); return; }
+            if (key === '5') { e.preventDefault(); navigateTo('search'); return; }
+            if (key === '6') { e.preventDefault(); navigateTo('settings'); return; }
+        }
+        if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === '?' || (e.shiftKey && e.code === 'Slash'))) {
+            const ae = /** @type {HTMLElement|null} */ (document.activeElement);
+            const inEditable = Boolean(ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable));
+            if (!inEditable) {
+                e.preventDefault();
+                e.stopPropagation();
+                toggleShortcutGuide();
+                return;
+            }
         }
         if (key === 'escape') {
+            if (isShortcutGuideOpen()) {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                closeShortcutGuide();
+                return;
+            }
             if (stageMenuOpen) {
                 e.preventDefault();
                 e.stopPropagation();
@@ -2166,7 +2411,7 @@ function initWorkspaceHub() {
                 return;
             }
             const hasTopModal = overlayDepth() > 0
-                || Boolean(document.querySelector('.aria-dialog-overlay, .aria-modal-backdrop.visible, #viewModeOverlay.visible, #colorPickerOverlay.visible, #eqPanel.visible, #ctxMenu.visible, #aiModelsOverlay.visible, #aiTestResultOverlay.visible, #lyricSourceOverlay.visible, #playSourceOverlay.visible, #lyricDownloadOverlay.visible, #sleepTimerOverlay.visible, #selfhostQrOverlay.visible, #diagnosticsOverlay.visible, #addToPlaylistOverlay.visible, #importPlaylistOverlay.visible, #createPlaylistModalOverlay.visible, #desktopWidgetsOverlay.visible'));
+                || Boolean(document.querySelector('.aria-dialog-overlay, .aria-modal-backdrop.visible, #viewModeOverlay.visible, #colorPickerOverlay.visible, #eqPanel.visible, #ariaStemMixerPanel.visible, #ctxMenu.visible, #aiModelsOverlay.visible, #aiTestResultOverlay.visible, #lyricSourceOverlay.visible, #playSourceOverlay.visible, #lyricDownloadOverlay.visible, #sleepTimerOverlay.visible, #selfhostQrOverlay.visible, #diagnosticsOverlay.visible, #addToPlaylistOverlay.visible, #importPlaylistOverlay.visible, #createPlaylistModalOverlay.visible, #desktopWidgetsOverlay.visible, #ariaMvExportOverlay.visible, #ariaLyricNotesOverlay.visible, #ariaRoomOverlay.visible'));
             if (router.snapshot().inHub && !hasBlockingModalOpen() && !hasTopModal) {
                 e.preventDefault();
                 e.stopImmediatePropagation();
@@ -2190,6 +2435,7 @@ function initWorkspaceHub() {
         try {
             if (hasBlockingModalOpen()) return;
             initialRouteRestored = true;
+            if (globalThis.appSettings?.interface?.rememberLastRoute === false) return;
             const saved = localStorage.getItem(LAST_ROUTE_KEY) || '';
             if (!saved || saved === 'stage' || !PERSISTABLE_ROUTES.includes(saved)) return;
             if (HUB_OVERLAY_IDS.some((oid) => isOverlayVisible(oid))) return;

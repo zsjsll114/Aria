@@ -14,6 +14,7 @@ import { loadOnlineSong } from './175-track-index-online.js';
 import { getStreamCachedAudioUrl } from './180-boot-config.js';
 import { buildCollectionQueue, enqueueTrack } from '../core/playlistQueue.js';
 import { collectCoverUrls, preloadImages, registerRoutePrewarmer } from '../services/hubPreloader.js';
+import { enhanceDetailContainer } from '../ui/playlistDetailShell.js';
 
 favoriteBtn?.addEventListener('click', toggleFavorite);
 
@@ -30,20 +31,91 @@ if (typeof globalThis !== 'undefined' && globalThis.Aria) {
 const FAV_EMPTY_HEART_SVG = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>';
 
 let _lastFavRenderSig = '';
+let _favFilterQuery = '';
+/** @type {HTMLElement | null} */
+let _favFilterBar = null;
+/** @type {HTMLInputElement | null} */
+let _favFilterInput = null;
+/** @type {HTMLButtonElement | null} */
+let _favFilterClear = null;
+/** @type {HTMLElement | null} */
+let _favFilterBadge = null;
+
+function ensureFavFilterBar() {
+            if (_favFilterBar && _favFilterBar.isConnected) return _favFilterBar;
+            if (typeof document === 'undefined' || !favoritesListEl || !favoritesListEl.parentNode) return null;
+            const bar = document.createElement('div');
+            bar.id = 'favFilterBar';
+            bar.className = 'fav-filter-bar';
+            bar.style.display = 'none';
+            bar.innerHTML = `<svg class="fav-filter-ico" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><line x1="20" y1="20" x2="16.65" y2="16.65"></line></svg><input type="text" id="favFilterInput" class="fav-filter-input" placeholder="搜索收藏的歌名、歌手或平台..." autocomplete="off" spellcheck="false" /><span id="favFilterBadge" class="fav-filter-badge"></span><button type="button" id="favFilterClear" class="fav-filter-clear" title="清空筛选" aria-label="清空筛选" style="display:none">&times;</button>`;
+            favoritesListEl.parentNode.insertBefore(bar, favoritesListEl);
+            _favFilterBar = bar;
+            _favFilterInput = /** @type {HTMLInputElement|null} */ (bar.querySelector('#favFilterInput'));
+            _favFilterClear = /** @type {HTMLButtonElement|null} */ (bar.querySelector('#favFilterClear'));
+            _favFilterBadge = /** @type {HTMLElement|null} */ (bar.querySelector('#favFilterBadge'));
+            const applyFilter = (nextQ) => {
+                _favFilterQuery = String(nextQ || '').trim();
+                if (_favFilterInput && _favFilterInput.value !== nextQ) _favFilterInput.value = String(nextQ || '');
+                if (_favFilterClear) _favFilterClear.style.display = _favFilterQuery ? 'inline-flex' : 'none';
+                renderFavoritesList();
+            };
+            _favFilterInput?.addEventListener('input', () => applyFilter(_favFilterInput.value));
+            _favFilterInput?.addEventListener('keydown', (ev) => {
+                if ((ev.code === 'Escape' || ev.key === 'Escape') && _favFilterQuery) {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    applyFilter('');
+                }
+            });
+            _favFilterClear?.addEventListener('click', (e) => {
+                e.stopPropagation();
+                applyFilter('');
+                _favFilterInput?.focus();
+            });
+            return bar;
+        }
+
+function getFilteredFavorites(favs) {
+            const q = _favFilterQuery.toLowerCase();
+            if (!q) return favs.map((f, idx) => ({ f, idx }));
+            const out = [];
+            for (let idx = 0; idx < favs.length; idx++) {
+                const f = favs[idx];
+                if (!f) continue;
+                const t = String(f.title || '').toLowerCase();
+                const a = String(f.artist || '').toLowerCase();
+                const src = f.source === 'tencent' ? 'qq音乐 tencent' : (f.source === 'netease' ? '网易云 netease' : (f.source === 'kugou' ? '酷狗 kugou' : String(f.source || '本地').toLowerCase()));
+                if (t.includes(q) || a.includes(q) || src.includes(q)) {
+                    out.push({ f, idx });
+                }
+            }
+            return out;
+        }
 
 /* 渲染收藏列表（带内容签名去重：未变化时切回收藏页 0 DOM 重建、0 封面重解码） */
 function renderFavoritesList() {
             const favs = getFavorites();
             const songView = (typeof Aria !== 'undefined' && Aria.__songView) || 'list';
+            const bar = ensureFavFilterBar();
+            const showBar = favs.length >= 6 || Boolean(_favFilterQuery);
+            if (bar) bar.style.display = showBar ? 'flex' : 'none';
+            if (!showBar && _favFilterQuery) {
+                _favFilterQuery = '';
+                if (_favFilterInput) _favFilterInput.value = '';
+                if (_favFilterClear) _favFilterClear.style.display = 'none';
+            }
             const sig = favs.length === 0
                 ? 'empty'
-                : `${favs.length}|${songView}|${favs.map(f => `${f.id || f.mid || f.hash || f.title || ''}:${f.cover || ''}`).join(',')}`;
+                : `${favs.length}|${songView}|${_favFilterQuery}|${favs.map(f => `${f.id || f.mid || f.hash || f.title || ''}:${f.cover || ''}`).join(',')}`;
             if (sig === _lastFavRenderSig && favoritesListEl && favoritesListEl.children.length > 0) {
                 return;
             }
             _lastFavRenderSig = sig;
 
             if (favs.length === 0) {
+                if (_favFilterBadge) _favFilterBadge.textContent = '';
+                favoritesListEl?.classList.remove('pl-detail-enhanced', 'pl-uni-aura-host');
                 Aria.__clearSongView(favoritesListEl);
                 favoritesListEl.innerHTML = `
                     <div class="aria-empty-state">
@@ -59,24 +131,47 @@ function renderFavoritesList() {
                 return;
             }
             favoritesHintEl.textContent = '';
+            const isFiltered = Boolean(_favFilterQuery);
+            const entries = getFilteredFavorites(favs);
+            if (_favFilterBadge) {
+                _favFilterBadge.textContent = isFiltered ? `${entries.length}/${favs.length}` : '';
+            }
+            if (isFiltered && entries.length === 0) {
+                favoritesListEl?.classList.remove('pl-detail-enhanced', 'pl-uni-aura-host');
+                Aria.__clearSongView(favoritesListEl);
+                favoritesListEl.innerHTML = `
+                    <div class="aria-empty-state">
+                        <div class="aria-empty-ico">${FAV_EMPTY_HEART_SVG}</div>
+                        <div class="aria-empty-title">未找到匹配的收藏歌曲</div>
+                        <div class="aria-empty-sub">试试换个关键词，或清空筛选查看全部 ${favs.length} 首收藏</div>
+                        <div class="aria-empty-actions">
+                            <button type="button" class="aria-empty-btn" id="favResetFilterBtn">清空筛选</button>
+                        </div>
+                    </div>`;
+                return;
+            }
             let html = '';
             /* 播放全部 + 曲目计次 + 视图切换 */
+            const metaText = isFiltered
+                ? `匹配 ${entries.length} / ${favs.length} 首收藏歌曲`
+                : `${favs.length} 首收藏歌曲`;
             html += `
                 <div class="rank-list-head">
                     <div class="play-all-btn" id="favPlayAllBtn">
-                        <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M6 4l14 8-14 8V4z"></path></svg>
-                        <span>播放全部</span>
+                        <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M8 6.82v10.36c0 .79.87 1.27 1.54.84l8.14-5.18a1 1 0 0 0 0-1.69L9.54 5.98A.998.998 0 0 0 8 6.82z"></path></svg>
+                        <span>${isFiltered ? '播放筛选结果' : '播放全部'}</span>
                     </div>
-                    <span class="rank-head-meta">${favs.length} 首收藏歌曲</span>
+                    <span class="rank-head-meta">${metaText}</span>
                 </div>`;
-            favs.forEach((f, idx) => {
+            entries.forEach(({ f, idx }, renderIdx) => {
                 const title = escapeHtml(f.title || '未知歌曲');
                 const artist = escapeHtml(f.artist || '未知歌手');
                 const cover = f.cover || '';
                 const sourceLabel = f.source === 'tencent' ? 'QQ音乐' : (f.source === 'netease' ? '网易云' : (f.source === 'kugou' ? '酷狗' : (f.source ? escapeHtml(f.source) : '本地')));
                 const srcIconHtml = songSourceIconHtml(f, 13);
+                const imgLoad = renderIdx < 16 ? 'eager' : 'lazy';
                 const coverHtml = cover
-                    ? `<img class="result-cover" src="${escapeHtml(cover)}" alt="" loading="eager" decoding="async" onerror="this.style.visibility='hidden'">`
+                    ? `<img class="result-cover" src="${escapeHtml(cover)}" alt="" loading="${imgLoad}" decoding="async" onerror="this.style.visibility='hidden'">`
                     : `<div class="result-cover" style="display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,0.08);"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="rgba(255,255,255,0.42)" stroke-width="1.8"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg></div>`;
                 html += `<div class="result-item" data-idx="${idx}">
                     ${coverHtml}
@@ -106,6 +201,15 @@ function renderFavoritesList() {
             });
             favoritesListEl.innerHTML = html;
             Aria.__mountSongView(favoritesListEl);
+            const favSongs = entries.map(e => e.f);
+            enhanceDetailContainer(favoritesListEl, {
+                title: isFiltered ? `筛选：${_favFilterQuery}` : '我的收藏',
+                badge: '红心收藏',
+                songs: favSongs,
+                cover: (favSongs.find(s => s && s.cover) || {}).cover || '',
+                skipFilterBar: true,
+                animate: !isFiltered,
+            });
         }
 
 registerRoutePrewarmer('favorites', async (opts) => {
@@ -179,12 +283,13 @@ function addFavToNowPlaying(idx) {
             }
         }
 
-/* 播放全部收藏 */
+/* 播放全部收藏（若有筛选词，则播放当前筛选出的曲目列表） */
 async function playEntireFavorites() {
             const favs = getFavorites();
-            if (favs.length === 0) return;
+            const list = _favFilterQuery ? getFilteredFavorites(favs).map(e => e.f) : favs;
+            if (list.length === 0) return;
             if (!document.body.classList.contains('aria-hub-open')) closeFavorites();
-            const q = buildCollectionQueue(favs, 0);
+            const q = buildCollectionQueue(list, 0);
             if (!q.playlist.length) return;
             playlist = q.playlist;
             currentTrackIndex = q.currentTrackIndex;
@@ -193,6 +298,13 @@ async function playEntireFavorites() {
 
 /* 收藏列表点击：播放、删除或加入歌单 */
 favoritesListEl?.addEventListener('click', (e) => {
+            if (e.target.closest('#favResetFilterBtn')) {
+                _favFilterQuery = '';
+                if (_favFilterInput) _favFilterInput.value = '';
+                if (_favFilterClear) _favFilterClear.style.display = 'none';
+                renderFavoritesList();
+                return;
+            }
             /* 空状态快捷入口 */
             const emptyNav = e.target.closest('[data-fav-nav]');
             if (emptyNav) {

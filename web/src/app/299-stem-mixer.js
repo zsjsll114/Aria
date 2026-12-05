@@ -11,6 +11,7 @@
  * 切歌时自动释放已解码音轨缓冲。
  * ============================================================ */
 import { audio, renderLyrics } from './20-lyrics-render.js';
+import { updateLyricsHighlight } from './57-wordcloud-camera.js';
 import { showToast } from './155-random-toast-match.js';
 import { state } from '../infrastructure/state.js';
 import { registerAudioListener } from '../core/dualDeck.js';
@@ -44,12 +45,14 @@ import {
     separateAudioStems,
     unloadAiAudioVram,
 } from '../services/aiAudioApi.js';
+import { saveTrackHarmonicMeta } from '../core/harmonicSort.js';
+import { detectPitchYIN, gradeFromScore, scorePitchSample } from '../core/pitchCoach.js';
 import { logCatch, logInfo, logWarn } from '../services/log.js';
 
 const TAG = 'stemMixerUI';
 
 let _panelEl = null;
-let _activeTab = /** @type {'mixer'|'stage3d'|'ai'} */ ('mixer');
+let _activeTab = /** @type {'mixer'|'stage3d'|'ai'|'pitch'} */ ('mixer');
 let _selectedMode = '4stem';
 let _busy = false;
 let _analyzing = false;
@@ -60,6 +63,11 @@ let _analysisData = null;
 let _analysisTrackSrc = '';
 /** @type {AbortController|null} */
 let _activeAbort = null;
+/** @type {Map<string, { originalLyrics: any[], alignedLyrics: any[], activeMode: 'aligned'|'original', confidence: number, engine: string }>} */
+const _alignStore = new Map();
+let _alignBusy = false;
+let _alignProgress = 0;
+let _alignMessage = '';
 /** @type {number} */
 let _stageRaf = 0;
 let _dragStem = '';
@@ -118,12 +126,13 @@ function _ensurePanel() {
                 <div class="stem-title">${esc(tx('音轨混音与 3D 舞台'))}</div>
                 <div class="stem-sub" id="stemMixerSubtitle">${esc(tx('单槽轻量化推理 · 显存上限 ≤ 180 MB · 零相位漂移混音'))}</div>
             </div>
-            <button type="button" class="search-close stem-close-btn" id="stemCloseBtn" title="${esc(tx('关闭'))}" aria-label="${esc(tx('关闭'))}">✕</button>
+            <button type="button" class="search-close stem-close-btn" id="stemCloseBtn" title="${esc(tx('关闭'))}" aria-label="${esc(tx('关闭'))}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
         </div>
         <div class="stem-tabs" id="stemTabBar" role="tablist">
             <button type="button" class="stem-tab active" data-stem-tab="mixer" role="tab">${esc(tx('多轨混音'))}</button>
             <button type="button" class="stem-tab" data-stem-tab="stage3d" role="tab">${esc(tx('3D 乐器舞台'))}</button>
             <button type="button" class="stem-tab" data-stem-tab="ai" role="tab">${esc(tx('AI 曲目解析'))}</button>
+            <button type="button" class="stem-tab" data-stem-tab="pitch" role="tab">${esc(tx('练歌打分'))}</button>
         </div>
         <div class="stem-progress" id="stemProgressWrap" style="display:none;">
             <div class="stem-progress-text" id="stemProgressText"></div>
@@ -134,6 +143,7 @@ function _ensurePanel() {
             <div class="stem-action-row">
                 <button type="button" class="stem-primary-btn" id="stemRunSeparateBtn">${esc(tx('分离当前歌曲音轨'))}</button>
                 <button type="button" class="stem-sec-btn" id="stemRunAlignBtn">${esc(tx('干声离线逐字对齐'))}</button>
+                <button type="button" class="stem-sec-btn" id="stemAlignToggleBtn" style="display:none;">${esc(tx('切回原版歌词'))}</button>
                 <button type="button" class="stem-sec-btn" id="stemDisableBtn" style="display:none;">${esc(tx('切回原曲'))}</button>
             </div>
             <div class="stem-pill-row" id="stemPresetRow" style="display:none;"></div>
@@ -177,6 +187,36 @@ function _ensurePanel() {
                 <button type="button" class="stem-sec-btn" id="stemAiAlignBtn">${esc(tx('干声离线逐字对齐'))}</button>
             </div>
             <div class="stem-ai-body" id="stemAiBody"></div>
+        </div>
+        <div class="stem-pane" data-stem-pane="pitch" id="stemPanePitch">
+            <div class="stem-action-row">
+                <button type="button" class="stem-primary-btn" id="stemPitchStartBtn">${esc(tx('开启麦克风练歌'))}</button>
+                <button type="button" class="stem-sec-btn" id="stemPitchKtvBtn">${esc(tx('一键消原唱'))}</button>
+                <button type="button" class="stem-sec-btn" id="stemPitchResetScoreBtn">${esc(tx('重置得分'))}</button>
+            </div>
+            <div class="stem-metrics-grid stem-pitch-hud">
+                <div class="stem-metric-card">
+                    <div class="stem-metric-k">${esc(tx('实时音高'))}</div>
+                    <div class="stem-metric-v" id="stemPitchNote">--</div>
+                    <div class="stem-metric-s" id="stemPitchHz">等待人声输入</div>
+                </div>
+                <div class="stem-metric-card">
+                    <div class="stem-metric-k">${esc(tx('音准偏差'))}</div>
+                    <div class="stem-metric-v" id="stemPitchCents">--</div>
+                    <div class="stem-metric-s" id="stemPitchBadge">±12¢ 为完美音准</div>
+                </div>
+                <div class="stem-metric-card">
+                    <div class="stem-metric-k">${esc(tx('综合评级'))}</div>
+                    <div class="stem-metric-v" id="stemPitchGrade">--</div>
+                    <div class="stem-metric-s" id="stemPitchScore">得分 0 · 命中 0</div>
+                </div>
+            </div>
+            <div class="stem-stage-wrap stem-pitch-canvas-wrap">
+                <canvas class="stem-stage-canvas" id="stemPitchCanvas" width="420" height="190"></canvas>
+            </div>
+            <div class="stem-stage-foot">
+                <span class="stem-stage-tip">${esc(tx('纯本地 YIN 音高引擎（零上传）· 绿色光带代表标准半音中心 · 建议佩戴耳机防回声'))}</span>
+            </div>
         </div>
     `;
 
@@ -241,14 +281,31 @@ function _ensurePanel() {
     /* 标签页切换 */
     panel.querySelectorAll('.stem-tab').forEach((tabBtn) => {
         tabBtn.addEventListener('click', () => {
-            const next = /** @type {'mixer'|'stage3d'|'ai'} */ (tabBtn.getAttribute('data-stem-tab') || 'mixer');
+            const next = /** @type {'mixer'|'stage3d'|'ai'|'pitch'} */ (tabBtn.getAttribute('data-stem-tab') || 'mixer');
             _switchTab(next);
         });
     });
 
     panel.querySelector('#stemCloseBtn')?.addEventListener('click', hideStemMixer);
+    panel.querySelector('#stemPitchStartBtn')?.addEventListener('click', () => { void _togglePitchCoach(); });
+    panel.querySelector('#stemPitchKtvBtn')?.addEventListener('click', () => {
+        if (getStemMixerState().active) {
+            applyStemPreset('karaoke');
+            showToast(tx('已切换至 KTV 消原唱伴奏模式'));
+        } else {
+            _selectedMode = '2stem';
+            void runSeparateAndMix(false).then((ok) => {
+                if (ok) {
+                    applyStemPreset('karaoke');
+                    showToast(tx('已分离伴奏并静音原唱，开始飙歌吧'));
+                }
+            });
+        }
+    });
+    panel.querySelector('#stemPitchResetScoreBtn')?.addEventListener('click', () => { _resetPitchSession(); });
     panel.querySelector('#stemRunSeparateBtn')?.addEventListener('click', () => { void runSeparateAndMix(false); });
     panel.querySelector('#stemRunAlignBtn')?.addEventListener('click', () => { void runOfflineWordAlign(); });
+    panel.querySelector('#stemAlignToggleBtn')?.addEventListener('click', () => { toggleOfflineWordAlignMode(); });
     panel.querySelector('#stemAiAlignBtn')?.addEventListener('click', () => { void runOfflineWordAlign(); });
     panel.querySelector('#stemDisableBtn')?.addEventListener('click', () => {
         deactivateStemMix();
@@ -301,15 +358,374 @@ function _switchTab(tab) {
     if (tab === 'ai') {
         _renderAiAnalysis();
     }
+    if (tab !== 'pitch') {
+        _stopPitchCoach(true);
+    } else {
+        _drawPitchIdle();
+    }
+}
+
+/* ==================== 4. AI 实时音高练歌打分（纯 YIN 算法） ==================== */
+let _pitchActive = false;
+/** @type {MediaStream|null} */
+let _pitchStream = null;
+/** @type {AudioContext|null} */
+let _pitchCtx = null;
+/** @type {AnalyserNode|null} */
+let _pitchAnalyser = null;
+/** @type {Float32Array|null} */
+let _pitchBuf = null;
+let _pitchRaf = 0;
+/** @type {Array<{ midi: number|null, cents: number, label: string }>} */
+const _pitchHistory = [];
+let _pitchTotalScore = 0;
+let _pitchSamples = 0;
+let _pitchPerfectCount = 0;
+
+function _resetPitchSession() {
+    _pitchHistory.length = 0;
+    _pitchTotalScore = 0;
+    _pitchSamples = 0;
+    _pitchPerfectCount = 0;
+    const noteEl = document.getElementById('stemPitchNote');
+    const hzEl = document.getElementById('stemPitchHz');
+    const centsEl = document.getElementById('stemPitchCents');
+    const badgeEl = document.getElementById('stemPitchBadge');
+    const gradeEl = document.getElementById('stemPitchGrade');
+    const scoreEl = document.getElementById('stemPitchScore');
+    if (noteEl) noteEl.textContent = '--';
+    if (hzEl) hzEl.textContent = tx('等待人声输入');
+    if (centsEl) centsEl.textContent = '--';
+    if (badgeEl) badgeEl.textContent = tx('±12¢ 为完美音准');
+    if (gradeEl) gradeEl.textContent = '--';
+    if (scoreEl) scoreEl.textContent = tx('得分 0 · 命中 0');
+    _drawPitchIdle();
+}
+
+function _drawPitchIdle() {
+    const canvas = /** @type {HTMLCanvasElement|null} */ (document.getElementById('stemPitchCanvas'));
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = 'rgba(12, 16, 28, 0.55)';
+    ctx.fillRect(0, 0, w, h);
+    /* 参考网格线 */
+    ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+    ctx.lineWidth = 1;
+    for (let i = 1; i <= 4; i++) {
+        const y = (h / 5) * i;
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(w, y);
+        ctx.stroke();
+    }
+    ctx.fillStyle = 'rgba(255,255,255,0.45)';
+    ctx.font = '12px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(_pitchActive ? tx('请对着麦克风哼唱或跟唱…') : tx('点击「开启麦克风练歌」查看实时音高曲线'), w / 2, h / 2 + 4);
+}
+
+function _renderPitchCanvas() {
+    const canvas = /** @type {HTMLCanvasElement|null} */ (document.getElementById('stemPitchCanvas'));
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const cssW = canvas.clientWidth || 420;
+    const cssH = canvas.clientHeight || 190;
+    const tw = Math.round(cssW * dpr);
+    const th = Math.round(cssH * dpr);
+    if (canvas.width !== tw || canvas.height !== th) {
+        canvas.width = tw;
+        canvas.height = th;
+    }
+    ctx.save();
+    ctx.scale(dpr, dpr);
+    const w = cssW;
+    const h = cssH;
+    ctx.clearRect(0, 0, w, h);
+
+    /* 背景与音高标尺（MIDI 45 A2 ~ 78 F#5） */
+    ctx.fillStyle = 'rgba(10, 14, 24, 0.72)';
+    ctx.fillRect(0, 0, w, h);
+    const minMidi = 45;
+    const maxMidi = 78;
+    const toY = (midi) => h - 14 - ((midi - minMidi) / (maxMidi - minMidi)) * (h - 28);
+
+    ctx.strokeStyle = 'rgba(255,255,255,0.07)';
+    ctx.lineWidth = 1;
+    ctx.fillStyle = 'rgba(255,255,255,0.34)';
+    ctx.font = '10px system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    for (const m of [48, 55, 60, 67, 72]) {
+        const y = toY(m);
+        ctx.beginPath();
+        ctx.moveTo(28, y);
+        ctx.lineTo(w, y);
+        ctx.stroke();
+        const label = m === 48 ? 'C3' : m === 55 ? 'G3' : m === 60 ? 'C4' : m === 67 ? 'G4' : 'C5';
+        ctx.fillText(label, 6, y + 3);
+    }
+
+    /* 绘制滚动音高曲线 + 绿色标准音准光带（逐段按实时准度着色） */
+    const maxPts = 140;
+    const startIdx = Math.max(0, _pitchHistory.length - maxPts);
+    const stepX = (w - 40) / maxPts;
+
+    for (let i = startIdx; i < _pitchHistory.length; i++) {
+        const pt = _pitchHistory[i];
+        if (!pt || pt.midi === null) continue;
+        const x = 32 + (i - startIdx) * stepX;
+        const nearestY = toY(Math.round(pt.midi));
+        ctx.fillStyle = 'rgba(52, 211, 153, 0.14)';
+        ctx.fillRect(x - 1, nearestY - 5, stepX + 1, 10);
+    }
+
+    const colorFor = (lbl) => (lbl === 'PERFECT' ? '#34d399'
+        : lbl === 'GREAT' ? '#38bdf8'
+        : lbl === 'GOOD' ? '#fbbf24'
+        : '#f87171');
+
+    ctx.lineWidth = 2.4;
+    ctx.lineCap = 'round';
+    for (let i = startIdx + 1; i < _pitchHistory.length; i++) {
+        const prev = _pitchHistory[i - 1];
+        const cur = _pitchHistory[i];
+        if (!prev || !cur || prev.midi === null || cur.midi === null) continue;
+        const x0 = 32 + (i - 1 - startIdx) * stepX;
+        const y0 = toY(Math.max(minMidi, Math.min(maxMidi, prev.midi)));
+        const x1 = 32 + (i - startIdx) * stepX;
+        const y1 = toY(Math.max(minMidi, Math.min(maxMidi, cur.midi)));
+        ctx.beginPath();
+        ctx.strokeStyle = colorFor(cur.label);
+        ctx.moveTo(x0, y0);
+        ctx.lineTo(x1, y1);
+        ctx.stroke();
+    }
+
+    /* 最新音高发光圆点 */
+    const last = _pitchHistory[_pitchHistory.length - 1];
+    if (last && last.midi !== null) {
+        const clamped = Math.max(minMidi, Math.min(maxMidi, last.midi));
+        const lx = 32 + (Math.min(_pitchHistory.length, maxPts) - 1) * stepX;
+        const ly = toY(clamped);
+        ctx.beginPath();
+        ctx.arc(lx, ly, 4.5, 0, Math.PI * 2);
+        ctx.fillStyle = colorFor(last.label);
+        ctx.fill();
+    }
+    ctx.restore();
+}
+
+function _pitchLoop() {
+    if (!_pitchActive || !_pitchAnalyser || !_pitchBuf || !_pitchCtx) return;
+    _pitchAnalyser.getFloatTimeDomainData(_pitchBuf);
+    const sample = detectPitchYIN(_pitchBuf, _pitchCtx.sampleRate);
+    const noteEl = document.getElementById('stemPitchNote');
+    const hzEl = document.getElementById('stemPitchHz');
+    const centsEl = document.getElementById('stemPitchCents');
+    const badgeEl = document.getElementById('stemPitchBadge');
+    const gradeEl = document.getElementById('stemPitchGrade');
+    const scoreEl = document.getElementById('stemPitchScore');
+
+    if (sample) {
+        const ev = scorePitchSample(sample);
+        _pitchTotalScore += ev.frameScore;
+        _pitchSamples += 1;
+        if (ev.label === 'PERFECT') _pitchPerfectCount += 1;
+        _pitchHistory.push({ midi: sample.midi, cents: sample.cents, label: ev.label });
+        if (_pitchHistory.length > 240) _pitchHistory.shift();
+
+        const avg = Math.round(_pitchTotalScore / Math.max(1, _pitchSamples));
+        const sign = sample.cents > 0 ? `+${sample.cents}` : `${sample.cents}`;
+        if (noteEl) noteEl.textContent = sample.noteName;
+        if (hzEl) hzEl.textContent = `${sample.hz} Hz · 清晰度 ${Math.round(sample.clarity * 100)}%`;
+        if (centsEl) centsEl.textContent = `${sign}¢`;
+        if (badgeEl) {
+            badgeEl.textContent = ev.label === 'PERFECT' ? 'PERFECT · 完美音准'
+                : ev.label === 'GREAT' ? 'GREAT · 很稳'
+                : ev.label === 'GOOD' ? 'GOOD · 略偏'
+                : 'OFF · 跑调提醒';
+        }
+        if (gradeEl) gradeEl.textContent = gradeFromScore(avg);
+        if (scoreEl) scoreEl.textContent = `得分 ${avg} · 完美 ${_pitchPerfectCount}`;
+    } else {
+        _pitchHistory.push({ midi: null, cents: 0, label: 'OFF' });
+        if (_pitchHistory.length > 240) _pitchHistory.shift();
+    }
+    _renderPitchCanvas();
+    _pitchRaf = requestAnimationFrame(_pitchLoop);
+}
+
+function _stopPitchCoach(silent = false) {
+    _pitchActive = false;
+    if (_pitchRaf) {
+        cancelAnimationFrame(_pitchRaf);
+        _pitchRaf = 0;
+    }
+    if (_pitchStream) {
+        try { _pitchStream.getTracks().forEach((t) => t.stop()); } catch (e) { logCatch(TAG, e); }
+        _pitchStream = null;
+    }
+    if (_pitchCtx) {
+        try { void _pitchCtx.close(); } catch (e) { logCatch(TAG, e); }
+        _pitchCtx = null;
+    }
+    _pitchAnalyser = null;
+    _pitchBuf = null;
+    const btn = document.getElementById('stemPitchStartBtn');
+    if (btn) btn.textContent = tx('开启麦克风练歌');
+    if (!silent) _drawPitchIdle();
+}
+
+async function _togglePitchCoach() {
+    if (_pitchActive) {
+        _stopPitchCoach(false);
+        showToast(tx('已停止麦克风练歌'));
+        return;
+    }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        showToast(tx('当前环境不支持麦克风采集'));
+        return;
+    }
+    try {
+        _pitchStream = await navigator.mediaDevices.getUserMedia({
+            audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: false },
+        });
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        _pitchCtx = new AudioCtx();
+        const src = _pitchCtx.createMediaStreamSource(_pitchStream);
+        _pitchAnalyser = _pitchCtx.createAnalyser();
+        _pitchAnalyser.fftSize = 2048;
+        src.connect(_pitchAnalyser);
+        _pitchBuf = new Float32Array(_pitchAnalyser.fftSize);
+        _pitchActive = true;
+        const btn = document.getElementById('stemPitchStartBtn');
+        if (btn) btn.textContent = tx('停止练歌');
+        showToast(tx('麦克风已就绪，跟着歌词唱起来吧'));
+        _pitchRaf = requestAnimationFrame(_pitchLoop);
+    } catch (e) {
+        logWarn(TAG, '开启麦克风练歌失败:', e);
+        _stopPitchCoach(true);
+        showToast(tx('无法访问麦克风，请检查系统麦克风权限'));
+    }
+}
+
+function _cloneLyricsList(list) {
+    if (!Array.isArray(list)) return [];
+    return list.map((ln) => {
+        const copy = Object.assign({}, ln);
+        if (Array.isArray(ln && ln.words)) {
+            copy.words = ln.words.map((w) => Object.assign({}, w));
+        }
+        return copy;
+    });
+}
+
+export function getOfflineWordAlignState() {
+    const key = _currentTrackKey();
+    const entry = key ? _alignStore.get(key) : null;
+    return {
+        trackKey: key,
+        busy: _alignBusy,
+        progress: _alignProgress,
+        message: _alignMessage,
+        hasAligned: Boolean(entry && Array.isArray(entry.alignedLyrics) && entry.alignedLyrics.length > 0),
+        activeMode: entry ? entry.activeMode : 'original',
+        confidence: entry ? entry.confidence : 0,
+        engine: entry ? entry.engine : '',
+    };
+}
+
+export function cancelOfflineWordAlign() {
+    if (_alignBusy && _activeAbort) {
+        try { _activeAbort.abort(); } catch (e) { logCatch(TAG, e); }
+    }
+}
+
+export function toggleOfflineWordAlignMode(targetMode) {
+    const key = _currentTrackKey();
+    const entry = key ? _alignStore.get(key) : null;
+    if (!entry || !entry.alignedLyrics.length) {
+        showToast(tx('当前歌曲尚未执行本地逐字歌词分析'));
+        return false;
+    }
+    const nextMode = (targetMode === 'aligned' || targetMode === 'original')
+        ? targetMode
+        : (entry.activeMode === 'aligned' ? 'original' : 'aligned');
+    entry.activeMode = nextMode;
+    const nextList = _cloneLyricsList(nextMode === 'aligned' ? entry.alignedLyrics : entry.originalLyrics);
+    state.lyrics = nextList;
+    renderLyrics(nextList);
+    try { updateLyricsHighlight(); } catch (e) { logCatch(TAG, e); }
+    _syncAlignUi();
+    showToast(nextMode === 'aligned' ? tx('已切换为本地逐字歌词') : tx('已切换为原版歌词'));
+    return true;
+}
+
+function _syncAlignUi() {
+    const st = getOfflineWordAlignState();
+    const pct = Math.max(0, Math.min(100, Math.round((st.progress || 0) * 100)));
+    const confPct = Math.round((st.confidence || 0.85) * 100);
+    /* 清理任何历史残留的右下角浮窗 */
+    const staleHud = typeof document !== 'undefined' ? document.getElementById('ariaAlignHud') : null;
+    if (staleHud) staleHud.remove();
+
+    /* 同步歌词来源弹窗内的本地逐字工具条 */
+    const lsBar = document.getElementById('lsOfflineAlignBar');
+    if (lsBar) {
+        const lsBtn = lsBar.querySelector('#lsOfflineAlignBtn');
+        const lsSeg = lsBar.querySelector('#lsAlignModeSeg');
+        const lsAlignedBtn = lsBar.querySelector('[data-ls-align-mode="aligned"]');
+        const lsProg = lsBar.querySelector('#lsAlignProgWrap');
+        const lsFill = lsBar.querySelector('#lsAlignProgFill');
+        const lsTxt = lsBar.querySelector('#lsAlignProgTxt');
+        const lsCancel = lsBar.querySelector('#lsAlignCancelBtn');
+        if (lsBtn) {
+            lsBtn.textContent = st.busy
+                ? `${tx('分析中')} ${pct}%`
+                : (st.hasAligned ? tx('重新本地逐字分析') : tx('本地逐字歌词分析'));
+            /** @type {HTMLButtonElement} */ (lsBtn).disabled = st.busy;
+        }
+        if (lsAlignedBtn) {
+            lsAlignedBtn.textContent = st.hasAligned ? `${tx('本地逐字')} · ${confPct}%` : tx('本地逐字');
+        }
+        if (lsSeg) {
+            /** @type {HTMLElement} */ (lsSeg).style.display = st.hasAligned ? 'inline-flex' : 'none';
+            lsSeg.querySelectorAll('[data-ls-align-mode]').forEach((b) => {
+                b.classList.toggle('active', b.getAttribute('data-ls-align-mode') === st.activeMode);
+            });
+        }
+        if (lsProg) /** @type {HTMLElement} */ (lsProg).style.display = st.busy ? 'flex' : 'none';
+        if (lsFill) /** @type {HTMLElement} */ (lsFill).style.width = `${pct}%`;
+        if (lsTxt) lsTxt.textContent = `${st.message || tx('正在分析...')} (${pct}%)`;
+        if (lsCancel) /** @type {HTMLElement} */ (lsCancel).style.display = st.busy ? 'inline-flex' : 'none';
+    }
+
+    /* 同步音轨混音台内的切换按钮 */
+    const stemToggleBtn = document.getElementById('stemAlignToggleBtn');
+    if (stemToggleBtn) {
+        stemToggleBtn.style.display = st.hasAligned ? '' : 'none';
+        stemToggleBtn.textContent = st.activeMode === 'aligned' ? tx('切回原版歌词') : tx('启用本地逐字');
+    }
 }
 
 function _setProgress(visible, ratio, text) {
     const wrap = document.getElementById('stemProgressWrap');
     const fill = document.getElementById('stemProgressFill');
     const msg = document.getElementById('stemProgressText');
+    const pct = Math.max(0, Math.min(100, Math.round((ratio || 0) * 100)));
     if (wrap) wrap.style.display = visible ? 'flex' : 'none';
-    if (fill) fill.style.width = `${Math.max(0, Math.min(100, Math.round((ratio || 0) * 100)))}%`;
-    if (msg && text !== undefined) msg.textContent = text;
+    if (fill) fill.style.width = `${pct}%`;
+    if (msg && text !== undefined) msg.textContent = visible ? `${text} (${pct}%)` : text;
+    if (_alignBusy) {
+        _alignProgress = Math.max(0, Math.min(1, Number(ratio) || 0));
+        if (text !== undefined) _alignMessage = String(text || '');
+        _syncAlignUi();
+    }
 }
 
 /* ==================== 1. 多轨混音推子与移调渲染 ==================== */
@@ -527,18 +943,25 @@ function _drawStageFrame() {
     ctx.fillText('L', Math.max(12, leftLbl.floorX), leftLbl.floorY + 3);
     ctx.fillText('R', Math.min(w - 12, rightLbl.floorX), rightLbl.floorY + 3);
 
-    /* 听者中心节点 */
+    /* 听者中心节点（矢量耳机图标，无 emoji） */
     const center = _project3d(0, 0, 0, w, h);
     ctx.save();
     ctx.beginPath();
     ctx.arc(center.x, center.y, 14, 0, Math.PI * 2);
-    ctx.fillStyle = isLight ? 'rgba(15, 23, 42, 0.86)' : 'rgba(255, 255, 255, 0.92)';
+    ctx.fillStyle = isLight ? 'rgba(15, 23, 42, 0.88)' : 'rgba(255, 255, 255, 0.94)';
     ctx.fill();
-    ctx.fillStyle = isLight ? '#fff' : '#0f172a';
-    ctx.font = '700 11px system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('🎧', center.x, center.y + 0.5);
+    const iconColor = isLight ? '#ffffff' : '#0f172a';
+    ctx.strokeStyle = iconColor;
+    ctx.fillStyle = iconColor;
+    ctx.lineWidth = 1.65;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(center.x, center.y + 0.5, 5.4, Math.PI, 0, false);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.roundRect(center.x - 6.6, center.y + 0.2, 2.5, 4.8, 1.2);
+    ctx.roundRect(center.x + 4.1, center.y + 0.2, 2.5, 4.8, 1.2);
+    ctx.fill();
     /* 前向听觉扇面指示 */
     ctx.beginPath();
     ctx.arc(center.x, center.y, 24, -Math.PI * 0.72, -Math.PI * 0.28);
@@ -823,6 +1246,11 @@ export async function runTrackAnalysis() {
         const res = await analyzeAudioTrack({ audioUrl: url });
         _analysisData = res;
         _analysisTrackSrc = url;
+        saveTrackHarmonicMeta(globalThis.currentSongData, {
+            bpm: res.bpm,
+            camelot: res.key?.camelot,
+            keyLabel: res.key?.label,
+        });
         _setProgress(false, 1, '');
         _renderAiAnalysis();
         showToast(`解析完成：${res.bpm} BPM · ${res.key?.label || ''}`);
@@ -879,37 +1307,49 @@ async function runSeparateAndMix(enableSpatialAfter = false) {
 }
 
 export async function runOfflineWordAlign() {
-    if (_busy) return false;
-    const url = _resolveCurrentAudioUrl();
-    const curLyrics = (typeof globalThis !== 'undefined' && Array.isArray(globalThis.lyrics)) ? globalThis.lyrics : [];
-    if (!url) {
-        showToast('请先播放一首歌曲再执行离线逐字对齐');
+    if (_busy) {
+        if (_alignBusy) {
+            showToast(tx('本地逐字歌词分析正在进行中...'));
+        }
         return false;
     }
-    if (!curLyrics.length) {
-        showToast('当前歌曲暂无行级歌词可供对齐');
+    const url = _resolveCurrentAudioUrl();
+    const trackKey = _currentTrackKey();
+    const existing = trackKey ? _alignStore.get(trackKey) : null;
+    const baseLyrics = (existing && existing.originalLyrics && existing.originalLyrics.length)
+        ? _cloneLyricsList(existing.originalLyrics)
+        : _cloneLyricsList((typeof globalThis !== 'undefined' && Array.isArray(globalThis.lyrics)) ? globalThis.lyrics : []);
+    if (!url) {
+        showToast(tx('请先播放一首歌曲再执行离线逐字对齐'));
+        return false;
+    }
+    if (!baseLyrics.length) {
+        showToast(tx('当前歌曲暂无行级歌词可供对齐'));
         return false;
     }
     _busy = true;
+    _alignBusy = true;
+    _alignProgress = 0.04;
+    _alignMessage = tx('正在唤醒本地干声分离与逐字对齐引擎...');
     _activeAbort = new AbortController();
-    _setProgress(true, 0.05, '正在分离纯净干声并执行高匹配度离线逐字对齐...');
-    showToast('开始离线干声分离 + 逐字歌词对齐（显存 ≤ 180 MB）');
+    _setProgress(true, 0.04, _alignMessage);
     try {
         const res = await alignLyricsOffline({
             audioUrl: url,
-            lines: curLyrics,
+            lines: baseLyrics,
             signal: _activeAbort.signal,
-            onProgress: (p, msg) => _setProgress(true, p, msg || '正在逐行强制对齐...'),
+            onProgress: (p, msg) => _setProgress(true, p, msg || tx('正在逐行强制对齐...')),
         });
         const alignedLines = Array.isArray(res && res.lines) ? res.lines : [];
         if (!alignedLines.length) throw new Error('未返回有效逐字时间戳');
 
-        const merged = curLyrics.map((orig, idx) => {
+        const merged = baseLyrics.map((orig, idx) => {
             const al = alignedLines[idx];
             if (!al || !Array.isArray(al.words) || !al.words.length) return orig;
-            return Object.assign({}, orig, {
+            const next = Object.assign({}, orig, {
                 start: al.start,
                 end: al.end,
+                wordTiming: 'aligned',
                 words: al.words.map((w) => ({
                     text: w.text,
                     start: w.start,
@@ -917,36 +1357,68 @@ export async function runOfflineWordAlign() {
                     synthetic: false,
                 })),
             });
+            return next;
         });
-        state.lyrics = merged;
-        renderLyrics(merged);
+        const conf = Number(res.avgConfidence) || 0.85;
+        if (trackKey) {
+            _alignStore.set(trackKey, {
+                originalLyrics: _cloneLyricsList(baseLyrics),
+                alignedLyrics: _cloneLyricsList(merged),
+                activeMode: 'aligned',
+                confidence: conf,
+                engine: String(res.engine || ''),
+            });
+        }
+        state.lyrics = _cloneLyricsList(merged);
+        renderLyrics(state.lyrics);
+        try {
+            updateLyricsHighlight();
+        } catch (e) {
+            logCatch(TAG, e);
+        }
+        _alignBusy = false;
+        _alignProgress = 1;
+        _alignMessage = '';
         _setProgress(false, 1, '');
-        const pct = Math.round((Number(res.avgConfidence) || 0.85) * 100);
+        _syncAlignUi();
+        const pct = Math.round(conf * 100);
         logInfo(TAG, `离线逐字对齐成功：${merged.length} 行，匹配度 ${pct}% (${res.engine || ''})`);
         showToast(`离线逐字歌词已生效（${merged.length} 行，匹配度 ${pct}%）`);
         return true;
     } catch (e) {
-        logWarn(TAG, '离线逐字对齐失败:', e);
+        const isAbort = Boolean(e && (e.name === 'AbortError' || String(e.message || '').includes('已取消')));
+        if (!isAbort) logWarn(TAG, '离线逐字对齐失败:', e);
+        _alignBusy = false;
+        _alignProgress = 0;
+        _alignMessage = '';
         _setProgress(false, 0, '');
-        showToast('离线逐字对齐失败: ' + (e && e.message ? e.message : '未知错误'));
+        _syncAlignUi();
+        showToast(isAbort ? tx('已取消本地逐字歌词分析') : ('离线逐字对齐失败: ' + (e && e.message ? e.message : '未知错误')));
         return false;
     } finally {
         _busy = false;
+        _alignBusy = false;
         _activeAbort = null;
+        _syncAlignUi();
     }
 }
 
 export async function openStemMixer(initialTab) {
+    const eqPanel = document.getElementById('eqPanel');
+    if (eqPanel) eqPanel.classList.remove('visible');
     const panel = _ensurePanel();
     if (!panel) return;
     panel.style.display = 'flex';
     panel.classList.add('visible');
-    if (initialTab && ['mixer', 'stage3d', 'ai'].includes(initialTab)) {
-        _switchTab(/** @type {'mixer'|'stage3d'|'ai'} */ (initialTab));
+    if (initialTab && ['mixer', 'stage3d', 'ai', 'pitch'].includes(initialTab)) {
+        _switchTab(/** @type {'mixer'|'stage3d'|'ai'|'pitch'} */ (initialTab));
     } else if (_activeTab === 'stage3d') {
         _startStageLoop();
+    } else if (_activeTab === 'pitch') {
+        _drawPitchIdle();
     }
     _renderFaders();
+    _syncAlignUi();
     if (_activeTab === 'ai') _renderAiAnalysis();
     try {
         const st = await getAiAudioStatus();
@@ -963,6 +1435,7 @@ export async function openStemMixer(initialTab) {
 
 export function hideStemMixer() {
     _stopStageLoop();
+    _stopPitchCoach(true);
     if (_panelEl) {
         _panelEl.classList.remove('visible');
         _panelEl.style.display = 'none';
@@ -984,42 +1457,91 @@ function _mountUiEntryButtons() {
     }
 
     const lsModal = document.querySelector('#lyricSourceOverlay .lyric-source-panel');
-    if (lsModal && !document.getElementById('lsOfflineAlignBtn')) {
+    if (lsModal && !document.getElementById('lsOfflineAlignBar')) {
         const bar = document.createElement('div');
-        bar.style.cssText = 'padding:10px 16px 14px;border-top:1px solid rgba(255,255,255,0.10);display:flex;gap:8px;align-items:center;justify-content:space-between;';
-        const btnA = document.createElement('button');
-        btnA.id = 'lsOfflineAlignBtn';
-        btnA.type = 'button';
-        btnA.className = 'setting-btn primary';
-        btnA.textContent = '离线人声分离 + 逐字对齐';
-        btnA.style.cssText = 'flex:1;padding:8px 12px;border-radius:10px;font-size:12.5px;cursor:pointer;';
-        btnA.addEventListener('click', () => {
-            document.getElementById('lyricSourceOverlay')?.classList.remove('visible');
+        bar.id = 'lsOfflineAlignBar';
+        bar.className = 'ls-align-bar';
+        bar.innerHTML = `
+            <div class="ls-align-row">
+                <div class="ls-align-seg" id="lsAlignModeSeg" style="display:none;" role="group" aria-label="${esc(tx('切换歌词版本'))}">
+                    <button type="button" class="ls-align-seg-btn" data-ls-align-mode="original">${esc(tx('原版歌词'))}</button>
+                    <button type="button" class="ls-align-seg-btn" data-ls-align-mode="aligned">${esc(tx('本地逐字'))}</button>
+                </div>
+                <button type="button" id="lsOfflineAlignBtn" class="setting-btn primary ls-align-run-btn">${esc(tx('本地逐字歌词分析'))}</button>
+                <button type="button" id="lsOpenMixerBtn" class="setting-btn ls-align-mixer-btn">${esc(tx('音轨混音台'))}</button>
+            </div>
+            <div class="ls-align-prog" id="lsAlignProgWrap" style="display:none;">
+                <div class="ls-align-prog-head">
+                    <span class="ls-align-prog-txt" id="lsAlignProgTxt"></span>
+                    <button type="button" class="ls-align-cancel-btn" id="lsAlignCancelBtn" style="display:none;">${esc(tx('取消'))}</button>
+                </div>
+                <div class="ls-align-prog-track"><div class="ls-align-prog-fill" id="lsAlignProgFill"></div></div>
+            </div>
+        `;
+        bar.querySelector('#lsOfflineAlignBtn')?.addEventListener('click', () => {
             void runOfflineWordAlign();
         });
-        const btnM = document.createElement('button');
-        btnM.type = 'button';
-        btnM.className = 'setting-btn';
-        btnM.textContent = '音轨混音台';
-        btnM.style.cssText = 'padding:8px 12px;border-radius:10px;font-size:12.5px;cursor:pointer;';
-        btnM.addEventListener('click', () => {
+        bar.querySelector('#lsAlignCancelBtn')?.addEventListener('click', () => {
+            cancelOfflineWordAlign();
+        });
+        bar.querySelector('#lsOpenMixerBtn')?.addEventListener('click', () => {
             document.getElementById('lyricSourceOverlay')?.classList.remove('visible');
             void openStemMixer();
         });
-        bar.append(btnA, btnM);
+        bar.querySelectorAll('[data-ls-align-mode]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                toggleOfflineWordAlignMode(btn.getAttribute('data-ls-align-mode'));
+            });
+        });
         lsModal.appendChild(bar);
+        _syncAlignUi();
     }
 }
 
 /* 切歌自动释放上一首的多轨解码缓冲与副歌循环 */
+const _autoAlignAttempted = new Set();
+let _autoAlignTimer = 0;
+
+function _hasRealWordTiming(list) {
+    if (!Array.isArray(list) || !list.length) return false;
+    return list.some((line) => Array.isArray(line && line.words) && line.words.length > 0 && line.words.some((w) => w && !w.synthetic));
+}
+
+function _scheduleAutoLocalWordAlign() {
+    if (_autoAlignTimer) {
+        clearTimeout(_autoAlignTimer);
+        _autoAlignTimer = 0;
+    }
+    if (!globalThis.appSettings?.interface?.autoLocalWordAlign) return;
+    _autoAlignTimer = setTimeout(() => {
+        _autoAlignTimer = 0;
+        if (!globalThis.appSettings?.interface?.autoLocalWordAlign) return;
+        if (_busy || _alignBusy) return;
+        const key = _currentTrackKey();
+        if (!key || _autoAlignAttempted.has(key) || _alignStore.has(key)) return;
+        const list = Array.isArray(globalThis.lyrics) ? globalThis.lyrics : [];
+        if (!list.length || _hasRealWordTiming(list)) return;
+        _autoAlignAttempted.add(key);
+        void runOfflineWordAlign();
+    }, 1200);
+}
+
+registerAudioListener('playing', _scheduleAutoLocalWordAlign);
+
 registerAudioListener('emptied', () => {
+    if (_autoAlignTimer) {
+        clearTimeout(_autoAlignTimer);
+        _autoAlignTimer = 0;
+    }
     const cur = (audio && (audio.currentSrc || audio.src)) || '';
     if (cur !== _lastTrackSrc) {
         _lastTrackSrc = cur;
         _chorusLoopRange = null;
+        if (_pitchSamples > 0) _resetPitchSession();
         if (getStemMixerState().active) {
             deactivateStemMix();
         }
+        _syncAlignUi();
     }
 });
 
@@ -1035,11 +1557,21 @@ subscribeStemMixer(() => {
     if (_panelEl && _panelEl.style.display !== 'none') _renderFaders();
 });
 
+document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && _panelEl && _panelEl.classList.contains('visible')) {
+        e.stopPropagation();
+        hideStemMixer();
+    }
+});
+
 if (typeof window !== 'undefined') {
     if (window.Aria) {
         window.Aria.openStemMixer = openStemMixer;
         window.Aria.hideStemMixer = hideStemMixer;
         window.Aria.runOfflineWordAlign = runOfflineWordAlign;
+        window.Aria.getOfflineWordAlignState = getOfflineWordAlignState;
+        window.Aria.toggleOfflineWordAlignMode = toggleOfflineWordAlignMode;
+        window.Aria.cancelOfflineWordAlign = cancelOfflineWordAlign;
         window.Aria.runTrackAnalysis = runTrackAnalysis;
         window.Aria.getStemMixerState = getStemMixerState;
     }

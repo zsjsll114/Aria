@@ -268,7 +268,6 @@
     <link rel="stylesheet" href="src/styles/vitrail.css?v=vitrail_1">
     <link rel="stylesheet" href="src/styles/focalcut.css?v=focalcut_1">
     <link rel="stylesheet" href="src/styles/sumi.css?v=sumi_1">
-    <link rel="stylesheet" href="src/styles/abyss.css?v=abyss_1">
     <link rel="stylesheet" href="src/styles/automaton.css?v=automaton_1">
     <link rel="stylesheet" href="src/styles/hakoniwa.css?v=hakoniwa_1">
 
@@ -296,6 +295,8 @@
     <link rel="stylesheet" href="src/styles/artist.css">
     <link rel="stylesheet" href="src/styles/settings.css">
     <link rel="stylesheet" href="src/styles/workspace-hub.css">
+    <link rel="stylesheet" href="src/styles/playlist-gallery.css">
+    <link rel="stylesheet" href="src/styles/native-obsidian.css">
     <link rel="stylesheet" href="src/styles/roaming.css">
     <link rel="stylesheet" href="src/styles/hot-playlists.css">
     <link rel="stylesheet" href="src/styles/sources-manager.css">
@@ -1239,23 +1240,6 @@
                         </svg>
                     </div>
                 </div>
-                <div class="view-mode-card" data-mode="abyss" onclick="(function(){var c=document.getElementById('lyricStyleControls');if(!c)return;c.querySelectorAll('.appearance-mode-btn').forEach(function(b){b.classList.toggle('active',b.dataset.mode==='abyss')});c.querySelectorAll('[data-mode-section]').forEach(function(s){if(s.dataset.modeSection==='abyss'){s.classList.add('active');s.style.setProperty('display','block','important');}else{s.classList.remove('active');s.style.setProperty('display','none','important');}});if(window.switchAppearanceMode)window.switchAppearanceMode('abyss');})();">
-                    <div class="view-mode-preview view-mode-preview-abyss">
-                        <div class="vm-abyss-ring" aria-hidden="true"></div>
-                        <div class="vm-abyss-disk" aria-hidden="true"></div>
-                        <div class="vm-abyss-core" aria-hidden="true"></div>
-                        <div class="vm-abyss-text"><span class="lit">星渊</span>引力场</div>
-                    </div>
-                    <div class="view-mode-info">
-                        <div class="view-mode-name">星渊 · Abyss</div>
-                        <div class="view-mode-desc">光线步进黑洞视界 / 深海荧光水母 / 3D 体积极光 × 悬浮光学景深排版</div>
-                    </div>
-                    <div class="view-mode-check">
-                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
-                            <polyline points="20 6 9 17 4 12"></polyline>
-                        </svg>
-                    </div>
-                </div>
                 <div class="view-mode-card" data-mode="automaton" onclick="(function(){var c=document.getElementById('lyricStyleControls');if(!c)return;c.querySelectorAll('.appearance-mode-btn').forEach(function(b){b.classList.toggle('active',b.dataset.mode==='automaton')});c.querySelectorAll('[data-mode-section]').forEach(function(s){if(s.dataset.modeSection==='automaton'){s.classList.add('active');s.style.setProperty('display','block','important');}else{s.classList.remove('active');s.style.setProperty('display','none','important');}});if(window.switchAppearanceMode)window.switchAppearanceMode('automaton');})();">
                     <div class="view-mode-preview view-mode-preview-automaton">
                         <div class="vm-auto-gear" aria-hidden="true"></div>
@@ -1894,8 +1878,8 @@
             <!-- 音源切换独立成行：首行「标题 + 关闭」对齐收藏列表规范，切换按钮放第二行 -->
             <div class="source-toggle rank-source-toggle" id="rankTabs">
                 <button class="source-btn" data-rsrc="qq">QQ音乐</button>
-                <button class="source-btn" data-rsrc="kugou">酷狗音乐</button>
                 <button class="source-btn" data-rsrc="netease">网易云音乐</button>
+                <button class="source-btn" data-rsrc="kugou">酷狗音乐</button>
             </div>
             <div class="rank-nav" id="rankNav" hidden>
                 <button class="rank-back" id="rankBackBtn" title="返回榜单列表">
@@ -1942,8 +1926,8 @@
             <div class="search-modal-header">
                 <div class="source-toggle" id="selfFavTabs">
                     <button class="source-btn" data-fsrc="qq">QQ音乐</button>
-                    <button class="source-btn" data-fsrc="kugou">酷狗音乐</button>
                     <button class="source-btn" data-fsrc="netease">网易云音乐</button>
+                    <button class="source-btn" data-fsrc="kugou">酷狗音乐</button>
                 </div>
                 <button class="search-close" id="selfFavRefreshBtn" title="刷新云端数据" style="margin-right:6px;">
                     <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>

@@ -44,77 +44,151 @@ export function calcTooltipLeft(clientX, viewportWidth, margin = 32) {
     return Math.min(viewportWidth - margin, Math.max(margin, x));
 }
 
+/**
+ * 根据目标时间（ms）二分查找对应歌词行并截断为紧凑预览文案（零分配、O(log N)）。
+ * @param {Array<{ time?: number, text?: string }> | null | undefined} lyricsList
+ * @param {number} targetMs
+ * @param {number} [maxChars=24]
+ * @returns {string}
+ */
+export function findLyricSnippetAtMs(lyricsList, targetMs, maxChars = 24) {
+    if (!Array.isArray(lyricsList) || lyricsList.length === 0 || !Number.isFinite(targetMs)) {
+        return '';
+    }
+    let lo = 0;
+    let hi = lyricsList.length - 1;
+    let hit = -1;
+    while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        const item = lyricsList[mid];
+        const t = item && Number.isFinite(item.time) ? Number(item.time) : NaN;
+        if (!Number.isFinite(t)) {
+            hi = mid - 1;
+            continue;
+        }
+        if (t <= targetMs) {
+            hit = mid;
+            lo = mid + 1;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    /* 若当前命中为空白间奏行，向前最多回溯 1 行找相邻正文；避免把很早的歌词误贴到前奏上 */
+    if (hit < 0) return '';
+    const hitItem = lyricsList[hit];
+    let raw = String((hitItem && hitItem.text) || '').replace(/\s+/g, ' ').trim();
+    if (!raw && hit > 0) {
+        const prev = lyricsList[hit - 1];
+        const prevTime = prev && Number.isFinite(prev.time) ? Number(prev.time) : -Infinity;
+        if (targetMs - prevTime <= 6000) {
+            raw = String((prev && prev.text) || '').replace(/\s+/g, ' ').trim();
+        }
+    }
+    if (!raw) return '';
+    const limit = Number.isFinite(maxChars) && maxChars >= 6 ? Math.floor(maxChars) : 24;
+    return raw.length > limit ? `${raw.slice(0, limit - 1)}…` : raw;
+}
+
 /** @type {HTMLElement | null} */
 let _progressTip = null;
 /** @type {HTMLElement | null} */
+let _progressTipTime = null;
+/** @type {HTMLElement | null} */
+let _progressTipLyric = null;
+/** @type {HTMLElement | null} */
 let _activeHoverTrack = null;
+/** @type {WeakMap<HTMLElement, DOMRect>} */
+const _trackRectCache = new WeakMap();
+
+function getLyricsPool() {
+    try {
+        const g = /** @type {any} */ (globalThis);
+        return Array.isArray(g.lyrics) ? g.lyrics : null;
+    } catch {
+        return null;
+    }
+}
 
 function ensureProgressTip() {
     if (typeof document === 'undefined' || !document.body) return null;
     if (_progressTip && document.body.contains(_progressTip)) return _progressTip;
     const tip = document.createElement('div');
     tip.id = 'progressTimeTip';
+    tip.className = 'aria-progress-tip';
     tip.setAttribute('role', 'status');
     tip.setAttribute('aria-hidden', 'true');
-    tip.style.cssText = [
-        'position:fixed;z-index:2147483645;pointer-events:none;white-space:nowrap;',
-        'background:rgba(0,0,0,0.86);color:#fff;font-size:11px;font-weight:600;line-height:1;',
-        'font-family:"Segoe UI","Microsoft YaHei","PingFang SC",sans-serif;',
-        'font-variant-numeric:tabular-nums;',
-        'padding:6px 10px;border-radius:6px;box-shadow:0 4px 14px rgba(0,0,0,0.35);',
-        'border:1px solid rgba(255,255,255,0.12);opacity:0;visibility:hidden;',
-        'transition:opacity 0.14s ease,visibility 0.14s ease;transform:translate(-50%,-100%);',
-    ].join('');
+    const timeSpan = document.createElement('span');
+    timeSpan.className = 'aria-progress-tip-time';
+    const lyricSpan = document.createElement('span');
+    lyricSpan.className = 'aria-progress-tip-lyric';
+    tip.appendChild(timeSpan);
+    tip.appendChild(lyricSpan);
     document.body.appendChild(tip);
     _progressTip = tip;
+    _progressTipTime = timeSpan;
+    _progressTipLyric = lyricSpan;
     return tip;
 }
 
 /**
- * 在指定进度条上方显示目标时间预览。
+ * 在指定进度条上方显示目标时间与对应歌词预览。
  * @param {HTMLElement | null} trackEl
  * @param {number} clientX
  * @param {number} durationMs
+ * @param {{ lyrics?: Array<{ time?: number, text?: string }> | null, rect?: DOMRect | null }} [opts]
  */
-export function showProgressTimeTip(trackEl, clientX, durationMs) {
+export function showProgressTimeTip(trackEl, clientX, durationMs, opts) {
     if (!trackEl || !Number.isFinite(durationMs) || durationMs <= 0 || !Number.isFinite(clientX)) {
         hideProgressTimeTip();
         return;
     }
     const tip = ensureProgressTip();
     if (!tip) return;
-    const rect = trackEl.getBoundingClientRect();
+    const rect = (opts && opts.rect) || _trackRectCache.get(trackEl) || trackEl.getBoundingClientRect();
     if (!rect || rect.width <= 0) {
         hideProgressTimeTip();
         return;
     }
     const targetMs = calcPreviewTimestampMs(clientX, rect, durationMs);
     const vw = typeof window !== 'undefined' ? window.innerWidth : 1920;
-    const left = calcTooltipLeft(clientX, vw, 32);
-    tip.textContent = formatTime(targetMs);
+    const timeText = formatTime(targetMs);
+    const lyrPool = (opts && opts.lyrics !== undefined) ? opts.lyrics : getLyricsPool();
+    const snippet = findLyricSnippetAtMs(lyrPool, targetMs, 22);
+    if (_progressTipTime && _progressTipTime.textContent !== timeText) {
+        _progressTipTime.textContent = timeText;
+    }
+    if (_progressTipLyric) {
+        if (_progressTipLyric.textContent !== snippet) {
+            _progressTipLyric.textContent = snippet;
+        }
+        tip.classList.toggle('has-lyric', Boolean(snippet));
+    }
+    const margin = snippet ? Math.min(140, Math.round(vw * 0.28)) : 36;
+    const left = calcTooltipLeft(clientX, vw, margin);
     tip.style.left = `${left}px`;
-    tip.style.top = `${Math.max(28, rect.top - 10)}px`;
-    tip.style.opacity = '1';
-    tip.style.visibility = 'visible';
+    tip.style.top = `${Math.max(30, rect.top - 10)}px`;
+    tip.classList.add('visible');
 }
 
 /** 隐藏进度时间预览浮层。 */
 export function hideProgressTimeTip() {
     _activeHoverTrack = null;
     if (_progressTip) {
-        _progressTip.style.opacity = '0';
-        _progressTip.style.visibility = 'hidden';
+        _progressTip.classList.remove('visible');
     }
 }
 
 /**
- * 为进度条绑定鼠标悬停时间预览。
+ * 为进度条绑定鼠标悬停时间与歌词预览（进入时缓存轨道几何，零每像素回流）。
  * @param {HTMLElement | null | undefined} trackEl
  * @param {() => number} getDurationMs
  * @param {() => boolean} [shouldSuppress]
  */
 export function bindProgressHoverTip(trackEl, getDurationMs, shouldSuppress) {
     if (!trackEl || typeof trackEl.addEventListener !== 'function') return;
+    trackEl.addEventListener('mouseenter', () => {
+        try { _trackRectCache.set(trackEl, trackEl.getBoundingClientRect()); } catch { /* ignore */ }
+    }, { passive: true });
     trackEl.addEventListener('mousemove', (e) => {
         if (shouldSuppress && shouldSuppress()) {
             hideProgressTimeTip();
@@ -126,9 +200,11 @@ export function bindProgressHoverTip(trackEl, getDurationMs, shouldSuppress) {
             return;
         }
         _activeHoverTrack = trackEl;
-        showProgressTimeTip(trackEl, e.clientX, dur);
-    });
+        const cached = _trackRectCache.get(trackEl);
+        showProgressTimeTip(trackEl, e.clientX, dur, { rect: cached || null });
+    }, { passive: true });
     trackEl.addEventListener('mouseleave', () => {
+        _trackRectCache.delete(trackEl);
         if (_activeHoverTrack === trackEl) hideProgressTimeTip();
-    });
+    }, { passive: true });
 }

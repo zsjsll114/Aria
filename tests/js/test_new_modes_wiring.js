@@ -1,5 +1,5 @@
 /* ============================================================
- * tests/js/test_new_modes_wiring.js — 「浮墨 · Sumi」「星渊 · Abyss」「机械诗 · Automaton」全链路接线与配置单测
+ * tests/js/test_new_modes_wiring.js — 「浮墨 · Sumi」「机械诗 · Automaton」全链路接线与配置单测
  * ============================================================ */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -12,7 +12,6 @@ import { FULL_BLEED_MODES } from '../../web/src/core/lyricPoster.js';
 import { VisualizerManager } from '../../web/src/core/visualizers/VisualizerManager.js';
 import { SUMI_PALETTES, resolveSumiPalette, isCjkDominant } from '../../web/src/core/visualizers/sumi/sumiPalettes.js';
 import { tokenizeSumiText, buildSumiLineUnits } from '../../web/src/core/visualizers/SumiVisualizer.js';
-import { ABYSS_WORLDS, resolveAbyssWorld } from '../../web/src/core/visualizers/abyss/abyssWorlds.js';
 import { AUTOMATON_THEMES, resolveAutomatonTheme } from '../../web/src/core/visualizers/automaton/automatonThemes.js';
 
 const REPO = path.resolve(import.meta.dirname, '../..');
@@ -22,7 +21,6 @@ const READABILITY = fs.readFileSync(path.join(REPO, 'web/src/app/283-readability
 
 const NEW_MODES = [
     { id: 'sumi', label: '浮墨 · Sumi', css: 'web/src/styles/sumi.css' },
-    { id: 'abyss', label: '星渊 · Abyss', css: 'web/src/styles/abyss.css' },
     { id: 'automaton', label: '机械诗 · Automaton', css: 'web/src/styles/automaton.css' },
 ];
 
@@ -69,13 +67,6 @@ test('NM3 色板/世界/涂装解析与语种排版检测确定性', () => {
     assert.equal(resolveSumiPalette('auto', { title: '青绿山水卷' }).key, 'celadon');
     assert.equal(isCjkDominant([{ original: '青山一道同云雨' }, { original: '明月何曾是两乡' }]), true);
     assert.equal(isCjkDominant([{ original: 'Dancing in the moonlight tonight' }]), false);
-
-    for (const k of Object.keys(ABYSS_WORLDS)) {
-        assert.equal(resolveAbyssWorld(k).key, k);
-    }
-    assert.equal(resolveAbyssWorld('auto', { title: 'Deep Ocean Whale' }).key, 'pelagic');
-    assert.equal(resolveAbyssWorld('auto', { title: 'Northern Aurora Snow' }).key, 'aurora');
-    assert.equal(resolveAbyssWorld('auto', { title: 'Black Hole Gravity' }).key, 'horizon');
 
     for (const k of Object.keys(AUTOMATON_THEMES)) {
         assert.equal(resolveAutomatonTheme(k).key, k);

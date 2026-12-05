@@ -77,7 +77,12 @@ class _HttpError(Exception):
     pass
 
 
-def _get_bytes(url, timeout=10, headers=None):
+class _NotFoundError(_HttpError):
+    """上游接口正常响应但当前曲目/档位无资源（如 code=110001 / empty），不计入源故障冷却。"""
+    pass
+
+
+def _get_bytes(url, timeout=3.8, headers=None):
     """GET 并返回完整 body bytes；nki 域名跳过证书校验"""
     h = {'User-Agent': UA}
     if headers:
@@ -89,7 +94,7 @@ def _get_bytes(url, timeout=10, headers=None):
         return r.read()
 
 
-def _get_json(url, timeout=10, headers=None):
+def _get_json(url, timeout=3.8, headers=None):
     try:
         return json.loads(_get_bytes(url, timeout=timeout, headers=headers).decode('utf-8'))
     except urllib.error.HTTPError as e:
@@ -100,7 +105,7 @@ def _get_json(url, timeout=10, headers=None):
         raise _HttpError(str(e)[:120])
 
 
-def _get_text(url, timeout=10, headers=None):
+def _get_text(url, timeout=3.8, headers=None):
     try:
         return _get_bytes(url, timeout=timeout, headers=headers).decode('utf-8', 'ignore')
     except urllib.error.HTTPError as e:
@@ -172,7 +177,7 @@ def _mp3_duration(buf, total_size):
     return None
 
 
-def validate_url(url, expect_dur=None, timeout=8):
+def validate_url(url, expect_dur=None, timeout=2.8):
     """Range 抓首32KB：魔数嗅探 + 时长比对（32KB足够：魔数前12B、FLAC STREAMINFO前42B、MP3帧头首4KB内）。
     返回 {'ok':bool,'ext':str,'dur':float,'err':str}"""
     try:
@@ -194,10 +199,11 @@ def validate_url(url, expect_dur=None, timeout=8):
             dur = _flac_duration(buf)
         elif ext == 'mp3' and total > 0:
             dur = _mp3_duration(buf, total)
-        # 时长比对：FLAC 头部不可伪造，是最强防线
+        # 时长比对：仅拦截真正的试听片段（<=65s 或不足整曲 55%），不误杀跨源/母带版本差异（如 269s vs 287s）
         if expect_dur and dur:
-            tol = max(5.0, float(expect_dur) * 0.05)
-            if abs(dur - float(expect_dur)) > tol:
+            exp = float(expect_dur)
+            is_short_trial = (exp >= 80.0 and dur <= 65.0) or (dur < exp * 0.55 and (exp - dur) > 20.0)
+            if is_short_trial:
                 return {'ok': False, 'ext': ext, 'dur': dur,
                         'err': f'trial({dur}s vs {expect_dur}s)'}
         # 无头部时长的兜底：整体码率过低视为试听/残片
@@ -213,23 +219,25 @@ def validate_url(url, expect_dur=None, timeout=8):
 
 # ==================== Provider 实现（返回 (url, quality_label)，失败抛异常） ====================
 
-_VKEYS_Q_LABEL = {14: 'master', 13: 'atmos', 11: 'hires', 10: 'flac', 9: 'hq'}
+_VKEYS_Q_LABEL = {14: 'master', 13: 'atmos', 11: 'hires', 10: 'flac', 9: 'ogg', 8: '320', 6: '128', 4: 'm4a'}
 
 
 def _p_vkeys(mid, q):
-    # ★ 同源串行 + 失败重试 1 次（防免费接口频控打爆，见文件头 2026-08-30 修复说明）
+    # ★ 同源串行；仅传输/5xx 失败时快速重试 1 次，业务空返回(code=110001/empty)抛 _NotFoundError 不拉黑源
     with _LOCK_VKEYS:
         for attempt in range(2):
             try:
                 data = _get_json(f'https://api.vkeys.cn/music/tencent/song/link?mid={mid}&quality={q}',
-                                 headers=BROWSER_HEADERS)
+                                 timeout=3.2, headers=BROWSER_HEADERS)
                 u = ((data.get('data') or {}).get('url')) or ''
                 if not str(u).startswith('http'):
-                    raise _HttpError(f'vkeys empty(q{q})')
+                    raise _NotFoundError(f'vkeys empty(q{q})')
                 return u, _VKEYS_Q_LABEL.get(q, f'q{q}')
+            except _NotFoundError:
+                raise
             except Exception:
                 if attempt == 0:
-                    time.sleep(0.35)
+                    time.sleep(0.25)
                     continue
                 raise
     raise _HttpError(f'vkeys failed(q{q})')
@@ -340,11 +348,11 @@ def _p_official(mid, prefix, ext, label):
     req = urllib.request.Request('https://u.y.qq.com/cgi-bin/musicu.fcg', data=body, headers={
         'Content-Type': 'application/json', 'User-Agent': UA,
         'Referer': 'https://y.qq.com/', 'Origin': 'https://y.qq.com'})
-    with urllib.request.urlopen(req, timeout=10) as r:
+    with urllib.request.urlopen(req, timeout=3.5) as r:
         j = json.loads(r.read().decode('utf-8'))
     purl = ((((j.get('req_0') or {}).get('data') or {}).get('midurlinfo') or [{}])[0]).get('purl') or ''
     if not purl:
-        raise _HttpError(f'official no purl ({prefix or "auto"})')
+        raise _NotFoundError(f'official no purl ({prefix or "auto"})')
     u = purl if purl.startswith('http') else 'https://isure.stream.qqmusic.qq.com/' + purl.lstrip('/')
     return u, label
 
@@ -421,12 +429,13 @@ def _probe_light(url, timeout=2.5):
 
 # ==================== 主流程 ====================
 
-def _race(tasks, expect_dur, deadline_s=6.5):
+def _race(tasks, expect_dur, deadline_s=3.5):
     """并发竞速：所有任务同时发，第一个通过预检的结果胜出。
     tasks: [(name, fn)]，fn() -> (url, quality_label)
-    返回 (winner|None, tried_list)"""
+    返回 (winner|None, tried_list, trial_url|None)"""
     tried = []
     winner = None
+    trial_url = None
     ex = ThreadPoolExecutor(max_workers=max(1, len(tasks)))
     try:
         futs = {}
@@ -454,40 +463,38 @@ def _race(tasks, expect_dur, deadline_s=6.5):
                         winner = {'url': url, 'provider': name.split(':')[0],
                                   'quality': qlabel, 'ext': chk['ext'], 'duration': chk['dur']}
                         break
-                    # API 通了但链接被判废（试听/死链）：必须计为失败，否则坏源永不降温
+                    # API 通了但链接被判废（试听/死链）：记录试听 URL 供最终保底，并给源降温
+                    err_s = str(chk.get('err') or '')
+                    if not trial_url and (err_s.startswith('trial(') or err_s.startswith('low_bitrate(')):
+                        trial_url = url
                     _health_record(name, False, invalid=True)
                     tried.append({'provider': name, 'ok': False, 'ms': ms,
-                                  'err': f"invalid:{chk['err']}"})
+                                  'err': f"invalid:{err_s}"})
+                except _NotFoundError as e:
+                    # 业务无此音质档位（如 code=110001 / no purl）：接口本身健康，不拉黑该源
+                    tried.append({'provider': name, 'ok': False, 'ms': ms,
+                                  'err': str(e)[:80]})
                 except Exception as e:
                     _health_record(name, False)
                     tried.append({'provider': name, 'ok': False, 'ms': ms,
                                   'err': str(e)[:80]})
     finally:
         ex.shutdown(wait=False, cancel_futures=True)
-    return winner, tried
+    return winner, tried, trial_url
 
 
 def _plans_for(mid, quality):
-    """按用户音质构造解析阶梯。quality ∈ {master,atmos,hires,flac,'320','128'}，空=全阶梯（旧行为）。
-    关键设计：用户选320/128时不再竞速母带FLAC——手机带宽跟不上高码率流是"播2s就停"的根因。"""
+    """按用户音质构造解析阶梯。quality ∈ {master,atmos,hires,flac,'320','128'}，空=全阶梯。
+    ★ 2026-12 实测校正 vkeys 音质码：q=8 为 M800(320k MP3)、q=6 为 M500(128k MP3)、
+      q=4 为 C600(M4A)、q=10 为 F000(FLAC)、q=11 为 RS01(Hi-Res)、q=14 为 AI00(Master)；
+      原 q=9(OGG) 在大量曲目上返回 code=110001 空链，现全面改用 q=8/6/10/11/14 阶梯。"""
     q = (quality or '').strip().lower()
-    tail_lossless = ('seq', [
-        ('tang', lambda: _p_tang(mid)),
-        ('xcvts:hq', lambda: _p_xcvts(mid)),
-        ('moeyao', lambda: _p_moeyao(mid)),
-    ])
-    tail_rare = ('seq', [
-        ('xianyuw', lambda: _p_xianyuw(mid)),
-        ('hk0cc', lambda: _p_hk0cc(mid)),
-    ])
-    tail_official = ('seq', [
-        ('official:F000', lambda: _p_official(mid, *_OFFICIAL_TIERS[0])),
-        ('official:M800', lambda: _p_official(mid, *_OFFICIAL_TIERS[1])),
-        ('official:M500', lambda: _p_official(mid, *_OFFICIAL_TIERS[2])),
-        ('official:auto', lambda: _p_official(mid, '', '', 'm4a')),
-    ])
     race_master = ('race', [
         ('vkeys:q14', lambda: _p_vkeys(mid, 14)),
+        ('nki:sq', lambda: _p_nki(mid)),
+    ])
+    race_hires = ('race', [
+        ('vkeys:q11', lambda: _p_vkeys(mid, 11)),
         ('nki:sq', lambda: _p_nki(mid)),
     ])
     race_flac = ('race', [
@@ -495,38 +502,33 @@ def _plans_for(mid, quality):
         ('official:F000', lambda: _p_official(mid, *_OFFICIAL_TIERS[0])),
     ])
     race_320 = ('race', [
-        ('vkeys:q9', lambda: _p_vkeys(mid, 9)),
+        ('vkeys:q8', lambda: _p_vkeys(mid, 8)),
         ('official:M800', lambda: _p_official(mid, *_OFFICIAL_TIERS[1])),
+    ])
+    race_128 = ('race', [
+        ('vkeys:q6', lambda: _p_vkeys(mid, 6)),
+        ('official:M500', lambda: _p_official(mid, *_OFFICIAL_TIERS[2])),
+    ])
+    race_m4a = ('race', [
+        ('vkeys:q4', lambda: _p_vkeys(mid, 4)),
+        ('official:auto', lambda: _p_official(mid, '', '', 'm4a')),
+    ])
+    tail_third = ('seq', [
+        ('tang', lambda: _p_tang(mid)),
+        ('moeyao', lambda: _p_moeyao(mid)),
     ])
 
     if q in ('master', 'atmos'):
-        return [race_master, race_flac, tail_lossless, tail_rare, tail_official]
+        return [race_master, race_flac, race_320, race_128, race_m4a, tail_third]
     if q == 'hires':
-        return [
-            ('race', [('vkeys:q11', lambda: _p_vkeys(mid, 11)), ('nki:sq', lambda: _p_nki(mid))]),
-            race_flac, tail_lossless, tail_rare, tail_official,
-        ]
+        return [race_hires, race_flac, race_master, race_320, race_128, race_m4a]
     if q in ('flac', 'sq', 'lossless'):
-        return [race_flac, tail_lossless, tail_rare, tail_official]
+        return [race_flac, race_master, race_320, race_128, race_m4a, tail_third]
     if q in ('320', 'hq'):
-        # 320档：先并发竞速 vkeys:320 与官方 M800；全挂时降级 moeyao / 无损兜底（有歌播 > 严格音质）
-        return [
-            race_320,
-            ('seq', [('moeyao', lambda: _p_moeyao(mid))]),
-            race_flac,
-            ('seq', [('official:M500', lambda: _p_official(mid, *_OFFICIAL_TIERS[2])),
-                     ('official:auto', lambda: _p_official(mid, '', '', 'm4a'))]),
-        ]
+        return [race_320, race_flac, race_master, race_128, race_m4a]
     if q == '128':
-        return [
-            ('race', [('official:M500', lambda: _p_official(mid, *_OFFICIAL_TIERS[2])),
-                      ('vkeys:q9', lambda: _p_vkeys(mid, 9))]),
-            ('seq', [('official:auto', lambda: _p_official(mid, '', '', 'm4a')),
-                     ('moeyao', lambda: _p_moeyao(mid))]),
-            race_flac,
-        ]
-    # 未指定/未知音质：保持旧全阶梯
-    return [race_master, race_flac, tail_lossless, tail_rare, tail_official]
+        return [race_128, race_m4a, race_320, race_flac]
+    return [race_320, race_flac, race_master, race_128, race_m4a, tail_third]
 
 
 def resolve(mid, dur=None, quality=None, skip_cache=False):
@@ -568,25 +570,36 @@ def resolve(mid, dur=None, quality=None, skip_cache=False):
                 _CACHE.pop(cache_key, None)
 
     t0 = time.time()
+    total_end = time.monotonic() + 4.8
     tried_all = []
     plans = _plans_for(mid, quality)
 
     winner = None
+    trial_fallback = None
     for kind, items in plans:
+        remain = total_end - time.monotonic()
+        if remain <= 0.15:
+            break
         items = [(n, f) for n, f in items if _health_allow(n)]
         if not items:
             continue
         if kind == 'race':
-            w, tr = _race(items, dur)
+            w, tr, t_url = _race(items, dur, deadline_s=min(3.2, remain))
             tried_all.extend(tr)
+            if t_url and not trial_fallback:
+                trial_fallback = t_url
             if w:
                 winner = w
                 break
         else:
             for name, fn in items:
-                # 顺序降级层单次尝试收紧到 5.5s：不再允许单个慢源拖死整条链
-                w, tr = _race([(name, fn)], dur, deadline_s=5.5)
+                rem2 = total_end - time.monotonic()
+                if rem2 <= 0.15:
+                    break
+                w, tr, t_url = _race([(name, fn)], dur, deadline_s=min(2.2, rem2))
                 tried_all.extend(tr)
+                if t_url and not trial_fallback:
+                    trial_fallback = t_url
                 if w:
                     winner = w
                     break
@@ -607,7 +620,10 @@ def resolve(mid, dur=None, quality=None, skip_cache=False):
 
     print(f"[QQResolve] FAIL {mid} {elapsed}ms "
           f"tried={[t['provider'] + ':' + t.get('err', '')[:24] for t in tried_all]}")
-    return {'ok': False, 'err': 'all_providers_failed', 'elapsed_ms': elapsed, 'tried': tried_all}
+    out = {'ok': False, 'err': 'all_providers_failed', 'elapsed_ms': elapsed, 'tried': tried_all}
+    if trial_fallback:
+        out['trial_url'] = trial_fallback
+    return out
 
 
 if __name__ == '__main__':

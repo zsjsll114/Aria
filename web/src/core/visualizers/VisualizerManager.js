@@ -10,7 +10,7 @@ import { logCatch } from '../../services/log.js';
  *   会暂存在管理器状态上，模块落地后按当前播放时刻无缝挂载；若加载完成前已切走或
  *   destroy，则通过代际号 _switchGen 丢弃过期回调，杜绝重影与泄漏。
  */
-const WEBGL_MODES = new Set(['vitrail', 'hakoniwa', 'abyss', 'sumi', 'dimension']);
+const WEBGL_MODES = new Set(['vitrail', 'hakoniwa', 'sumi', 'dimension']);
 const CONTAINER_MODE_HELPER_CLASSES = ['hako-light-scene', 'auto-light-dial', 'sumi-light-paper'];
 /* ★ 严格内存预算：不保留重型 WebGL/Canvas 待机实例（此前 6 实例/4 WebGL 常驻会吃掉 770MB+ GPU 进程与 350MB+ 渲染内存），
    仅保留 this.registry 的已加载 ES 模块类缓存（<2MB），兼顾低内存与切入免重拉代码。 */
@@ -151,9 +151,6 @@ export class VisualizerManager {
     );
     this.registerLazy('sumi', () =>
       import('./SumiVisualizer.js').then((m) => m.SumiVisualizer)
-    );
-    this.registerLazy('abyss', () =>
-      import('./AbyssVisualizer.js').then((m) => m.AbyssVisualizer)
     );
     this.registerLazy('automaton', () =>
       import('./AutomatonVisualizer.js').then((m) => m.AutomatonVisualizer)

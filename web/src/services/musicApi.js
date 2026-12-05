@@ -56,10 +56,10 @@ async function _fetchByfunsPlayUrl(songId, levels, logPrefix = '') {
     }
     for (const level of levels) {
         const ctl = new AbortController();
-        const timer = setTimeout(() => ctl.abort(), 3500);
+        const timer = setTimeout(() => ctl.abort(), 2500);
         try {
             const resp = await fetch(`https://api.byfuns.top/1/?id=${songId}&level=${level}`, { signal: ctl.signal });
-            if (typeof resp.status === 'number' && (resp.status === 429 || resp.status >= 500)) {
+            if (typeof resp.status === 'number' && (resp.status === 401 || resp.status === 403 || resp.status === 429 || resp.status >= 500)) {
                 const tripped = recordProviderFailure('byfuns', `HTTP ${resp.status}`);
                 if (tripped) break;
                 continue;
@@ -362,15 +362,18 @@ export function intervalToSec(s) {
  */
 /**
  * @param {string} mid
+/**
+ * @param {string} mid
  * @param {number} [dur]
  * @param {string} [quality]
+ * @param {{ onTrial?: (url: string, channel: string) => void }} [opts]
  * @returns {Promise<any>}
  */
-export async function qqResolveInfo(mid, dur, quality) {
+export async function qqResolveInfo(mid, dur, quality, opts) {
     if (!mid) return null;
     try {
         const ctl = new AbortController();
-        const timer = setTimeout(() => ctl.abort(), 20000);
+        const timer = setTimeout(() => ctl.abort(), 5200);
         const params = new URLSearchParams({ mid });
         if (dur && dur > 30) params.set('dur', String(Math.round(dur)));
         if (quality) params.set('q', String(quality));
@@ -389,6 +392,10 @@ export async function qqResolveInfo(mid, dur, quality) {
                 tried: Array.isArray(data.tried) ? data.tried : [],
                 duration: data.duration || 0,
             };
+        }
+        if (data && data.trial_url && typeof data.trial_url === 'string' && data.trial_url.startsWith('http')
+            && opts && typeof opts.onTrial === 'function') {
+            opts.onTrial(data.trial_url, 'qqResolve');
         }
         logWarn('musicApi', '[QQResolve] 解析池未命中，落回前端原链:', data && data.err);
     } catch (/** @type {any} */ e) {
@@ -461,7 +468,7 @@ export async function fetchKuwoSearch(word, num = 99, page = 1) {
     if (!word) return [];
     try {
         const ctl = new AbortController();
-        const timer = setTimeout(() => ctl.abort(), 15000);
+        const timer = setTimeout(() => ctl.abort(), 5500);
         let data;
         try {
             data = await fetch(`/api/kuwo/search?word=${encodeURIComponent(word)}&num=${num}&page=${page}`, { signal: ctl.signal })
@@ -488,7 +495,7 @@ export async function fetchKuwoUrl(songId, quality) {
         const params = new URLSearchParams({ id: String(songId) });
         if (quality) params.set('q', String(quality));
         const ctl = new AbortController();
-        const timer = setTimeout(() => ctl.abort(), 15000);
+        const timer = setTimeout(() => ctl.abort(), 5500);
         let data;
         try {
             data = await fetch(`/api/kuwo/url?${params.toString()}`, { signal: ctl.signal }).then(r => r.json());
@@ -522,19 +529,25 @@ export async function fetchKuwoUrl(songId, quality) {
  */
 /**
  * @param {any} songId
+/**
+ * @param {any} songId
  * @param {string} [songTitle]
  * @param {string} [singer]
+ * @param {{ directOnly?: boolean }} [opts]
  * @returns {Promise<any>}
  */
-export async function getKuwoPlayInfo(songId, songTitle = '', singer = '') {
+export async function getKuwoPlayInfo(songId, songTitle = '', singer = '', opts = {}) {
     const sid = songId ? String(songId).trim() : '';
     const cleanTitle = (songTitle || '').replace(/<\/?em>/g, '').trim();
     const cleanSinger = (singer || '').replace(/<\/?em>/g, '').trim();
+    const directOnly = !!(opts && opts.directOnly);
 
     // 1. 优先尝试本地后端 /api/kuwo/detail (内置 bugpk 接口与 15min 缓存)
     if (sid) {
+        const ctl = new AbortController();
+        const tid = setTimeout(() => ctl.abort(), 3800);
         try {
-            const data = await fetch(`/api/kuwo/detail?id=${encodeURIComponent(sid)}`).then(r => r.json());
+            const data = await fetch(`/api/kuwo/detail?id=${encodeURIComponent(sid)}`, { signal: ctl.signal }).then(r => r.json());
             if (data && data.ok && data.url) {
                 /** @type {any[]} */
     let parsedList = [];
@@ -557,12 +570,14 @@ export async function getKuwoPlayInfo(songId, songTitle = '', singer = '') {
                     provider: 'kuwo'
                 };
             }
-        } catch (/** @type {any} */ e) { logWarn('musicApi', e); }
+        } catch (/** @type {any} */ e) { logWarn('musicApi', e); } finally { clearTimeout(tid); }
+
+        if (directOnly) return null;
 
         // 2. 备用：直连/代理请求 bugpk 酷我接口
         try {
             const bpUrl = `https://api.bugpk.com/api/kuwo?url=https://www.kuwo.cn/play_detail/${encodeURIComponent(sid)}`;
-            const res = await proxyFetch(bpUrl, { timeout: 8000 });
+            const res = await proxyFetch(bpUrl, { timeout: 3500 });
             const json = await res.json();
             if (json && json.data && json.data.music_url) {
                 const d = json.data;
@@ -940,7 +955,7 @@ export function rankCrossSourceCandidates(list, title, singer = '', opts = {}) {
     return scored.map(x => x.item);
 }
 
-/** 解析单个 QQ 候选曲目的直链与来源通道（自建 → 本地解析池 → vkeys） */
+/** 解析单个 QQ 候选曲目的直链与来源通道（自建优先，未命中立刻走本地解析池 → vkeys） */
 /** @param {any} cand @returns {Promise<{ url: string, cover: string, id: string, mid: string, provider: string } | null>} */
 async function _resolveQQCandidateUrl(cand) {
     if (!cand || (!cand.mid && !cand.id)) return null;
@@ -963,7 +978,7 @@ async function _resolveQQCandidateUrl(cand) {
     }
     if (cand.id) {
         const vkCtl = new AbortController();
-        const vkTimer = setTimeout(() => vkCtl.abort(), 4500);
+        const vkTimer = setTimeout(() => vkCtl.abort(), 3200);
         try {
             const vkRes = await fetch(`${API_BASE}/tencent?id=${cand.id}`, { signal: vkCtl.signal }).then(r => r.json()).catch(() => ({}));
             if (vkRes && vkRes.code === 200 && vkRes.data && vkRes.data.url) {
@@ -975,14 +990,14 @@ async function _resolveQQCandidateUrl(cand) {
 }
 
 /** 解析单个网易云候选曲目的直链与来源通道（自建 → byfuns → 官方外链） */
-/** @param {any} cand @param {string[]} levels @param {boolean} [allowOuter=true] @returns {Promise<{ url: string, cover: string, id: string, provider: string } | null>} */
-async function _resolveNeteaseCandidateUrl(cand, levels, allowOuter = true) {
+/** @param {any} cand @param {string[]} levels @param {boolean} [allowOuter=true] @param {number} [expSec=0] @returns {Promise<{ url: string, cover: string, id: string, provider: string } | null>} */
+async function _resolveNeteaseCandidateUrl(cand, levels, allowOuter = true, expSec = 0) {
     if (!cand || !cand.id) return null;
     const shHooks = getSelfhostPlayHooks();
     const userLevel = (globalThis.appSettings && globalThis.appSettings.quality && globalThis.appSettings.quality.neteasePlayback) || 'exhigh';
     if (shHooks && typeof shHooks.netease === 'function') {
         try {
-            const shUrl = await shHooks.netease(cand.id, userLevel);
+            const shUrl = await shHooks.netease(cand.id, userLevel, null, expSec ? { expSec } : {});
             if (shUrl) {
                 return { url: shUrl, cover: cand.cover || '', id: String(cand.id), provider: 'selfhostNetease' };
             }
@@ -1003,15 +1018,16 @@ async function _resolveNeteaseCandidateUrl(cand, levels, allowOuter = true) {
  * @param {string} [songTitle]
  * @param {string} [singer]
  * @param {string} [quality]
+ * @param {{ directOnly?: boolean }} [opts]
  * @returns {Promise<any>}
  */
-export async function getKugouPlayInfo(hash, songTitle = '', singer = '', quality = '320') {
+export async function getKugouPlayInfo(hash, songTitle = '', singer = '', quality = '320', opts = {}) {
     // 1. 尝试酷狗官方 playInfo
     if (hash) {
         try {
             const qParam = quality ? `&quality=${encodeURIComponent(quality)}` : '';
             const url = `https://m.kugou.com/app/i/getSongInfo.php?cmd=playInfo&hash=${hash}${qParam}`;
-            const res = await proxyFetch(url, { timeout: 5000 });
+            const res = await proxyFetch(url, { timeout: 2800 });
             const json = await res.json();
             let playUrl = json.url || json.backup_url;
             if (Array.isArray(playUrl)) playUrl = playUrl[0];
@@ -1023,6 +1039,7 @@ export async function getKugouPlayInfo(hash, songTitle = '', singer = '', qualit
             logWarn('musicApi', '[KuGou Play] playInfo 获取失败:', e.message);
         }
     }
+    if (opts && opts.directOnly) return null;
 
     // 2. 跨源原唱音频流回退（严格匹配歌名+歌手）
     const cleanTitle = stripEm(songTitle);
@@ -1152,7 +1169,7 @@ async function _crossSearchQQ(searchWord) {
     const q = String(searchWord || '').trim();
     if (!q) return [];
     const shCtl = new AbortController();
-    const shTimer = setTimeout(() => shCtl.abort(), 3500);
+    const shTimer = setTimeout(() => shCtl.abort(), 3800);
     try {
         const inner = `/getSearchByKey?key=${encodeURIComponent(q)}&limit=5&page=1&_t=${Date.now()}`;
         const res = await fetch(`/api/selfhost/qq/proxy?path=${encodeURIComponent(inner)}`, { signal: shCtl.signal });
@@ -1182,7 +1199,7 @@ async function _crossSearchQQ(searchWord) {
     }
 
     const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), 4500);
+    const timer = setTimeout(() => ctl.abort(), 2800);
     try {
         const qqRes = await fetch(`${API_BASE}/tencent?word=${encodeURIComponent(q)}&num=5`, { signal: ctl.signal }).then(r => r.json()).catch(() => ({}));
         if (qqRes && qqRes.code === 200 && qqRes.data) {
@@ -1205,7 +1222,7 @@ async function _crossSearchNetease(searchWord) {
     const q = String(searchWord || '').trim();
     if (!q) return [];
     const shCtl = new AbortController();
-    const shTimer = setTimeout(() => shCtl.abort(), 3500);
+    const shTimer = setTimeout(() => shCtl.abort(), 3200);
     try {
         const extras = _readNeteaseSelfhostExtras();
         const inner = `/cloudsearch?keywords=${encodeURIComponent(q)}&limit=5&type=1${extras}&_t=${Date.now()}`;
@@ -1240,7 +1257,7 @@ async function _crossSearchNetease(searchWord) {
     }
 
     const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), 4500);
+    const timer = setTimeout(() => ctl.abort(), 2800);
     try {
         const res = await fetch(`${API_BASE}/netease?word=${encodeURIComponent(q)}&num=5`, { signal: ctl.signal }).then(r => r.json()).catch(() => ({}));
         if (res && res.code === 200 && res.data) {
@@ -1332,7 +1349,7 @@ export async function fetchSameSongUrlFrom(source, title, singer = '', opts = {}
             const rawCandidates = await _crossSearchNetease(searchWord);
             const matched = rankCrossSourceCandidates(rawCandidates, cleanTitle, cleanSinger, { expSec });
             for (const valid of matched.slice(0, 3)) {
-                const hit = await _resolveNeteaseCandidateUrl(valid, ['exhigh', 'lossless', 'higher', 'standard'], true);
+                const hit = await _resolveNeteaseCandidateUrl(valid, ['exhigh', 'lossless', 'higher', 'standard'], true, expSec);
                 if (hit && hit.url) {
                     logInfo('musicApi', `[跨源] 网易云 (${hit.provider}) 同名歌成功: ${valid.song} - ${valid.singer}`);
                     return hit;
@@ -1359,11 +1376,19 @@ export async function fetchSameSongUrlFrom(source, title, singer = '', opts = {}
  * @param {number} [expectedSec]
  * @returns {Promise<boolean>}
  */
-export async function checkAudioUrlPlayable(url, songId, referer, expectedSec) {
-    if (!url || !url.startsWith('http')) return false;
+/**
+ * 详情版音频播放性校验：区分「可播整曲(ok)」与「可播试听片段(preview)」以及「完全不可播」
+ * @param {string} url
+ * @param {any} [songId]
+ * @param {string} [referer]
+ * @param {number} [expectedSec]
+ * @returns {Promise<{ok:boolean, preview:boolean, status:number, total:number}>}
+ */
+export async function checkAudioUrlPlayableDetail(url, songId, referer, expectedSec) {
+    if (!url || !url.startsWith('http')) return { ok: false, preview: false, status: 0, total: 0 };
     try {
         const ctl = new AbortController();
-        const timer = setTimeout(() => ctl.abort(), 12000);
+        const timer = setTimeout(() => ctl.abort(), 3200);
         const params = new URLSearchParams({ url });
         if (songId) params.set('songId', String(songId));
         /* 与流代理回源条件保持一致：QQ系CDN需 y.qq.com Referer，否则探测误判 */
@@ -1375,21 +1400,39 @@ export async function checkAudioUrlPlayable(url, songId, referer, expectedSec) {
             data = await fetch(`/api/audio/check?${params.toString()}`, { signal: ctl.signal }).then(r => r.json());
         } finally { clearTimeout(timer); }
         const ok = !!(data && data.ok);
+        const preview = !!(data && data.preview);
         if (!ok) {
             /* ★ 失败原因落日志（2026-09-29）：此前只返回 bool，「自建探测不可播」
                无从区分是 30s 试听、上游 403 还是网络异常，排查全靠猜 */
-            const why = data && data.preview
+            const why = preview
                 ? `试听预览（total=${data.total}B < 期望 ${Math.round(expectedSec || 0)}s 整曲）`
                 : data && data.err
                     ? `err=${data.err}`
                     : `HTTP ${data && data.status || '?'} total=${data && data.total || 0}`;
             logWarn('musicApi', `[AudioCheck] 不可播: ${why} | ${(url || '').slice(0, 90)}`);
         }
-        return ok;
+        return {
+            ok,
+            preview,
+            status: Number(data && data.status) || 0,
+            total: Number(data && data.total) || 0,
+        };
     } catch (/** @type {any} */ e) {
         logWarn('musicApi', '[AudioCheck] 校验异常(按不可播处理):', e.message);
-        return false;
+        return { ok: false, preview: false, status: 0, total: 0 };
     }
+}
+
+/**
+ * @param {string} url
+ * @param {string|number} [songId]
+ * @param {string} [referer]
+ * @param {number} [expectedSec]
+ * @returns {Promise<boolean>}
+ */
+export async function checkAudioUrlPlayable(url, songId, referer, expectedSec) {
+    const res = await checkAudioUrlPlayableDetail(url, songId, referer, expectedSec);
+    return res.ok;
 }
 
 /**
@@ -1411,7 +1454,7 @@ export async function fetchMiguSameSongUrl(title, singer = '', opts = {}) {
     if (!cleanTitle) return null;
     try {
         const ctl = new AbortController();
-        const timer = setTimeout(() => ctl.abort(), 15000);
+        const timer = setTimeout(() => ctl.abort(), 5500);
         let res;
         try {
             res = await fetch(`/api/migu/search?keyword=${encodeURIComponent(searchWord)}`, { signal: ctl.signal }).then(r => r.json());

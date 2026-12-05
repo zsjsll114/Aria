@@ -303,8 +303,17 @@ with sync_playwright() as p:
     check("backdrop-click-cancels", bd["done"] and bd["value"] is False and bd["n"] == 0, bd)
 
     # ══ 4. 焦点移入 + Tab 陷阱 + 关闭后归还 ══
-    # slimStageToolbar 下 #openSettingsBtn 隐藏在「⋯」菜单内不可聚焦，取常驻可见的 #openViewModeBtn 作为触发锚点
+    # 第 1 节打开了设置页（body.aria-hub-open 会将舞台右上角 .top-action-buttons 置为
+    # visibility:hidden，隐藏元素在 Chromium 中不可聚焦），先切回舞台再聚焦 #openViewModeBtn
     strip_first_run_layers(page)
+    page.evaluate("""() => {
+        if (window.Aria && window.Aria.workspace && typeof window.Aria.workspace.go === 'function') {
+            window.Aria.workspace.go('stage');
+        }
+        const st = document.getElementById('settingsOverlay');
+        if (st) st.classList.remove('visible');
+    }""")
+    page.wait_for_timeout(150)
     page.evaluate("() => { const b = document.getElementById('openViewModeBtn'); if (b) b.focus(); }")
     page.wait_for_timeout(100)
     page.evaluate("""() => {

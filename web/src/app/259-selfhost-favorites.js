@@ -14,6 +14,8 @@ import { loadPlaylistTrack, openAddToPlaylist } from './135-crossfade.js';
 import { buildCollectionQueue, enqueueTrack } from '../core/playlistQueue.js';
 import { logCatch, logInfo, logWarn, logError } from '../services/log.js';
 import { songSourceIconHtml, sourceTabInnerHtml } from '../utils/platformIcons.js';
+import { bindUniversalSleeveEffects, enhanceDetailContainer, mountUniversalGalleryControls } from '../ui/playlistDetailShell.js';
+import { pickDeterministicRgb, rgbTupleToCssVar } from '../core/playlistGallery.js';
 
 const $ = (id) => typeof document !== 'undefined' ? document.getElementById(id) : null;
 
@@ -49,20 +51,19 @@ function clearAllFavCaches() {
 const state = { src: 'netease', mode: 'liked', sub: null, subCard: null, navTitle: '', cards: [], pool: [] };
 let _favLoadSeq = 0;
 
-const SRC_LABEL = { qq: 'QQ音乐', kugou: '酷狗音乐', netease: '网易云' };
+const SRC_LABEL = { qq: 'QQ音乐', netease: '网易云音乐', kugou: '酷狗音乐' };
 
 function openSelfFavorites(initialSrc) {
   const ov = $('selfFavOverlay');
   if (!ov) return;
   if (initialSrc && SRC_LABEL[initialSrc]) state.src = initialSrc;
-  /* ★ 每次打开先重建平台 tab（防残留 active / 与默认 src 不一致），再统一高亮，
-     避免"无选中/全选中且显示的平台与选中不符"的错乱 */
+  /* ★ 每次打开先重建平台 tab（全站统一顺序：QQ音乐 → 网易云音乐 → 酷狗音乐） */
   const tabs = $('selfFavTabs');
   if (tabs) {
     tabs.innerHTML = [
       { id: 'qq', label: 'QQ音乐' },
+      { id: 'netease', label: '网易云音乐' },
       { id: 'kugou', label: '酷狗音乐' },
-      { id: 'netease', label: '网易云' },
     ].map((it) => `<button class="source-btn" data-fsrc="${esc(it.id)}">${sourceTabInnerHtml(it.id, it.label)}</button>`).join('');
   }
   ov.classList.add('visible');
@@ -211,6 +212,7 @@ async function loadPlaylists(listEl, forceRefresh = false, seq = _favLoadSeq, sr
 function renderSongList(songs) {
   const listEl = $('selfFavList');
   if (!Array.isArray(songs) || !songs.length) {
+    listEl?.classList.remove('pl-detail-enhanced', 'pl-uni-aura-host');
     Aria.__clearSongView?.(listEl, false);
     listEl.innerHTML = '<div class="rank-empty">该列表暂无歌曲</div>';
     return;
@@ -221,7 +223,7 @@ function renderSongList(songs) {
     <div class="rank-list-head">
       <div class="rank-playall">
         <span style="font-size:13px;font-weight:600;display:flex;align-items:center;gap:6px;">
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><path d="M8 5v14l11-7z"></path></svg>播放全部（${songs.length}）
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><path d="M8 6.82v10.36c0 .79.87 1.27 1.54.84l8.14-5.18a1 1 0 0 0 0-1.69L9.54 5.98A.998.998 0 0 0 8 6.82z"></path></svg>播放全部（${songs.length}）
         </span>
       </div>
     </div>
@@ -233,7 +235,7 @@ function renderSongList(songs) {
       const isFav = favKeys.has(makeSongKey(s));
       const srcIconHtml = songSourceIconHtml(s, 13, state.src);
       const coverHtml = cover
-        ? `<img class="result-cover" src="${esc(cover)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">`
+        ? `<img class="result-cover" src="${esc(cover)}" alt="" loading="lazy" decoding="async" onerror="this.style.visibility='hidden'">`
         : `<div class="result-cover" style="display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,0.1);"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="rgba(255,255,255,0.4)" stroke-width="2"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg></div>`;
       return `<div class="result-item${np}" data-i="${i}">
         <span class="rank-sno">${i + 1}</span>
@@ -265,6 +267,15 @@ function renderSongList(songs) {
   const playAllBar = listEl.querySelector('.rank-playall');
   if (playAllBar) playAllBar.onclick = () => playAllFavSongs(songs);
   Aria.__mountSongView(listEl);
+  listEl.classList.remove('pl-uni-aura-host');
+  const srcName = SRC_LABEL[state.src] || '云端音乐';
+  const heroTitle = state.sub ? (state.navTitle || '云端歌单') : (state.mode === 'liked' ? `${srcName} · 我喜欢` : `${srcName} · 我的歌单`);
+  enhanceDetailContainer(listEl, {
+    title: heroTitle,
+    badge: srcName,
+    songs,
+    cover: (state.subCard && state.subCard.cover) || (songs.find(s => s && s.cover) || {}).cover || '',
+  });
   listEl.querySelectorAll('.result-item').forEach(el => {
     el.onclick = (e) => { if (e.target.closest('.result-action-btn')) return; playFavSong(Number(el.dataset.i)); };
   });
@@ -380,23 +391,51 @@ function playFavSong(idx) {
   if (typeof window.recordRecentPlay === 'function') window.recordRecentPlay(q.playlist[q.currentTrackIndex]);
 }
 
-/* 歌单宫格（复用 .rank-board-grid 卡片样式） */
+/* 歌单宫格（统一纯净无截断 3D 封面画廊样式 + 动态氛围光晕） */
 function renderCards(cards) {
   const listEl = $('selfFavList');
+  listEl.classList.remove('pl-detail-enhanced');
+  listEl.classList.add('pl-uni-aura-host');
   Aria.__clearSongView?.(listEl, false);   /* 歌单宫格视图不套用歌曲卡片布局 */
   const pal = ['#5b6b7f', '#7a6f8e', '#7d8a6a', '#8a6a6a', '#6a7f8e', '#8e7a6a', '#6a8e7f', '#8e6a7f', '#6f7f8e', '#7f8e6a'];
-  listEl.innerHTML = Aria.__cardsCarouselBarHTML() + `<div class="rank-board-grid">${cards.map((b, i) => `
-    <div class="rank-board-card" data-i="${i}" title="${esc(b.name)}">
-      ${b.cover
-        ? `<img class="rank-board-bg" src="${esc(b.cover)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">`
-        : `<span class="rank-board-ph" style="background:linear-gradient(150deg,${pal[i % pal.length]},${pal[(i + 4) % pal.length]});"></span>`}
-      <div class="rank-board-meta">
-        <div class="rank-board-name">${esc(b.name)}</div>
-        <div class="rank-board-count">${b.count ? b.count + ' 首' : ''}</div>
+  const srcLabel = SRC_LABEL[state.src] || '';
+  listEl.innerHTML = `<div class="pl-uni-aura" aria-hidden="true"></div><div class="rank-board-grid is-sleeve-grid">${cards.map((b, i) => {
+    const auraRgb = rgbTupleToCssVar(pickDeterministicRgb(b.name || String(i)));
+    return `
+    <article class="rank-board-card pl-sleeve-card" data-i="${i}" title="${esc(b.name)}" tabindex="0" style="--card-aura-rgb:${auraRgb};">
+      <div class="pl-sleeve-inner">
+        <div class="pl-sleeve-stage">
+          <div class="pl-sleeve-art">
+            ${b.cover
+              ? `<div class="pl-art-fallback" style="background:linear-gradient(150deg,${pal[i % pal.length]},${pal[(i + 4) % pal.length]});"></div><img class="pl-art-img is-overlay" src="${esc(b.cover)}" alt="" loading="lazy" decoding="async" onerror="this.style.display='none'">`
+              : `<div class="pl-art-fallback" style="background:linear-gradient(150deg,${pal[i % pal.length]},${pal[(i + 4) % pal.length]});"></div>`}
+            <div class="pl-sleeve-glint" aria-hidden="true"></div>
+            ${srcLabel ? `<span class="pl-sleeve-badge">${esc(srcLabel)}</span>` : ''}
+          </div>
+        </div>
+        <div class="pl-sleeve-body rank-board-meta">
+          <div class="pl-sleeve-head">
+            <div class="rank-board-name pl-sleeve-title">${esc(b.name)}</div>
+            <div class="rank-board-count pl-sleeve-meta">${b.count ? esc(String(b.count)) + ' 首' : ''}</div>
+          </div>
+        </div>
       </div>
-      <span class="rank-card-src">${SRC_LABEL[state.src]}</span>
-    </div>`).join('')}</div>`;
-  Aria.__bindCardsCarouselBar(listEl);
+    </article>`;
+  }).join('')}</div>`;
+  const grid = listEl.querySelector('.rank-board-grid');
+  if (grid) {
+    bindUniversalSleeveEffects(grid, { cardSelector: '.rank-board-card', coverSelector: '.pl-art-img', auraHost: listEl });
+    mountUniversalGalleryControls(listEl, grid, {
+      items: cards.map((b) => ({
+        title: b.name || '',
+        subtitle: b.count ? `${b.count} 首` : '',
+        badge: srcLabel || '云端歌单',
+        cover: b.cover || '',
+      })),
+      openLabel: '进入歌单',
+      onOpen: (i) => openFavPlaylist(i),
+    });
+  }
   listEl.querySelectorAll('.rank-board-card').forEach(card => {
     card.onclick = () => openFavPlaylist(Number(card.dataset.i));
   });

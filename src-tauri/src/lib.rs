@@ -288,7 +288,7 @@ fn sidecar_stop(state: tauri::State<'_, SidecarState>) -> bool {
 /* ================= 桌面歌词窗口控制（2026-11-29 改为懒创建 + 关闭即销毁，省 55MB 常驻内存） ================= */
 
 #[tauri::command]
-fn desktop_lyrics_show(
+async fn desktop_lyrics_show(
     app: tauri::AppHandle,
     show: bool,
     x: Option<f64>,
@@ -298,7 +298,9 @@ fn desktop_lyrics_show(
         let win = if let Some(existing) = app.get_webview_window("desktop_lyrics") {
             existing
         } else {
-            /* ★ 必须用 localhost 而不是 127.0.0.1：见 AGENTS.md Origin 白名单约束 */
+            /* ★ 必须用 localhost 而不是 127.0.0.1：见 AGENTS.md Origin 白名单约束
+               ★ 必须 async fn：Tauri v2 在 Windows 上若在同步命令（主 UI 线程）里
+                 WebviewWindowBuilder::build() 会阻塞 Win32 消息泵导致 WebView2 死锁/无法显示。 */
             let url = tauri::Url::parse("http://localhost:8001/lyrics.html")
                 .map_err(|e| e.to_string())?;
             let builder = tauri::WebviewWindowBuilder::new(
@@ -315,12 +317,17 @@ fn desktop_lyrics_show(
             .resizable(false)
             .shadow(false)
             .focused(false)
-            .visible(false);
-            builder.build().map_err(|e| e.to_string())?
+            .visible(true);
+            let w = builder.build().map_err(|e| e.to_string())?;
+            #[cfg(target_os = "windows")]
+            apply_windows_frame_fix(&w);
+            w
         };
         if let (Some(x), Some(y)) = (x, y) {
-            use tauri::LogicalPosition;
-            let _ = win.set_position(LogicalPosition::new(x, y));
+            if x > -1000.0 && y > -1000.0 {
+                use tauri::LogicalPosition;
+                let _ = win.set_position(LogicalPosition::new(x, y));
+            }
         }
         if let Ok(cur) = win.url() {
             if cur.path() != "/lyrics.html" {
@@ -329,6 +336,7 @@ fn desktop_lyrics_show(
                 }
             }
         }
+        let _ = win.unminimize();
         let _ = win.show();
         let _ = win.set_always_on_top(true);
     } else if let Some(win) = app.get_webview_window("desktop_lyrics") {
@@ -348,7 +356,7 @@ fn widget_window_label(kind: &str) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn desktop_widget_open(
+async fn desktop_widget_open(
     app: tauri::AppHandle,
     kind: String,
     width: f64,
@@ -365,20 +373,49 @@ fn desktop_widget_open(
         "spectrum" => "Aria 桌面频谱条",
         _ => "Aria 小组件",
     };
+    let w = width.max(180.0);
+    let h = height.max(48.0);
     let on_top = always_on_top.unwrap_or(true);
     let target_url = format!("http://localhost:8001/widget.html?kind={}", kind);
     let parsed_url = tauri::Url::parse(&target_url).map_err(|e| e.to_string())?;
 
+    /* 计算主显示器可见工作区，用于默认落位与防越界钳位（避免历史负坐标导致窗口跑到屏幕外不可见） */
+    let (mon_w, mon_h) = app
+        .get_webview_window("main")
+        .and_then(|mw| mw.primary_monitor().ok().flatten())
+        .map(|mon| {
+            let sc = mon.scale_factor().max(1.0);
+            (mon.size().width as f64 / sc, mon.size().height as f64 / sc)
+        })
+        .unwrap_or((1440.0, 900.0));
+
+    let (def_x, def_y) = match kind.as_str() {
+        "island" => (((mon_w - w) * 0.5).max(16.0), 14.0),
+        "vinyl" => ((mon_w - w - 28.0).max(16.0), (mon_h - h - 72.0).max(24.0)),
+        "card" => ((mon_w - w - 28.0).max(16.0), 28.0),
+        "spectrum" => (((mon_w - w) * 0.5).max(16.0), (mon_h - h - 68.0).max(24.0)),
+        _ => (48.0, 48.0),
+    };
+
+    let (pos_x, pos_y) = match (x, y) {
+        (Some(lx), Some(ly)) if lx.is_finite() && ly.is_finite() && lx > -w + 40.0 && ly > -40.0 && lx < mon_w - 40.0 && ly < mon_h - 40.0 => {
+            (lx.clamp(4.0, (mon_w - w - 4.0).max(4.0)), ly.clamp(4.0, (mon_h - h - 44.0).max(4.0)))
+        }
+        _ => (def_x, def_y),
+    };
+
     let win = if let Some(existing) = app.get_webview_window(&label) {
         existing
     } else {
+        /* ★ 必须在 async fn 中调用 WebviewWindowBuilder::build()，避免阻塞 Windows WebView2 主线程导致小组件无法显示 */
         let builder = tauri::WebviewWindowBuilder::new(
             &app,
             &label,
             tauri::WebviewUrl::External(parsed_url.clone()),
         )
         .title(title)
-        .inner_size(width.max(180.0), height.max(48.0))
+        .inner_size(w, h)
+        .position(pos_x, pos_y)
         .decorations(false)
         .transparent(true)
         .always_on_top(on_top)
@@ -386,25 +423,18 @@ fn desktop_widget_open(
         .resizable(false)
         .shadow(false)
         .focused(false)
-        .visible(false);
-        builder.build().map_err(|e| e.to_string())?
+        .visible(true);
+        let built = builder.build().map_err(|e| e.to_string())?;
+        #[cfg(target_os = "windows")]
+        apply_windows_frame_fix(&built);
+        built
     };
 
-    if let (Some(lx), Some(ly)) = (x, y) {
-        use tauri::LogicalPosition;
-        let _ = win.set_position(LogicalPosition::new(lx, ly));
-    } else if kind == "island" {
-        /* 灵动岛默认水平居中贴近屏幕顶部 */
-        if let Ok(Some(mon)) = win.primary_monitor() {
-            let sc = mon.scale_factor().max(1.0);
-            let mon_w = mon.size().width as f64 / sc;
-            let lx = ((mon_w - width) * 0.5).max(12.0);
-            use tauri::LogicalPosition;
-            let _ = win.set_position(LogicalPosition::new(lx, 12.0));
-        }
-    }
-    let _ = win.set_always_on_top(on_top);
+    use tauri::LogicalPosition;
+    let _ = win.set_position(LogicalPosition::new(pos_x, pos_y));
+    let _ = win.unminimize();
     let _ = win.show();
+    let _ = win.set_always_on_top(on_top);
     Ok(())
 }
 
@@ -413,6 +443,13 @@ fn desktop_widget_close(app: tauri::AppHandle, kind: String) -> Result<(), Strin
     let label = widget_window_label(&kind)?;
     if let Some(win) = app.get_webview_window(&label) {
         let _ = win.close();
+    }
+    /* 若处于动态壁纸模式且已无其他可用悬浮小组件，自动退出壁纸还原主窗口，杜绝无法撤回 */
+    let still_open = ["widget_island", "widget_vinyl", "widget_card", "widget_spectrum"]
+        .iter()
+        .any(|l| *l != label && app.get_webview_window(l).is_some());
+    if !still_open && desktop_wallpaper_status(app.clone()) {
+        let _ = set_wallpaper_mode_impl(&app, false);
     }
     Ok(())
 }
@@ -464,8 +501,249 @@ fn desktop_widget_resize(
     Ok(())
 }
 
+#[derive(Clone, Copy)]
+struct WallpaperSavedRect {
+    left: i32,
+    top: i32,
+    width: i32,
+    height: i32,
+    style: isize,
+    ex_style: isize,
+    workerw: isize,
+}
+
+#[derive(Default)]
+struct WallpaperState {
+    saved: Mutex<Option<WallpaperSavedRect>>,
+}
+
+fn broadcast_wallpaper_state(app: &tauri::AppHandle, active: bool) {
+    let flag = if active { "true" } else { "false" };
+    if let Some(main_win) = app.get_webview_window("main") {
+        let _ = main_win.eval(&format!(
+            "window.dispatchEvent(new CustomEvent('aria:wallpaper-change', {{ detail: {{ active: {} }} }}))",
+            flag
+        ));
+    }
+    for lbl in ["widget_island", "widget_vinyl", "widget_card", "widget_spectrum"] {
+        if let Some(w) = app.get_webview_window(lbl) {
+            let _ = w.eval(&format!("window.__setWallpaperState && window.__setWallpaperState({})", flag));
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn set_wallpaper_mode_impl(app: &tauri::AppHandle, enable: bool) -> Result<bool, String> {
+    #[repr(C)]
+    #[derive(Default)]
+    struct Rect {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn FindWindowW(lp_class_name: *const u16, lp_window_name: *const u16) -> isize;
+        fn FindWindowExW(
+            hwnd_parent: isize,
+            hwnd_child_after: isize,
+            lpsz_class: *const u16,
+            lpsz_window: *const u16,
+        ) -> isize;
+        fn SendMessageTimeoutW(
+            hwnd: isize,
+            msg: u32,
+            wparam: usize,
+            lparam: isize,
+            fu_flags: u32,
+            u_timeout: u32,
+            lpdw_result: *mut usize,
+        ) -> isize;
+        fn EnumWindows(
+            lp_enum_func: unsafe extern "system" fn(isize, isize) -> i32,
+            lparam: isize,
+        ) -> i32;
+        fn SetParent(hwnd_child: isize, hwnd_new_parent: isize) -> isize;
+        fn GetWindowLongPtrW(hwnd: isize, n_index: i32) -> isize;
+        fn SetWindowLongPtrW(hwnd: isize, n_index: i32, dw_new_long: isize) -> isize;
+        fn GetWindowRect(hwnd: isize, lp_rect: *mut Rect) -> i32;
+        fn SetWindowPos(
+            hwnd: isize,
+            hwnd_insert_after: isize,
+            x: i32,
+            y: i32,
+            cx: i32,
+            cy: i32,
+            u_flags: u32,
+        ) -> i32;
+        fn ShowWindow(hwnd: isize, n_cmd_show: i32) -> i32;
+        fn SetForegroundWindow(hwnd: isize) -> i32;
+        fn GetSystemMetrics(n_index: i32) -> i32;
+        fn InvalidateRect(hwnd: isize, lp_rect: *const Rect, b_erase: i32) -> i32;
+        fn UpdateWindow(hwnd: isize) -> i32;
+        fn RedrawWindow(hwnd: isize, lprc_update: *const Rect, hrgn_update: isize, flags: u32) -> i32;
+    }
+
+    unsafe extern "system" fn enum_find_workerw(hwnd: isize, lparam: isize) -> i32 {
+        let def_view: Vec<u16> = "SHELLDLL_DefView\0".encode_utf16().collect();
+        let child = FindWindowExW(hwnd, 0, def_view.as_ptr(), std::ptr::null());
+        if child != 0 {
+            let worker_cls: Vec<u16> = "WorkerW\0".encode_utf16().collect();
+            let w = FindWindowExW(0, hwnd, worker_cls.as_ptr(), std::ptr::null());
+            if w != 0 {
+                *(lparam as *mut isize) = w;
+                return 0;
+            }
+        }
+        1
+    }
+
+    let state = app.state::<WallpaperState>();
+    let mut guard = state.saved.lock().unwrap();
+    let main_win = app
+        .get_webview_window("main")
+        .ok_or_else(|| "主窗口不存在".to_string())?;
+    let hwnd = main_win.hwnd().map_err(|e| e.to_string())?.0 as isize;
+
+    const GWL_STYLE: i32 = -16;
+    const GWL_EXSTYLE: i32 = -20;
+    const WS_CHILD: isize = 0x4000_0000;
+    const WS_POPUP: isize = 0x8000_0000_u32 as isize;
+    const WS_CAPTION: isize = 0x00C0_0000;
+    const WS_THICKFRAME: isize = 0x0004_0000;
+    const SWP_NOZORDER: u32 = 0x0004;
+    const SWP_NOACTIVATE: u32 = 0x0010;
+    const SWP_FRAMECHANGED: u32 = 0x0020;
+    const SWP_SHOWWINDOW: u32 = 0x0040;
+    const SW_SHOW: i32 = 5;
+    const RDW_INVALIDATE: u32 = 0x0001;
+    const RDW_ERASE: u32 = 0x0004;
+    const RDW_ALLCHILDREN: u32 = 0x0080;
+    const RDW_UPDATENOW: u32 = 0x0100;
+
+    if enable {
+        if guard.is_some() {
+            drop(guard);
+            broadcast_wallpaper_state(app, true);
+            return Ok(true);
+        }
+        let progman_cls: Vec<u16> = "Progman\0".encode_utf16().collect();
+        let progman = unsafe { FindWindowW(progman_cls.as_ptr(), std::ptr::null()) };
+        if progman == 0 {
+            return Err("未找到 Windows 桌面 Progman 窗口".into());
+        }
+        let mut msg_res: usize = 0;
+        unsafe {
+            let _ = SendMessageTimeoutW(progman, 0x052C, 0xD, 0x1, 0x0000, 1000, &mut msg_res);
+        }
+        let mut workerw: isize = 0;
+        unsafe {
+            let _ = EnumWindows(enum_find_workerw, &mut workerw as *mut isize as isize);
+            if workerw == 0 {
+                let worker_cls: Vec<u16> = "WorkerW\0".encode_utf16().collect();
+                workerw = FindWindowExW(progman, 0, worker_cls.as_ptr(), std::ptr::null());
+            }
+        }
+        if workerw == 0 {
+            return Err("未找到桌面背景层 WorkerW（请确认系统未禁用桌面壁纸）".into());
+        }
+        let mut rect = Rect::default();
+        let saved_style = unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) };
+        let saved_ex_style = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) };
+        unsafe {
+            let _ = GetWindowRect(hwnd, &mut rect);
+        }
+        let screen_w = unsafe { GetSystemMetrics(0) }.max(800);
+        let screen_h = unsafe { GetSystemMetrics(1) }.max(600);
+        let _ = main_win.unminimize();
+        unsafe {
+            let child_style = (saved_style & !(WS_POPUP | WS_CAPTION | WS_THICKFRAME)) | WS_CHILD;
+            let _ = SetWindowLongPtrW(hwnd, GWL_STYLE, child_style);
+            let _ = SetParent(hwnd, workerw);
+            let _ = SetWindowPos(
+                hwnd,
+                0,
+                0,
+                0,
+                screen_w,
+                screen_h,
+                SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED,
+            );
+        }
+        *guard = Some(WallpaperSavedRect {
+            left: rect.left,
+            top: rect.top,
+            width: (rect.right - rect.left).max(960),
+            height: (rect.bottom - rect.top).max(640),
+            style: saved_style,
+            ex_style: saved_ex_style,
+            workerw,
+        });
+        drop(guard);
+        broadcast_wallpaper_state(app, true);
+        Ok(true)
+    } else {
+        let Some(saved) = guard.take() else {
+            drop(guard);
+            broadcast_wallpaper_state(app, false);
+            return Ok(false);
+        };
+        unsafe {
+            let _ = SetParent(hwnd, 0);
+            let restored_style = (saved.style & !WS_CHILD) | (saved.style & WS_POPUP);
+            let _ = SetWindowLongPtrW(hwnd, GWL_STYLE, restored_style);
+            let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, saved.ex_style);
+            let _ = SetWindowPos(
+                hwnd,
+                0,
+                saved.left,
+                saved.top,
+                saved.width,
+                saved.height,
+                SWP_SHOWWINDOW | SWP_FRAMECHANGED,
+            );
+            let _ = ShowWindow(hwnd, SW_SHOW);
+            let _ = SetForegroundWindow(hwnd);
+            let _ = InvalidateRect(saved.workerw, std::ptr::null(), 1);
+            let _ = UpdateWindow(saved.workerw);
+            let _ = RedrawWindow(
+                saved.workerw,
+                std::ptr::null(),
+                0,
+                RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW,
+            );
+        }
+        let _ = main_win.unminimize();
+        let _ = main_win.show();
+        let _ = main_win.set_focus();
+        drop(guard);
+        broadcast_wallpaper_state(app, false);
+        Ok(false)
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn set_wallpaper_mode_impl(_app: &tauri::AppHandle, _enable: bool) -> Result<bool, String> {
+    Err("动态壁纸模式仅支持 Windows 桌面版".into())
+}
+
+#[tauri::command]
+fn desktop_wallpaper_toggle(app: tauri::AppHandle, enable: bool) -> Result<bool, String> {
+    set_wallpaper_mode_impl(&app, enable)
+}
+
+#[tauri::command]
+fn desktop_wallpaper_status(app: tauri::AppHandle) -> bool {
+    app.try_state::<WallpaperState>()
+        .map(|s| s.saved.lock().unwrap().is_some())
+        .unwrap_or(false)
+}
+
 #[tauri::command]
 fn desktop_widget_focus_main(app: tauri::AppHandle) -> Result<(), String> {
+    let _ = set_wallpaper_mode_impl(&app, false);
     if let Some(main_win) = app.get_webview_window("main") {
         let _ = main_win.unminimize();
         let _ = main_win.show();
@@ -720,6 +998,7 @@ pub fn run() {
             running: AtomicBool::new(false),
         })
         .manage(NativeAudioState::new())
+        .manage(WallpaperState::default())
         .invoke_handler(tauri::generate_handler![
             sidecar_status,
             sidecar_start,
@@ -737,6 +1016,8 @@ pub fn run() {
             desktop_widget_click_through,
             desktop_widget_resize,
             desktop_widget_focus_main,
+            desktop_wallpaper_toggle,
+            desktop_wallpaper_status,
             reset_mic_permission,
             open_mic_settings,
             native_audio::native_audio_status,
@@ -825,6 +1106,26 @@ pub fn run() {
             }
             Ok(())
         })
+        .on_window_event(|window, event| {
+            /* 主窗口关闭时同步关闭所有桌面歌词/桌面小组件悬浮窗并退出壁纸模式，绝不留孤儿窗体 */
+            if window.label() == "main" {
+                if let tauri::WindowEvent::CloseRequested { .. } = event {
+                    let app = window.app_handle();
+                    let _ = set_wallpaper_mode_impl(app, false);
+                    for lbl in [
+                        "desktop_lyrics",
+                        "widget_island",
+                        "widget_vinyl",
+                        "widget_card",
+                        "widget_spectrum",
+                    ] {
+                        if let Some(sub) = app.get_webview_window(lbl) {
+                            let _ = sub.close();
+                        }
+                    }
+                }
+            }
+        })
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
         .run(|app, event| {
@@ -832,6 +1133,7 @@ pub fn run() {
                随即 taskkill 强杀 sidecar 进程树兜底 —— 修「关窗即退出但 node
                副进程全部残留、只能手动 StopAria.bat 清理」的历史硬缺陷。 */
             if let tauri::RunEvent::ExitRequested { .. } = event {
+                let _ = set_wallpaper_mode_impl(app, false);
                 request_shutdown(8001);
                 std::thread::sleep(Duration::from_millis(350));
                 if let Some(state) = app.try_state::<SidecarState>() {

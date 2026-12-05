@@ -157,7 +157,32 @@ async function _waitSelfhostReady(platform, maxWaitMs = 1500, signal = null) {
   return s || null;
 }
 
-async function _fetchSelfhostWithTimeout(url, externalSignal = null, timeoutMs = 6500) {
+const _TRIAL_FALLBACK_MAP = new Map();
+const _TRIAL_FALLBACK_MAX = 48;
+
+export function recordTrialFallbackUrl(platform, key, url) {
+  if (!platform || !key || !url || !String(url).startsWith('http')) return;
+  const k = `${String(platform).toLowerCase()}:${String(key)}`;
+  if (_TRIAL_FALLBACK_MAP.size >= _TRIAL_FALLBACK_MAX && !_TRIAL_FALLBACK_MAP.has(k)) {
+    const oldest = _TRIAL_FALLBACK_MAP.keys().next().value;
+    if (oldest !== undefined) _TRIAL_FALLBACK_MAP.delete(oldest);
+  }
+  _TRIAL_FALLBACK_MAP.set(k, { url: String(url), at: Date.now() });
+}
+
+export function getTrialFallbackUrl(platform, key) {
+  if (!platform || !key) return null;
+  const k = `${String(platform).toLowerCase()}:${String(key)}`;
+  const hit = _TRIAL_FALLBACK_MAP.get(k);
+  if (!hit) return null;
+  if (Date.now() - hit.at > 10 * 60 * 1000) {
+    _TRIAL_FALLBACK_MAP.delete(k);
+    return null;
+  }
+  return hit.url;
+}
+
+async function _fetchSelfhostWithTimeout(url, externalSignal = null, timeoutMs = 3200) {
   if (externalSignal && externalSignal.aborted) {
     throw new DOMException('Aborted', 'AbortError');
   }
@@ -226,11 +251,17 @@ export async function selfhostNeteasePlayUrl(id, level = 'exhigh', signal = null
       ? `&encodeType=${encodeURIComponent(String(shOpts.encodeType))}`
       : '';
     let lastNote = '';
-    for (const lv of ladder) {
+    const ladderStartAt = Date.now();
+    for (let li = 0; li < ladder.length; li++) {
+      if (li > 0 && Date.now() - ladderStartAt > 3600) {
+        lastNote = `${lastNote || '自建耗时超限'}（已达总预算 3.6s）`;
+        break;
+      }
+      const lv = ladder[li];
       let res;
       try {
         const apiPath = _appendNeteaseOpts(`/song/url/v1?id=${encodeURIComponent(String(id))}&level=${encodeURIComponent(lv)}${encParam}`);
-        res = await _fetchSelfhostWithTimeout(`/api/selfhost/netease/proxy?path=${encodeURIComponent(apiPath)}`, signal, 6500);
+        res = await _fetchSelfhostWithTimeout(`/api/selfhost/netease/proxy?path=${encodeURIComponent(apiPath)}`, signal, 3200);
       } catch (fetchErr) {
         lastNote = (fetchErr && fetchErr.name === 'AbortError')
           ? '请求超时'
@@ -254,12 +285,17 @@ export async function selfhostNeteasePlayUrl(id, level = 'exhigh', signal = null
         continue;
       }
       if (trial) {
-        /* ★ 试听链（约 30 秒）绝不能当作整曲直链用 —— 这正是"VIP 却只有 30 秒"的来源 */
+        /* ★ 试听链（约 30 秒）先暂存作最后兜底；若网易云已把本次请求直接降到 standard 仍给试听，
+           说明该曲对当前账号全档位均无整曲权限，立即跳出（省 1~2s 重复试探）；否则按阶梯下探 */
+        recordTrialFallbackUrl('netease', id, url);
         lastNote = `${lv} 只给到试听链`;
+        const respLv = String((first && first.level) || (d0 && d0.level) || '').toLowerCase();
+        if (lv === 'standard' || respLv === 'standard') break;
         continue;
       }
       if (expSec >= 60 && timeMs > 0 && timeMs < expSec * 450) {
-        /* ★ JSON 时长（毫秒）明显短于整曲期望时长（<45%），判作变相试听，无需额外发 Range 探测 */
+        /* ★ JSON 时长（毫秒）明显短于整曲期望时长（<45%），判作变相试听，暂存兜底并继续降级 */
+        recordTrialFallbackUrl('netease', id, url);
         lastNote = `${lv} 返回时长仅 ${Math.round(timeMs / 1000)}s (< 期望 ${Math.round(expSec)}s)`;
         continue;
       }
@@ -426,10 +462,16 @@ export async function selfhostQQPlayUrl(songmid, quality = '320', mediaId = '') 
     const fullLadder = QQ_QUALITY_LADDER[want] || [want, '320', '128', 'm4a'];
     const ladder = qqOpts.qualityFallback === false ? [want] : fullLadder;
     let lastErr = '';
-    for (const q of ladder) {
+    const qqLadderStart = Date.now();
+    for (let qi = 0; qi < ladder.length; qi++) {
+      if (qi > 0 && Date.now() - qqLadderStart > 3600) {
+        lastErr = `${lastErr || '自建耗时超限'}（已达总预算 3.6s）`;
+        break;
+      }
+      const q = ladder[qi];
       let res;
       try {
-        res = await _fetchSelfhostWithTimeout(`/api/selfhost/qq/proxy?path=${encodeURIComponent(`/getMusicPlay?songmid=${mid}&quality=${encodeURIComponent(q)}${mediaParam}`)}`, null, 6500);
+        res = await _fetchSelfhostWithTimeout(`/api/selfhost/qq/proxy?path=${encodeURIComponent(`/getMusicPlay?songmid=${mid}&quality=${encodeURIComponent(q)}${mediaParam}`)}`, null, 2800);
       } catch (fetchErr) {
         lastErr = (fetchErr && fetchErr.name === 'AbortError')
           ? '请求超时'

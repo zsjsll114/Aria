@@ -591,6 +591,18 @@
           "markdownDescription": "Enables the desktop_lyrics_start_drag command without any pre-configured scope."
         },
         {
+          "description": "Enables the desktop_wallpaper_status command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-desktop-wallpaper-status",
+          "markdownDescription": "Enables the desktop_wallpaper_status command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the desktop_wallpaper_toggle command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-desktop-wallpaper-toggle",
+          "markdownDescription": "Enables the desktop_wallpaper_toggle command without any pre-configured scope."
+        },
+        {
           "description": "Enables the desktop_widget_click_through command without any pre-configured scope.",
           "type": "string",
           "const": "allow-desktop-widget-click-through",
@@ -781,6 +793,18 @@
           "type": "string",
           "const": "deny-desktop-lyrics-start-drag",
           "markdownDescription": "Denies the desktop_lyrics_start_drag command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the desktop_wallpaper_status command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-desktop-wallpaper-status",
+          "markdownDescription": "Denies the desktop_wallpaper_status command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the desktop_wallpaper_toggle command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-desktop-wallpaper-toggle",
+          "markdownDescription": "Denies the desktop_wallpaper_toggle command without any pre-configured scope."
         },
         {
           "description": "Denies the desktop_widget_click_through command without any pre-configured scope.",

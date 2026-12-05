@@ -23,6 +23,8 @@ import {
     buildCollectionQueue,
     buildSingleTrackQueue,
     computeNextQueueDecision,
+    countPlaylistDuplicates,
+    dedupePlaylistTracks,
     enqueueTrack,
     insertNextAndPlay,
     isPlayableQueueTrack,
@@ -228,4 +230,30 @@ test('渠道接线防回退断言（ended 停播 / 单曲清空 / 历史与歌�
     const playlistImport = readShard('web/src/app/145-playlist-import.js');
     const localClickBlock = playlistImport.slice(playlistImport.indexOf('data-local-idx'), playlistImport.indexOf('data-sidx'));
     assert.match(localClickBlock, /buildCollectionQueue\s*\(\s*localSongsCache/, '145 本地音乐单行点击必须以整份 localSongsCache 入队');
+});
+
+test('countPlaylistDuplicates & dedupePlaylistTracks: 跨平台主键去重且优先保留当前正在播放的曲目', () => {
+    const queue = [
+        normalizeQueueTrack({ id: '1', song: 'A', source: 'netease' }),
+        normalizeQueueTrack({ mid: 'qq_dup', song: 'B', source: 'qq' }),
+        normalizeQueueTrack({ id: '2', song: 'C', source: 'netease' }),
+        normalizeQueueTrack({ mid: 'qq_dup', song: 'B (dup playing)', source: 'tencent' }),
+        normalizeQueueTrack({ id: '1', song: 'A (dup)', source: 'netease' }),
+    ];
+    assert.equal(countPlaylistDuplicates(queue), 2);
+
+    /* 当前正在播下标 3（第二份 qq_dup）→ 去重时必须保留下标 3 而删掉下标 1，并把 currentIndex 映射为新位置 */
+    const res = dedupePlaylistTracks(queue, 3);
+    assert.equal(res.removedCount, 2);
+    assert.equal(res.playlist.length, 3);
+    assert.equal(res.playlist[res.currentIndex].title, 'B (dup playing)');
+    assert.deepEqual(res.playlist.map(t => t.title), ['A', 'C', 'B (dup playing)']);
+    assert.equal(res.currentIndex, 2);
+    assert.equal(countPlaylistDuplicates(res.playlist), 0);
+
+    /* 无重复队列原样返回 */
+    const clean = dedupePlaylistTracks(res.playlist, 1);
+    assert.equal(clean.removedCount, 0);
+    assert.equal(clean.currentIndex, 1);
+    assert.equal(clean.playlist.length, 3);
 });

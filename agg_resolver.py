@@ -36,8 +36,8 @@ def _ssl_ctx_for(url):
 
 _BASE = 'https://music-api.gdstudio.xyz/api.php'
 _UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36'
-_TIMEOUT_SEARCH = 10
-_TIMEOUT_URL = 15
+_TIMEOUT_SEARCH = 3.8
+_TIMEOUT_URL = 4.2
 
 # 源优先级（左→右）；br 档位从高到低轮询
 _SOURCES = ('kuwo', 'netease')
@@ -223,7 +223,7 @@ def _fetch_bugpk_kuwo(song_id):
         target_url = f'https://api.bugpk.com/api/kuwo?url=https://www.kuwo.cn/play_detail/{sid_str}'
     try:
         req = urllib.request.Request(target_url, headers={'User-Agent': _UA, 'Accept': 'application/json, */*'})
-        with urllib.request.urlopen(req, timeout=10, context=_ssl_ctx_for(target_url)) as r:
+        with urllib.request.urlopen(req, timeout=3.8, context=_ssl_ctx_for(target_url)) as r:
             data = json.loads(r.read().decode('utf-8', 'replace'))
             if data and data.get('code') == 200 and isinstance(data.get('data'), dict):
                 res_data = data['data']

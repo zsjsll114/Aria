@@ -583,12 +583,15 @@ body.aria-ws-slim-tb .top-action-buttons > .tb-group-start::before {
 }
 
 /* 专注模式激活时恢复 #zenModeBtn 作为唯一退出通道 */
-html.is-zen body.aria-ws-slim-tb .top-action-buttons > #zenModeBtn {
+html#ariaRoot.is-zen body.aria-ws-slim-tb .top-action-buttons > #zenModeBtn {
     display: flex !important;
+    opacity: 1 !important;
+    visibility: visible !important;
+    pointer-events: auto !important;
 }
 
-html.is-zen body.aria-ws-slim-tb .top-action-buttons > #ariaStageMoreBtn {
-    display: none;
+html#ariaRoot.is-zen body.aria-ws-slim-tb .top-action-buttons > #ariaStageMoreBtn {
+    display: none !important;
 }
 
 /* 舞台「⋯」毛玻璃菜单 */
@@ -661,6 +664,12 @@ html.is-zen body.aria-ws-slim-tb .top-action-buttons > #ariaStageMoreBtn {
     color: rgba(255, 255, 255, 0.72);
 }
 
+.aria-stage-menu-speed-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+}
+
 .aria-stage-menu-speed-pills {
     display: flex;
     align-items: center;
@@ -709,18 +718,48 @@ html.is-zen body.aria-ws-slim-tb .top-action-buttons > #ariaStageMoreBtn {
     border: none;
     background: transparent;
     width: 100%;
-    padding: 9px 12px;
+    padding: 9px 11px;
     border-radius: 10px;
     color: rgba(255, 255, 255, 0.88);
     font-size: 13px;
     font-weight: 500;
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 12px;
+    justify-content: flex-start;
+    gap: 9px;
     cursor: pointer;
     text-align: left;
     transition: background var(--d-instant) var(--e-enter-soft), color var(--d-instant) var(--e-enter-soft);
+}
+
+.aria-stage-menu-ico {
+    width: 16px;
+    height: 16px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    opacity: 0.78;
+    color: currentColor;
+}
+
+.aria-stage-menu-ico svg {
+    display: block;
+    width: 15px;
+    height: 15px;
+}
+
+.aria-stage-menu-item:hover .aria-stage-menu-ico,
+.aria-stage-menu-item.is-on .aria-stage-menu-ico {
+    opacity: 1;
+}
+
+.aria-stage-menu-lbl {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .aria-stage-menu-item:hover {
@@ -776,8 +815,9 @@ body.aria-hub-open #playlistManagerToggle {
     pointer-events: none;
 }
 
-/* 浏览页打开时彻底冻结后台 150% 背景摇摆与隐藏舞台内的毛玻璃通道 */
-body.aria-hub-open .blur-background {
+/* 浏览页打开时彻底冻结后台 150% 背景摇摆、飞入线框动画与隐藏舞台内的毛玻璃通道 */
+html#ariaRoot body.aria-hub-open .blur-background:not(.preview-blur-bg),
+html#ariaRoot body.aria-hub-open .view-flyin-wireframes svg {
     animation-play-state: paused !important;
 }
 
@@ -2681,6 +2721,71 @@ body.aria-hub-open #ariaWsBottomBar.aria-ws-bottombar {
     opacity: 1;
     transform: translateY(-50%) scale(1.28);
     box-shadow: 0 0 0 3px rgba(var(--aria-accent-rgb), 0.34), 0 2px 8px rgba(0, 0, 0, 0.55);
+}
+
+.aria-ws-prog-tip {
+    position: absolute;
+    bottom: calc(100% + 10px);
+    left: 0;
+    transform: translate(-50%, 4px) scale(0.94);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: min(300px, 68vw);
+    padding: 4px 9px;
+    border-radius: 8px;
+    background: rgba(16, 18, 28, 0.90);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.42);
+    color: #ffffff;
+    font-size: 11px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.02em;
+    line-height: 1.35;
+    white-space: nowrap;
+    pointer-events: none;
+    opacity: 0;
+    z-index: 20;
+    transition: opacity var(--d-instant) var(--e-enter-soft), transform var(--d-instant) var(--e-enter-soft);
+}
+
+.aria-ws-prog-tip-time {
+    flex: 0 0 auto;
+}
+
+.aria-ws-prog-tip-lyric {
+    display: none;
+    font-weight: 500;
+    opacity: 0.82;
+    max-width: 210px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    padding-left: 6px;
+    border-left: 1px solid currentColor;
+    border-left-color: rgba(255, 255, 255, 0.24);
+}
+
+.aria-ws-prog-tip.has-lyric .aria-ws-prog-tip-lyric {
+    display: inline-block;
+}
+
+.aria-ws-prog-tip.visible {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+}
+
+/* 全站内容页滚动区统一隔离滚动穿透与底栏安全留白 */
+.favorites-list,
+.playlists-body,
+.artist-body,
+.stats-body,
+.ls-results,
+.roam-body,
+.mm-body {
+    overscroll-behavior: contain;
+    scroll-padding-bottom: 32px;
 }
 
 .aria-ws-now-right {

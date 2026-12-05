@@ -113,6 +113,9 @@ export const DEFAULT_SETTINGS = {
         glassStrength: 40,
         compactMode: false,
         bottomBarCollapsed: false,
+        reducedMotion: false,
+        rememberLastRoute: true,
+        autoLocalWordAlign: false,
         /* 「动效强度」滑杆（todos #6）：0~100，null = 跟随性能等级（不覆盖任何 vfx 键）。
            刻意挂在 interface 下——180 的 loadSettings 只全量展开 interface/shortcuts，
            顶层新键不补合并块就会重启后被静默丢掉（AGENTS.md 约束 11）。 */
@@ -391,12 +394,6 @@ export const DEFAULT_SETTINGS = {
             fontFamily: 'default', showTranslation: true, showRomaji: true,
             emotionGlow: 10, sumiPalette: 'auto', sumiLayout: 'auto',
             sumiBleed: 0.75, sumiGold: 0.72, sumiLandscape: true, sumiSeal: true
-        },
-        abyss: {
-            fontSize: 1.0, highlightColor: '', themeColor: DEFAULT_ACCENT,
-            fontFamily: 'default', showTranslation: true, showRomaji: true,
-            emotionGlow: 12, abyssWorld: 'auto', abyssIntensity: 1.0,
-            abyssReactive: 1.0, abyssDof: true, abyssParticles: true
         },
         automaton: {
             fontSize: 1.0, highlightColor: '', themeColor: DEFAULT_ACCENT,

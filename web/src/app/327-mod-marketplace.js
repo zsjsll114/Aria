@@ -66,6 +66,7 @@ const mmState = {
     registries: /** @type {Array<any>} */ ([]),
     expandedSettingsId: '',
     registeredVisModes: new Set(),
+    activeAppearanceMod: /** @type {{ id: string, name: string, version?: string } | null} */ (null),
 };
 const MODS_FRESH_MS = 30000;
 
@@ -79,8 +80,19 @@ function applyActiveBundleToRuntime(bundle) {
     if (!bundle || !bundle.ok) return;
     if (bundle.safeMode) {
         clearAllAppearanceMods();
+        mmState.activeAppearanceMod = null;
     } else {
-        applyActiveAppearanceMods(bundle.appearanceMods || []);
+        const appMods = Array.isArray(bundle.appearanceMods) ? bundle.appearanceMods : [];
+        applyActiveAppearanceMods(appMods);
+        const top = appMods.length ? appMods[appMods.length - 1] : null;
+        mmState.activeAppearanceMod = top
+            ? { id: String(top.id || ''), name: String(top.name || top.id || ''), version: String(top.version || '') }
+            : null;
+    }
+    if (typeof window !== 'undefined') {
+        try {
+            window.dispatchEvent(new CustomEvent('aria:mods-changed', { detail: mmState.activeAppearanceMod }));
+        } catch (e) { logCatch(TAG, e); }
     }
 
     const nextModes = new Set();
@@ -150,7 +162,7 @@ function ensureOverlayMounted() {
                     <button type="button" class="source-btn" data-mmtab="sources">${esc(tx('导入与社区源'))}</button>
                     <button type="button" class="source-btn" data-mmtab="dev">${esc(tx('零服务器指南'))}</button>
                 </div>
-                <button class="search-close-btn" id="mmCloseBtn" type="button" aria-label="${esc(tx('关闭'))}">${ICONS.close}</button>
+                <button class="search-close" id="mmCloseBtn" type="button" aria-label="${esc(tx('关闭'))}">${ICONS.close}</button>
             </div>
             <div class="mm-body" id="mmBody"></div>
         </div>
@@ -814,6 +826,19 @@ Aria.mods = {
     isOpen,
     hydrateActiveMods,
     refresh: () => refreshAll(true),
+    getActiveAppearanceMod: () => mmState.activeAppearanceMod ? { ...mmState.activeAppearanceMod } : null,
+    resetToNative: async () => {
+        try {
+            const res = await safeResetAllMods();
+            if (res && res.ok) {
+                mmState.activeAppearanceMod = null;
+                clearAllAppearanceMods();
+                await hydrateActiveMods();
+                return true;
+            }
+        } catch (e) { logCatch(TAG, e); }
+        return false;
+    },
 };
 
 if (typeof window !== 'undefined') {

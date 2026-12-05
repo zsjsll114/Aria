@@ -365,7 +365,7 @@ function buildProceduralEnv(renderer, mood) {
 
     const palettes = {
         day: { bg: 0xcbd9e6, top: 0xffffff, warm: 0xfff0d4, side: 0xa6c7e2, ground: 0x6f7378 },
-        pastel: { bg: 0xdedde6, top: 0xffffff, warm: 0xfff5e4, side: 0xcad6e8, ground: 0x8a8b94 },
+        pastel: { bg: 0xd2cedf, top: 0xfbf7f2, warm: 0xffeeda, side: 0xb0a6d2, ground: 0x6c6588 },
         night: { bg: 0x05070c, top: 0x162238, warm: 0xffa654, side: 0x20324a, ground: 0x090b10 },
         subway: { bg: 0x06070a, top: 0xf4f8ff, warm: 0xffd8a4, side: 0x606e80, ground: 0x090b0f },
     };
@@ -407,6 +407,13 @@ function buildProceduralEnv(renderer, mood) {
         makePanel(0x3a4d66, 0.95, [8.4, 3.8, 1.5], [0, -Math.PI / 2, 0], 1.8, 0.75);
         makePanel(0x1e2a3c, 0.85, [0, 3.6, 8.6], [0, Math.PI, 0], 2.0, 0.65);
         makePanel(p.ground, 0.22, [0, -8, 0], [-Math.PI / 2, 0, 0]);
+    } else if (mood === 'pastel') {
+        // 街角像素手办盒（山田酒店）专属克制柔和影棚反射：压低漫反射底噪，
+        // 让斜射暖日光与浓郁薰衣草紫阴影拉出原视频般通透精致的插画级明暗层次！
+        makePanel(p.top, 0.62, [0, 8, 0], [Math.PI / 2, 0, 0]);
+        makePanel(p.warm, 0.56, [-8, 5, 6], [0, Math.PI / 2, 0]);
+        makePanel(p.side, 0.44, [8, 3.5, -5], [0, -Math.PI / 2, 0]);
+        makePanel(p.ground, 0.24, [0, -8, 0], [-Math.PI / 2, 0, 0]);
     } else {
         makePanel(p.top, 2.2, [0, 8, 0], [Math.PI / 2, 0, 0]);
         makePanel(p.warm, 1.6, [8, 4, 5], [0, -Math.PI / 2, 0]);
@@ -1120,9 +1127,11 @@ export class HakoniwaEngine {
             && this.qualityTier !== 'low'
         );
         if (usePost) {
-            if (!this._postCfgBuf) this._postCfgBuf = {};
-            const merged = Object.assign(this._postCfgBuf, postCfg);
-            merged.exposure = this._activeHandle.exposure || 1.08;
+            const merged = {
+                ...postCfg,
+                exposure: this._activeHandle.exposure || 1.08,
+                inkStrength: this._outlineStyle === 'pbr' ? 0.0 : (postCfg.inkStrength ?? 0.0),
+            };
             this._postPipeline.render(this.scene, this.camera, merged);
         } else {
             this.renderer.render(this.scene, this.camera);

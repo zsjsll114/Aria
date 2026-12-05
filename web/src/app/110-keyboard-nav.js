@@ -311,6 +311,15 @@ function getKbFocusGroups() {
                 return groups;
             }
 
+            /* 通用顶层模态弹窗（桌面小组件 / MV 导出 / 歌词手账 / 一起听等）焦点限制在当前弹层内 */
+            const activeOverlays = typeof document !== 'undefined' ? document.querySelectorAll('.search-overlay.visible') : [];
+            if (activeOverlays.length > 0) {
+                const topOv = activeOverlays[activeOverlays.length - 1];
+                const ctrl = Array.from(topOv.querySelectorAll(KB_INTERACTIVE_SELECTOR)).filter(kbIsVisible);
+                if (ctrl.length) groups.push(ctrl);
+                return groups;
+            }
+
             /* === 主播放器界面（无弹窗时）：P5 通用扫描 —— 一切可交互控件自动纳入，
                歌词行除外；按功能容器分簇，Tab 在簇间跳转、方向键在簇内移动 === */
             if (!pc) return groups;
@@ -338,8 +347,9 @@ function getKbFocusGroups() {
 
 /* Tab 键处理：在功能区之间切换 */
 if (typeof document !== "undefined") document.addEventListener('keydown', function(event) {
-            const tag = document.activeElement?.tagName;
-            const inInput = (tag === 'INPUT' || tag === 'TEXTAREA');
+            const activeEl = document.activeElement;
+            const tag = activeEl?.tagName;
+            const inInput = (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(activeEl && /** @type {HTMLElement} */ (activeEl).isContentEditable));
             const key = event.key;
 
             /* 快捷键录制模式不干预 */

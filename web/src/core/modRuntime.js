@@ -361,8 +361,15 @@ function runModScript(mod, doc, setRootProp, setRootAttr) {
         },
         getCurrentCoverImg() {
             if (typeof doc.querySelector !== 'function') return null;
-            const c1 = /** @type {HTMLImageElement|null} */ (doc.querySelector('.cover-area .song-cover-1'));
-            const c2 = /** @type {HTMLImageElement|null} */ (doc.querySelector('.cover-area .song-cover-2'));
+            const c1 = /** @type {HTMLImageElement|null} */ (
+                (typeof doc.getElementById === 'function' && doc.getElementById('songCover'))
+                || doc.querySelector('.cover-area .song-cover-1')
+                || doc.querySelector('.cover-area .song-cover:not(.song-cover-2)')
+            );
+            const c2 = /** @type {HTMLImageElement|null} */ (
+                (typeof doc.getElementById === 'function' && doc.getElementById('songCover2'))
+                || doc.querySelector('.cover-area .song-cover-2')
+            );
             /** @type {HTMLImageElement[]} */
             const candidates = [];
             for (const el of [c1, c2]) {
@@ -376,8 +383,10 @@ function runModScript(mod, doc, setRootProp, setRootAttr) {
             }
             const fallbackStage = /** @type {HTMLImageElement|null} */ (doc.querySelector('.cover-area .song-cover'));
             if (fallbackStage && fallbackStage.src && !fallbackStage.src.startsWith('data:image/svg')) return fallbackStage;
-            const barImg = /** @type {HTMLImageElement|null} */ (doc.getElementById('ariaWsNowCover'));
+            const barImg = /** @type {HTMLImageElement|null} */ (typeof doc.getElementById === 'function' ? doc.getElementById('ariaWsNowCover') : null);
             if (barImg && barImg.src && !barImg.src.startsWith('data:image/svg')) return barImg;
+            const bottomImg = /** @type {HTMLImageElement|null} */ (typeof doc.getElementById === 'function' ? doc.getElementById('bottomSongCover') : null);
+            if (bottomImg && bottomImg.src && !bottomImg.src.startsWith('data:image/svg')) return bottomImg;
             return null;
         },
         /**

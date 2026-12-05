@@ -188,6 +188,8 @@ uniform sampler2D uSceneTex;
 uniform sampler2D uAoTex;
 uniform sampler2D uBloomHalf;
 uniform sampler2D uBloomQuarter;
+uniform sampler2D uDepthTex;
+uniform mat4 uInvProj;
 uniform vec2 uTexelSize;
 uniform float uExposure;
 uniform float uAoStrength;
@@ -196,6 +198,9 @@ uniform float uVignette;
 uniform float uWarmth;
 uniform float uSaturation;
 uniform float uContrast;
+uniform float uInkStrength;
+uniform vec3 uInkColor;
+uniform vec3 uAoTint;
 
 // 严格线性空间 ACES Filmic 色调映射（绝不抬灰暗部！保留深邃丝绒黑影棚与丝滑高光滚落）
 vec3 acesLinearToneMap(vec3 x) {
@@ -211,14 +216,71 @@ float lumaOf(vec3 c) {
     return dot(c, vec3(0.299, 0.587, 0.114));
 }
 
+float viewDist(vec2 uv) {
+    float d = texture(uDepthTex, uv).r;
+    if (d >= 0.9995) return 1e4;
+    vec4 clip = vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
+    vec4 view = uInvProj * clip;
+    return -view.z / max(view.w, 1e-5);
+}
+
+// 风格化手办插画墨线检测（仅当 uInkStrength > 0 时激活，零影响写实场景！斜率补偿彻底杜绝斜平面假线与圆柱杂纹）
+float computeStylizedInk(vec2 uv) {
+    float zC = viewDist(uv);
+    if (zC > 900.0) return 0.0;
+    vec2 s = uTexelSize * 1.15;
+    float zL = viewDist(uv - vec2(s.x, 0.0));
+    float zR = viewDist(uv + vec2(s.x, 0.0));
+    float zD = viewDist(uv - vec2(0.0, s.y));
+    float zU = viewDist(uv + vec2(0.0, s.y));
+    float zNW = viewDist(uv + vec2(-s.x, s.y));
+    float zNE = viewDist(uv + vec2(s.x, s.y));
+    float zSW = viewDist(uv + vec2(-s.x, -s.y));
+    float zSE = viewDist(uv + vec2(s.x, -s.y));
+
+    // 1. 最外侧微缩盒与天际线轮廓（水箱/天线/电线杆/屋顶/车辆/底座丝绒墨线！）
+    if (max(max(max(zL, zR), max(zU, zD)), max(max(zNW, zNE), max(zSW, zSE))) > 900.0) {
+        return 1.0;
+    }
+
+    float distScale = clamp(zC / 15.0, 0.45, 1.85);
+    // 2. 斜率补偿前景遮挡轮廓（仅描在前景物体内沿，绝不在斜路面/墙面起假线，完美勾勒黑猫/交通锥/轮胎/绿叶/瓶罐轮廓！）
+    float jH = max(
+        max(0.0, (zR - zC) - max(0.0, zC - zL) * 1.55),
+        max(0.0, (zL - zC) - max(0.0, zC - zR) * 1.55)
+    );
+    float jV = max(
+        max(0.0, (zU - zC) - max(0.0, zC - zD) * 1.55),
+        max(0.0, (zD - zC) - max(0.0, zC - zU) * 1.55)
+    );
+    float jD1 = max(
+        max(0.0, (zNE - zC) - max(0.0, zC - zSW) * 1.55),
+        max(0.0, (zSW - zC) - max(0.0, zC - zNE) * 1.55)
+    );
+    float jD2 = max(
+        max(0.0, (zNW - zC) - max(0.0, zC - zSE) * 1.55),
+        max(0.0, (zSE - zC) - max(0.0, zC - zNW) * 1.55)
+    );
+    float silJump = max(max(jH, jV), max(jD1, jD2));
+    float silInk = smoothstep(0.068 * distScale, 0.21 * distScale, silJump);
+
+    // 3. 二阶深度拉普拉斯折角线（精准识别 90° 建筑棱角与凹槽，斜平面二阶导恒为 0！）
+    float lapH = abs(zL + zR - 2.0 * zC);
+    float lapV = abs(zU + zD - 2.0 * zC);
+    float lap = max(lapH, lapV);
+    float creaseInk = smoothstep(0.042 * distScale, 0.135 * distScale, lap) * 0.56;
+
+    return clamp(max(silInk, creaseInk), 0.0, 1.0);
+}
+
 vec3 sampleShaded(vec2 uv) {
     vec3 col = texture(uSceneTex, uv).rgb;
     float ao = texture(uAoTex, uv).r;
     float lum = lumaOf(col);
-    // 发光体不受 AO 压暗，仅加深建筑与道具真实缝隙阴影！
+    // 发光体不受 AO 压暗，仅加深建筑与道具真实缝隙阴影！支持可调薰衣草紫画意 AO 暗部色偏
     float aoMask = 1.0 - smoothstep(0.65, 1.45, lum);
     float occ = mix(1.0, ao, uAoStrength * aoMask);
-    col *= occ;
+    col *= mix(uAoTint, vec3(1.0), occ);
 
     vec3 bloom = texture(uBloomHalf, uv).rgb * 0.44 + texture(uBloomQuarter, uv).rgb * 0.56;
     col += bloom * uBloomStrength;
@@ -276,6 +338,12 @@ void main() {
         );
         float lB = lumaOf(rgbB);
         finalRgb = (lB < lMin || lB > lMax) ? rgbA : rgbB;
+    }
+
+    // 可选风格化像素手办深靛轮廓墨线（仅 corner 启用，赋予所有曲面/建筑/黑猫/绿叶均一丝绒手绘轮廓！）
+    if (uInkStrength > 0.001) {
+        float ink = computeStylizedInk(vUv);
+        finalRgb = mix(finalRgb, uInkColor, clamp(ink * uInkStrength, 0.0, 0.90));
     }
 
     // 棚拍柔和暗角（凸显悬浮在深黑影棚中的建筑微缩宝石盒！）
@@ -377,6 +445,8 @@ export class HakoniwaPostPipeline {
                 uAoTex: { value: null },
                 uBloomHalf: { value: null },
                 uBloomQuarter: { value: null },
+                uDepthTex: { value: null },
+                uInvProj: { value: new THREE.Matrix4() },
                 uTexelSize: { value: new THREE.Vector2(1, 1) },
                 uExposure: { value: 1.08 },
                 uAoStrength: { value: 0.72 },
@@ -385,6 +455,9 @@ export class HakoniwaPostPipeline {
                 uWarmth: { value: 1.0 },
                 uSaturation: { value: 1.0 },
                 uContrast: { value: 1.06 },
+                uInkStrength: { value: 0.0 },
+                uInkColor: { value: new THREE.Vector3(0.145, 0.105, 0.235) },
+                uAoTint: { value: new THREE.Vector3(0.0, 0.0, 0.0) },
             },
         });
     }
@@ -548,6 +621,8 @@ export class HakoniwaPostPipeline {
             this._compMat.uniforms.uAoTex.value = this._aoRT.texture;
             this._compMat.uniforms.uBloomHalf.value = this._bloomH1.texture;
             this._compMat.uniforms.uBloomQuarter.value = this._bloomQ2.texture;
+            this._compMat.uniforms.uDepthTex.value = this._sceneRT.depthTexture;
+            this._compMat.uniforms.uInvProj.value.copy(this._invProj);
             this._compMat.uniforms.uTexelSize.value.set(1.0 / this._width, 1.0 / this._height);
             this._compMat.uniforms.uExposure.value = cfg.exposure ?? prevExp ?? 1.08;
             this._compMat.uniforms.uAoStrength.value = cfg.aoStrength ?? cfg.aoIntensity ?? 0.72;
@@ -556,6 +631,17 @@ export class HakoniwaPostPipeline {
             this._compMat.uniforms.uWarmth.value = cfg.warmth ?? 1.0;
             this._compMat.uniforms.uSaturation.value = cfg.saturation ?? 1.0;
             this._compMat.uniforms.uContrast.value = cfg.contrast ?? 1.06;
+            this._compMat.uniforms.uInkStrength.value = cfg.inkStrength ?? 0.0;
+            if (Array.isArray(cfg.inkColor) && cfg.inkColor.length === 3) {
+                this._compMat.uniforms.uInkColor.value.set(cfg.inkColor[0], cfg.inkColor[1], cfg.inkColor[2]);
+            } else {
+                this._compMat.uniforms.uInkColor.value.set(0.145, 0.105, 0.235);
+            }
+            if (Array.isArray(cfg.aoTint) && cfg.aoTint.length === 3) {
+                this._compMat.uniforms.uAoTint.value.set(cfg.aoTint[0], cfg.aoTint[1], cfg.aoTint[2]);
+            } else {
+                this._compMat.uniforms.uAoTint.value.set(0.0, 0.0, 0.0);
+            }
             this._runQuad(this._compMat, null);
         } finally {
             this.renderer.setRenderTarget(null);

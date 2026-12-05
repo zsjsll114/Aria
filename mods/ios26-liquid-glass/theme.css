@@ -361,14 +361,27 @@ html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .vie
 html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .line:not(.active) .word,
 html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .line:not(.active) .word-highlight,
 html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .lyric-line:not(.active) {
-  color: rgba(18, 22, 32, 0.46) !important;
-  text-shadow: 0 1px 10px rgba(255, 255, 255, 0.55) !important;
+  color: rgba(16, 20, 30, 0.86) !important;
+  text-shadow: 0 1px 8px rgba(255, 255, 255, 0.65) !important;
+}
+
+/* 浅色模式下 .line 已由 blur-d* 承担距离透明度，拉高近景可读性防止双重乘法过淡 */
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line:not(.active) { opacity: 0.56; }
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line.blur-d1 { opacity: 0.72; }
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line.blur-d2 { opacity: 0.60; }
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line.blur-d3 { opacity: 0.50; }
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line.blur-d4 { opacity: 0.42; }
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line.blur-d5 { opacity: 0.36; }
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line:hover { background-color: rgba(16, 20, 30, 0.06); }
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line-time {
+  background-color: rgba(16, 20, 30, 0.12);
+  color: rgba(16, 20, 30, 0.88);
 }
 
 html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .line.active .word,
 html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .line.active .word.active {
-  color: rgba(18, 22, 32, 0.44) !important;
-  text-shadow: 0 1px 10px rgba(255, 255, 255, 0.55) !important;
+  color: rgba(16, 20, 30, 0.52) !important;
+  text-shadow: 0 1px 10px rgba(255, 255, 255, 0.65) !important;
 }
 
 html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .line.active .word:not(.word-emotion) > .word-highlight {
@@ -614,10 +627,11 @@ html#ariaRoot .aria-ws-rail-gtitle {
 
 html#ariaRoot .aria-ws-rail-gtitle::after { background: var(--lg-hairline) !important; }
 
-/* 侧栏选中项指示胶囊：macOS 26 Tahoe / iPadOS 26 标志性弹簧滑动高亮药丸 */
+/* 侧栏选中项指示胶囊：macOS 26 Tahoe / iPadOS 26 标志性弹簧滑动高亮药丸（严守 z-index: 0 位于图标下方） */
 html#ariaRoot .aria-ws-rail-indicator {
   height: 40px !important;
   border-radius: 9999px !important;
+  z-index: 0 !important;
   background-color: var(--lg-glass-lens-fill) !important;
   background-image: var(--lg-pill-sheen) !important;
   box-shadow: var(--lg-shadow-lens) !important;
@@ -627,6 +641,18 @@ html#ariaRoot .aria-ws-rail-indicator {
     transform 300ms var(--lg-spring),
     height 240ms var(--lg-ease),
     opacity 160ms ease !important;
+}
+
+html#ariaRoot .aria-ws-rail-group,
+html#ariaRoot .aria-ws-rail-scroll > .aria-ws-rail-item {
+  position: relative;
+  z-index: 2 !important;
+}
+
+html#ariaRoot .aria-ws-rail-item .aria-ws-rail-ico,
+html#ariaRoot .aria-ws-rail-item .aria-ws-rail-txt {
+  position: relative;
+  z-index: 2;
 }
 
 html#ariaRoot body.aria-hub-open .aria-ws-rail-indicator,
@@ -1524,6 +1550,7 @@ html#ariaRoot .setting-row:hover { background: var(--lg-chrome-hover) !important
 html#ariaRoot .appearance-preview { border-right: 1px solid var(--lg-hairline) !important; }
 html#ariaRoot #lyricPreviewContainer {
   border-radius: 22px !important;
+  clip-path: inset(0 round 22px) !important;
   border: 1px solid var(--lg-hairline) !important;
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18) !important;
 }
@@ -1532,7 +1559,38 @@ html#ariaRoot .appearance-controls .setting-value,
 html#ariaRoot .ws-tier-count,
 html#ariaRoot .ws-override-note,
 html#ariaRoot .ws-card-desc,
-html#ariaRoot .ws-tier-summary::after { color: var(--lg-ink-2) !important; }
+html#ariaRoot .ws-tier-summary::after,
+html#ariaRoot details.settings-fold > summary.settings-fold-summary::after,
+html#ariaRoot summary.settings-fold-inline-summary,
+html#ariaRoot .settings-sub-title,
+html#ariaRoot .settings-mod-quick-desc { color: var(--lg-ink-2) !important; }
+
+html#ariaRoot .settings-mod-quick-card {
+  background: var(--lg-canvas-well) !important;
+  border: 1px solid var(--lg-hairline) !important;
+  border-radius: 18px !important;
+}
+html#ariaRoot .settings-mod-quick-eyebrow { color: var(--lg-accent) !important; }
+html#ariaRoot .settings-mod-quick-name { color: var(--lg-ink-1) !important; }
+html#ariaRoot .settings-fold-badge {
+  background: var(--lg-chrome-hover) !important;
+  color: var(--lg-ink-2) !important;
+}
+html#ariaRoot .settings-fold-badge.is-active {
+  background: color-mix(in srgb, var(--lg-accent) 16%, transparent) !important;
+  color: var(--lg-accent) !important;
+}
+html#ariaRoot details.settings-fold-inline,
+html#ariaRoot .settings-sub-title { border-top-color: var(--lg-hairline) !important; }
+html#ariaRoot .perf-effects-strip {
+  background: var(--lg-canvas-well) !important;
+  border: 1px solid var(--lg-hairline) !important;
+  border-radius: 14px !important;
+}
+html#ariaRoot .perf-effect-pill {
+  background: var(--lg-chrome-hover) !important;
+  color: var(--lg-ink-1) !important;
+}
 
 html#ariaRoot .ws-header::before,
 html#ariaRoot.is-software-renderer .ws-header::before,
@@ -2188,6 +2246,7 @@ html#ariaRoot #lyricPreviewContainer .preview-controls-bar {
   backdrop-filter: blur(var(--lg-blur)) saturate(195%) brightness(var(--lg-bright)) !important;
   -webkit-backdrop-filter: blur(var(--lg-blur)) saturate(195%) brightness(var(--lg-bright)) !important;
   border-top: 1px solid var(--lg-glass-border) !important;
+  border-radius: 0 0 21px 21px !important;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18) !important;
 }
 
@@ -2230,8 +2289,13 @@ html#ariaRoot #lyricPreviewContainer .preview-time {
   font-variant-numeric: tabular-nums;
 }
 
-/* 桌面小组件中心跟随 Liquid Glass 材质与主题色 */
-html#ariaRoot #desktopWidgetsOverlay {
+/* 桌面小组件中心与旗舰功能弹窗（MV导出/歌词手账/一起听）跟随 Liquid Glass 材质与主题色 */
+html#ariaRoot #desktopWidgetsOverlay,
+html#ariaRoot .aria-feature-overlay {
+  --af-ink-1: var(--lg-ink-1);
+  --af-ink-2: var(--lg-ink-2);
+  --af-surface: var(--lg-btn-fill);
+  --af-border: var(--lg-hairline);
   --dw-ink-1: var(--lg-ink-1);
   --dw-ink-2: var(--lg-ink-2);
   --dw-ink-3: var(--lg-ink-3);
@@ -2243,7 +2307,8 @@ html#ariaRoot #desktopWidgetsOverlay {
   --dw-on-accent: #ffffff;
 }
 
-html#ariaRoot #desktopWidgetsOverlay .dw-modal {
+html#ariaRoot #desktopWidgetsOverlay .dw-modal,
+html#ariaRoot .aria-feature-overlay .aria-feature-modal {
   background-color: var(--lg-glass-modal-fill) !important;
   backdrop-filter: blur(var(--lg-blur)) saturate(200%) brightness(var(--lg-bright)) !important;
   -webkit-backdrop-filter: blur(var(--lg-blur)) saturate(200%) brightness(var(--lg-bright)) !important;
@@ -2288,4 +2353,141 @@ html#ariaRoot ::-webkit-scrollbar-thumb { background: var(--lg-glass-border) !im
   html#ariaRoot body.aria-ws-ready #lyricSearchOverlay,
   html#ariaRoot body.aria-ws-ready #settingsOverlay { left: 0 !important; }
   html#ariaRoot #ariaWsBottomBar.aria-ws-bottombar { left: 12px !important; right: 12px !important; }
+}
+
+/* 进度条时间预览浮签 / 本地逐字胶囊 / 回到当前句胶囊 / 队列与收藏筛选栏 Liquid Glass 适配 */
+html#ariaRoot .aria-ws-prog-tip,
+html#ariaRoot .aria-progress-tip {
+  background-color: var(--lg-glass-fill) !important;
+  background-image: var(--lg-pill-sheen) !important;
+  color: var(--lg-ink-1) !important;
+  border: 1px solid var(--lg-glass-border) !important;
+  box-shadow: var(--lg-shadow-lens) !important;
+}
+
+html#ariaRoot .aria-ws-prog-tip-lyric,
+html#ariaRoot .aria-progress-tip-lyric {
+  border-left-color: var(--lg-hairline) !important;
+}
+
+html#ariaRoot .plm-filter-bar,
+html#ariaRoot .fav-filter-bar {
+  background: var(--lg-canvas-well) !important;
+  border: 1px solid var(--lg-hairline) !important;
+  border-radius: 9999px !important;
+}
+
+html#ariaRoot .plm-filter-bar:focus-within,
+html#ariaRoot .fav-filter-bar:focus-within {
+  border-color: var(--lg-accent) !important;
+}
+
+html#ariaRoot .plm-filter-input,
+html#ariaRoot .fav-filter-input {
+  color: var(--lg-ink-1) !important;
+}
+
+html#ariaRoot .plm-filter-input::placeholder,
+html#ariaRoot .fav-filter-input::placeholder,
+html#ariaRoot .plm-filter-ico,
+html#ariaRoot .fav-filter-ico,
+html#ariaRoot .plm-filter-badge,
+html#ariaRoot .fav-filter-badge {
+  color: var(--lg-ink-2) !important;
+}
+
+html#ariaRoot .plm-filter-clear,
+html#ariaRoot .fav-filter-clear {
+  background: var(--lg-btn-fill) !important;
+  color: var(--lg-ink-1) !important;
+}
+
+html#ariaRoot .plm-dedupe {
+  background: rgba(var(--lg-accent-rgb), 0.16) !important;
+  color: var(--lg-accent) !important;
+  border-color: rgba(var(--lg-accent-rgb), 0.30) !important;
+}
+
+html#ariaRoot .aria-align-hud {
+  background-color: var(--lg-glass-fill) !important;
+  background-image: var(--lg-pill-sheen) !important;
+  color: var(--lg-ink-1) !important;
+  border: 1px solid var(--lg-glass-border) !important;
+  box-shadow: var(--lg-shadow-lens) !important;
+}
+
+html#ariaRoot .aria-align-hud-msg {
+  color: var(--lg-ink-1) !important;
+}
+
+html#ariaRoot .aria-align-seg-btn,
+html#ariaRoot .ls-align-seg-btn {
+  color: var(--lg-ink-2) !important;
+}
+
+html#ariaRoot .aria-align-seg-btn.active,
+html#ariaRoot .ls-align-seg-btn.active {
+  background: var(--lg-accent) !important;
+  color: #ffffff !important;
+}
+
+html#ariaRoot .aria-back-to-lyric-btn {
+  background-color: var(--lg-glass-fill) !important;
+  background-image: var(--lg-pill-sheen) !important;
+  color: var(--lg-ink-1) !important;
+  border: 1px solid var(--lg-glass-border) !important;
+  box-shadow: var(--lg-shadow-lens) !important;
+}
+
+/* 快捷键速查指南 Liquid Glass 适配 */
+html#ariaRoot .aria-scguide-modal {
+  background-color: var(--lg-glass-modal-fill) !important;
+  backdrop-filter: blur(var(--lg-blur)) saturate(200%) brightness(var(--lg-bright)) !important;
+  -webkit-backdrop-filter: blur(var(--lg-blur)) saturate(200%) brightness(var(--lg-bright)) !important;
+  color: var(--lg-ink-1) !important;
+  border: 1px solid var(--lg-glass-border) !important;
+  border-radius: 26px !important;
+  box-shadow: var(--lg-shadow-modal) !important;
+}
+
+html#ariaRoot .aria-scguide-header,
+html#ariaRoot .aria-scguide-foot {
+  border-color: var(--lg-hairline) !important;
+}
+
+html#ariaRoot .aria-scguide-ico {
+  background: rgba(var(--lg-accent-rgb), 0.16) !important;
+  color: var(--lg-accent) !important;
+}
+
+html#ariaRoot .aria-scguide-close {
+  color: var(--lg-ink-2) !important;
+}
+
+html#ariaRoot .aria-scguide-close:hover {
+  background: var(--lg-btn-fill-hover) !important;
+  color: var(--lg-ink-1) !important;
+}
+
+html#ariaRoot .aria-scguide-group {
+  background: var(--lg-canvas-well) !important;
+  border: 1px solid var(--lg-hairline) !important;
+}
+
+html#ariaRoot .aria-scguide-group-title {
+  color: var(--lg-accent) !important;
+}
+
+html#ariaRoot .aria-scguide-desc {
+  color: var(--lg-ink-1) !important;
+}
+
+html#ariaRoot .aria-scguide-kbd {
+  background: var(--lg-btn-fill) !important;
+  color: var(--lg-ink-1) !important;
+  border: 1px solid var(--lg-hairline) !important;
+}
+
+html#ariaRoot .aria-scguide-foot {
+  color: var(--lg-ink-2) !important;
 }

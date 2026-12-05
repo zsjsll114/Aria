@@ -1,0 +1,235 @@
+/* ============================================================
+ * styles/native-obsidian.css — Aria 原生默认外观精修（Obsidian Studio Glass）
+ *
+ * 设计目标：
+ *  · 仅作用于 Aria 原生默认外观（:not([data-aria-mod-id]) 与 aria-original-ui），
+ *    绝不干扰 M3E / iOS 26 液态玻璃等任何社区外观 Mod。
+ *  · 通过精调黑曜石色阶、封面主色柔和氛围渗入、1px 顶沿微高光唇与精致播控胶囊，
+ *    全面提升原生界面的质感、层次与耐看度。
+ *  · 严守 motion-audit 动效白名单（--e-enter / --e-enter-soft / --d-*）与零冗余模糊层。
+ * ============================================================ */
+
+/* ==================== 1. 顶部搜索框与标题栏微层次 ==================== */
+html#ariaRoot:not([data-aria-mod-id]) .aria-tb-search,
+html#ariaRoot[data-aria-mod-id="aria-original-ui"] .aria-tb-search {
+    height: 35px;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.095) 0%, rgba(255, 255, 255, 0.055) 100%);
+    border-color: rgba(255, 255, 255, 0.11);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 4px 14px rgba(0, 0, 0, 0.18);
+}
+
+html#ariaRoot:not([data-aria-mod-id]) .aria-tb-search:hover,
+html#ariaRoot[data-aria-mod-id="aria-original-ui"] .aria-tb-search:hover {
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.13) 0%, rgba(255, 255, 255, 0.075) 100%);
+    border-color: rgba(255, 255, 255, 0.18);
+}
+
+html#ariaRoot:not([data-aria-mod-id]) .aria-tb-search:focus-within,
+html#ariaRoot[data-aria-mod-id="aria-original-ui"] .aria-tb-search:focus-within {
+    border-color: rgba(var(--aria-accent-rgb), 0.62);
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.18),
+        0 0 0 3px rgba(var(--aria-accent-rgb), 0.16),
+        0 8px 22px rgba(0, 0, 0, 0.28);
+}
+
+html#ariaRoot:not([data-aria-mod-id]) body.aria-ws-ready.aria-hub-open #ariaWsChromeGlass.aria-ws-chrome-glass::before,
+html#ariaRoot[data-aria-mod-id="aria-original-ui"] body.aria-ws-ready.aria-hub-open #ariaWsChromeGlass.aria-ws-chrome-glass::before {
+    background: linear-gradient(90deg, rgba(var(--aria-accent-rgb), 0.08) 0%, rgba(14, 18, 28, 0.74) 36%, rgba(12, 15, 24, 0.78) 100%);
+}
+
+html#ariaRoot:not([data-aria-mod-id]) body.aria-ws-ready.aria-hub-open #ariaWsChromeGlass.aria-ws-chrome-glass::after,
+html#ariaRoot[data-aria-mod-id="aria-original-ui"] body.aria-ws-ready.aria-hub-open #ariaWsChromeGlass.aria-ws-chrome-glass::after {
+    background: linear-gradient(180deg, rgba(16, 20, 32, 0.76) 0%, rgba(11, 14, 23, 0.84) 100%);
+}
+
+/* ==================== 2. 左侧常驻导轨：主色微光指示胶囊 ==================== */
+html#ariaRoot:not([data-aria-mod-id]) .aria-ws-rail-indicator,
+html#ariaRoot[data-aria-mod-id="aria-original-ui"] .aria-ws-rail-indicator {
+    border-radius: 12px;
+    background: linear-gradient(95deg, rgba(var(--aria-accent-rgb), 0.24) 0%, rgba(255, 255, 255, 0.085) 100%);
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.15),
+        inset 0 0 0 1px rgba(var(--aria-accent-rgb), 0.22),
+        0 6px 16px -6px rgba(0, 0, 0, 0.42);
+}
+
+html#ariaRoot:not([data-aria-mod-id]) .aria-ws-rail-indicator::after,
+html#ariaRoot[data-aria-mod-id="aria-original-ui"] .aria-ws-rail-indicator::after {
+    left: 4px;
+    top: 8px;
+    bottom: 8px;
+    width: 3.5px;
+    box-shadow: 0 0 10px rgba(var(--aria-accent-rgb), 0.85);
+}
+
+html#ariaRoot:not([data-aria-mod-id]) .aria-ws-rail-item,
+html#ariaRoot[data-aria-mod-id="aria-original-ui"] .aria-ws-rail-item {
+    border-radius: 12px;
+    color: rgba(240, 244, 252, 0.76);
+}
+
+html#ariaRoot:not([data-aria-mod-id]) .aria-ws-rail-item:hover,
+html#ariaRoot[data-aria-mod-id="aria-original-ui"] .aria-ws-rail-item:hover {
+    background: rgba(255, 255, 255, 0.075);
+    color: rgba(255, 255, 255, 0.96);
+}
+
+html#ariaRoot:not([data-aria-mod-id]) .aria-ws-rail-item.active,
+html#ariaRoot[data-aria-mod-id="aria-original-ui"] .aria-ws-rail-item.active {
+    color: #ffffff;
+}
+
+html#ariaRoot:not([data-aria-mod-id]) .aria-ws-rail-gtitle,
+html#ariaRoot[data-aria-mod-id="aria-original-ui"] .aria-ws-rail-gtitle {
+    color: rgba(226, 234, 248, 0.44);
+    font-size: 10.5px;
+    letter-spacing: 0.1em;
+}
+
+/* ==================== 3. 内容页页头与分段控件精修 ==================== */
+html#ariaRoot:not([data-aria-mod-id]) body.aria-ws-ready .search-modal-header .favorites-title,
+html#ariaRoot[data-aria-mod-id="aria-original-ui"] body.aria-ws-ready .search-modal-header .favorites-title,
+html#ariaRoot:not([data-aria-mod-id]) body.aria-ws-ready .search-modal-header .stats-title,
+html#ariaRoot[data-aria-mod-id="aria-original-ui"] body.aria-ws-ready .search-modal-header .stats-title,
+html#ariaRoot:not([data-aria-mod-id]) body.aria-ws-ready #lyricSearchOverlay .ls-title,
+html#ariaRoot[data-aria-mod-id="aria-original-ui"] body.aria-ws-ready #lyricSearchOverlay .ls-title,
+html#ariaRoot:not([data-aria-mod-id]) body.aria-ws-ready #settingsOverlay .settings-title,
+html#ariaRoot[data-aria-mod-id="aria-original-ui"] body.aria-ws-ready #settingsOverlay .settings-title {
+    font-size: 20px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: rgba(255, 255, 255, 0.96);
+}
+
+html#ariaRoot:not([data-aria-mod-id]) .source-toggle,
+html#ariaRoot[data-aria-mod-id="aria-original-ui"] .source-toggle,
+html#ariaRoot:not([data-aria-mod-id]) .hp-source-toggle,
+html#ariaRoot[data-aria-mod-id="aria-original-ui"] .hp-source-toggle,
+html#ariaRoot:not([data-aria-mod-id]) .rank-source-toggle,
+html#ariaRoot[data-aria-mod-id="aria-original-ui"] .rank-source-toggle {
+    background: rgba(255, 255, 255, 0.055);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+html#ariaRoot:not([data-aria-mod-id]) .aria-seg-thumb,
+html#ariaRoot[data-aria-mod-id="aria-original-ui"] .aria-seg-thumb {
+    background: linear-gradient(180deg, rgba(var(--aria-accent-rgb), 0.28) 0%, rgba(var(--aria-accent-rgb), 0.16) 100%);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 0 0 1px rgba(var(--aria-accent-rgb), 0.36);
+}
+
+/* ==================== 4. 卡片、设置组与列表项微高光材质 ==================== */
+html#ariaRoot:not([data-aria-mod-id]) .settings-group,
+html#ariaRoot[data-aria-mod-id="aria-original-ui"] .settings-group,
+html#ariaRoot:not([data-aria-mod-id]) .mm-card,
+html#ariaRoot[data-aria-mod-id="aria-original-ui"] .mm-card,
+html#ariaRoot:not([data-aria-mod-id]) .roam-channel-card,
+html#ariaRoot[data-aria-mod-id="aria-original-ui"] .roam-channel-card {
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.065) 0%, rgba(255, 255, 255, 0.036) 100%);
+    border-color: rgba(255, 255, 255, 0.09);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 8px 20px -12px rgba(0, 0, 0, 0.44);
+}
+
+html#ariaRoot:not([data-aria-mod-id]) .mm-card:hover,
+html#ariaRoot[data-aria-mod-id="aria-original-ui"] .mm-card:hover,
+html#ariaRoot:not([data-aria-mod-id]) .roam-channel-card:hover,
+html#ariaRoot[data-aria-mod-id="aria-original-ui"] .roam-channel-card:hover {
+    border-color: rgba(var(--aria-accent-rgb), 0.36);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 14px 28px -12px rgba(0, 0, 0, 0.56);
+}
+
+/* ==================== 5. 主动作按钮与播控按键质感 ==================== */
+html#ariaRoot:not([data-aria-mod-id]) .play-all-btn,
+html#ariaRoot[data-aria-mod-id="aria-original-ui"] .play-all-btn,
+html#ariaRoot:not([data-aria-mod-id]) .rank-playall,
+html#ariaRoot[data-aria-mod-id="aria-original-ui"] .rank-playall,
+html#ariaRoot:not([data-aria-mod-id]) .pl-head-pill.is-accent,
+html#ariaRoot[data-aria-mod-id="aria-original-ui"] .pl-head-pill.is-accent,
+html#ariaRoot:not([data-aria-mod-id]) .setting-btn.primary,
+html#ariaRoot[data-aria-mod-id="aria-original-ui"] .setting-btn.primary {
+    background: linear-gradient(135deg, var(--aria-accent) 0%, rgba(var(--aria-accent-rgb), 0.84) 100%);
+    color: #0d121a;
+    border-color: rgba(255, 255, 255, 0.22);
+    font-weight: 700;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34), 0 8px 18px -6px rgba(var(--aria-accent-rgb), 0.52);
+}
+
+html#ariaRoot:not([data-aria-mod-id]) .play-all-btn:hover,
+html#ariaRoot[data-aria-mod-id="aria-original-ui"] .play-all-btn:hover,
+html#ariaRoot:not([data-aria-mod-id]) .rank-playall:hover,
+html#ariaRoot[data-aria-mod-id="aria-original-ui"] .rank-playall:hover,
+html#ariaRoot:not([data-aria-mod-id]) .pl-head-pill.is-accent:hover,
+html#ariaRoot[data-aria-mod-id="aria-original-ui"] .pl-head-pill.is-accent:hover,
+html#ariaRoot:not([data-aria-mod-id]) .setting-btn.primary:hover,
+html#ariaRoot[data-aria-mod-id="aria-original-ui"] .setting-btn.primary:hover {
+    filter: brightness(1.07);
+    transform: translateY(-1px);
+}
+
+html#ariaRoot:not([data-aria-mod-id]) .play-all-btn:active,
+html#ariaRoot[data-aria-mod-id="aria-original-ui"] .play-all-btn:active,
+html#ariaRoot:not([data-aria-mod-id]) .pl-head-pill:active,
+html#ariaRoot[data-aria-mod-id="aria-original-ui"] .pl-head-pill:active {
+    transform: scale(0.97);
+}
+
+/* ==================== 6. 浏览页底栏：黑曜石微光播控台 ==================== */
+html#ariaRoot:not([data-aria-mod-id]) #ariaWsBottomBar.aria-ws-bottombar,
+html#ariaRoot[data-aria-mod-id="aria-original-ui"] #ariaWsBottomBar.aria-ws-bottombar {
+    background:
+        radial-gradient(40% 140% at 14% 50%, rgba(var(--aria-accent-rgb), 0.14) 0%, transparent 70%),
+        linear-gradient(180deg, rgba(17, 22, 34, 0.86) 0%, rgba(11, 14, 23, 0.94) 100%);
+    border-top: 1px solid rgba(255, 255, 255, 0.11);
+    box-shadow: 0 -14px 36px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.10);
+}
+
+html#ariaRoot:not([data-aria-mod-id]) .aria-ws-now-cover,
+html#ariaRoot[data-aria-mod-id="aria-original-ui"] .aria-ws-now-cover {
+    border-radius: 11px;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.14);
+}
+
+html#ariaRoot:not([data-aria-mod-id]) .aria-ws-ctrl-btn.is-play,
+html#ariaRoot[data-aria-mod-id="aria-original-ui"] .aria-ws-ctrl-btn.is-play {
+    background: linear-gradient(140deg, var(--aria-accent) 0%, rgba(var(--aria-accent-rgb), 0.86) 100%);
+    color: #0c1018;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.36), 0 6px 18px rgba(var(--aria-accent-rgb), 0.44);
+}
+
+html#ariaRoot:not([data-aria-mod-id]) .aria-ws-ctrl-btn.is-play:hover,
+html#ariaRoot[data-aria-mod-id="aria-original-ui"] .aria-ws-ctrl-btn.is-play:hover {
+    background: linear-gradient(140deg, var(--aria-accent) 0%, rgba(var(--aria-accent-rgb), 0.92) 100%);
+    color: #0c1018;
+    filter: brightness(1.08);
+    transform: scale(1.06);
+}
+
+html#ariaRoot:not([data-aria-mod-id]) .aria-ws-prog-fill,
+html#ariaRoot[data-aria-mod-id="aria-original-ui"] .aria-ws-prog-fill,
+html#ariaRoot:not([data-aria-mod-id]) .aria-ws-vol-fill,
+html#ariaRoot[data-aria-mod-id="aria-original-ui"] .aria-ws-vol-fill {
+    background: linear-gradient(90deg, rgba(var(--aria-accent-rgb), 0.78) 0%, var(--aria-accent) 100%);
+    box-shadow: 0 0 8px rgba(var(--aria-accent-rgb), 0.45);
+}
+
+/* ==================== 7. 舞台浮层与弹窗玻璃质地 ==================== */
+html#ariaRoot:not([data-aria-mod-id]) .lyric-source-panel,
+html#ariaRoot[data-aria-mod-id="aria-original-ui"] .lyric-source-panel,
+html#ariaRoot:not([data-aria-mod-id]) .aria-stage-more-menu,
+html#ariaRoot[data-aria-mod-id="aria-original-ui"] .aria-stage-more-menu,
+html#ariaRoot:not([data-aria-mod-id]) .ctx-menu,
+html#ariaRoot[data-aria-mod-id="aria-original-ui"] .ctx-menu {
+    border-color: rgba(255, 255, 255, 0.13);
+    box-shadow: 0 24px 56px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+/* ==================== 8. 软件渲染 / 低性能档降级 ==================== */
+html#ariaRoot.is-software-renderer .aria-ws-ctrl-btn.is-play,
+html#ariaRoot body.perf-low .aria-ws-ctrl-btn.is-play,
+html#ariaRoot body.perf-minimal .aria-ws-ctrl-btn.is-play,
+html#ariaRoot.is-software-renderer .play-all-btn,
+html#ariaRoot body.perf-low .play-all-btn,
+html#ariaRoot body.perf-minimal .play-all-btn {
+    box-shadow: none;
+}

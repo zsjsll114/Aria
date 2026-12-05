@@ -10,6 +10,8 @@
     flex: 1;
     min-height: 0;
     overflow-y: auto;
+    overscroll-behavior: contain;
+    scroll-padding-bottom: 36px;
     padding: 18px 28px 28px;
     display: flex;
     flex-direction: column;

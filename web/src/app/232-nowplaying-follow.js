@@ -820,6 +820,12 @@ function applyNpEnabledUI() {
         const el = typeof document !== 'undefined' ? document.getElementById(id) : null;
         if (el) el.classList.toggle('on', on);
     }
+    const badge = typeof document !== 'undefined' ? document.getElementById('nowPlayingFoldBadge') : null;
+    if (badge) {
+        const isEn = Boolean(globalThis.AriaI18n && globalThis.AriaI18n.getLanguage && globalThis.AriaI18n.getLanguage() === 'en-US');
+        badge.textContent = on ? (isEn ? 'Active' : '已启用') : (isEn ? 'Off' : '未启用');
+        badge.classList.toggle('is-active', on);
+    }
 }
 
 export function initNowPlayingSettings() {

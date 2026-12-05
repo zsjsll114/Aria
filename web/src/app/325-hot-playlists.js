@@ -11,7 +11,6 @@ import { state } from '../infrastructure/state.js';
 import { getFavorites, makeSongKey, setHint, toggleFavCore } from './120-search-results.js';
 import { getPlaylists, renderPlaylistsView, savePlaylists } from './130-playlists.js';
 import { loadOnlineSong } from './175-track-index-online.js';
-import { selfhostEnabled } from './selfhost-runtime.js';
 import { buildCollectionQueue, enqueueTrack } from '../core/playlistQueue.js';
 import { translatePhrase } from '../core/i18n.js';
 import {
@@ -34,6 +33,8 @@ import {
 import { collectCoverUrls, preloadImages, registerRoutePrewarmer } from '../services/hubPreloader.js';
 import { logCatch, logWarn } from '../services/log.js';
 import { esc } from '../utils/formatters.js';
+import { bindUniversalSleeveEffects, enhanceDetailContainer, mountUniversalGalleryControls } from '../ui/playlistDetailShell.js';
+import { pickDeterministicRgb, rgbTupleToCssVar } from '../core/playlistGallery.js';
 import { sourceTabInnerHtml } from '../utils/platformIcons.js';
 
 const TAG = 'hotPlaylists';
@@ -41,7 +42,7 @@ const OVERLAY_ID = 'hotPlaylistsOverlay';
 
 const ICONS = Object.freeze({
     close: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>',
-    play: '<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>',
+    play: '<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M8 6.82v10.36c0 .79.87 1.27 1.54.84l8.14-5.18a1 1 0 0 0 0-1.69L9.54 5.98A.998.998 0 0 0 8 6.82z"/></svg>',
     headphones: '<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg>',
     back: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>',
     save: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>',
@@ -77,17 +78,14 @@ function sourceLabelOf(src) {
     return HOT_PLAYLIST_SOURCE_LABELS[src] || EXTRA_SOURCE_LABELS[src] || src;
 }
 
+const CANONICAL_CORE_SOURCES = ['qq', 'netease', 'kugou'];
+
 function orderedSources() {
-    const isOn = (src) => {
-        try { return !!(typeof selfhostEnabled === 'function' && selfhostEnabled(src)); }
-        catch (e) { logCatch(TAG, e); return false; }
-    };
-    const coreEnabled = [...HOT_PLAYLIST_SOURCES]
-        .filter((s) => isPlatformEnabledCached(s))
-        .sort((a, b) => (isOn(b) ? 1 : 0) - (isOn(a) ? 1 : 0));
+    const baseCore = CANONICAL_CORE_SOURCES.filter((s) => HOT_PLAYLIST_SOURCES.includes(s));
+    const coreEnabled = baseCore.filter((s) => isPlatformEnabledCached(s));
     const extrasEnabled = EXTRA_PLAYLIST_SOURCES.filter((s) => isPlatformEnabledCached(s));
     const merged = [...coreEnabled, ...extrasEnabled];
-    return merged.length ? merged : [...HOT_PLAYLIST_SOURCES];
+    return merged.length ? merged : baseCore;
 }
 
 const hpState = {
@@ -133,7 +131,7 @@ function ensureOverlayMounted() {
             <div class="search-modal-header">
                 <span class="stats-title" id="hpPageTitle">${esc(tx('热门歌单'))}</span>
                 <div class="source-toggle hp-source-toggle" id="hpSourceTabs"></div>
-                <button class="search-close-btn" id="hpCloseBtn" type="button" aria-label="${esc(tx('关闭'))}">${ICONS.close}</button>
+                <button class="search-close" id="hpCloseBtn" type="button" aria-label="${esc(tx('关闭'))}">${ICONS.close}</button>
             </div>
             <div class="hp-body" id="hpBody"></div>
         </div>
@@ -351,18 +349,28 @@ function renderGridView() {
         if (card.trackCount > 0) subParts.push(`${card.trackCount} 首`);
         const subText = subParts.join(' · ');
         const coverHtml = card.cover
-            ? `<img class="hp-card-cover" src="${esc(card.cover)}" alt="" loading="lazy" decoding="async" onerror="this.style.visibility='hidden'">`
+            ? `<div class="hp-card-ph">${ICONS.music}</div><img class="hp-card-cover pl-art-img is-overlay" src="${esc(card.cover)}" alt="" loading="lazy" decoding="async" onerror="this.style.display='none'">`
             : `<div class="hp-card-ph">${ICONS.music}</div>`;
+        const auraRgb = rgbTupleToCssVar(pickDeterministicRgb(card.title || card.id || String(i)));
         return `
-            <div class="hp-card" data-hpidx="${i}" tabindex="0" role="button" aria-label="${esc(card.title)}">
-                <div class="hp-card-cover-wrap">
-                    ${coverHtml}
-                    ${playStr ? `<span class="hp-card-plays">${ICONS.headphones}<span>${esc(playStr)}</span></span>` : ''}
-                    <button type="button" class="hp-card-quickplay" data-hpquick="${i}" title="${esc(tx('立即播放歌单'))}" aria-label="${esc(tx('立即播放歌单'))}">${ICONS.play}</button>
+            <article class="hp-card pl-sleeve-card" data-hpidx="${i}" tabindex="0" role="button" aria-label="${esc(card.title)}" style="--card-aura-rgb:${auraRgb};">
+                <div class="pl-sleeve-inner">
+                    <div class="pl-sleeve-stage">
+                        <div class="pl-sleeve-art hp-card-cover-wrap">
+                            ${coverHtml}
+                            <div class="pl-sleeve-glint" aria-hidden="true"></div>
+                            ${playStr ? `<span class="hp-card-plays">${ICONS.headphones}<span>${esc(playStr)}</span></span>` : ''}
+                            <button type="button" class="hp-card-quickplay" data-hpquick="${i}" title="${esc(tx('立即播放歌单'))}" aria-label="${esc(tx('立即播放歌单'))}">${ICONS.play}</button>
+                        </div>
+                    </div>
+                    <div class="pl-sleeve-body">
+                        <div class="pl-sleeve-head">
+                            <div class="hp-card-title pl-sleeve-title">${esc(card.title)}</div>
+                            ${subText ? `<div class="hp-card-sub pl-sleeve-meta">${esc(subText)}</div>` : ''}
+                        </div>
+                    </div>
                 </div>
-                <div class="hp-card-title">${esc(card.title)}</div>
-                ${subText ? `<div class="hp-card-sub">${esc(subText)}</div>` : ''}
-            </div>
+            </article>
         `;
     }).join('');
 
@@ -370,8 +378,48 @@ function renderGridView() {
         ? `<div class="hp-more-row"><button type="button" class="hp-more-btn" id="hpLoadMoreBtn"${hpState.loadingMore ? ' disabled' : ''}>${esc(hpState.loadingMore ? tx('正在加载热门歌单…') : tx('加载更多'))}</button></div>`
         : '';
 
-    body.innerHTML = `${chipsHtml}<div class="hp-grid" id="hpGrid">${cardsHtml}</div>${moreHtml}`;
+    body.classList.remove('pl-detail-enhanced');
+    body.classList.add('pl-uni-aura-host');
+    body.innerHTML = `<div class="pl-uni-aura" aria-hidden="true"></div>${chipsHtml}<div class="hp-grid is-sleeve-grid" id="hpGrid">${cardsHtml}</div>${moreHtml}`;
     bindChipClicks(body);
+    const hpGrid = byId('hpGrid');
+    if (hpGrid) {
+        bindUniversalSleeveEffects(hpGrid, { cardSelector: '.hp-card', coverSelector: '.hp-card-cover', auraHost: body });
+        mountUniversalGalleryControls(body, hpGrid, {
+            items: hpState.playlists.map((card) => {
+                const playStr = formatPlayCount(card.playCount);
+                const subParts = [];
+                if (card.creator) subParts.push(card.creator);
+                if (card.trackCount > 0) subParts.push(`${card.trackCount} 首`);
+                if (playStr) subParts.push(playStr);
+                return {
+                    title: card.title,
+                    subtitle: subParts.join(' · '),
+                    badge: sourceLabelOf(card.source),
+                    cover: card.cover || '',
+                    description: card.description || '',
+                };
+            }),
+            openLabel: tx('进入歌单'),
+            onOpen: (i) => {
+                const card = hpState.playlists[i];
+                if (card) openPlaylistDetail(card);
+            },
+            onQuickPlay: async (i) => {
+                const card = hpState.playlists[i];
+                if (!card) return;
+                const res = isExtraSource(card.source)
+                    ? await fetchExtraSourcePlaylistTracks(card.source, card.id, card.playlistSource || 4)
+                        .then((r) => ({ ok: r.ok, tracks: r.list || [], err: r.err }))
+                    : await fetchHotPlaylistDetail(card.source, card.id);
+                if (res.ok && res.tracks.length) {
+                    playTrackList(res.tracks, 0);
+                } else if (typeof setHint === 'function') {
+                    setHint(res.err || tx('该歌单暂无可播放曲目'));
+                }
+            },
+        });
+    }
 
     body.querySelectorAll('.hp-card').forEach((el) => {
         const idx = Number(el.getAttribute('data-hpidx'));
@@ -428,43 +476,45 @@ function renderDetailView() {
     const card = hpState.activeCard;
     if (!body || !card) return;
 
+    const wasAlreadyHero = Boolean(body.querySelector('.pl-detail-hero'));
     const playStr = formatPlayCount(card.playCount);
-    const metaParts = [sourceLabelOf(card.source)];
-    if (card.creator) metaParts.push(card.creator);
-    if (playStr) metaParts.push(playStr);
-    if (hpState.detailTracks.length) metaParts.push(`${hpState.detailTracks.length} 首`);
+    const subParts = [];
+    if (card.creator) subParts.push(card.creator);
+    if (playStr) subParts.push(playStr);
 
-    const coverHtml = card.cover
-        ? `<img class="hp-detail-cover" src="${esc(card.cover)}" alt="" onerror="this.style.visibility='hidden'">`
-        : `<div class="hp-detail-cover hp-card-ph">${ICONS.music}</div>`;
-
-    const headHtml = `
+    const barHtml = `
         <div class="hp-detail-bar">
             <button type="button" class="hp-back-btn" id="hpBackGridBtn">${ICONS.back}<span>${esc(tx('返回热门歌单'))}</span></button>
         </div>
-        <div class="hp-detail-hero">
-            ${coverHtml}
-            <div class="hp-detail-info">
-                <div class="hp-detail-title">${esc(card.title)}</div>
-                <div class="hp-detail-meta">${metaParts.map((m) => `<span>${esc(m)}</span>`).join('<span>·</span>')}</div>
-                ${card.description ? `<div class="hp-detail-desc">${esc(card.description)}</div>` : ''}
-                <div class="hp-detail-actions">
-                    <button type="button" class="hp-action-btn is-primary" id="hpDetailPlayAll">${ICONS.play}<span>${esc(tx('播放全部'))}</span></button>
-                    <button type="button" class="hp-action-btn" id="hpDetailSaveLocal">${ICONS.save}<span>${esc(tx('收藏到我的歌单'))}</span></button>
-                </div>
-            </div>
+        <div class="hp-detail-actions">
+            <button type="button" class="hp-action-btn is-primary" id="hpDetailPlayAll"${hpState.detailTracks.length ? '' : ' disabled'}>${ICONS.play}<span>${esc(tx('播放全部'))}</span></button>
+            <button type="button" class="hp-action-btn" id="hpDetailSaveLocal"${hpState.detailTracks.length ? '' : ' disabled'}>${ICONS.save}<span>${esc(tx('收藏到我的歌单'))}</span></button>
         </div>
     `;
 
+    body.classList.remove('pl-uni-aura-host');
+
     if (hpState.detailLoading) {
         const skel = Aria.__skeleton ? Aria.__skeleton('list', 8) : `<div class="hp-state-box"><div class="hp-state-sub">${esc(tx('正在加载歌单曲目…'))}</div></div>`;
-        body.innerHTML = headHtml + skel;
+        body.innerHTML = barHtml + skel;
+        enhanceDetailContainer(body, {
+            title: card.title,
+            badge: sourceLabelOf(card.source),
+            subtitle: subParts.join(' · '),
+            description: card.description,
+            songs: [],
+            cover: card.cover,
+            headSelector: '.hp-detail-actions',
+            afterSelector: '.hp-detail-bar',
+            skipFilterBar: true,
+            animateHero: !wasAlreadyHero,
+        });
         byId('hpBackGridBtn')?.addEventListener('click', backToGrid);
         return;
     }
 
     if (hpState.detailError || !hpState.detailTracks.length) {
-        body.innerHTML = headHtml + `
+        body.innerHTML = barHtml + `
             <div class="hp-state-box">
                 <div class="hp-state-title">${esc(hpState.detailError || tx('该歌单暂无可播放曲目'))}</div>
                 <div class="hp-state-actions">
@@ -472,6 +522,18 @@ function renderDetailView() {
                 </div>
             </div>
         `;
+        enhanceDetailContainer(body, {
+            title: card.title,
+            badge: sourceLabelOf(card.source),
+            subtitle: subParts.join(' · '),
+            description: card.description,
+            songs: [],
+            cover: card.cover,
+            headSelector: '.hp-detail-actions',
+            afterSelector: '.hp-detail-bar',
+            skipFilterBar: true,
+            animateHero: !wasAlreadyHero,
+        });
         byId('hpBackGridBtn')?.addEventListener('click', backToGrid);
         byId('hpDetailRetry')?.addEventListener('click', () => openPlaylistDetail(card, true));
         return;
@@ -482,7 +544,7 @@ function renderDetailView() {
         const isFav = favSet.has(makeSongKey(t));
         const dur = formatDur(t.interval);
         const cov = t.cover
-            ? `<img class="result-cover" src="${esc(t.cover)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">`
+            ? `<img class="result-cover" src="${esc(t.cover)}" alt="" loading="lazy" decoding="async" onerror="this.style.visibility='hidden'">`
             : `<div class="result-cover" style="display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,0.08);">${ICONS.music}</div>`;
         return `
             <div class="result-item" data-hptrack="${i}">
@@ -503,8 +565,21 @@ function renderDetailView() {
         `;
     }).join('');
 
-    body.innerHTML = `${headHtml}<div class="hp-tracks" id="hpTrackList">${rowsHtml}</div>`;
+    body.innerHTML = `${barHtml}<div class="hp-tracks" id="hpTrackList">${rowsHtml}</div>`;
     body.scrollTop = 0;
+
+    enhanceDetailContainer(body, {
+        title: card.title,
+        badge: sourceLabelOf(card.source),
+        subtitle: subParts.join(' · '),
+        description: card.description,
+        songs: hpState.detailTracks,
+        cover: card.cover,
+        rowSelector: '.result-item',
+        headSelector: '.hp-detail-actions',
+        afterSelector: '.hp-detail-bar',
+        animateHero: !wasAlreadyHero,
+    });
 
     byId('hpBackGridBtn')?.addEventListener('click', backToGrid);
     byId('hpDetailPlayAll')?.addEventListener('click', () => playTrackList(hpState.detailTracks, 0));

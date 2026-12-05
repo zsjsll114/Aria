@@ -96,7 +96,7 @@ function bindSourceStatusUI() {
 }
 
 bindSourceStatusUI();
-registerSettingsHook('quality', {
+registerSettingsHook('selfhost', {
     id: 'source-status',
     order: 10,
     onMount: bindSourceStatusUI,

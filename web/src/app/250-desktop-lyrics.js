@@ -53,10 +53,10 @@ import { registerSettingsHook } from '../core/settingsRegistry.js';
 
   function readSavedPos() {
     const p = readPosFromSettings();
-    if (p) return p;
+    if (p && p[0] > -2000 && p[1] > -2000) return p;
     try {
       const q = JSON.parse(localStorage.getItem(LS_POS) || 'null');
-      if (Array.isArray(q) && q.length === 2 && isFinite(q[0]) && isFinite(q[1])) return [q[0], q[1]];
+      if (Array.isArray(q) && q.length === 2 && isFinite(q[0]) && isFinite(q[1]) && q[0] > -2000 && q[1] > -2000) return [q[0], q[1]];
     } catch (_e) { logCatch('desktopLyrics', _e); }
     return null;
   }
@@ -195,7 +195,7 @@ import { registerSettingsHook } from '../core/settingsRegistry.js';
     try {
       let visualMode = false;
       if (typeof document !== 'undefined' && document.querySelector('.player-container')) {
-        visualMode = /(?:view-wordcloud|view-pv|view-tunnel|view-dimension|view-letterpress|view-neon|view-prism|view-astrolabe|view-vitrail|view-focalcut|view-sumi|view-abyss|view-automaton|view-hakoniwa)/.test(document.querySelector('.player-container').className);
+        visualMode = /(?:view-wordcloud|view-pv|view-tunnel|view-dimension|view-letterpress|view-neon|view-prism|view-astrolabe|view-vitrail|view-focalcut|view-sumi|view-automaton|view-hakoniwa)/.test(document.querySelector('.player-container').className);
       }
       const el = document.querySelector('.player-container:not(.preview-player) .lrc-original')
               || document.querySelector('.lrc-original');
@@ -271,18 +271,27 @@ import { registerSettingsHook } from '../core/settingsRegistry.js';
   let last = null;
   let _lastStructKey = '';
   let _lastLsWriteAt = 0;
+  let _lastIdleKey = '';
   function push(force) {
     try {
+      const playingFlag = !!(audio && !audio.paused && !(globalThis.isBuffering));
+      const curTimeBucket = audio ? Math.round((audio.currentTime || 0) * 10) : 0;
+      const idleKey = `${globalThis.currentTrackIndex}|${globalThis.activeLineIndex}|${curTimeBucket}`;
+      /* 暂停且歌/行/进度均未变动时跳过每 120ms 的 JSON.stringify 序列化开销 */
+      if (!force && !playingFlag && idleKey === _lastIdleKey && last !== null) return;
       const p = currentPayload();
-      if (!force && p === last) return;
+      if (!force && p === last) {
+        if (!playingFlag) _lastIdleKey = idleKey;
+        return;
+      }
       last = p;
+      _lastIdleKey = playingFlag ? '' : idleKey;
       /* ★ 性能（2026-11-19）：高频逐字进度改走非阻塞 BroadcastChannel（零同步磁盘刷写），
          localStorage 仅在切行/切歌/启停或 1.5s 心跳时落盘，消除主窗口每 120ms 的同步 I/O 微卡顿。 */
       if (_dtkBc) {
         try { _dtkBc.postMessage(p); } catch (_e) { logCatch('desktopLyrics', _e); }
       }
       const now = Date.now();
-      const playingFlag = !!(audio && !audio.paused && !(globalThis.isBuffering));
       const structKey = `${globalThis.currentTrackIndex}|${globalThis.activeLineIndex}|${playingFlag ? 1 : 0}`;
       if (force || !_dtkBc || structKey !== _lastStructKey || now - _lastLsWriteAt >= 1500) {
         _lastStructKey = structKey;

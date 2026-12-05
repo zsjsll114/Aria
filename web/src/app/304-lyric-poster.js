@@ -52,7 +52,6 @@ const MODE_LABEL = {
 	vitrail: '琉璃龛',
 	focalcut: '镜幕',
 	sumi: '浮墨',
-	abyss: '星渊',
 	automaton: '机械诗',
 	hakoniwa: '箱庭',
 };

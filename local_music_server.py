@@ -587,6 +587,9 @@ def save_user_config(config_dict):
             base_config['settings'] = patch_settings
         if 'volume' in config_dict and config_dict['volume'] is not None:
             base_config['volume'] = config_dict['volume']
+        patch_perf = config_dict.get('performance')
+        if isinstance(patch_perf, dict) and len(patch_perf) > 0:
+            base_config['performance'] = patch_perf
         base_config['lastUpdated'] = config_dict.get('lastUpdated') or int(time.time() * 1000)
         config_dict = base_config
 

@@ -92,4 +92,7 @@ import './320-roaming-mode.js';      /* 听歌漫游模式（多源 FM + 本地�
 import './325-hot-playlists.js';     /* 首页热门歌单广场（纯本机自建多平台分类歌单 + 歌单详情播控） */
 import './326-sources-manager.js';   /* 全 11 平台按需音源中心（GitHub 仓库侧车 + 自建服务器直连开关） */
 import './327-mod-marketplace.js';   /* 零服务器模组市场（L1 配方 / L2 全站与窗口外观 / L3-A 沙箱歌词样式） */
+import './328-mv-exporter.js';       /* 高潮 30 秒 MV 一键导出器（自动定位高潮 + 本地离线录制 .webm） */
+import './329-lyric-notes.js';       /* 歌词批注手账（时间戳私人批注 + 播放浮现玻璃书签 + Markdown 导出） */
+import './330-listen-together.js';   /* 一起听 · 共振空间（多端进度同步 + 漂浮歌词弹幕与心情印章） */
 import './999-global-audit.js';

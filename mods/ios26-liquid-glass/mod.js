@@ -1154,18 +1154,12 @@ void main() {
             const t = ev.target;
             if (!t || typeof t.closest !== 'function') return;
 
-            const railBtn = t.closest('.aria-ws-rail-item[data-ws-route]');
-            if (railBtn) {
-                const indEl = ctx.doc.getElementById('ariaWsRailIndicator');
-                if (indEl) flashPortalOnElement(indEl, 280, 1.04);
-                return;
-            }
-
-            const segBtn = t.closest('.source-btn, .artist-tab');
-            if (segBtn) {
-                const host = segBtn.closest('.aria-seg-ready, .aria-seg-host, .hp-source-toggle, .rank-source-toggle, .mm-tab-toggle, .source-toggle, .artist-tabs');
-                const thumb = host ? host.querySelector('.aria-seg-thumb') : null;
-                if (thumb) flashPortalOnElement(thumb, 260, 1.07);
+            /* ★ 侧栏焦点药丸（#ariaWsRailIndicator）与分段滑块（.aria-seg-thumb）自带 CSS 液态玻璃
+               弹簧过渡并位于图标/文字下方（z-index: 0）；切勿再用 WebGL 顶层 bodyMode:1.0 传送门覆盖，
+               否则会绘出一层黑色不透明玻璃块并直接遮挡吞掉上方图标与文字。仅温和唤醒边环重绘即可。 */
+            if (t.closest('.aria-ws-rail-item[data-ws-route], .source-btn, .artist-tab')) {
+                islandsDirty = true;
+                requestRender(260);
                 return;
             }
 
@@ -1317,7 +1311,7 @@ void main() {
        浅色模式下，经典封面/歌词/飞入/词云/版画/白昼琉璃均为浅色亮底（文字用深墨色）；
        仅真正全屏暗色画布的视觉器（pv/tunnel/abyss/neon/astrolabe/automaton/prism/focalcut/暗色 vitrail）切换亮白前景 */
     const DARK_STAGE_CLASSES = [
-        'view-pv', 'view-tunnel', 'view-abyss', 'view-neon',
+        'view-pv', 'view-tunnel', 'view-neon',
         'view-astrolabe', 'view-automaton', 'view-prism', 'view-focalcut',
         'view-hakoniwa', 'view-dimension', 'view-tempera', 'view-jizura',
     ];
@@ -1461,6 +1455,8 @@ void main() {
             'diagnosticsOverlay', 'ariaOobeOverlay', 'ariaWsSubbar',
             'ariaGlobalSearchDrop', 'ariaStageMoreMenu', 'welcomeOverlay',
             'eqPanel', 'ariaStemMixerPanel', 'desktopWidgetsOverlay',
+            'ariaMvExportOverlay', 'ariaLyricNotesOverlay', 'ariaRoomOverlay',
+            'ariaShortcutGuideOverlay',
             'plmPanel', 'ctxMenu', 'settingsOverlay',
         ];
         for (let i = 0; i < ovIds.length; i++) {
@@ -1471,10 +1467,13 @@ void main() {
     }
 
     const coverNodes = [
+        ctx.doc.getElementById('songCover'),
+        ctx.doc.getElementById('songCover2'),
         ctx.doc.getElementById('ariaWsNowCover'),
+        ctx.doc.getElementById('bottomSongCover'),
         ctx.doc.querySelector('.cover-area .song-cover-1'),
         ctx.doc.querySelector('.cover-area .song-cover-2'),
-    ].filter(Boolean);
+    ].filter((el, idx, arr) => Boolean(el) && arr.indexOf(el) === idx);
     for (const node of coverNodes) {
         ctx.on(node, 'load', () => {
             lastCoverSrc = '';
@@ -1483,9 +1482,17 @@ void main() {
         });
     }
     if (typeof MutationObserver !== 'undefined' && coverNodes.length) {
-        const coverMo = new MutationObserver(() => ctx.setTimeout(syncCoverAura, 100));
+        let coverMoPending = false;
+        const coverMo = new MutationObserver(() => {
+            if (coverMoPending) return;
+            coverMoPending = true;
+            ctx.setTimeout(() => {
+                coverMoPending = false;
+                syncCoverAura();
+            }, 100);
+        });
         for (const node of coverNodes) {
-            coverMo.observe(node, { attributes: true, attributeFilter: ['src', 'style'] });
+            coverMo.observe(node, { attributes: true, attributeFilter: ['src', 'style', 'class'] });
         }
         ctx.onCleanup(() => coverMo.disconnect());
     }

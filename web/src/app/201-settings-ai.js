@@ -226,6 +226,14 @@ batchAnalyzePlaylist();
                     appSettings.ai.apiKey = aiApiKeyInput.value.trim();
                     appSettings.ai.providerConfigs[p].apiKey = appSettings.ai.apiKey;
                     saveSettings(immediate ? { immediate: true } : undefined);
+                    const badge = document.getElementById('aiConnBadge');
+                    if (badge) {
+                        const provCfg = AI_PROVIDERS[p] || {};
+                        const hasKey = Boolean(provCfg.noAuthRequired || appSettings.ai.apiKey.length >= 5);
+                        const isEn = Boolean(globalThis.AriaI18n && globalThis.AriaI18n.getLanguage() === 'en-US');
+                        badge.textContent = hasKey ? (isEn ? 'Configured' : '已配置') : (isEn ? 'Setup Needed' : '待配置');
+                        badge.classList.toggle('is-active', hasKey);
+                    }
                 };
                 aiApiKeyInput.addEventListener('input', () => saveKey(false));
                 aiApiKeyInput.addEventListener('change', () => {

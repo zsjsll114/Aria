@@ -33,8 +33,7 @@ const _DATA = {
         "wordcloud",
         "tunnel",
         "dimension",
-        "prism",
-        "abyss"
+        "prism"
       ]
     },
     {
@@ -182,14 +181,6 @@ const _DATA = {
       "family": "editorial",
       "desc": "实时生宣水墨渗染流体 × 竖排诗卷与金缮朱印",
       "descEn": "Real-time Xuan ink fluid calligraphy & gold leaf"
-    },
-    {
-      "id": "abyss",
-      "label": "星渊 · Abyss",
-      "labelEn": "Abyss Cosmos",
-      "family": "spatial",
-      "desc": "引力透镜黑洞视界 / 荧光深海 / 3D 体积极光",
-      "descEn": "Raymarched event horizon, pelagic & polar aurora"
     },
     {
       "id": "automaton",
@@ -4084,94 +4075,6 @@ const _DATA = {
                 { "value": "inherit", "text": "系统默认", "selected": true },
                 { "value": "'Noto Serif SC', serif", "text": "思源宋体" },
                 { "value": "'Noto Sans SC', sans-serif", "text": "思源黑体" },
-                { "value": "'Microsoft YaHei', sans-serif", "text": "微软雅黑" },
-                { "value": "'PingFang SC', sans-serif", "text": "苹方" }
-              ]
-            }
-          ]
-        }
-      ]
-    },
-    "abyss": {
-      "core": [
-        {
-          "label": "光学星渊世界",
-          "controls": [
-            {
-              "kind": "dropdown",
-              "var": "abyssWorld",
-              "cls": "setting-dropdown",
-              "triggerText": "智能匹配",
-              "options": [
-                { "value": "auto", "text": "智能匹配", "selected": true },
-                { "value": "horizon", "text": "黑洞视界" },
-                { "value": "pelagic", "text": "沧溟深渊" },
-                { "value": "aurora", "text": "极幕磁层" },
-                { "value": "nebula", "text": "创生星云" }
-              ]
-            }
-          ]
-        },
-        {
-          "label": "字体大小",
-          "controls": [
-            { "kind": "slider", "var": "fontSize", "min": "0.7", "max": "1.6", "step": "0.05", "value": "1.0" }
-          ],
-          "valSpan": { "var": "fontSize", "text": "1.00x" }
-        },
-        {
-          "label": "辉光强度",
-          "controls": [
-            { "kind": "slider", "var": "abyssIntensity", "min": "0.4", "max": "1.5", "step": "0.05", "value": "1.0" }
-          ],
-          "valSpan": { "var": "abyssIntensity", "text": "1.00x" }
-        },
-        {
-          "label": "声波脉动",
-          "controls": [
-            { "kind": "slider", "var": "abyssReactive", "min": "0", "max": "1.6", "step": "0.05", "value": "1.0" }
-          ],
-          "valSpan": { "var": "abyssReactive", "text": "1.00x" }
-        },
-        {
-          "label": "情感词发光强度",
-          "controls": [
-            { "kind": "slider", "var": "emotionGlow", "min": "0", "max": "30", "step": "1", "value": "12" }
-          ],
-          "valSpan": { "var": "emotionGlow", "text": "12px" }
-        }
-      ],
-      "advanced": [
-        {
-          "label": "光学景深虚化",
-          "controls": [{ "kind": "toggle", "var": "abyssDof", "active": true }]
-        },
-        {
-          "label": "星尘与荧光微粒",
-          "controls": [{ "kind": "toggle", "var": "abyssParticles", "active": true }]
-        },
-        {
-          "label": "显示翻译",
-          "controls": [{ "kind": "toggle", "var": "showTranslation", "active": true }]
-        },
-        {
-          "label": "显示罗马音",
-          "controls": [{ "kind": "toggle", "var": "showRomaji", "active": true }]
-        }
-      ],
-      "override": [
-        {
-          "label": "字体",
-          "controls": [
-            {
-              "kind": "dropdown",
-              "var": "fontFamily",
-              "cls": "setting-dropdown appearance-font-dropdown",
-              "triggerText": "",
-              "options": [
-                { "value": "inherit", "text": "系统默认", "selected": true },
-                { "value": "'Noto Sans SC', sans-serif", "text": "思源黑体" },
-                { "value": "'Noto Serif SC', serif", "text": "思源宋体" },
                 { "value": "'Microsoft YaHei', sans-serif", "text": "微软雅黑" },
                 { "value": "'PingFang SC', sans-serif", "text": "苹方" }
               ]

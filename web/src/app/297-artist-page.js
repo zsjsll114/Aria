@@ -21,6 +21,8 @@ import { buildCollectionQueue, enqueueTrack } from '../core/playlistQueue.js';
 import { getFavorites, setHint, toggleFavCore } from './120-search-results.js';
 import { loadPlaylistTrack, openAddToPlaylist } from './135-crossfade.js';
 import { loadOnlineSong } from './175-track-index-online.js';
+import { bindUniversalSleeveEffects, enhanceTracklistOnly, mountUniversalGalleryControls } from '../ui/playlistDetailShell.js';
+import { pickDeterministicRgb, rgbTupleToCssVar } from '../core/playlistGallery.js';
 
 function el(id) { return document.getElementById(id); }
 
@@ -219,6 +221,38 @@ function renderTab() {
     const html = (_tab === 'albums') ? albumsHtml(_data) : songsHtml(_data);
     if (globalThis.Aria && globalThis.Aria.skeleton) globalThis.Aria.skeleton.settle(list, html);
     else list.innerHTML = html;
+
+    if (_tab === 'songs' && _data.songs && _data.songs.length) {
+        enhanceTracklistOnly(list, {
+            songs: _data.songs,
+            cover: (_data.avatar || (_data.songs[0] && _data.songs[0].cover) || ''),
+            seed: (_data.name || 'artist'),
+            skipFilterBar: false,
+            filterBeforeSelector: '.result-item',
+        });
+    } else if (_tab === 'albums' && _data.albums && _data.albums.length) {
+        list.classList.remove('pl-detail-enhanced');
+        list.classList.add('pl-uni-aura-host');
+        const grid = list.querySelector('.rank-board-grid');
+        if (grid) {
+            bindUniversalSleeveEffects(grid, { cardSelector: '.rank-board-card', coverSelector: '.pl-art-img', auraHost: list });
+            mountUniversalGalleryControls(list, grid, {
+                items: _data.albums.map((a) => ({
+                    title: a.name || '',
+                    subtitle: a.year || '',
+                    badge: _data.name || '专辑',
+                    cover: a.cover || '',
+                })),
+                openLabel: '查看专辑',
+                onOpen: (idx) => {
+                    const card = grid.querySelector(`.artist-album[data-album-idx="${idx}"]`);
+                    if (card instanceof HTMLElement) card.click();
+                },
+            });
+        }
+    } else {
+        list.classList.remove('pl-detail-enhanced', 'pl-uni-aura-host');
+    }
 }
 
 function setBodySkeleton() {
@@ -239,7 +273,7 @@ function songsHtml(d) {
     if (!d.songs.length) return emptyHtml(d.partial ? '作品暂时拉不到，稍后再试' : '暂无作品');
     const favs = getFavorites();
     let html = `<div class="play-all-btn" id="artistPlayAllBtn">
-        <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M6 4l14 8-14 8V4z"></path></svg>
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M8 6.82v10.36c0 .79.87 1.27 1.54.84l8.14-5.18a1 1 0 0 0 0-1.69L9.54 5.98A.998.998 0 0 0 8 6.82z"></path></svg>
         <span>播放全部（${d.songs.length}）</span>
     </div>`;
     d.songs.forEach((s, i) => {
@@ -271,13 +305,30 @@ function songsHtml(d) {
 
 function albumsHtml(d) {
     if (!d.albums.length) return emptyHtml('暂无专辑');
-    let html = '<div class="artist-album-grid">';
+    const pal = ['#5b6b7f', '#7a6f8e', '#7d8a6a', '#8a6a6a', '#6a7f8e', '#8e7a6a'];
+    let html = '<div class="pl-uni-aura" aria-hidden="true"></div><div class="rank-board-grid is-sleeve-grid artist-album-grid">';
     d.albums.forEach((a, i) => {
-        html += `<div class="artist-album" data-album-idx="${i}" title="${esc(a.name)}">
-            <img class="artist-album-cover" src="${esc(a.cover || '')}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">
-            <div class="artist-album-name">${esc(a.name || '')}</div>
-            <div class="artist-album-year">${esc(a.year || '')}</div>
-        </div>`;
+        const bg = `linear-gradient(150deg,${pal[i % pal.length]},${pal[(i + 3) % pal.length]})`;
+        const auraRgb = rgbTupleToCssVar(pickDeterministicRgb(a.name || String(i)));
+        html += `<article class="rank-board-card artist-album pl-sleeve-card" data-album-idx="${i}" title="${esc(a.name)}" tabindex="0" style="--card-aura-rgb:${auraRgb};">
+            <div class="pl-sleeve-inner">
+                <div class="pl-sleeve-stage">
+                    <div class="pl-sleeve-art">
+                        ${a.cover
+                            ? `<div class="pl-art-fallback" style="background:${bg};"></div><img class="pl-art-img is-overlay artist-album-cover" src="${esc(a.cover)}" alt="" loading="lazy" decoding="async" onerror="this.style.display='none'">`
+                            : `<div class="pl-art-fallback" style="background:${bg};"></div>`}
+                        <div class="pl-sleeve-glint" aria-hidden="true"></div>
+                        ${a.year ? `<span class="pl-sleeve-badge">${esc(a.year)}</span>` : ''}
+                    </div>
+                </div>
+                <div class="pl-sleeve-body rank-board-meta">
+                    <div class="pl-sleeve-head">
+                        <div class="rank-board-name artist-album-name pl-sleeve-title">${esc(a.name || '')}</div>
+                        <div class="rank-board-count artist-album-year pl-sleeve-meta">${esc(a.year || '')}</div>
+                    </div>
+                </div>
+            </div>
+        </article>`;
     });
     return html + '</div>';
 }

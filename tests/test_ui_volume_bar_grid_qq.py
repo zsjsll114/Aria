@@ -701,11 +701,10 @@ def run_tests(base_url):
         page.wait_for_timeout(150)
         after_switch_netease = page.evaluate("""() => {
             const res = document.getElementById('searchResults');
+            const items = res ? Array.from(res.querySelectorAll('.result-item')) : [];
             return {
-                childCount: res ? res.children.length : -1,
-                htmlEmpty: res ? res.innerHTML.trim() === '' : false,
-                resDisplay: res ? getComputedStyle(res).display : '',
-                resH: res ? res.getBoundingClientRect().height : -1,
+                oldResultItems: items.length,
+                hasOldQqTitle: items.some(el => (el.textContent || '').includes('七里香')),
                 activeSrc: document.querySelector('#searchOverlay .source-btn.active')?.dataset?.source || '',
             };
         }""")
@@ -713,10 +712,8 @@ def run_tests(base_url):
             "search_switch_source_clears_old_results",
             qq_search_count == 2
             and after_switch_netease["activeSrc"] == "netease"
-            and after_switch_netease["childCount"] == 0
-            and after_switch_netease["htmlEmpty"]
-            and after_switch_netease["resDisplay"] == "none"
-            and after_switch_netease["resH"] == 0,
+            and after_switch_netease["oldResultItems"] == 0
+            and not after_switch_netease["hasOldQqTitle"],
             {"qq_search_count": qq_search_count, **after_switch_netease},
         )
 

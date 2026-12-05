@@ -114,16 +114,62 @@ Aria.__clearSongView?.(searchResultsEl);
 if (searchResultsEl) searchResultsEl.innerHTML = '';
 }
 
-/* ========== 收藏功能（localStorage 持久化） ========== */
-function getFavorites() {
+/* ========== 收藏功能（localStorage 持久化 + 原文指纹缓存，避免列表渲染 O(N) 重复 JSON.parse） ========== */
+let _favCacheRaw = null;
+/** @type {any[]} */
+let _favCacheList = [];
+/** @type {Set<string>} */
+let _favCacheKeySet = new Set();
+
+function _refreshFavCache() {
             try {
-                return JSON.parse(localStorage.getItem(FAV_STORAGE_KEY) || '[]');
-            } catch (e) { return []; }
+                const raw = localStorage.getItem(FAV_STORAGE_KEY) || '[]';
+                if (raw === _favCacheRaw) return;
+                const parsed = JSON.parse(raw);
+                const list = Array.isArray(parsed) ? parsed : [];
+                _favCacheRaw = raw;
+                _favCacheList = list;
+                const nextSet = new Set();
+                for (let i = 0; i < list.length; i++) {
+                    const item = list[i];
+                    if (!item) continue;
+                    const k = item.key || makeSongKey(item);
+                    if (k) nextSet.add(k);
+                }
+                _favCacheKeySet = nextSet;
+            } catch (e) {
+                _favCacheRaw = null;
+                _favCacheList = [];
+                _favCacheKeySet = new Set();
+            }
+        }
+
+function getFavorites() {
+            _refreshFavCache();
+            /* 返回浅拷贝数组，避免调用方就地 splice/unshift 污染缓存 */
+            return _favCacheList.slice();
+        }
+
+function getFavoriteKeySet() {
+            _refreshFavCache();
+            return _favCacheKeySet;
         }
 
 function saveFavorites(list) {
             try {
-                localStorage.setItem(FAV_STORAGE_KEY, JSON.stringify(list));
+                const safeList = Array.isArray(list) ? list : [];
+                const raw = JSON.stringify(safeList);
+                localStorage.setItem(FAV_STORAGE_KEY, raw);
+                _favCacheRaw = raw;
+                _favCacheList = safeList.slice();
+                const nextSet = new Set();
+                for (let i = 0; i < safeList.length; i++) {
+                    const item = safeList[i];
+                    if (!item) continue;
+                    const k = item.key || makeSongKey(item);
+                    if (k) nextSet.add(k);
+                }
+                _favCacheKeySet = nextSet;
                 if (typeof debouncedSaveConfigToBackend === 'function') debouncedSaveConfigToBackend();
             } catch (e) { logError('searchResults', '保存收藏失败:', e); }
         }
@@ -135,10 +181,9 @@ function makeSongKey(song) {
             return 'local:' + (song.url || song.title || '');
         }
 
-/* 更新标题旁、底部控制栏与工作区底栏收藏按钮的激活状态 */
+/* 更新标题旁、底部控制栏与工作区底栏收藏按钮的激活状态（O(1) 命中缓存 Set） */
 function updateFavoriteBtn() {
-            const favs = getFavorites();
-            const isFav = Boolean(currentSongKey) && favs.some(f => f.key === currentSongKey);
+            const isFav = Boolean(currentSongKey) && getFavoriteKeySet().has(currentSongKey);
             const tip = isFav ? '取消收藏' : '收藏';
             if (favoriteBtn) {
                 favoriteBtn.classList.toggle('active', isFav);
@@ -190,4 +235,4 @@ function toggleFavorite() {
             if (favoritesOverlay.classList.contains('visible')) renderFavoritesList();
         }
 
-export { closeSearch, getFavorites, hideResults, makeSongKey, openSearch, saveFavorites, setHint, showResults, showResultsSkeleton, toggleFavCore, toggleFavorite, updateFavoriteBtn };
+export { closeSearch, getFavoriteKeySet, getFavorites, hideResults, makeSongKey, openSearch, saveFavorites, setHint, showResults, showResultsSkeleton, toggleFavCore, toggleFavorite, updateFavoriteBtn };

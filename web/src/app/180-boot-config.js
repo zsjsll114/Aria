@@ -601,7 +601,7 @@ function _ensureDebugHudEl() {
             el.setAttribute('aria-live', 'off');
             el.style.cssText = [
                 'position:fixed',
-                'top:62px',
+                'top:122px',
                 'right:16px',
                 'z-index:2147483000',
                 'min-width:252px',
@@ -790,10 +790,22 @@ function getPerformanceSettings() {
             return null;
         }
 
-/* 保存性能配置 */
-function savePerformanceSettings(settings) {
+/* 保存性能配置（含可选后端落盘：手动确认/切档后立即同步 user_config.json，避免刷新时被旧文件回滚成未配置） */
+function savePerformanceSettings(settings, opts = {}) {
             try {
                 localStorage.setItem(PERF_STORAGE_KEY, JSON.stringify(settings));
+                const shouldSync = opts.sync !== undefined ? Boolean(opts.sync) : Boolean(settings && settings.manuallyConfigured);
+                if (shouldSync) {
+                    if (opts.immediate) {
+                        if (_configSaveDebounceTimer) {
+                            clearTimeout(_configSaveDebounceTimer);
+                            _configSaveDebounceTimer = null;
+                        }
+                        syncConfigToBackend();
+                    } else {
+                        debouncedSaveConfigToBackend();
+                    }
+                }
             } catch (e) { logCatch('bootConfig', e); }
         }
 
@@ -848,7 +860,16 @@ if (typeof window !== 'undefined' && window) {
                 const map = { low: 'low', balanced: 'medium', high: 'high', minimal: 'minimal' };
                 const key = map[tier] || tier;
                 if (!key || !PERFORMANCE_PROFILES[key]) return;
-                try { applyPerformanceProfile(key, true); } catch (e) { /* 静默 */ }
+                try {
+                    applyPerformanceProfile(key, true);
+                    const prev = getPerformanceSettings() || {};
+                    savePerformanceSettings({
+                        ...prev,
+                        profile: key,
+                        manuallyConfigured: true,
+                        configuredAt: Date.now()
+                    }, { immediate: true });
+                } catch (e) { logCatch('bootConfig', e); }
             };
         }
 
@@ -1130,27 +1151,27 @@ function showPerformanceDialog(detectResult) {
 
             /* 绑定按钮事件 */
 document.getElementById('perfAcceptBtn')?.addEventListener('click', () => {
-                /* 标记为已配置，下次打开不再弹窗 */
+                /* 标记为已配置并立即同步到后端 user_config.json，下次刷新不再弹窗 */
                 savePerformanceSettings({
                     profile: detectResult.profile,
                     hardware: hw,
                     testFps: detectResult.testFps,
                     manuallyConfigured: true,
                     configuredAt: Date.now()
-                });
+                }, { immediate: true });
                 dialog.classList.add('hidden');
                 setTimeout(() => dialog.remove(), 400);
             });
 
 document.getElementById('perfCustomBtn')?.addEventListener('click', () => {
-                /* 标记为已配置，下次打开不再弹窗 */
+                /* 标记为已配置并立即同步到后端 user_config.json，下次刷新不再弹窗 */
                 savePerformanceSettings({
                     profile: detectResult.profile,
                     hardware: hw,
                     testFps: detectResult.testFps,
                     manuallyConfigured: true,
                     configuredAt: Date.now()
-                });
+                }, { immediate: true });
                 dialog.classList.add('hidden');
                 setTimeout(() => dialog.remove(), 400);
                 /* 打开设置面板并切换到「性能」分栏（openSettingsPanel 不存在于分片，改用按钮触发） */
@@ -1497,11 +1518,12 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
                     if (body.length <= 60000) {
                         if (navigator.sendBeacon('/api/config/save', new Blob([body], { type: 'application/json' }))) return;
                     } else {
-                        // 歌单/收藏超过 60KB 时改发轻量设置补丁，保证 settings.ai 切换与开关 100% 落盘
+                        // 歌单/收藏超过 60KB 时改发轻量设置补丁，保证 settings.ai 与性能确认态 100% 落盘
                         const patch = JSON.stringify({
                             settingsOnlyPatch: true,
                             settings: bundle.settings,
                             volume: bundle.volume,
+                            performance: bundle.performance,
                             lastUpdated: bundle.lastUpdated
                         });
                         if (patch.length <= 60000 && navigator.sendBeacon('/api/config/save', new Blob([patch], { type: 'application/json' }))) return;
@@ -1591,7 +1613,29 @@ async function loadConfigFromBackend() {
                         hasValidData = true;
                     }
                     if (data && data.performance && Object.keys(data.performance).length > 0) {
-                        localStorage.setItem(PERF_STORAGE_KEY, JSON.stringify(data.performance));
+                        /* ★ 防旧 user_config.json 回滚：若本端已确认配置（manuallyConfigured:true）
+                           或本端配置时间戳更新，绝不拿服务端旧的 manuallyConfigured:false 覆盖本端，
+                           而是反向把本端确认态回推到 user_config.json，彻底消除每次刷新重复弹窗 */
+                        let localPerf = null;
+                        try {
+                            const rawLocalPerf = localStorage.getItem(PERF_STORAGE_KEY);
+                            if (rawLocalPerf) localPerf = JSON.parse(rawLocalPerf);
+                        } catch (e) { logCatch('bootConfig', e); }
+                        const localTs = Number(localPerf?.configuredAt || localPerf?.detectedAt || 0);
+                        const serverTs = Number(data.performance.configuredAt || data.performance.detectedAt || 0);
+                        const keepLocalPerf = Boolean(
+                            localPerf
+                            && typeof localPerf === 'object'
+                            && (
+                                (localPerf.manuallyConfigured && !data.performance.manuallyConfigured)
+                                || (localTs > 0 && serverTs > 0 && localTs > serverTs)
+                            )
+                        );
+                        if (keepLocalPerf) {
+                            setTimeout(syncConfigToBackend, 80);
+                        } else {
+                            localStorage.setItem(PERF_STORAGE_KEY, JSON.stringify(data.performance));
+                        }
                         hasValidData = true;
                     }
                     if (hasValidData) {

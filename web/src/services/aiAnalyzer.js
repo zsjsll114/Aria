@@ -12,6 +12,9 @@ import { state } from '../infrastructure/state.js';
 import { formatTime, esc } from '../utils/formatters.js';
 import { normalizeEmotionColor } from '../utils/colorUtils.js';
 import ChorusDetector from '../core/chorusDetector.js';
+import { detectChorusFromLyrics, fuseChorusSources } from '../core/chorusFusion.js';
+import { saveTrackHarmonicMeta } from '../core/harmonicSort.js';
+import { fetchSelfhostChorus } from './chorusApi.js';
 import { GEMINI_DEFAULT_MODEL, cleanApiBase, formatGeminiError, testGeminiConnection as testGeminiClient } from './aiClient.js';
 import { aiCacheCount, aiCacheGet, aiCacheSet, chorusCacheGet, chorusCacheSet } from './aiCache.js';
 import { buildEmotionSystemPrompt, buildAIRequest, extractAIStreamChunk, extractAIResponseText, computeEmotionWordQuota, enforceEmotionWordQuota } from '../core/aiAnalyzer.js';
@@ -1572,24 +1575,52 @@ async function detectChorus(audioUrl) {
     renderChorusMarkers();
 
     /* 使用歌曲信息作为缓存 key（audio URL 可能变化） */
-    const songTitle = state.currentSongData?.title || '';
-    const songArtist = state.currentSongData?.artist || '';
+    const songData = state.currentSongData || null;
+    const songTitle = songData?.title || songData?.song || '';
+    const songArtist = songData?.artist || songData?.singer || '';
     const cacheKey = songTitle ? `${songTitle} - ${songArtist}` : audioUrl;
+    const audioElNow = _hooks.getAudio ? _hooks.getAudio() : null;
+    const knownDurSec = (audioElNow && Number.isFinite(audioElNow.duration) && audioElNow.duration > 10)
+        ? audioElNow.duration
+        : (songData && songData.duration ? (songData.duration > 600 ? songData.duration / 1000 : songData.duration) : 0);
 
-    /* 先查缓存 */
+    /* 先查缓存（★ 修复旧版 cached._getFullChorus() TypeError 导致缓存命中静默失败的 bug） */
     try {
         const cached = await chorusCacheGet(cacheKey);
-        if (cached && cached.chorusSegments) {
+        if (cached && Array.isArray(cached.chorusSegments) && cached.chorusSegments.length > 0 && cached.engineVersion >= 5) {
             if (myAbort.aborted) return;
-            _setChorusState(cached.chorusSegments, cached._getFullChorus() || [], cached.rhythm || null);
+            _setChorusState(cached.chorusSegments, cached.fullChorusSegments || [], cached.rhythm || null);
             renderChorusMarkers();
-            logInfo('settingsPanel', '[Chorus] 命中缓存，跳过检测:', _getCurrentChorus().length, '个高潮段落',
-                _getAudioRhythm() ? `BPM=${_getAudioRhythm().bpm}` : '（无 BPM 数据，旧缓存）');
+            logInfo('settingsPanel', '[Chorus] 命中 v5 缓存，跳过检测:', _getCurrentChorus().length, '个高潮段落',
+                _getAudioRhythm() ? `BPM=${_getAudioRhythm().bpm}` : '');
             return;
         }
-    } catch (e) { /* 缓存读取失败，继续正常检测 */ }
+    } catch (e) { logCatch('settingsPanel', e); }
 
-    /* 尝试获取低音质 URL 进行分析（大幅减少下载量） */
+    /* ★ 阶段 1（秒级出标）：并行拉取本机自建官方副歌/高潮接口（网易云 /song/chorus、酷狗 /song/climax）
+       与歌词重复副歌分析，不必等整首歌音频解码完毕即可先标出高精度高潮段！ */
+    const liveLyrics = Array.isArray(state.lyrics) ? state.lyrics : [];
+    const lyricSegs = detectChorusFromLyrics(liveLyrics, knownDurSec);
+    let selfhostSegs = [];
+    try {
+        selfhostSegs = await fetchSelfhostChorus(songData, knownDurSec);
+    } catch (e) { logCatch('settingsPanel', e); }
+    if (myAbort.aborted) return;
+
+    const fastFused = fuseChorusSources({
+        selfhostSegments: selfhostSegs,
+        lyricSegments: lyricSegs,
+        lyrics: liveLyrics,
+        durationSec: knownDurSec,
+    });
+    if (fastFused.segments.length > 0) {
+        _setChorusState(fastFused.segments, fastFused.segments, _getAudioRhythm());
+        renderChorusMarkers();
+        logInfo('settingsPanel', `[Chorus] 快速命中(${fastFused.source}):`, fastFused.segments.map(s =>
+            `${formatTime(s.start * 1000)}-${formatTime(s.end * 1000)}`).join(', '));
+    }
+
+    /* 尝试获取低音质 URL 进行声学验证与 BPM 提取 */
     let analysisUrl = audioUrl;
     try {
         const lowQUrl = await getLowQualityAudioUrl();
@@ -1597,7 +1628,7 @@ async function detectChorus(audioUrl) {
             logInfo('settingsPanel', '[Chorus] 使用低音质 URL 进行分析');
             analysisUrl = lowQUrl;
         }
-    } catch (e) { /* 获取低音质失败，回退到播放 URL */ }
+    } catch (e) { logCatch('settingsPanel', e); }
 
     try {
         const result = await ChorusDetector.detect(analysisUrl, (msg) => {
@@ -1605,31 +1636,71 @@ async function detectChorus(audioUrl) {
         });
         if (myAbort.aborted) return;  /* 已过期 */
 
+        const finalDur = result.duration || knownDurSec;
+        const latestLyrics = Array.isArray(state.lyrics) ? state.lyrics : liveLyrics;
+        const finalLyricSegs = latestLyrics.length !== liveLyrics.length
+            ? detectChorusFromLyrics(latestLyrics, finalDur)
+            : lyricSegs;
+
+        const isAcousticFallback = Boolean(result && result.isFallback);
+        const fused = fuseChorusSources({
+            selfhostSegments: selfhostSegs,
+            lyricSegments: finalLyricSegs,
+            acousticSegments: isAcousticFallback ? [] : (result.chorusSegments || []),
+            lyrics: latestLyrics,
+            durationSec: finalDur,
+        });
+        /* 仅当三层真实检测均为空时，才允许使用黄金律估算兜底（且绝不写入持久缓存，防毒化后续精准检测） */
+        const finalSegs = fused.segments.length > 0
+            ? fused.segments
+            : (isAcousticFallback ? (result.chorusSegments || []) : []);
+        const finalSource = fused.segments.length > 0
+            ? fused.source
+            : (isAcousticFallback ? 'timeline-fallback' : 'none');
+
         _setChorusState(
-            result.chorusSegments || [],
+            finalSegs,
             /* 存储完整高潮数据（所有中高能量段，未限制覆盖率，用于 AI 分析） */
-        (result.allSegments || []).filter(s => s.label >= 1),
+            (result.allSegments || []).filter(s => s.label >= 1),
             /* ★ BPM/节拍特征（folia 方案：FFT 节奏信息），供程序化排版调制能量 */
-        result.rhythm || null
+            result.rhythm || null
         );
         renderChorusMarkers();
 
-        /* 写入缓存（含 BPM，下次命中免检测） */
-        if (_getCurrentChorus().length > 0 || _getAudioRhythm()) {
-            chorusCacheSet(cacheKey, { chorusSegments: _getCurrentChorus(), fullChorusSegments: _getFullChorus(), duration: result.duration, rhythm: _getAudioRhythm() });
-            logInfo('settingsPanel', '[Chorus] 已缓存高潮数据:', cacheKey);
+        /* 写入 v5 缓存（绝不缓存 timeline-fallback 估算结果，确保下次有机会命中自建/歌词/真实声学） */
+        if ((finalSegs.length > 0 && finalSource !== 'timeline-fallback') || _getAudioRhythm()) {
+            chorusCacheSet(cacheKey, {
+                engineVersion: 5,
+                source: finalSource,
+                chorusSegments: _getCurrentChorus(),
+                fullChorusSegments: _getFullChorus(),
+                duration: finalDur,
+                rhythm: _getAudioRhythm(),
+            });
+            logInfo('settingsPanel', `[Chorus] 已缓存高潮数据(${finalSource}):`, cacheKey);
         }
 
         if (_getAudioRhythm() && _getAudioRhythm().bpm) {
+            saveTrackHarmonicMeta(songData, { bpm: _getAudioRhythm().bpm });
             logInfo('settingsPanel', `[Chorus] BPM=${_getAudioRhythm().bpm} (置信度 ${_getAudioRhythm().confidence})`);
         }
 
         if (_getCurrentChorus().length > 0) {
-            logInfo('settingsPanel', '[Chorus] 高潮段落:', _getCurrentChorus().map(s =>
+            logInfo('settingsPanel', `[Chorus] 最终高潮(${fused.source}):`, _getCurrentChorus().map(s =>
                 `${formatTime(s.start * 1000)}-${formatTime(s.end * 1000)}`).join(', '));
         }
     } catch (e) {
-        if (!myAbort.aborted) {
+        /* 声学解码失败时保留自建官方/歌词高潮结果并缓存 */
+        if (!myAbort.aborted && fastFused.segments.length > 0) {
+            chorusCacheSet(cacheKey, {
+                engineVersion: 5,
+                source: fastFused.source,
+                chorusSegments: fastFused.segments,
+                fullChorusSegments: fastFused.segments,
+                duration: knownDurSec,
+                rhythm: null,
+            });
+        } else if (!myAbort.aborted) {
             logInfo('settingsPanel', '[Chorus] 检测跳过:', e.message);
         }
     }
@@ -1663,7 +1734,13 @@ function renderChorusMarkers() {
     for (const seg of _getCurrentChorus()) {
         const left = Math.max(0, Math.min(100, (seg.start / duration) * 100));
         const width = Math.max(0.8, Math.min(100 - left, ((seg.end - seg.start) / duration) * 100));
-        const title = `高潮 ${formatTime(seg.start * 1000)} - ${formatTime(seg.end * 1000)}`;
+        const srcTag = seg.source === 'selfhost-netease' ? ' · 网易云官方'
+            : seg.source === 'selfhost-kugou' ? ' · 酷狗官方'
+            : seg.source === 'lyrics+acoustic' ? ' · 歌词+声学融合'
+            : seg.source === 'lyrics-repetition' ? ' · 歌词复现'
+            : seg.source === 'timeline-fallback' ? ' · 结构估算'
+            : '';
+        const title = `高潮 ${formatTime(seg.start * 1000)} - ${formatTime(seg.end * 1000)}${srcTag}`;
 
         for (const tid of trackIds) {
             const t = typeof document !== 'undefined' ? document.getElementById(tid) : null;

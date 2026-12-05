@@ -103,6 +103,7 @@ import selfhost_service
 import extra_sources
 import mods_manager
 import remote_bus
+import room_bus
 import json
 import threading
 import time
@@ -290,15 +291,15 @@ def _probe_audio_url(url, extra_headers=None):
     """轻量探测音频URL可播性: Range 读首2KB即断，不落盘不转发。
     返回 {ok, status, contentType, total}；total 为完整文件字节数
     （从 Content-Range 'bytes 0-2047/N' 或 Content-Length 解析，未知则 0）。
-    对偶发超时/网络抖动重试 1 次（HTTP 4xx/5xx 不重试），减少慢 CDN 握手误判成试听/不可播。"""
+    超时控制在 <=3.5s 内，避免单次死链探测拖慢整条取链瀑布流。"""
     h = {'User-Agent': UA_DESKTOP, 'Accept': '*/*', 'Range': 'bytes=0-2047'}
     if extra_headers:
         h.update(extra_headers)
     last_err = ''
-    for attempt in range(2):
+    for attempt, t_out in enumerate((2.0, 1.4)):
         try:
             req = urllib.request.Request(url, headers=h)
-            with urllib.request.urlopen(req, timeout=3.5) as r:
+            with urllib.request.urlopen(req, timeout=t_out) as r:
                 data = r.read(2048)
                 ctype = (r.headers.get('Content-Type') or '').lower()
                 # 2xx 且有数据且非HTML错误页才算可播
@@ -662,6 +663,10 @@ class LyricServerHandler(http.server.SimpleHTTPRequestHandler):
         # 手机遥控器总线（todos #17）：/api/remote/* 交 remote_bus 统一处理
         if self.path.startswith('/api/remote/'):
             remote_bus.handle(self)
+            return
+        # 一起听 · 共振空间房间总线：/api/room/*
+        if self.path.startswith('/api/room/'):
+            room_bus.handle(self)
             return
 
         # 构建版本信息查询：/api/version 或 /version.json
@@ -1763,6 +1768,10 @@ class LyricServerHandler(http.server.SimpleHTTPRequestHandler):
         if self.path.startswith('/api/remote/'):
             remote_bus.handle(self)
             return
+        # 一起听 · 共振空间房间总线：/api/room/*
+        if self.path.startswith('/api/room/'):
+            room_bus.handle(self)
+            return
         # 自建音乐服务副进程：/api/selfhost/<platform>/<action>
         if self.path.startswith('/api/selfhost/'):
             self._handle_selfhost('POST')
@@ -1907,7 +1916,8 @@ class LyricServerHandler(http.server.SimpleHTTPRequestHandler):
     def do_OPTIONS(self):
         """处理 CORS 预检请求"""
         self.send_response(200)
-        self.send_header('Access-Control-Allow-Methods', 'GET, OPTIONS')
+        self.send_header('Access-Control-Allow-Origin', '*')
+        self.send_header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
         self.send_header('Access-Control-Allow-Headers', '*')
         self.send_header('Content-Length', '0')
         self.end_headers()

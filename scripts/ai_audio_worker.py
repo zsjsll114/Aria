@@ -840,7 +840,7 @@ def _tokenize_lyric_line(text):
 
 
 def _vocal_frame_features(mono_16k, sr=16000, hop_ms=10):
-    """提取纯净干声的 10ms 帧级 RMS 能量 + 频谱通量（onset 强度）。"""
+    """提取纯净干声的 10ms 帧级人声频带 RMS 能量 + 多频带自适应突出度频谱通量（onset 强度）。"""
     hop = int(sr * hop_ms / 1000)
     win = int(sr * 0.025)
     if len(mono_16k) < win:
@@ -849,18 +849,38 @@ def _vocal_frame_features(mono_16k, sr=16000, hop_ms=10):
     hann = np.hanning(win).astype(np.float32)
     idx = np.arange(win)[None, :] + (np.arange(n_frames) * hop)[:, None]
     frames = mono_16k[idx] * hann[None, :]
-    rms = np.sqrt(np.mean(frames * frames, axis=1) + 1e-10).astype(np.float32)
     spec = np.abs(np.fft.rfft(frames, axis=1))
-    # 聚焦人声核心共振峰频带 (200Hz~4.5kHz)
     freqs = np.fft.rfftfreq(win, 1.0 / sr)
-    band = (freqs >= 200.0) & (freqs <= 4500.0)
-    log_s = np.log1p(spec[:, band] * 12.0)
-    diff = np.maximum(0.0, np.diff(log_s, axis=0, prepend=log_s[:1]))
-    flux = np.mean(diff, axis=1).astype(np.float32)
+    # 聚焦人声共振峰频带能量（剔除 <180Hz 残留底鼓/贝斯干扰）
+    vocal_band = (freqs >= 180.0) & (freqs <= 4800.0)
+    if np.any(vocal_band):
+        rms = np.sqrt(np.mean(spec[:, vocal_band] ** 2, axis=1) / max(1.0, float(win)) + 1e-10).astype(np.float32)
+    else:
+        rms = np.sqrt(np.mean(frames * frames, axis=1) + 1e-10).astype(np.float32)
+    # 双子带起音：元音谐波核 (220Hz~2.8kHz) + 辅音/齿擦音起音 (2.8kHz~6.0kHz)
+    vowel_band = (freqs >= 220.0) & (freqs <= 2800.0)
+    cons_band = (freqs > 2800.0) & (freqs <= 6000.0)
+    log_v = np.log1p(spec[:, vowel_band] * 14.0) if np.any(vowel_band) else np.zeros((n_frames, 1), dtype=np.float32)
+    diff_v = np.maximum(0.0, np.diff(log_v, axis=0, prepend=log_v[:1])).mean(axis=1)
+    if np.any(cons_band):
+        log_c = np.log1p(spec[:, cons_band] * 14.0)
+        diff_c = np.maximum(0.0, np.diff(log_c, axis=0, prepend=log_c[:1])).mean(axis=1)
+        raw_flux = (0.68 * diff_v + 0.32 * diff_c).astype(np.float32)
+    else:
+        raw_flux = diff_v.astype(np.float32)
+    # 局部自适应基线去噪（减去 9 帧滑动均值，压制持续颤音/混响假峰，突出真正起音）
+    if len(raw_flux) >= 9:
+        pad = 4
+        p = np.pad(raw_flux, (pad, pad), mode='edge')
+        cs = np.concatenate([[0.0], np.cumsum(p, dtype=np.float64)])
+        local_mean = ((cs[9:] - cs[:-9]) / 9.0).astype(np.float32)
+        flux = np.maximum(0.0, raw_flux - 0.55 * local_mean)
+    else:
+        flux = raw_flux
     # 归一化
     p95 = float(np.percentile(flux, 95)) if len(flux) > 10 else 1.0
     if p95 > 1e-6:
-        flux = np.clip(flux / p95, 0.0, 2.0)
+        flux = np.clip(flux / p95, 0.0, 2.2)
     return rms, flux, hop_ms
 
 
@@ -868,116 +888,269 @@ def _token_weight(tok):
     core = tok.strip()
     if not core:
         return 1.0
+    # 标点/句中停顿给轻微额外时长权重，贴合换气与断句节奏
+    pause_bonus = 0.0
+    if core[-1] in '，,、；;：:…':
+        pause_bonus = 0.35
+    elif core[-1] in '。！？.!?':
+        pause_bonus = 0.25
+    elif tok.endswith(' ') and len(core) > 0 and (0x4E00 <= ord(core[0]) <= 0x9FFF):
+        pause_bonus = 0.30
     code = ord(core[0])
     if (0x4E00 <= code <= 0x9FFF) or (0x3040 <= code <= 0x30FF) or (0xAC00 <= code <= 0xD7AF):
-        return 1.0
+        return 1.0 + pause_bonus
     # 英文/拉丁按音节估权
     vowels = sum(1 for c in core.lower() if c in 'aeiouy')
-    return max(0.75, min(3.2, 0.55 * max(1, vowels) + 0.14 * len(core)))
+    return max(0.75, min(3.2, 0.55 * max(1, vowels) + 0.14 * len(core))) + pause_bonus
 
 
-def _align_line_vocal_dp(tokens, line_start_ms, line_end_ms, rms, flux, hop_ms):
+def _align_line_vocal_dp(tokens, line_start_ms, line_end_ms, rms, flux, hop_ms, prev_end_ms=0, next_start_ms=None):
     """
-    在纯净干声窗口内做行锚定声学强制对齐 + 歌声拖音能量精修：
-    1. 定位行内真实人声起止（跳过前导静音与尾随伴奏间隙）；
-    2. 按音节权重 + 干声频谱通量（onset 峰值）用动态规划寻找最优逐字切分点；
-    3. 拖音精修：若某字后方干声 RMS 持续高于阈值，顺滑延展该字结束时间直至收音。
+    在纯净干声窗口内做行锚定全局 Viterbi 动态规划强制对齐 + 歌声拖音能量精修：
+    1. 严格限制起唱前探（最多 -40ms 且不早于 prev_end_ms），防止被上一句混响/尾音拉早一个词；
+    2. 识别主演唱连通段（遇到长于 900ms 的伴奏静音间隙即收束句尾），防止跨间奏把几字拉成数秒；
+    3. 二维全局 Viterbi DP（联合优化 onset 峰值、正向能量跃升、相对音节时长比例与全局位置锚点）；
+    4. 句尾拖音能量精修 + 严格单调递增收口。
     """
     n_tok = len(tokens)
     if n_tok == 0:
         return [], 0.0
     dur_ms = max(120.0, line_end_ms - line_start_ms)
     total_frames = len(rms)
-    # 搜索窗在原行级起止基础上向左右放宽 ±550ms 容错，但绝不越过整句边界
-    f0 = max(0, int((line_start_ms - 550) / hop_ms))
-    f1 = min(total_frames, int((line_end_ms + 350) / hop_ms))
+    # 仅保留小幅前向缓冲（120ms，用于计算一阶差分与局部噪声底），绝不回退 -550ms 吃进上一句
+    f0 = max(0, int((line_start_ms - 120) / hop_ms))
+    f1 = min(total_frames, int((line_end_ms + 220) / hop_ms))
     if f1 - f0 < max(4, n_tok * 2):
-        # 音频不足，按音节权重线性分配
         ws = [_token_weight(t) for t in tokens]
         sw = sum(ws) or 1.0
-        cur = line_start_ms
+        cur = max(float(line_start_ms), float(prev_end_ms))
+        avail = max(120.0, line_end_ms - cur)
         out = []
         for t, w in zip(tokens, ws):
-            d = dur_ms * (w / sw)
+            d = avail * (w / sw)
             out.append({'text': t, 'start': round(cur), 'end': round(cur + d)})
             cur += d
         return out, 0.45
 
     seg_rms = rms[f0:f1]
     seg_flux = flux[f0:f1]
-    peak_rms = float(np.max(seg_rms)) + 1e-8
-    vad_th = max(peak_rms * 0.14, 0.008)
+    seg_len = len(seg_rms)
+    nom_s = max(0, min(seg_len - 1, int(round((line_start_ms - f0 * hop_ms) / hop_ms))))
+    nom_e = min(seg_len, max(nom_s + max(2, n_tok), int(round((line_end_ms - f0 * hop_ms) / hop_ms))))
+    prev_end_fr = max(0, int(math.ceil((prev_end_ms - f0 * hop_ms) / hop_ms))) if prev_end_ms > 0 else 0
+    hard_next_fr = (
+        min(seg_len, int(round((next_start_ms - f0 * hop_ms) / hop_ms)))
+        if (next_start_ms is not None and next_start_ms > line_start_ms)
+        else nom_e
+    )
 
-    # 在原行级区间内定位首尾人声活跃帧
-    nom_s = max(0, int((line_start_ms - f0 * hop_ms) / hop_ms))
-    nom_e = min(len(seg_rms), max(nom_s + 2, int((line_end_ms - f0 * hop_ms) / hop_ms)))
-    active_idx = np.where(seg_rms >= vad_th)[0]
-    in_band = active_idx[(active_idx >= max(0, nom_s - 35)) & (active_idx <= min(len(seg_rms) - 1, nom_e + 20))]
+    # 局部峰值只在标称行区间内统计，避免前一句或下一句的强音抬高阈值
+    core_rms = seg_rms[nom_s:max(nom_s + 1, nom_e)]
+    peak_rms = float(np.max(core_rms)) + 1e-8
+    noise_floor = float(np.percentile(core_rms, 15)) if len(core_rms) >= 8 else 0.0
+    vad_th = max(peak_rms * 0.22, noise_floor * 2.1, 0.012)
 
-    if len(in_band) >= max(3, n_tok):
-        v_start = int(in_band[0])
-        v_end = int(in_band[-1]) + 1
-        # 防止行起点被前一句拖音拉太早
-        v_start = max(v_start, max(0, nom_s - 30))
-        v_end = min(v_end, min(len(seg_rms), nom_e + 15))
-        if v_end - v_start < n_tok * 2:
-            v_start, v_end = nom_s, nom_e
+    # 正向能量一阶差分（区分「真正起唱」与「前句衰减尾音」）
+    d_rms = np.zeros(seg_len, dtype=np.float32)
+    if seg_len > 2:
+        d_rms[1:] = np.maximum(0.0, (seg_rms[1:] - seg_rms[:-1]) / peak_rms)
+
+    # Step 1: 精准定位起唱帧 v_start
+    # 允许至多提前 40ms（4帧），且必须满足：不早于 prev_end_fr，且在 nom_s 之前必须是明确起音（非衰减尾音）；
+    # 若 LRC 行锚点落在气口静音里，允许向后最多寻找 650ms 锁定真正首字起唱。
+    min_start_fr = max(prev_end_fr, nom_s - 4)
+    max_start_fr = min(nom_e - n_tok * 2, nom_s + 65)
+    v_start = max(prev_end_fr, nom_s)
+    if max_start_fr > min_start_fr:
+        found_start = None
+        for t in range(min_start_fr, max_start_fr + 1):
+            # 连续 3 帧高于阈值才视为有效起唱，过滤瞬态鼓点/残余爆破音
+            sustain = (
+                t + 2 < seg_len
+                and seg_rms[t] >= vad_th
+                and seg_rms[t + 1] >= vad_th * 0.90
+                and seg_rms[t + 2] >= vad_th * 0.80
+            )
+            if not sustain:
+                continue
+            if t < nom_s:
+                # 提前于行锚点时，必须有能量上升或显著 onset，绝不把前句衰减混响当本句首字
+                prev_r = float(seg_rms[max(0, t - 2)])
+                is_rising = (seg_rms[t] > prev_r * 1.12) or (seg_flux[t] >= 0.45)
+                if not is_rising:
+                    continue
+            found_start = t
+            break
+        if found_start is not None:
+            v_start = found_start
+
+    # Step 2: 精准定位收音帧 v_end（严禁越过下一句起点，且不跨过长伴奏间奏）
+    # 若行尾距离下一句存在足够空隙，最多允许在 nom_e 后延展 50ms；紧邻下一句则严格截断在 hard_next_fr
+    gap_after_ms = (next_start_ms - line_end_ms) if (next_start_ms is not None) else 600
+    tail_allow = 5 if gap_after_ms >= 350 else 0
+    end_cap = min(seg_len, hard_next_fr, nom_e + tail_allow)
+    end_cap = max(v_start + max(4, n_tok * 2), end_cap)
+
+    # 检测主演唱连通段：遇到连续 >900ms 的低能量静音/间奏间隙即收束，防止把尾随间奏算进句长
+    expected_sing_frames = max(int(n_tok * 18), 60)  # 粗估每字至少 ~180ms
+    min_active_span = max(n_tok * 3, min(end_cap - v_start, int(n_tok * 11)))
+    silence_break_frames = 90  # 900ms 静音判定为句尾已结束
+    last_active = v_start
+    silent_run = 0
+    for t in range(v_start, end_cap):
+        if seg_rms[t] >= vad_th * 0.78:
+            last_active = t
+            silent_run = 0
+        else:
+            silent_run += 1
+            # 只有当行窗确实明显长于常规演唱长度（存在间奏空段）且已经覆盖合理演唱时长后才提前截断
+            if (
+                (end_cap - v_start) > max(360, expected_sing_frames * 2)
+                and (last_active - v_start) >= min_active_span
+                and silent_run >= silence_break_frames
+            ):
+                break
+
+    if last_active - v_start >= n_tok * 2:
+        v_end = min(end_cap, last_active + 3)
     else:
-        v_start, v_end = nom_s, nom_e
+        v_end = min(end_cap, max(v_start + n_tok * 2, nom_e))
 
     span = max(n_tok, v_end - v_start)
     weights = np.array([_token_weight(t) for t in tokens], dtype=np.float32)
-    cum_w = np.concatenate([[0.0], np.cumsum(weights)]) / float(np.sum(weights))
+    w_sum = float(np.sum(weights)) or float(n_tok)
+    cum_w = np.concatenate([[0.0], np.cumsum(weights)]) / w_sum
 
-    # 动态规划：为每个字边界选择靠近预期比例且贴合干声 onset 峰值的帧
-    boundaries = [v_start]
+    # Step 3: 全局二维 Viterbi 动态规划（一次求解整行最优逐字边界，杜绝贪心级联漂移）
     local_flux = seg_flux[v_start:v_end]
+    local_drms = d_rms[v_start:v_end]
     local_rms = seg_rms[v_start:v_end] / peak_rms
-    for k in range(1, n_tok):
-        exp_pos = int(round(cum_w[k] * span))
-        prev = boundaries[-1] - v_start
-        min_step = max(2, int(span / (n_tok * 3.5)))
-        lo = max(prev + min_step, exp_pos - max(6, int(span * 0.16)))
-        hi = min(span - (n_tok - k) * 2, exp_pos + max(6, int(span * 0.16)))
-        if hi <= lo:
-            chosen = max(prev + 1, min(span - (n_tok - k), exp_pos))
-        else:
-            best_score = -1e9
-            chosen = exp_pos
-            denom = max(4.0, (hi - lo) * 0.5)
-            for cand in range(lo, hi + 1):
-                # 综合：干声 onset 强度 + 相对预期位置的平滑先验 + 避免切在极低能量谷底前
-                onset_sc = float(local_flux[cand]) if cand < len(local_flux) else 0.0
-                ener_sc = float(local_rms[cand]) * 0.35 if cand < len(local_rms) else 0.0
-                dist_pen = -0.55 * (((cand - exp_pos) / denom) ** 2)
-                sc = onset_sc + ener_sc + dist_pen
-                if sc > best_score:
-                    best_score = sc
-                    chosen = cand
-        boundaries.append(v_start + chosen)
-    boundaries.append(v_end)
+    # 预计算前缀和用于 O(1) 查询词内平均人声能量
+    rms_prefix = np.concatenate([[0.0], np.cumsum(local_rms, dtype=np.float64)])
+    # 每个候选切分帧 t 的声学起音得分 + 谷底回升得分（识别词间换气/音节谷底）
+    boundary_ac = np.zeros(span + 1, dtype=np.float64)
+    valley_cue = np.zeros(span + 1, dtype=np.float64)
+    if len(local_flux) > 0:
+        n_ac = min(span, len(local_flux))
+        ac_raw = 1.05 * local_flux[:n_ac] + 0.60 * np.minimum(1.5, local_drms[:n_ac] * 3.0)
+        boundary_ac[:n_ac] = ac_raw
+        # 词间谷底回升：t 之前 3 帧低谷 → t 起 3 帧明显回升，锁定断句/字间边界
+        for t in range(2, n_ac - 2):
+            pre_min = float(min(local_rms[t - 2], local_rms[t - 1]))
+            post_peak = float(max(local_rms[t], local_rms[t + 1], local_rms[t + 2]))
+            dip = max(0.0, post_peak - pre_min)
+            if dip > 0.08:
+                valley_cue[t] = min(1.2, dip * 1.45)
 
-    # 生成初始字级起止并做歌声拖音能量精修
+    # 标记带句中停顿（逗号/空格/顿号）的边界索引，优先对齐到人声低谷
+    pause_after = [
+        bool(tok.strip() and (tok.strip()[-1] in '，,、；;：:…' or (tok.endswith(' ') and 0x4E00 <= ord(tok.strip()[0]) <= 0x9FFF)))
+        for tok in tokens
+    ]
+
+    if n_tok == 1:
+        boundaries = [v_start, v_end]
+    else:
+        exp_pos = [int(round(cum_w[k] * span)) for k in range(n_tok + 1)]
+        exp_dur = [max(2.0, float(weights[k] / w_sum) * span) for k in range(n_tok)]
+
+        # 搜索带宽：每个边界 k 在预期位置 ±band 帧内搜索
+        band = max(16, min(72, int(round(span * 0.24))))
+        neg_inf = -1e15
+        dp = np.full((n_tok + 1, span + 1), neg_inf, dtype=np.float64)
+        back = np.full((n_tok + 1, span + 1), -1, dtype=np.int32)
+        dp[0, 0] = 0.0
+
+        for k in range(1, n_tok + 1):
+            e_dur = exp_dur[k - 1]
+            # 允许每个字的时长在预期的 0.26x ~ 3.2x 之间弹性变化（适应快念与长拖音）
+            min_step = max(2, int(round(e_dur * 0.26)))
+            max_step = max(min_step + 4, int(round(e_dur * 3.2)))
+            if k == n_tok:
+                t_lo, t_hi = span, span
+            else:
+                remain_min = (n_tok - k) * 2
+                t_lo = max(k * 2, exp_pos[k] - band)
+                t_hi = min(span - remain_min, exp_pos[k] + band)
+                if t_lo > t_hi:
+                    t_lo = t_hi = max(k * 2, min(span - remain_min, exp_pos[k]))
+
+            prev_valid = np.where(dp[k - 1] > neg_inf * 0.5)[0]
+            if len(prev_valid) == 0:
+                continue
+            anchor_sigma = max(9.0, span * 0.16)
+            is_pause_boundary = pause_after[k - 1]
+            for t in range(t_lo, t_hi + 1):
+                # 筛选满足步长约束的前驱帧 p
+                p_lo = t - max_step
+                p_hi = t - min_step
+                cands = prev_valid[(prev_valid >= p_lo) & (prev_valid <= p_hi)]
+                if len(cands) == 0:
+                    # 极端情况（行过短）放宽步长至少 1 帧，保证路径不断裂
+                    cands = prev_valid[prev_valid < t]
+                    if len(cands) == 0:
+                        continue
+                durs = (t - cands).astype(np.float64)
+                # 1) 时长比例先验（对数对称，压制单字异常挤压/拉长）
+                dur_pen = -1.05 * (np.log(np.maximum(1.0, durs) / e_dur) ** 2)
+                # 2) 词内平均人声能量奖励（避免把字硬塞进纯静音段）
+                mean_e = (rms_prefix[t] - rms_prefix[cands]) / np.maximum(1.0, durs)
+                vocal_bonus = 0.30 * np.minimum(1.0, mean_e * 2.5)
+                scores = dp[k - 1, cands] + dur_pen + vocal_bonus
+                best_i = int(np.argmax(scores))
+                best_p = int(cands[best_i])
+                # 3) 边界声学起音得分 + 谷底回升得分 + 全局位置轻微锚定
+                if k < n_tok:
+                    pos_pen = -0.42 * (((t - exp_pos[k]) / anchor_sigma) ** 2)
+                    v_mul = 0.72 if is_pause_boundary else 0.38
+                    b_score = float(boundary_ac[t]) + v_mul * float(valley_cue[t]) + pos_pen
+                else:
+                    b_score = 0.0
+                dp[k, t] = float(scores[best_i]) + b_score
+                back[k, t] = best_p
+
+        # 回溯全局最优边界序列
+        if dp[n_tok, span] > neg_inf * 0.5:
+            rev = [span]
+            cur_t = span
+            for k in range(n_tok, 0, -1):
+                cur_t = int(back[k, cur_t])
+                if cur_t < 0:
+                    rev = None
+                    break
+                rev.append(cur_t)
+            if rev is not None and len(rev) == n_tok + 1:
+                rev.reverse()
+                boundaries = [v_start + x for x in rev]
+            else:
+                boundaries = [v_start + int(round(cum_w[k] * span)) for k in range(n_tok + 1)]
+        else:
+            boundaries = [v_start + int(round(cum_w[k] * span)) for k in range(n_tok + 1)]
+
+    # Step 4: 生成逐字时间戳 + 句尾拖音精修 + 严格不越界收口
     words = []
     onset_hits = 0
     for k, tok in enumerate(tokens):
         s_fr = boundaries[k]
         e_fr = max(s_fr + 2, boundaries[k + 1])
-        # 若该字是句尾或后接长空白，用干声 RMS 延续尾音至真正衰减
         if k == n_tok - 1:
-            tail_limit = min(len(seg_rms), nom_e + 18)
+            tail_limit = min(end_cap, nom_e + tail_allow)
             while e_fr < tail_limit and seg_rms[e_fr] >= vad_th * 0.85:
                 e_fr += 1
         if s_fr < len(seg_flux) and seg_flux[s_fr] >= 0.35:
             onset_hits += 1
         s_ms = (f0 + s_fr) * hop_ms
         e_ms = (f0 + e_fr) * hop_ms
-        words.append({'text': tok, 'start': int(round(s_ms)), 'end': int(round(max(s_ms + 40, e_ms)))})
+        words.append({'text': tok, 'start': int(round(s_ms)), 'end': int(round(max(s_ms + 35, e_ms)))})
 
-    # 单调递增与不越界收口
+    # 单调递增与跨句上限收口
     for k in range(len(words) - 1):
         if words[k]['end'] > words[k + 1]['start']:
-            words[k]['end'] = max(words[k]['start'] + 35, words[k + 1]['start'])
+            words[k]['end'] = max(words[k]['start'] + 30, words[k + 1]['start'])
+    if next_start_ms is not None and next_start_ms > line_start_ms and words:
+        if words[-1]['end'] > next_start_ms:
+            words[-1]['end'] = max(words[-1]['start'] + 35, int(next_start_ms))
+
     conf = min(0.98, 0.58 + 0.38 * (onset_hits / max(1, n_tok)))
     return words, round(conf, 3)
 
@@ -1021,7 +1194,7 @@ def run_align(audio_url=None, audio_base64=None, filename='track.mp3', lines=Non
     text_sig = hashlib.sha256(
         json.dumps([(int(l.get('start', 0)), str(l.get('text') or l.get('original') or '')) for l in lines], ensure_ascii=False).encode('utf-8')
     ).hexdigest()[:10]
-    cache_file = os.path.join(ALIGN_CACHE_DIR, f'{track_hash}_{text_sig}.json')
+    cache_file = os.path.join(ALIGN_CACHE_DIR, f'{track_hash}_{text_sig}_v3.json')
     try:
         if os.path.isfile(cache_file):
             with open(cache_file, 'r', encoding='utf-8') as f:
@@ -1058,9 +1231,13 @@ def run_align(audio_url=None, audio_base64=None, filename='track.mp3', lines=Non
                 stems, sep_eng = _separate_spectral_dsp(stereo, sr, mode='2stem', progress_cb=lambda p, m: upd(0.10 + p * 0.45, m))
                 voc_44 = stems['vocals'].mean(axis=0)
                 engine_tag = f'{sep_eng}+acoustic-dp'
-            # 下采样到 16kHz 供对齐分析
+            # 抗混叠盒式均值下采样到 ~16kHz（避免点抽样将高频镲片混叠进人声频带造成假起音）
             step = max(1, int(round(sr / 16000.0)))
-            vocal_mono = voc_44[::step].astype(np.float32)
+            if step > 1:
+                n_ds = len(voc_44) // step
+                vocal_mono = voc_44[:n_ds * step].reshape(n_ds, step).mean(axis=1).astype(np.float32)
+            else:
+                vocal_mono = voc_44.astype(np.float32)
             vocal_sr = int(round(sr / step))
             del stereo, stems, voc_44
             gc.collect()
@@ -1072,6 +1249,7 @@ def run_align(audio_url=None, audio_base64=None, filename='track.mp3', lines=Non
         aligned = []
         confs = []
         total_lines = len(lines)
+        prev_end_ms = 0
         for idx, ln in enumerate(lines):
             txt = str(ln.get('text') or ln.get('original') or '').strip()
             st = int(ln.get('start') or 0)
@@ -1081,19 +1259,28 @@ def run_align(audio_url=None, audio_base64=None, filename='track.mp3', lines=Non
                 en = min(total_ms, nxt if nxt > st else st + 4000)
             if not txt:
                 aligned.append({'start': st, 'end': en, 'text': '', 'words': []})
+                prev_end_ms = max(prev_end_ms, en)
                 continue
             toks = _tokenize_lyric_line(txt)
-            words, conf = _align_line_vocal_dp(toks, st, en, rms, flux, hop_ms)
+            next_start = nxt if (idx + 1 < total_lines and nxt > st) else None
+            words, conf = _align_line_vocal_dp(
+                toks, st, en, rms, flux, hop_ms,
+                prev_end_ms=min(prev_end_ms, st),
+                next_start_ms=next_start,
+            )
+            line_s = words[0]['start'] if words else st
+            line_e = words[-1]['end'] if words else en
             aligned.append({
-                'start': words[0]['start'] if words else st,
-                'end': words[-1]['end'] if words else en,
+                'start': line_s,
+                'end': line_e,
                 'text': txt,
                 'words': words,
                 'confidence': conf,
             })
+            prev_end_ms = line_e
             confs.append(conf)
-            if idx % 8 == 0:
-                upd(0.65 + 0.30 * ((idx + 1) / max(1, total_lines)), f'正在逐行强制对齐 {idx + 1}/{total_lines}')
+            if idx % 2 == 0 or idx + 1 == total_lines:
+                upd(0.65 + 0.33 * ((idx + 1) / max(1, total_lines)), f'正在逐行强制对齐 {idx + 1}/{total_lines}')
 
         avg_conf = round(sum(confs) / max(1, len(confs)), 3)
         elrc_text = _format_elrc(aligned)
