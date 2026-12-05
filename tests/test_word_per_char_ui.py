@@ -137,6 +137,9 @@ def main():
             def render_probe(mode):
                 return page.evaluate("""async (args) => {
                     const m = await import('/src/app/20-lyrics-render.js');
+                    /* 递增 playbackGeneration 取消启动期在途的默认歌在线歌词拉取，避免竞态覆写测试种子 */
+                    globalThis.initSongStarted = true;
+                    globalThis.playbackGeneration = (globalThis.playbackGeneration || 0) + 1;
                     const pc = document.querySelector('.player-container');
                     pc.className = 'player-container view-' + args.mode;
                     window.currentViewMode = args.mode;
