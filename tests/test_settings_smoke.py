@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """设置面板回归冒烟测试（200-settings-panel / 201-settings-ai / 202-settings-appearance 拆分回归）：
 1. 应用启动无致命控制台错误（ESM 链正常）；
-2. 打开设置面板 → 13 大 tab 逐个切换，每个 tab 只激活对应 settings-section；
+2. 打开设置面板 → 10 大 tab（3 组 × 10 页签）逐个切换，每个 tab 只激活对应 settings-section；
 3. switchSettingsTab 全局函数存在；
 4. initSettingsMisc 无异常执行：播放区滑块被初始赋值、歌词开关状态与 appSettings 同步；
 5. 遍历 tab 前后新增控制台错误为零（排除已知网络噪声）。
@@ -58,12 +58,12 @@ with sync_playwright() as p:
         return result;
     }""")
     check("switch-settings-tab-defined", page.evaluate("typeof window.switchSettingsTab === 'function'"))
-    check("tabs-13", len(ev["tabs"]) >= 11, f"tabs={len(ev['tabs'])} {ev['tabs']}")
+    check("tabs-10", len(ev["tabs"]) == 10, f"tabs={len(ev['tabs'])} {ev['tabs']}")
     for name, st in ev["perTab"].items():
         is_ok = (st["visible"] == [name]) and (st["active"] == name)
         check(f"tab-{name}-solo-active", is_ok, f"visible={st['visible']} active={st['active']}")
 
-    # —— 连点 13 次后必须全部收干净：不能有分区卡在 is-leaving（会一直盖在当前分区上）——
+    # —— 连点 10 次后必须全部收干净：不能有分区卡在 is-leaving（会一直盖在当前分区上）——
     page.wait_for_timeout(1500)
     settle = page.evaluate("""() => {
         const secs = Array.from(document.querySelectorAll('#settingsBody .settings-section'));
