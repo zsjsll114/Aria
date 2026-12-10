@@ -354,7 +354,18 @@
         .search-close:hover {
             background: rgba(255, 255, 255, 0.22);
             color: #fff;
-            transform: rotate(90deg) scale(1.08);
+            transform: scale(1.06);
+        }
+        .search-close:active,
+        .lyric-source-close:active,
+        .view-mode-close:active,
+        .st-close:active,
+        .ls-close:active,
+        .vr-close:active,
+        .plm-close:active,
+        .eq-close:active,
+        .aria-scguide-close:active {
+            transform: scale(0.94);
         }
 
         .search-modal .search-box {

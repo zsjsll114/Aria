@@ -228,11 +228,36 @@ function applyScopeAttr() {
 const COVER_EASE_IN = 'transform 0.9s cubic-bezier(0.22, 1.2, 0.36, 1)';
 const COVER_EASE_OUT = 'transform 0.7s cubic-bezier(0.33, 0, 0.2, 1)';
 
+function currentTranslateY(el) {
+    try {
+        const tf = getComputedStyle(el).transform;
+        if (!tf || tf === 'none') return 0;
+        if (typeof DOMMatrixReadOnly === 'function') {
+            const m = new DOMMatrixReadOnly(tf);
+            return Number.isFinite(m.m42) ? m.m42 : 0;
+        }
+        const match = /matrix\([^,]+,[^,]+,[^,]+,[^,]+,[^,]+,\s*([-\d.]+)\)/.exec(tf);
+        return match ? (parseFloat(match[1]) || 0) : 0;
+    } catch (e) { logCatch(TAG, e); return 0; }
+}
+
 function coverShiftToCenter() {
     const cover = q('.cover-area');
     if (!cover) return;
+    if (!getZenSettings().scopes.info) {
+        coverShiftReset();
+        return;
+    }
     const r = cover.getBoundingClientRect();
-    const dy = (window.innerHeight / 2) - (r.top + r.height / 2);
+    if (r.width <= 0 || r.height <= 0) return;
+    const pc = q('.player-container:not(.preview-player)');
+    const pcRect = pc ? pc.getBoundingClientRect() : null;
+    const targetCenterY = (pcRect && pcRect.height > 80)
+        ? (pcRect.top + pcRect.height / 2)
+        : (window.innerHeight / 2);
+    /* 减去当前已应用的 translateY，确保 resize 或动画中途重算时始终对齐原始中心而不跳回顶部 */
+    const naturalCenterY = (r.top + r.height / 2) - currentTranslateY(cover);
+    const dy = targetCenterY - naturalCenterY;
     cover.style.transition = COVER_EASE_IN;
     cover.style.transform = `translateY(${Math.round(dy)}px)`;
 }
@@ -242,6 +267,21 @@ function coverShiftReset() {
     if (!cover) return;
     cover.style.transition = COVER_EASE_OUT;
     cover.style.transform = '';
+}
+
+function closeZenPopovers() {
+    try {
+        const speedPop = q('.cover-speed-popover.visible');
+        if (speedPop) speedPop.classList.remove('visible');
+        const speedBtn = q('#coverEqBtn');
+        if (speedBtn) speedBtn.setAttribute('aria-expanded', 'false');
+        const moreMenu = q('#ariaStageMoreMenu.visible');
+        if (moreMenu) moreMenu.classList.remove('visible');
+        const moreBtn = q('#ariaStageMoreBtn');
+        if (moreBtn) moreBtn.setAttribute('aria-expanded', 'false');
+        const d = doc();
+        if (d && d.body) d.body.classList.remove('aria-stage-menu-open');
+    } catch (e) { logCatch(TAG, e); }
 }
 
 /* ---------- 顶栏收缩与专注按钮滑移（FLIP + 容器宽度过渡）----------
@@ -357,12 +397,13 @@ export function enterZen() {
     const cfg = getZenSettings();
     if (!activeScopeTokens(cfg).length) return false;
     if (hasBlockingModal()) return false;
+    closeZenPopovers();
     const snap = cfg.scopes.top ? captureTopBarMetrics() : null;
     if (snap && snap.bar) clearTopBarAnimStyles(snap.bar, snap.btn);
     applyScopeAttr();
     d.documentElement.classList.add(ZEN_CLASS);
     _zen = true;
-    coverShiftToCenter();
+    if (cfg.scopes.info) coverShiftToCenter();
     if (snap && snap.bar) animateTopBarTransition(snap, true);
     syncZenSettingsUI();
     return true;

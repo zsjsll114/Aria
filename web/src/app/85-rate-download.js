@@ -13,9 +13,20 @@ import { clampPracticeRate, practicePlanFor } from '../core/practiceRate.js';
 
 const RATE_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 
+function _emitRateChange() {
+            if (typeof window !== 'undefined') {
+                try {
+                    window.dispatchEvent(new CustomEvent('aria:rate-change', {
+                        detail: { rate: currentPlaybackRate, preservesPitch },
+                    }));
+                } catch (_e) { /* ignore */ }
+            }
+        }
+
 function applyPlaybackRate(rate) {
             currentPlaybackRate = rate;
             if (audio) audio.playbackRate = rate;
+            _emitRateChange();
         }
 
 function applyPreservesPitch(val) {
@@ -25,6 +36,7 @@ function applyPreservesPitch(val) {
                 if ('mozPreservesPitch' in audio) audio.mozPreservesPitch = val;
                 if ('webkitPreservesPitch' in audio) audio.webkitPreservesPitch = val;
             }
+            _emitRateChange();
         }
 
 applyPreservesPitch(true);

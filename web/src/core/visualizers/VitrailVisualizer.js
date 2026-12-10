@@ -462,13 +462,16 @@ export class VitrailVisualizer extends VisualizerBase {
             const st = Number(line.start ?? line.time ?? 0) / div;
             const ed = line.end != null ? Number(line.end) / div : st + 3.0;
             const span = Math.max(0.2, ed - st);
-            holdSec = st + Math.max(0.08, Math.min(span - 0.12, span * 0.72));
+            holdSec = st + Math.max(0.08, Math.min(span - 0.04, span * 0.92));
         }
         if (prevRunning) this.stop();
+        const prevFullReveal = Boolean(this._posterFullReveal);
+        this._posterFullReveal = true;
         this._posterHoldSec = holdSec;
         this._cameraSnapPending = true;
         this._renderCurrentFrame();
         return () => {
+            this._posterFullReveal = prevFullReveal;
             this._posterHoldSec = prevHold;
             this._cameraSnapPending = prevSnap;
             if (prevRunning && !this._destroyed) this.start();
@@ -814,7 +817,7 @@ export class VitrailVisualizer extends VisualizerBase {
 
         let preExitY = 0;
         let preExitZ = 0;
-        if (nextPair && !isPreview && nextPair.preLead > 0 && timeSec > (nextShot.startSec - nextPair.preLead)) {
+        if (!this._posterFullReveal && nextPair && !isPreview && nextPair.preLead > 0 && timeSec > (nextShot.startSec - nextPair.preLead)) {
             const uExit = clamp((timeSec - (nextShot.startSec - nextPair.preLead)) / nextPair.totalExit, 0, 1);
             const smoothU = smootherstep01(uExit);
             const exitEase = 1 - Math.pow(1 - smoothU, 1.35);
@@ -982,7 +985,11 @@ export class VitrailVisualizer extends VisualizerBase {
                 let charEnter;
                 let charZDrift = 0.0;
                 let charYDrift = 0.0;
-                if (isExiting) {
+                if (this._posterFullReveal) {
+                    charEnter = 1.0;
+                    charZDrift = 0.0;
+                    charYDrift = 0.0;
+                } else if (isExiting) {
                     charEnter = exitAlpha;
                 } else {
                     const delay = totalVisibleChars > 1
@@ -1010,7 +1017,7 @@ export class VitrailVisualizer extends VisualizerBase {
                 const cosA = Math.cos(arcTangentAngle);
                 const sinA = Math.sin(arcTangentAngle);
 
-                const prog = clamp((timeMs - it.start) / Math.max(60, it.end - it.start), 0, 1);
+                const prog = this._posterFullReveal ? 1.0 : clamp((timeMs - it.start) / Math.max(60, it.end - it.start), 0, 1);
 
                 // 未唱出的情感词也保留 58% 节制着色，唱后饱满点亮（对标 Folio）
                 let baseRgb = inkBaseRgb;

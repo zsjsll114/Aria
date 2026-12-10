@@ -136,8 +136,9 @@ function applyLyricFontSize(size) {
         }
 
 function applyLyricBlurLevel(level) {
-            const blurSteps = [0, 1.5, 3, 4.5, 6, 7.5, 9, 10.5, 12];
-            const opacitySteps = [1, 0.55, 0.45, 0.38, 0.32, 0.28, 0.24, 0.22, 0.20];
+            /* 柔和景深曲线：保持当前行视觉焦点，同时让上下邻近行清晰易读、不糊成灰雾 */
+            const blurSteps = [0, 0.7, 1.4, 2.2, 3.0, 3.8, 4.5, 5.2, 6.0];
+            const opacitySteps = [1, 0.78, 0.66, 0.56, 0.48, 0.42, 0.36, 0.32, 0.28];
             let css = '';
             for (let d = 0; d <= 8; d++) {
                 /* 远端行(d>=4)统一封顶在 d=4 档模糊半径，避免每次切行对 20+ 远端行重复重栅格化高斯滤波 */
@@ -388,7 +389,11 @@ function applyBackgroundSettings(modeOverride = null) {
                 /* ★ 2026-11-29 GPU 减负：全档位在 blur >= 18 时保持预烘焙位图 + filter: none */
                 if (wantBake && typeof generatePrebakedBlurBackground === 'function') {
                     const bakeSize = usePrebaked ? 160 : 256;
-                    const bakeSig = `${sourceUrl}|${b.blur}|${b.brightness}|${bakeSize}`;
+                    const isLightMode = typeof document !== 'undefined' && (
+                        document.documentElement.getAttribute('data-aria-mod-mode') === 'light'
+                        || Boolean(document.body && document.body.classList.contains('light-theme'))
+                    );
+                    const bakeSig = `${sourceUrl}|${b.blur}|${b.brightness}|${bakeSize}|${isLightMode ? 'L' : 'D'}`;
                     if (sourceUrl && active.dataset.bakedSig === bakeSig && alreadyBaked) {
                         if (active.style.filter !== 'none') active.style.filter = 'none';
                     } else if (sourceUrl) {
@@ -533,6 +538,19 @@ function setSettingValue(key, value) {
         }
 
 export { FONT_BASE_ORIGINAL, FONT_BASE_SUB, applyAllSettings, applyBackgroundSettings, applyHighlightColor, applyInterfaceSettings, applyLyricAlign, applyLyricBlurLevel, applyLyricFontSize, applyModeSettings, applyThemeColor, getSettingValue, setSettingValue };
+
+/* 监听深浅色模式切换（data-aria-mod-mode）：立即重烘封面模糊底图，保证浅色模式封面色彩通透明亮 */
+if (typeof document !== 'undefined' && typeof MutationObserver !== 'undefined') {
+    let _lastModThemeMode = document.documentElement.getAttribute('data-aria-mod-mode') || '';
+    const _bgModeObserver = new MutationObserver(() => {
+        const curMode = document.documentElement.getAttribute('data-aria-mod-mode') || '';
+        if (curMode !== _lastModThemeMode) {
+            _lastModThemeMode = curMode;
+            try { applyBackgroundSettings(); } catch (e) { logCatch('settingsFontsize', e); }
+        }
+    });
+    _bgModeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-aria-mod-mode'] });
+}
 
 /* ★ 自定义字体异步注册完成后的重放钩子（由 215-multilang-fonts 触发）：
    boot 时序 applyFontFamily 先于 IndexedDB 字体注册，自定义字体的

@@ -21,6 +21,7 @@ const { equalPowerGains, initCrossfader, armCrossfade, startCrossing, abortCross
     crossfaderPhase, crossfadeProgress, _resetCrossfaderForTest,
     CROSSFADER_ARMED, CROSSFADER_CROSSING } = await import('../../web/src/core/automix/crossfader.js');
 const { decideCrossfade } = await import('../../web/src/core/automix/decision.js');
+const { volumePercentToGain } = await import('../../web/src/utils/volumeCurve.js');
 
 function makeEl() {
     const listeners = new Map();
@@ -183,10 +184,11 @@ test('对拍速率：rate 写入 B 的 playbackRate + preservesPitch，按 A 实
     startCrossing();
     assert.equal(s.b.playbackRate, 1.02);
     assert.equal(s.b.preservesPitch, true);
-    /* T = A 真实时钟 4000ms：推进 1600ms 时 p=0.40 仍在对拍域内，volume=0.8*gainA(0.4) */
+    /* T = A 真实时钟 4000ms：推进 1600ms 时 p=0.40 仍在对拍域内，volume=volumePercentToGain(80)*gainA(0.4) */
     s.clock.advance(1600); s.clock.fireRaf();
     const g = equalPowerGains(1600 / 4000);
-    assert.ok(Math.abs(s.a.volume - 0.8 * g.gainA) < 1e-9, `A volume=${s.a.volume}`);
+    const expectedGain = volumePercentToGain(80);
+    assert.ok(Math.abs(s.a.volume - expectedGain * g.gainA) < 1e-9, `A volume=${s.a.volume}`);
     /* 过半程进入 Tempo Release：3800ms (p=0.95) 接近 1.0，满程完结后精准复位到 1.0 */
     s.clock.advance(2200); s.clock.fireRaf();
     assert.ok(s.b.playbackRate < 1.01 && s.b.playbackRate >= 1.0, `rate 应回弹趋向 1.0，实际 ${s.b.playbackRate}`);
@@ -268,4 +270,26 @@ test('B 的干预探针：交接点前忽略、交接点后 abort', () => {
     /* 越点后退化为立即完成，因此走的是 onSwapped 而不是 onAborted */
     assert.equal(s.events.swapped, 1);
     assert.equal(s.events.aborted.length, 0);
+});
+
+test('低音量切歌回归：25% 音量经 Automix 交叉后严格按对数曲线落位，绝不暴涨到线性 0.25', () => {
+    const prevVol = globalThis.volume;
+    try {
+        globalThis.volume = 25;
+        const s = setup({ overlapMs: 4000 });
+        const expected = volumePercentToGain(25);
+        assert.ok(expected < 0.01, `25% 对数增益应小于 0.01，实际 ${expected}`);
+        startCrossing();
+        s.clock.advance(2000); s.clock.fireRaf();
+        assert.ok(s.b.volume <= expected + 1e-6, `交叉中段 B 音量不得超出对数目标：${s.b.volume} > ${expected}`);
+        /* 交叉中途用户再次把音量压低到 15%：曲线与终态必须实时跟随 */
+        globalThis.volume = 15;
+        const expectedLow = volumePercentToGain(15);
+        s.clock.advance(2000); s.clock.fireRaf();
+        assert.equal(crossfaderPhase(), 'IDLE');
+        assert.ok(Math.abs(s.b.volume - expectedLow) < 1e-9, `终态 B 音量应严格等于 15% 对数增益 ${expectedLow}，实际 ${s.b.volume}`);
+    } finally {
+        if (prevVol === undefined) delete globalThis.volume;
+        else globalThis.volume = prevVol;
+    }
 });

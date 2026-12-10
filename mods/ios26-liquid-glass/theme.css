@@ -1,88 +1,110 @@
 /* ============================================================================
- * iOS 26 Liquid Glass v5.0 — True Apple Liquid Glass Materiality & Optics
+ * Liquid Glass v6.1 — Apple SwiftUI Liquid Glass HIG × bilalgursen/liquid-glass
  *
- * 双层光学合成体系：
- *  1. 悬浮玻璃层（侧栏 / 胶囊底栏 / 搜索胶囊 / 舞台媒控卡 / 工具药丸）采用高饱和
- *     通透毛玻璃 backdrop-filter: blur(14–26px) saturate(195%) + 顶沿晶透高光唇，
- *     让下方滚动卡片与专辑色彩柔和透色、同时保证前排文字与图标 100% 锐利清晰；
- *  2. 共享 WebGL2 画布 (#ariaLgWebglCanvas) 在单次 Draw 中为悬浮玻璃岛叠加 6–13.5px
- *     解析法线晶透微倒角折射、双角棚拍镜面边线与指针水晶流光（内部文字零遮挡）；
- *  3. 内容区严格遵循 Apple HIG System Fill（深色炭黑 / 浅色瓷白分组卡），并全量覆盖
- *     设置中心、视觉工坊及软件渲染/低性能浅色保护，彻底杜绝浅色黑卡与白字白底。
+ * 严格遵循 Apple SwiftUI Liquid Glass 人机界面指南（WWDC 2025 · iOS 26 / macOS 26 Tahoe）
+ * 并完整保留 bilalgursen/liquid-glass（MIT）WebGL2 折射光学与欠阻尼弹簧物理引擎：
+ *  1. 严格二层分离（Two-Layer Hierarchy）：
+ *     · 悬浮导航/控制层（NavigationSplitView 侧栏 / 顶栏搜索 / 底部胶囊 / 弹层 / 聚焦台）：
+ *       采用真实 Liquid Glass 材质 + WebGL2 7 采样光谱色散微倒角 + 1.22px 双向棚拍高光边；
+ *     · 内容层（歌单/歌曲画廊、曲目列表、设置中心 Inset Grouped 分组）：
+ *       严禁叠加重复玻璃模糊，统一采用 Apple 原生 systemGroupedBackground (#F2F2F7 / #000000)
+ *       与 secondarySystemGroupedBackground (#FFFFFF / #1C1C1E) + 0.5px 内缩发丝线，保障 60fps；
+ *  2. SwiftUI 同心圆角规范（ContainerRelativeShape: inner = outer - padding）：
+ *     · 弹层/聚焦台 28px · 悬浮侧栏 26px(pad 10 → 内项 14px/胶囊) · 媒体卡 20px(pad 8 → 封面 12px)
+ *     · Inset Grouped 分组容器 16px · 内联控件 10px · 胶囊/分段器/开关 9999px；
+ *  3. SwiftUI 原生排版与控件规范：
+ *     · .navigationTitle(.large) 30px Bold (-0.025em) · Section Header 12.5px secondaryLabel
+ *     · Toggle 系统绿 (#34C759 / #30D158) · Picker(.segmented) systemFill 槽 + 悬浮滑块透镜。
  * ============================================================================ */
 
-/* ==================== 1. 光学与色彩令牌（Apple Dark / Light / Tahoe Blue / Tinted） ==================== */
+/* ==================== 1. SwiftUI 语义色彩、同心圆角与光学令牌（Dark / Light） ==================== */
 html#ariaRoot {
   --lg-rail-w: 232px;
-  --lg-accent: #fa2d48;
-  --lg-accent-rgb: 250, 45, 72;
+  --lg-accent: #0A84FF;
+  --lg-accent-rgb: 10, 132, 255;
+  --lg-toggle-on: #30D158;
   --lg-tint-rgb: 255, 255, 255;
-  --lg-blur: 20px;
-  --lg-bright: 1.06;
+  --lg-blur: 10px;
+  --lg-bright: 1.04;
 
-  --lg-aura-1: 250, 45, 72;
+  /* SwiftUI ContainerRelativeShape 同心圆角层级 */
+  --lg-radius-sheet: 28px;
+  --lg-radius-sidebar: 26px;
+  --lg-radius-card: 20px;
+  --lg-radius-group: 16px;
+  --lg-radius-control: 10px;
+  --lg-radius-pill: 9999px;
+
+  --lg-aura-1: 10, 132, 255;
   --lg-aura-2: 94, 92, 230;
 
-  /* 内容画布（Apple Music Dark 原版深度炭黑） */
-  --lg-canvas-bg: #0a0c12;
-  --lg-canvas-elev: rgba(255, 255, 255, 0.052);
-  --lg-canvas-elev-hi: rgba(255, 255, 255, 0.095);
-  --lg-canvas-well: rgba(255, 255, 255, 0.082);
-  --lg-solid-surface: #151822;
-  --lg-solid-elev: #1d2130;
+  /* SwiftUI Dark 内容层（systemGroupedBackground / secondary / tertiary） */
+  --lg-canvas-bg: #000000;
+  --lg-solid-surface: #1c1c1e;
+  --lg-solid-elev: #2c2c2e;
+  --lg-canvas-elev: #1c1c1e;
+  --lg-canvas-elev-hi: #2c2c2e;
+  --lg-canvas-well: rgba(120, 120, 128, 0.24);
+  --lg-track-bg: #39393d;
 
-  /* 液态玻璃本体（丝滑晶透、高饱和彩光透射、零泥泞发灰） */
-  --lg-glass-fill: rgba(26, 30, 42, 0.44);
-  --lg-glass-fill-hi: rgba(42, 48, 66, 0.58);
-  --lg-glass-dock-fill: rgba(20, 23, 34, 0.54);
-  --lg-glass-stage-fill: rgba(24, 28, 40, 0.42);
-  --lg-glass-popover-fill: rgba(24, 27, 38, 0.76);
-  --lg-glass-lens-fill: rgba(255, 255, 255, 0.145);
+  /* SwiftUI Dark 悬浮玻璃层（Navigation / Chrome / Popover / Sheet 专用） */
+  --lg-glass-fill: rgba(36, 36, 40, 0.64);
+  --lg-glass-fill-hi: rgba(50, 50, 56, 0.76);
+  --lg-glass-dock-fill: rgba(32, 32, 36, 0.68);
+  --lg-glass-stage-fill: rgba(32, 34, 42, 0.56);
+  --lg-glass-popover-fill: rgba(34, 34, 38, 0.86);
+  --lg-glass-modal-fill: rgba(30, 30, 34, 0.88);
+  --lg-glass-lens-fill: #636366;
+  --lg-sidebar-selected: rgba(255, 255, 255, 0.13);
 
-  --lg-ink-1: rgba(255, 255, 255, 0.96);
-  --lg-ink-2: rgba(235, 239, 248, 0.72);
-  --lg-ink-3: rgba(210, 216, 232, 0.48);
+  /* SwiftUI Dark 语义文字与发丝分割线 */
+  --lg-ink-1: #ffffff;
+  --lg-ink-2: rgba(235, 235, 245, 0.60);
+  --lg-ink-3: rgba(235, 235, 245, 0.36);
 
-  --lg-hairline: rgba(255, 255, 255, 0.088);
-  --lg-glass-border: rgba(255, 255, 255, 0.19);
-  --lg-glass-border-hi: rgba(255, 255, 255, 0.36);
+  --lg-hairline: rgba(84, 84, 88, 0.45);
+  --lg-glass-border: rgba(255, 255, 255, 0.28);
+  --lg-glass-border-hi: rgba(255, 255, 255, 0.42);
 
-  /* 内容区标准 Apple System Fill 按键 */
-  --lg-btn-fill: rgba(255, 255, 255, 0.10);
-  --lg-btn-fill-hover: rgba(255, 255, 255, 0.16);
-  --lg-btn-fill-active: rgba(255, 255, 255, 0.22);
-  --lg-chrome-hover: rgba(255, 255, 255, 0.12);
+  /* SwiftUI systemFill 按钮与交互反馈 */
+  --lg-btn-fill: rgba(120, 120, 128, 0.24);
+  --lg-btn-fill-hover: rgba(120, 120, 128, 0.34);
+  --lg-btn-fill-active: rgba(120, 120, 128, 0.44);
+  --lg-chrome-hover: rgba(255, 255, 255, 0.09);
 
-  /* 多层柔光悬浮阴影 + 精致内高光唇 */
+  /* 悬浮玻璃层双层柔影（bilalgursen GlassCard SHADOW + SwiftUI 景深） */
   --lg-shadow-island:
-    inset 0 1px 0 rgba(255, 255, 255, 0.24),
-    inset 0 -0.5px 0 rgba(255, 255, 255, 0.08),
-    inset 0 0 0 0.5px rgba(255, 255, 255, 0.14),
-    0 18px 46px rgba(0, 0, 0, 0.42),
-    0 2px 10px rgba(0, 0, 0, 0.22);
-  --lg-shadow-pill:
-    inset 0 1px 0 rgba(255, 255, 255, 0.28),
-    inset 0 -0.5px 0 rgba(255, 255, 255, 0.09),
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.26),
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.18),
+    0 16px 36px rgba(0, 0, 0, 0.42),
+    0 24px 54px rgba(0, 0, 0, 0.28);
+  --lg-shadow-modal:
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.24),
     inset 0 0 0 0.5px rgba(255, 255, 255, 0.16),
-    0 16px 40px rgba(0, 0, 0, 0.42),
+    0 24px 64px rgba(0, 0, 0, 0.52);
+  --lg-shadow-pill:
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.28),
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.20),
+    0 12px 30px rgba(0, 0, 0, 0.38),
     0 2px 8px rgba(0, 0, 0, 0.22);
   --lg-shadow-lens:
-    inset 0 1px 0 rgba(255, 255, 255, 0.34),
-    inset 0 0 0 0.5px rgba(255, 255, 255, 0.16),
-    0 4px 14px rgba(0, 0, 0, 0.22);
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.24),
+    0 2px 8px rgba(0, 0, 0, 0.28);
+  --lg-shadow-group:
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.08);
 
   --lg-sheen: linear-gradient(
     162deg,
-    rgba(255, 255, 255, 0.13) 0%,
-    rgba(255, 255, 255, 0.03) 34%,
-    rgba(255, 255, 255, 0.00) 66%,
-    rgba(255, 255, 255, 0.055) 100%
+    rgba(255, 255, 255, 0.11) 0%,
+    rgba(255, 255, 255, 0.025) 36%,
+    rgba(255, 255, 255, 0.00) 68%,
+    rgba(255, 255, 255, 0.045) 100%
   );
   --lg-pill-sheen: linear-gradient(
     180deg,
-    rgba(255, 255, 255, 0.15) 0%,
-    rgba(255, 255, 255, 0.025) 48%,
-    rgba(255, 255, 255, 0.055) 100%
+    rgba(255, 255, 255, 0.13) 0%,
+    rgba(255, 255, 255, 0.02) 48%,
+    rgba(255, 255, 255, 0.045) 100%
   );
 
   --lg-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
@@ -91,74 +113,83 @@ html#ariaRoot {
   --lg-specular-color: rgba(255, 255, 255, 0.20);
 
   --titlebar-fg: var(--lg-ink-1);
-  --titlebar-hover-bg: rgba(255, 255, 255, 0.12);
+  --titlebar-hover-bg: rgba(255, 255, 255, 0.10);
 }
 
-/* --- Apple Music / macOS 26 Tahoe 原版浅色（清透瓷白玻璃 + 锐利深墨对比） --- */
+/* --- Apple SwiftUI Light 语义令牌（systemGroupedBackground #F2F2F7 / 纯白分组卡 #FFFFFF / 瓷晶玻璃） --- */
 html#ariaRoot[data-aria-mod-mode="light"] {
-  --lg-canvas-bg: #f2f4f8;
-  --lg-canvas-elev: rgba(255, 255, 255, 0.92);
-  --lg-canvas-elev-hi: #ffffff;
-  --lg-canvas-well: rgba(15, 23, 42, 0.065);
-  --lg-solid-surface: #f4f6fa;
-  --lg-solid-elev: #ffffff;
+  --lg-accent: #007AFF;
+  --lg-accent-rgb: 0, 122, 255;
+  --lg-toggle-on: #34C759;
 
-  --lg-glass-fill: rgba(255, 255, 255, 0.62);
-  --lg-glass-fill-hi: rgba(255, 255, 255, 0.82);
-  --lg-glass-dock-fill: rgba(255, 255, 255, 0.68);
-  --lg-glass-stage-fill: rgba(255, 255, 255, 0.56);
-  --lg-glass-popover-fill: rgba(252, 253, 255, 0.86);
-  --lg-glass-lens-fill: rgba(255, 255, 255, 0.92);
+  --lg-canvas-bg: #f2f2f7;
+  --lg-solid-surface: #ffffff;
+  --lg-solid-elev: #f9f9fb;
+  --lg-canvas-elev: #ffffff;
+  --lg-canvas-elev-hi: #f7f7fa;
+  --lg-canvas-well: rgba(118, 118, 128, 0.12);
+  --lg-track-bg: #e9e9ea;
 
-  --lg-ink-1: #16181d;
-  --lg-ink-2: rgba(22, 24, 29, 0.68);
-  --lg-ink-3: rgba(22, 24, 29, 0.45);
+  --lg-glass-fill: rgba(255, 255, 255, 0.74);
+  --lg-glass-fill-hi: rgba(255, 255, 255, 0.88);
+  --lg-glass-dock-fill: rgba(255, 255, 255, 0.78);
+  --lg-glass-stage-fill: rgba(255, 255, 255, 0.72);
+  --lg-glass-popover-fill: rgba(252, 252, 254, 0.90);
+  --lg-glass-modal-fill: rgba(252, 252, 254, 0.92);
+  --lg-glass-lens-fill: #ffffff;
+  --lg-sidebar-selected: rgba(255, 255, 255, 0.92);
 
-  --lg-hairline: rgba(15, 23, 42, 0.08);
-  --lg-glass-border: rgba(255, 255, 255, 0.82);
-  --lg-glass-border-hi: #ffffff;
+  --lg-ink-1: rgba(0, 0, 0, 0.92);
+  --lg-ink-2: rgba(60, 60, 67, 0.60);
+  --lg-ink-3: rgba(60, 60, 67, 0.36);
 
-  --lg-btn-fill: rgba(118, 118, 128, 0.11);
+  --lg-hairline: rgba(60, 60, 67, 0.14);
+  --lg-glass-border: rgba(0, 0, 0, 0.06);
+  --lg-glass-border-hi: rgba(255, 255, 255, 0.96);
+
+  --lg-btn-fill: rgba(118, 118, 128, 0.12);
   --lg-btn-fill-hover: rgba(118, 118, 128, 0.18);
   --lg-btn-fill-active: rgba(118, 118, 128, 0.25);
-  --lg-chrome-hover: rgba(15, 23, 42, 0.065);
+  --lg-chrome-hover: rgba(0, 0, 0, 0.05);
 
   --lg-shadow-island:
-    inset 0 1.2px 0 rgba(255, 255, 255, 0.96),
-    inset 0 -0.5px 0 rgba(15, 23, 42, 0.05),
-    inset 0 0 0 0.5px rgba(255, 255, 255, 0.72),
-    0 12px 34px rgba(15, 23, 42, 0.09),
-    0 2px 8px rgba(15, 23, 42, 0.05),
-    0 0 0 0.5px rgba(15, 23, 42, 0.06);
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.92),
+    0 14px 34px rgba(0, 0, 0, 0.075),
+    0 24px 52px rgba(0, 0, 0, 0.06),
+    0 0 0 0.5px rgba(0, 0, 0, 0.05);
+  --lg-shadow-modal:
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.92),
+    0 20px 56px rgba(0, 0, 0, 0.14),
+    0 0 0 0.5px rgba(0, 0, 0, 0.06);
   --lg-shadow-pill:
-    inset 0 1.2px 0 rgba(255, 255, 255, 0.98),
-    inset 0 -0.5px 0 rgba(15, 23, 42, 0.05),
-    inset 0 0 0 0.5px rgba(255, 255, 255, 0.76),
-    0 14px 36px rgba(15, 23, 42, 0.11),
-    0 2px 8px rgba(15, 23, 42, 0.05),
-    0 0 0 0.5px rgba(15, 23, 42, 0.07);
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.94),
+    0 10px 28px rgba(0, 0, 0, 0.08),
+    0 2px 6px rgba(0, 0, 0, 0.04),
+    0 0 0 0.5px rgba(0, 0, 0, 0.05);
   --lg-shadow-lens:
-    inset 0 1px 0 #ffffff,
-    0 3px 10px rgba(15, 23, 42, 0.08),
-    0 0 0 0.5px rgba(15, 23, 42, 0.06);
+    0 2px 6px rgba(0, 0, 0, 0.09),
+    0 0 0 0.5px rgba(0, 0, 0, 0.04);
+  --lg-shadow-group:
+    0 1px 2px rgba(0, 0, 0, 0.03),
+    0 0 0 0.5px rgba(0, 0, 0, 0.04);
 
   --lg-sheen: linear-gradient(
     162deg,
-    rgba(255, 255, 255, 0.74) 0%,
-    rgba(255, 255, 255, 0.18) 38%,
-    rgba(255, 255, 255, 0.06) 70%,
-    rgba(255, 255, 255, 0.36) 100%
+    rgba(255, 255, 255, 0.72) 0%,
+    rgba(255, 255, 255, 0.16) 38%,
+    rgba(255, 255, 255, 0.04) 70%,
+    rgba(255, 255, 255, 0.30) 100%
   );
   --lg-pill-sheen: linear-gradient(
     180deg,
-    rgba(255, 255, 255, 0.78) 0%,
-    rgba(255, 255, 255, 0.14) 50%,
-    rgba(255, 255, 255, 0.34) 100%
+    rgba(255, 255, 255, 0.76) 0%,
+    rgba(255, 255, 255, 0.12) 50%,
+    rgba(255, 255, 255, 0.28) 100%
   );
 
   --lg-specular-color: rgba(255, 255, 255, 0.72);
   --titlebar-fg: var(--lg-ink-1);
-  --titlebar-hover-bg: rgba(15, 23, 42, 0.06);
+  --titlebar-hover-bg: rgba(0, 0, 0, 0.05);
 }
 
 /* --- WebGL2 光学边环激活时：保留柔和悬浮外影，由 WebGL2 独占 0.0px 精确内切镜面细线 --- */
@@ -302,19 +333,19 @@ html#ariaRoot.aria-desktop {
 
 html#ariaRoot .aria-lg-small-source { opacity: 0 !important; }
 
-/* 环境极光底布与 Apple Music 洁净画布 */
+/* SwiftUI systemGroupedBackground 洁净底布（克制氛围光，确保实色分组卡片清晰分明） */
 html#ariaRoot body::before {
   background:
-    radial-gradient(ellipse 68% 56% at 14% 16%, rgba(var(--lg-aura-1), 0.22) 0%, transparent 62%),
-    radial-gradient(ellipse 60% 50% at 86% 24%, rgba(var(--lg-aura-2), 0.18) 0%, transparent 60%),
+    radial-gradient(ellipse 68% 54% at 14% 12%, rgba(var(--lg-aura-1), 0.11) 0%, transparent 60%),
+    radial-gradient(ellipse 58% 48% at 86% 20%, rgba(var(--lg-aura-2), 0.09) 0%, transparent 58%),
     var(--lg-canvas-bg) !important;
 }
 
 html#ariaRoot #ariaWsBackdrop.aria-ws-backdrop,
 html#ariaRoot.aria-bright-backdrop #ariaWsBackdrop.aria-ws-backdrop {
   background:
-    radial-gradient(58% 50% at 10% 14%, rgba(var(--lg-aura-1), 0.15) 0%, transparent 62%),
-    radial-gradient(52% 46% at 88% 18%, rgba(var(--lg-aura-2), 0.13) 0%, transparent 60%),
+    radial-gradient(56% 48% at 10% 10%, rgba(var(--lg-aura-1), 0.09) 0%, transparent 58%),
+    radial-gradient(50% 44% at 88% 16%, rgba(var(--lg-aura-2), 0.07) 0%, transparent 56%),
     var(--lg-canvas-bg) !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
@@ -323,26 +354,30 @@ html#ariaRoot.aria-bright-backdrop #ariaWsBackdrop.aria-ws-backdrop {
 html#ariaRoot[data-aria-mod-mode="light"] #ariaWsBackdrop.aria-ws-backdrop,
 html#ariaRoot[data-aria-mod-mode="light"].aria-bright-backdrop #ariaWsBackdrop.aria-ws-backdrop {
   background:
-    radial-gradient(62% 52% at 10% 14%, rgba(var(--lg-aura-1), 0.12) 0%, transparent 64%),
-    radial-gradient(56% 48% at 88% 18%, rgba(var(--lg-aura-2), 0.10) 0%, transparent 62%),
+    radial-gradient(58% 48% at 10% 10%, rgba(var(--lg-aura-1), 0.065) 0%, transparent 60%),
+    radial-gradient(52% 44% at 88% 16%, rgba(var(--lg-aura-2), 0.05) 0%, transparent 58%),
     var(--lg-canvas-bg) !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }
 
-/* 舞台背景氛围：浅色模式保留清晰丰富的专辑封面漫射色彩，仅叠加轻盈通透的日光玻璃柔雾，
-   让封面质感完整透出，同时确保任意暗色专辑封面下深墨字仍保持高对比清晰可读；
-   所有暗色画布 3D 视觉器保留各自设计配色，绝不强涂黑字！ */
-html#ariaRoot[data-aria-mod-mode="light"]:not(.is-software-renderer) body:not(.perf-low):not(.perf-minimal) .blur-background {
-  filter: blur(54px) brightness(1.20) saturate(1.42) !important;
-  opacity: 0.78 !important;
+/* 舞台背景氛围：仅作用于 .visible 层且不二次模糊 .is-prebaked，完整保留专辑封面漫射色彩，
+   仅叠轻盈通透日光玻璃柔雾，保障任意专辑封面下上下行深墨歌词清晰可读 */
+html#ariaRoot[data-aria-mod-mode="light"]:not(.is-software-renderer) body:not(.perf-low):not(.perf-minimal) .blur-background.visible.is-prebaked {
+  filter: brightness(1.06) saturate(1.20) !important;
+  opacity: 0.90 !important;
 }
 
-html#ariaRoot[data-aria-mod-mode="light"].is-software-renderer .blur-background,
-html#ariaRoot[data-aria-mod-mode="light"] body.perf-low .blur-background,
-html#ariaRoot[data-aria-mod-mode="light"] body.perf-minimal .blur-background {
-  filter: brightness(1.20) saturate(1.28) !important;
-  opacity: 0.72 !important;
+html#ariaRoot[data-aria-mod-mode="light"]:not(.is-software-renderer) body:not(.perf-low):not(.perf-minimal) .blur-background.visible:not(.is-prebaked) {
+  filter: blur(48px) brightness(1.08) saturate(1.38) !important;
+  opacity: 0.90 !important;
+}
+
+html#ariaRoot[data-aria-mod-mode="light"].is-software-renderer .blur-background.visible,
+html#ariaRoot[data-aria-mod-mode="light"] body.perf-low .blur-background.visible,
+html#ariaRoot[data-aria-mod-mode="light"] body.perf-minimal .blur-background.visible {
+  filter: brightness(1.06) saturate(1.20) !important;
+  opacity: 0.86 !important;
 }
 
 /* 浅色模式下为经典歌词舞台叠加通透日光轻雾（不抹平封面色彩），并撤掉 flyin 默认暗幕 */
@@ -350,43 +385,43 @@ html#ariaRoot[data-aria-mod-mode="light"] .player-container.view-cover:not(.prev
 html#ariaRoot[data-aria-mod-mode="light"] .player-container.view-lyrics:not(.preview-player),
 html#ariaRoot[data-aria-mod-mode="light"] .player-container.view-flyin:not(.preview-player),
 html#ariaRoot[data-aria-mod-mode="light"] .player-container.view-wordcloud:not(.preview-player) {
-  background: radial-gradient(ellipse 84% 72% at 50% 42%, rgba(255, 255, 255, 0.34) 0%, rgba(244, 247, 254, 0.52) 100%) !important;
+  background: radial-gradient(ellipse 84% 72% at 50% 42%, rgba(255, 255, 255, 0.14) 0%, rgba(244, 247, 254, 0.28) 100%) !important;
 }
 
 html#ariaRoot[data-aria-mod-mode="light"] .player-container.view-flyin:not(.preview-player)::before {
-  background: linear-gradient(135deg, rgba(255, 255, 255, 0.24), rgba(242, 246, 255, 0.20)) !important;
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.18), rgba(242, 246, 255, 0.16)) !important;
 }
 
 html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .line:not(.active) .lrc-original,
 html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .line:not(.active) .word,
 html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .line:not(.active) .word-highlight,
 html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .lyric-line:not(.active) {
-  color: rgba(16, 20, 30, 0.86) !important;
-  text-shadow: 0 1px 8px rgba(255, 255, 255, 0.65) !important;
+  color: rgba(14, 18, 28, 0.92) !important;
+  text-shadow: 0 1px 10px rgba(255, 255, 255, 0.78) !important;
 }
 
-/* 浅色模式下 .line 已由 blur-d* 承担距离透明度，拉高近景可读性防止双重乘法过淡 */
-html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line:not(.active) { opacity: 0.56; }
-html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line.blur-d1 { opacity: 0.72; }
-html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line.blur-d2 { opacity: 0.60; }
-html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line.blur-d3 { opacity: 0.50; }
-html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line.blur-d4 { opacity: 0.42; }
-html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line.blur-d5 { opacity: 0.36; }
+/* 浅色模式下显著拉升上下相邻歌词行可读性（覆盖动态 blur-style 过低透明度） */
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line:not(.active) { opacity: 0.68; }
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line.blur-d1 { opacity: 0.84 !important; }
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line.blur-d2 { opacity: 0.72 !important; }
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line.blur-d3 { opacity: 0.62 !important; }
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line.blur-d4 { opacity: 0.52 !important; }
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line.blur-d5 { opacity: 0.44 !important; }
 html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line:hover { background-color: rgba(16, 20, 30, 0.06); }
 html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line-time {
-  background-color: rgba(16, 20, 30, 0.12);
-  color: rgba(16, 20, 30, 0.88);
+  background-color: rgba(16, 20, 30, 0.14);
+  color: rgba(16, 20, 30, 0.92);
 }
 
 html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .line.active .word,
 html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .line.active .word.active {
-  color: rgba(16, 20, 30, 0.52) !important;
-  text-shadow: 0 1px 10px rgba(255, 255, 255, 0.65) !important;
+  color: rgba(16, 20, 30, 0.62) !important;
+  text-shadow: 0 1px 10px rgba(255, 255, 255, 0.76) !important;
 }
 
 html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .line.active .word:not(.word-emotion) > .word-highlight {
   color: #10131a !important;
-  text-shadow: 0 1px 12px rgba(255, 255, 255, 0.80) !important;
+  text-shadow: 0 1px 12px rgba(255, 255, 255, 0.84) !important;
 }
 
 html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .line.active .word:not(.word-emotion) > .word-highlight:not(.rtl-highlight) {
@@ -398,14 +433,14 @@ html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .vie
 html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .lyric-line.active,
 html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .lyric-line.active .lyric-char {
   color: #10131a !important;
-  text-shadow: 0 1px 12px rgba(255, 255, 255, 0.80) !important;
+  text-shadow: 0 1px 12px rgba(255, 255, 255, 0.84) !important;
 }
 
 html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .line .lrc-translation,
 html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .line .lrc-romaji,
 html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .lyric-line .lyric-translation {
-  color: rgba(18, 22, 32, 0.72) !important;
-  text-shadow: 0 1px 8px rgba(255, 255, 255, 0.55) !important;
+  color: rgba(16, 20, 32, 0.82) !important;
+  text-shadow: 0 1px 10px rgba(255, 255, 255, 0.72) !important;
 }
 
 /* ==================== 3. 悬浮液态玻璃顶栏（独立导航胶囊 + 搜索药丸） ==================== */
@@ -556,7 +591,7 @@ html#ariaRoot .aria-drop-row.is-selected { background: var(--lg-canvas-elev-hi) 
 html#ariaRoot .aria-drop-hot-no,
 html#ariaRoot .aria-drop-tag { color: var(--lg-accent) !important; font-weight: 600 !important; }
 
-/* ==================== 4. macOS 26 Tahoe 悬浮液态玻璃侧栏 & iPadOS 26 极简导轨 ==================== */
+/* ==================== 4. macOS 26 Tahoe 悬浮液态玻璃侧栏（SwiftUI NavigationSplitView） ==================== */
 html#ariaRoot #ariaWsRail.aria-ws-rail::before,
 html#ariaRoot #ariaWsRail .aria-ws-rail-wing-clip,
 html#ariaRoot #ariaWsRail .aria-ws-rail-wing {
@@ -567,14 +602,14 @@ html#ariaRoot #ariaWsRail.aria-ws-rail {
   left: 14px !important;
   top: calc(var(--titlebar-height, 54px) + 6px) !important;
   bottom: 16px !important;
-  border-radius: 28px !important;
+  border-radius: var(--lg-radius-sidebar, 26px) !important;
   background-color: var(--lg-glass-fill) !important;
   background-image: var(--lg-sheen) !important;
   backdrop-filter: blur(var(--lg-blur)) saturate(195%) brightness(var(--lg-bright)) !important;
   -webkit-backdrop-filter: blur(var(--lg-blur)) saturate(195%) brightness(var(--lg-bright)) !important;
   border: none !important;
   box-shadow: var(--lg-shadow-island) !important;
-  padding: 12px 9px !important;
+  padding: 10px 8px !important;
   overflow: hidden !important;
   contain: layout style;
   transition: box-shadow 200ms ease !important;
@@ -583,27 +618,27 @@ html#ariaRoot #ariaWsRail.aria-ws-rail {
 html#ariaRoot body.aria-hub-open #ariaWsRail.aria-ws-rail {
   width: var(--lg-rail-w, 232px) !important;
   bottom: 16px !important;
-  padding: 12px 9px !important;
+  padding: 10px 8px !important;
   backdrop-filter: blur(var(--lg-blur)) saturate(195%) brightness(var(--lg-bright)) !important;
   -webkit-backdrop-filter: blur(var(--lg-blur)) saturate(195%) brightness(var(--lg-bright)) !important;
 }
 
 html#ariaRoot body.aria-ws-ready:not(.aria-hub-open) #ariaWsRail.aria-ws-rail:not(.aria-rail-peek) {
   width: 58px !important;
-  padding: 12px 9px !important;
-  border-radius: 28px !important;
+  padding: 10px 8px !important;
+  border-radius: var(--lg-radius-sidebar, 26px) !important;
 }
 
 html#ariaRoot body.aria-ws-ready:not(.aria-hub-open) #ariaWsRail.aria-ws-rail.aria-rail-peek {
   width: 232px !important;
-  padding: 12px 9px !important;
-  border-radius: 28px !important;
+  padding: 10px 8px !important;
+  border-radius: var(--lg-radius-sidebar, 26px) !important;
 }
 
 html#ariaRoot body.aria-ws-ready:not(.aria-hub-open) #ariaWsRail.aria-ws-rail.is-rail-closing {
   width: 58px !important;
-  padding: 12px 9px !important;
-  border-radius: 28px !important;
+  padding: 10px 8px !important;
+  border-radius: var(--lg-radius-sidebar, 26px) !important;
   overflow: hidden !important;
 }
 
@@ -620,20 +655,20 @@ html#ariaRoot[data-aria-mod-bottombar="glass-dock"] body.aria-hub-open #ariaWsRa
 html#ariaRoot .aria-ws-rail-gtitle {
   color: var(--lg-ink-3) !important;
   font-weight: 600 !important;
-  font-size: 11px;
-  letter-spacing: 0.04em;
-  padding: 0 12px;
+  font-size: 11.5px !important;
+  letter-spacing: 0.02em;
+  padding: 8px 12px 3px;
 }
 
-html#ariaRoot .aria-ws-rail-gtitle::after { background: var(--lg-hairline) !important; }
+html#ariaRoot .aria-ws-rail-gtitle::after { display: none !important; }
 
-/* 侧栏选中项指示胶囊：macOS 26 Tahoe / iPadOS 26 标志性弹簧滑动高亮药丸（严守 z-index: 0 位于图标下方） */
+/* 侧栏选中项指示胶囊：SwiftUI NavigationSplitView 同心圆角高亮药丸（严守 z-index: 0 位于图标下方） */
 html#ariaRoot .aria-ws-rail-indicator {
-  height: 40px !important;
-  border-radius: 9999px !important;
+  height: 38px !important;
+  border-radius: 16px !important;
   z-index: 0 !important;
-  background-color: var(--lg-glass-lens-fill) !important;
-  background-image: var(--lg-pill-sheen) !important;
+  background-color: var(--lg-sidebar-selected) !important;
+  background-image: none !important;
   box-shadow: var(--lg-shadow-lens) !important;
   clip-path: none !important;
   will-change: transform;
@@ -676,10 +711,10 @@ html#ariaRoot .aria-ws-rail-item.active::before { display: none !important; }
 html#ariaRoot .aria-ws-rail-item,
 html#ariaRoot body.aria-hub-open .aria-ws-rail-item,
 html#ariaRoot #ariaWsRail.aria-rail-peek .aria-ws-rail-item {
-  height: 40px;
-  padding: 0 11px;
-  gap: 11px;
-  border-radius: 9999px !important;
+  height: 38px;
+  padding: 0 12px;
+  gap: 10px;
+  border-radius: 16px !important;
   color: var(--lg-ink-2) !important;
   font-size: 13.5px;
   font-weight: 500 !important;
@@ -688,10 +723,20 @@ html#ariaRoot #ariaWsRail.aria-rail-peek .aria-ws-rail-item {
 
 html#ariaRoot .aria-ws-rail-item:focus:not(:focus-visible) { outline: none !important; box-shadow: none !important; }
 html#ariaRoot .aria-ws-rail-item:hover { background: var(--lg-chrome-hover) !important; color: var(--lg-ink-1) !important; }
-html#ariaRoot .aria-ws-rail-item.active { background: var(--lg-glass-lens-fill) !important; color: var(--lg-accent) !important; font-weight: 600 !important; }
+html#ariaRoot .aria-ws-rail-item.active { background: var(--lg-sidebar-selected) !important; color: var(--lg-ink-1) !important; font-weight: 600 !important; }
 html#ariaRoot .aria-ws-rail-scroll.has-indicator .aria-ws-rail-item.active { background: transparent !important; }
 html#ariaRoot .aria-ws-rail-item.active .aria-ws-rail-ico { color: var(--lg-accent) !important; }
-html#ariaRoot .aria-ws-rail-foot { border-top-color: var(--lg-hairline) !important; padding-top: 8px; }
+html#ariaRoot .aria-ws-rail-foot { border-top: 0.5px solid var(--lg-hairline) !important; padding-top: 8px; }
+html#ariaRoot .aria-ws-rail-foot .aria-ws-rail-item.active {
+  background: var(--lg-sidebar-selected) !important;
+  color: var(--lg-accent) !important;
+  box-shadow: var(--lg-shadow-lens) !important;
+  font-weight: 600 !important;
+}
+html#ariaRoot[data-aria-mod-mode="light"] .aria-ws-rail-foot .aria-ws-rail-item.active {
+  background: rgba(var(--lg-accent-rgb), 0.11) !important;
+  box-shadow: inset 0 0 0 0.5px rgba(var(--lg-accent-rgb), 0.18) !important;
+}
 
 /* 84px iPadOS 26 悬浮极简图标导轨：紧凑节律确保 840px 视口完整展示 12 项 + 设置零裁切，保留弹簧滑动指示胶囊 */
 html#ariaRoot[data-aria-mod-rail="floating-rail"] body.aria-ws-ready #ariaWsRail.aria-ws-rail,
@@ -716,7 +761,7 @@ html#ariaRoot[data-aria-mod-rail="floating-rail"] body.aria-ws-ready .aria-ws-ra
 }
 html#ariaRoot[data-aria-mod-rail="floating-rail"] body.aria-ws-ready .aria-ws-rail-gtitle { height: 7px !important; padding: 0 !important; margin: 3px 0 !important; }
 html#ariaRoot[data-aria-mod-rail="floating-rail"] body.aria-ws-ready .aria-ws-rail-gtitle-txt { display: none !important; }
-html#ariaRoot[data-aria-mod-rail="floating-rail"] body.aria-ws-ready .aria-ws-rail-gtitle::after { opacity: 0.7 !important; transform: scaleX(1) !important; left: 22px !important; width: 28px !important; }
+html#ariaRoot[data-aria-mod-rail="floating-rail"] body.aria-ws-ready .aria-ws-rail-gtitle::after { display: block !important; background: var(--lg-hairline) !important; opacity: 0.7 !important; transform: scaleX(1) !important; left: 22px !important; width: 28px !important; }
 
 html#ariaRoot[data-aria-mod-rail="floating-rail"] body.aria-ws-ready .aria-ws-rail-item,
 html#ariaRoot[data-aria-mod-rail="floating-rail"] body.aria-ws-ready #ariaWsRail.aria-rail-peek .aria-ws-rail-item {
@@ -875,22 +920,45 @@ html#ariaRoot body.aria-ws-ready #searchOverlay > .search-modal > .search-modal-
 html#ariaRoot body.aria-ws-ready #audioRecognizeOverlay > .audio-recognize-modal > .search-modal-header,
 html#ariaRoot body.aria-ws-ready #lyricSearchOverlay > .search-modal > .ls-head,
 html#ariaRoot body.aria-ws-ready #settingsOverlay > .settings-panel > .settings-header {
-  height: 62px !important;
-  min-height: 62px !important;
-  padding: 0 28px !important;
+  height: 68px !important;
+  min-height: 68px !important;
+  padding: 6px 28px 2px !important;
   background: transparent !important;
-  border-bottom: 1px solid var(--lg-hairline) !important;
+  border-bottom: none !important;
 }
 
-html#ariaRoot body.aria-ws-ready .search-modal-header .favorites-title,
+/* SwiftUI .navigationTitle(.large) 大标题排版（仅作用于全屏子页，不撑大独立弹窗标题） */
+html#ariaRoot body.aria-ws-ready .search-modal:not(.aria-feature-modal):not(.dw-modal) .search-modal-header .favorites-title,
 html#ariaRoot body.aria-ws-ready .search-modal-header .stats-title,
 html#ariaRoot body.aria-ws-ready #lyricSearchOverlay .ls-title,
 html#ariaRoot body.aria-ws-ready #settingsOverlay .settings-title,
 html#ariaRoot .aria-ws-subpage-title {
-  font-size: 24px !important;
+  font-size: 30px !important;
   font-weight: 700 !important;
-  letter-spacing: -0.03em;
+  line-height: 1.16 !important;
+  letter-spacing: -0.025em !important;
   color: var(--lg-ink-1) !important;
+}
+
+/* SwiftUI scrollEdgeEffectStyle(.soft)：内容滚至悬浮底栏下方时柔和羽化过渡（零回流固定伪层） */
+html#ariaRoot body.aria-ws-ready #rankingsOverlay::after,
+html#ariaRoot body.aria-ws-ready #hotPlaylistsOverlay::after,
+html#ariaRoot body.aria-ws-ready #modMarketplaceOverlay::after,
+html#ariaRoot body.aria-ws-ready #playlistsOverlay::after,
+html#ariaRoot body.aria-ws-ready #favoritesOverlay::after,
+html#ariaRoot body.aria-ws-ready #recentOverlay::after,
+html#ariaRoot body.aria-ws-ready #statsOverlay::after,
+html#ariaRoot body.aria-ws-ready #searchOverlay::after,
+html#ariaRoot body.aria-ws-ready #settingsOverlay::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 108px;
+  pointer-events: none;
+  z-index: 4;
+  background: linear-gradient(180deg, transparent 0%, color-mix(in srgb, var(--lg-canvas-bg) 78%, transparent) 72%, var(--lg-canvas-bg) 100%);
 }
 
 html#ariaRoot body.aria-ws-ready.aria-hub-open #viewModeOverlay,
@@ -1252,7 +1320,7 @@ html#ariaRoot body.perf-minimal .player-container .bottom-control-bar {
   box-shadow: var(--lg-shadow-pill) !important;
 }
 
-/* ==================== 8. 分段控制器 / 开关 / 按钮 / Chips / 表单 ==================== */
+/* ==================== 8. SwiftUI 原生控件：Picker(.segmented) / Button / Toggle / Form ==================== */
 html#ariaRoot body.aria-ws-ready #rankingsOverlay .rank-source-toggle,
 html#ariaRoot body.aria-ws-ready #hotPlaylistsOverlay .hp-source-toggle,
 html#ariaRoot body.aria-ws-ready #modMarketplaceOverlay .mm-tab-toggle,
@@ -1260,14 +1328,14 @@ html#ariaRoot body.aria-ws-ready #searchOverlay .source-toggle,
 html#ariaRoot body.aria-ws-ready #audioRecognizeOverlay .source-toggle,
 html#ariaRoot .artist-tabs,
 html#ariaRoot .rank-tabs {
-  background-color: var(--lg-glass-fill) !important;
-  background-image: var(--lg-pill-sheen) !important;
-  backdrop-filter: blur(var(--lg-blur)) saturate(195%) brightness(var(--lg-bright)) !important;
-  -webkit-backdrop-filter: blur(var(--lg-blur)) saturate(195%) brightness(var(--lg-bright)) !important;
+  background-color: var(--lg-canvas-well) !important;
+  background-image: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
   border: none !important;
   border-radius: 9999px !important;
-  padding: 4px !important;
-  box-shadow: var(--lg-shadow-lens) !important;
+  padding: 3px !important;
+  box-shadow: none !important;
 }
 
 html#ariaRoot .aria-seg-thumb {
@@ -1281,6 +1349,7 @@ html#ariaRoot .artist-tab,
 html#ariaRoot .rank-tab {
   color: var(--lg-ink-2) !important;
   font-weight: 500 !important;
+  font-size: 13px !important;
   border-radius: 9999px !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
@@ -1293,8 +1362,6 @@ html#ariaRoot .rank-tab.active {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }
-html#ariaRoot[data-aria-mod-mode="light"] .source-btn.active,
-html#ariaRoot[data-aria-mod-mode="light"] .artist-tab.active { color: var(--lg-accent) !important; }
 
 /* Apple HIG 内容区标准按钮 */
 html#ariaRoot .setting-btn,
@@ -1338,6 +1405,50 @@ html#ariaRoot .hp-action-btn:active,
 html#ariaRoot .aria-dialog-btn:active {
   background: var(--lg-btn-fill-active) !important;
   transform: scale(0.97);
+}
+
+html#ariaRoot .setting-btn.active {
+  background: var(--lg-accent) !important;
+  color: #ffffff !important;
+  font-weight: 600 !important;
+}
+
+/* SwiftUI Settings Picker(.segmented)：统一包裹外槽 + 清晰悬浮激活药丸（支持过渡模式等分段组） */
+html#ariaRoot .setting-btn-group,
+html#ariaRoot .setting-control:has(> .setting-btn[data-val]) {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 2px !important;
+  padding: 3px !important;
+  border-radius: 9999px !important;
+  background: var(--lg-canvas-well) !important;
+  border: none !important;
+}
+
+html#ariaRoot .setting-btn-group > .setting-btn,
+html#ariaRoot .setting-control:has(> .setting-btn[data-val]) > .setting-btn {
+  background: transparent !important;
+  color: var(--lg-ink-2) !important;
+  border: none !important;
+  box-shadow: none !important;
+  padding: 5px 12px !important;
+  font-size: 12.5px !important;
+  font-weight: 500 !important;
+  border-radius: 9999px !important;
+}
+
+html#ariaRoot .setting-btn-group > .setting-btn:hover,
+html#ariaRoot .setting-control:has(> .setting-btn[data-val]) > .setting-btn:hover {
+  background: transparent !important;
+  color: var(--lg-ink-1) !important;
+}
+
+html#ariaRoot .setting-btn-group > .setting-btn.active,
+html#ariaRoot .setting-control:has(> .setting-btn[data-val]) > .setting-btn.active {
+  background: var(--lg-glass-lens-fill) !important;
+  color: var(--lg-ink-1) !important;
+  font-weight: 600 !important;
+  box-shadow: var(--lg-shadow-lens) !important;
 }
 
 html#ariaRoot .mm-btn.is-primary,
@@ -1400,53 +1511,58 @@ html#ariaRoot .mm-chip.active {
   box-shadow: none !important;
 }
 
-/* iOS 26 开关 */
+/* SwiftUI Toggle（严格遵循 Apple HIG 系统绿 #34C759 / #30D158 与无硬边轨道） */
 html#ariaRoot .toggle-switch,
-html#ariaRoot .mm-switch { width: 54px !important; height: 28px !important; border-radius: 9999px !important; }
+html#ariaRoot .mm-switch {
+  width: 48px !important;
+  height: 28px !important;
+  border-radius: 9999px !important;
+  background: transparent !important;
+}
 
 html#ariaRoot .setting-toggle {
-  background: var(--lg-canvas-well) !important;
-  border: 1px solid var(--lg-hairline) !important;
-}
-html#ariaRoot[data-aria-mod-mode="light"] .setting-toggle:not(.on) {
-  background: rgba(120, 120, 128, 0.24) !important;
-  border-color: rgba(15, 23, 42, 0.08) !important;
+  width: 48px !important;
+  height: 28px !important;
+  border-radius: 9999px !important;
+  background: var(--lg-track-bg) !important;
+  border: none !important;
+  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.06) !important;
 }
 html#ariaRoot .setting-toggle.on {
-  background: linear-gradient(135deg, #34d363, #28be54) !important;
-  border-color: rgba(255, 255, 255, 0.28) !important;
+  background: var(--lg-toggle-on) !important;
+  border: none !important;
 }
 
 html#ariaRoot .toggle-slider,
 html#ariaRoot .mm-switch span {
-  background: var(--lg-canvas-well) !important;
-  border: 1px solid var(--lg-hairline) !important;
+  background: var(--lg-track-bg) !important;
+  border: none !important;
   border-radius: 9999px !important;
-  transition: background 240ms ease, border-color 240ms ease !important;
+  transition: background-color 220ms ease !important;
 }
 
 html#ariaRoot .toggle-slider::before,
 html#ariaRoot .mm-switch span::before {
-  width: 26px !important;
-  height: 22px !important;
+  width: 24px !important;
+  height: 24px !important;
   left: 2px !important;
   top: 2px !important;
   bottom: auto !important;
   border-radius: 9999px !important;
   background: #ffffff !important;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22) !important;
-  transition: transform 320ms var(--lg-spring) !important;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.20), 0 0.5px 1.5px rgba(0, 0, 0, 0.12) !important;
+  transition: transform 280ms var(--lg-spring) !important;
 }
 
 html#ariaRoot .toggle-switch input:checked + .toggle-slider,
 html#ariaRoot .mm-switch input:checked + span {
-  background: linear-gradient(135deg, #34d363, #28be54) !important;
-  border-color: rgba(255, 255, 255, 0.32) !important;
+  background: var(--lg-toggle-on) !important;
+  border: none !important;
 }
 
 html#ariaRoot .toggle-switch input:checked + .toggle-slider::before,
 html#ariaRoot .mm-switch input:checked + span::before {
-  transform: translateX(22px) !important;
+  transform: translateX(20px) !important;
 }
 
 /* 输入框与下拉菜单 */
@@ -1465,6 +1581,10 @@ html#ariaRoot .appearance-font-select {
   border: 1px solid var(--lg-hairline) !important;
   border-radius: 14px !important;
   color: var(--lg-ink-1) !important;
+}
+
+html#ariaRoot .setting-dropdown-trigger::after {
+  border-top-color: var(--lg-ink-2) !important;
 }
 
 html#ariaRoot .settings-nav-search { border-radius: 9999px !important; }
@@ -1505,11 +1625,11 @@ html#ariaRoot .setting-dropdown-item:hover { background: var(--lg-chrome-hover) 
 html#ariaRoot .setting-dropdown-item.selected { background: rgba(var(--lg-accent-rgb), 0.16) !important; color: var(--lg-accent) !important; font-weight: 600 !important; }
 html#ariaRoot input[type="range"] { accent-color: var(--lg-accent); }
 
-/* ==================== 9. 设置中心 & 视觉工坊（全量深/浅 & 软件渲染 100% 适配） ==================== */
+/* ==================== 9. 设置中心（SwiftUI ListStyle(.insetGrouped)）& 视觉工坊 ==================== */
 html#ariaRoot .settings-nav {
   background: transparent !important;
-  border-right: 1px solid var(--lg-hairline) !important;
-  padding: 12px 10px 136px !important;
+  border-right: 0.5px solid var(--lg-hairline) !important;
+  padding: 10px 10px 136px !important;
   height: 100% !important;
   min-height: 100% !important;
   align-self: stretch !important;
@@ -1517,34 +1637,69 @@ html#ariaRoot .settings-nav {
 }
 
 html#ariaRoot .settings-body { color: var(--lg-ink-1) !important; }
-html#ariaRoot .settings-nav-group-title { color: var(--lg-ink-3) !important; font-weight: 600 !important; }
-html#ariaRoot .settings-nav .settings-tab { border-radius: 9999px !important; color: var(--lg-ink-2) !important; font-weight: 500 !important; }
+html#ariaRoot .settings-nav-group-title {
+  color: var(--lg-ink-3) !important;
+  font-size: 11.5px !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.02em;
+}
+html#ariaRoot .settings-nav .settings-tab {
+  border-radius: 12px !important;
+  color: var(--lg-ink-2) !important;
+  font-size: 13.5px !important;
+  font-weight: 500 !important;
+}
 html#ariaRoot .settings-nav .settings-tab:hover { background: var(--lg-chrome-hover) !important; color: var(--lg-ink-1) !important; }
-html#ariaRoot .settings-nav .settings-tab.active { background: var(--lg-glass-lens-fill) !important; color: var(--lg-accent) !important; font-weight: 600 !important; box-shadow: var(--lg-shadow-lens) !important; }
+html#ariaRoot .settings-nav .settings-tab.active {
+  background: var(--lg-sidebar-selected) !important;
+  color: var(--lg-accent) !important;
+  font-weight: 600 !important;
+  box-shadow: var(--lg-shadow-lens) !important;
+}
 
-html#ariaRoot .settings-nav-anchors { border-left-color: var(--lg-hairline) !important; }
-html#ariaRoot .settings-nav-anchor { border-radius: 9999px !important; color: var(--lg-ink-2) !important; }
+html#ariaRoot .settings-nav-anchors { border-left: 0.5px solid var(--lg-hairline) !important; }
+html#ariaRoot .settings-nav-anchor { border-radius: 10px !important; color: var(--lg-ink-2) !important; font-size: 12.5px !important; }
 html#ariaRoot .settings-nav-anchor:hover { background: var(--lg-chrome-hover) !important; color: var(--lg-ink-1) !important; }
 html#ariaRoot .settings-nav-anchor.active { background: rgba(var(--lg-accent-rgb), 0.14) !important; color: var(--lg-accent) !important; font-weight: 600 !important; }
 
-/* 设置分组卡（含 is-software-renderer / perf-low / perf-minimal 浅色彻底保护） */
+/* SwiftUI ListStyle(.insetGrouped) 分组容器（实色 #FFFFFF / #1C1C1E + 16px 同心圆角 + 零玻璃模糊） */
 html#ariaRoot .settings-group::before,
 html#ariaRoot.is-software-renderer .settings-group::before,
 html#ariaRoot body.perf-low .settings-group::before,
 html#ariaRoot body.perf-minimal .settings-group::before {
-  background: var(--lg-canvas-elev) !important;
-  border: 1px solid var(--lg-hairline) !important;
-  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04) !important;
+  background: var(--lg-solid-surface) !important;
+  border: none !important;
+  box-shadow: var(--lg-shadow-group) !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
-  border-radius: 22px !important;
+  border-radius: var(--lg-radius-group, 16px) !important;
 }
 
+/* SwiftUI Section Header：12.5px secondaryLabel 清晰克制，不使用刺眼大号强调色 */
 html#ariaRoot .settings-group-title,
 html#ariaRoot .appearance-section-title,
-html#ariaRoot .ws-family-header { color: var(--lg-accent) !important; font-weight: 600 !important; }
-html#ariaRoot .setting-row { border-bottom-color: var(--lg-hairline) !important; border-radius: 14px !important; }
-html#ariaRoot .setting-row:hover { background: var(--lg-chrome-hover) !important; }
+html#ariaRoot .ws-family-header {
+  color: var(--lg-ink-2) !important;
+  font-size: 12.5px !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.015em !important;
+}
+
+/* SwiftUI Inset Grouped 列表行：44px 标准节奏 + 0.5px 发丝底线 + 末行去线 */
+html#ariaRoot .setting-row {
+  min-height: 44px;
+  border-bottom: 0.5px solid var(--lg-hairline) !important;
+  border-radius: 0 !important;
+  transition: background-color 140ms ease !important;
+}
+html#ariaRoot .setting-row:last-child,
+html#ariaRoot .settings-group > .setting-row:last-of-type {
+  border-bottom-color: transparent !important;
+}
+html#ariaRoot .setting-row:hover {
+  background: var(--lg-chrome-hover) !important;
+  border-radius: 10px !important;
+}
 
 /* 视觉工坊（Visual Workshop）全量深/浅/软件渲染适配 */
 html#ariaRoot .appearance-preview { border-right: 1px solid var(--lg-hairline) !important; }
@@ -1737,7 +1892,7 @@ html#ariaRoot .aria-oobe-desc {
   color: var(--lg-ink-2) !important;
 }
 
-/* 浏览页与设置页干净卡片 */
+/* SwiftUI 内容层实色分组卡片（secondarySystemGroupedBackground，无重复毛玻璃模糊） */
 html#ariaRoot .mm-banner { flex-shrink: 0 !important; }
 
 html#ariaRoot .hp-card,
@@ -1769,11 +1924,13 @@ html#ariaRoot .lyric-source-option,
 html#ariaRoot .st-preset,
 html#ariaRoot .diag-section,
 html#ariaRoot body.aria-ws-ready #searchOverlay #searchHistory:not(:has(.suggest-item)) > .history-chip {
-  background: var(--lg-canvas-elev) !important;
-  border: 1px solid var(--lg-hairline) !important;
-  border-radius: 20px !important;
-  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.05) !important;
-  transition: background-color 180ms ease, border-color 180ms ease, transform 200ms var(--lg-ease) !important;
+  background: var(--lg-solid-surface) !important;
+  border: none !important;
+  border-radius: var(--lg-radius-group, 16px) !important;
+  box-shadow: var(--lg-shadow-group) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  transition: background-color 160ms ease, box-shadow 180ms ease, transform 200ms var(--lg-ease) !important;
 }
 
 html#ariaRoot .hp-card:hover,
@@ -1784,9 +1941,8 @@ html#ariaRoot .font-card:hover,
 html#ariaRoot .rank-board-card:hover,
 html#ariaRoot .roam-channel-card:hover,
 html#ariaRoot .view-mode-card:hover {
-  background: var(--lg-canvas-elev-hi) !important;
-  border-color: var(--lg-glass-border) !important;
-  transform: translateY(-2px);
+  background: var(--lg-solid-elev) !important;
+  transform: translateY(-1px);
 }
 
 html#ariaRoot .mm-card.is-enabled,
@@ -1831,6 +1987,20 @@ html#ariaRoot .diagnostics-panel,
 html#ariaRoot .eq-panel,
 html#ariaRoot .vfx-recipe-modal,
 html#ariaRoot .plm-panel,
+html#ariaRoot #ariaOobeOverlay,
+html#ariaRoot[data-aria-mod-mode="light"] #ariaOobeOverlay,
+html#ariaRoot[data-aria-mod-mode="dark"] #ariaOobeOverlay {
+  --oobe-bg: var(--lg-glass-popover-fill) !important;
+  --oobe-surface: var(--lg-glass-subtle-fill) !important;
+  --oobe-surface-hi: var(--lg-glass-fill) !important;
+  --oobe-border: var(--lg-border-soft) !important;
+  --oobe-ink-1: var(--lg-ink-1) !important;
+  --oobe-ink-2: var(--lg-ink-2) !important;
+  --oobe-ink-3: var(--lg-ink-3) !important;
+  --oobe-accent: var(--aria-accent, var(--theme-color, #68C79F)) !important;
+  --oobe-on-accent: #ffffff !important;
+}
+
 html#ariaRoot .aria-oobe-card.win11-oobe {
   background-color: var(--lg-glass-popover-fill) !important;
   background-image: var(--lg-sheen) !important;
@@ -1846,7 +2016,6 @@ html#ariaRoot .ctx-menu,
 html#ariaRoot .speed-submenu,
 html#ariaRoot .volume-slider-popup,
 html#ariaRoot .more-submenu,
-html#ariaRoot #ariaStageMoreMenu.aria-stage-more-menu,
 html#ariaRoot .roam-channel-popover {
   background-color: var(--lg-glass-popover-fill) !important;
   background-image: var(--lg-sheen) !important;
@@ -1858,10 +2027,53 @@ html#ariaRoot .roam-channel-popover {
   padding: 6px;
 }
 
+/* 右上角「⋯」弹层与全站 .ctx-menu / .cover-speed-popover 共享同一 Liquid Glass 弹层材质 */
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStageMoreMenu.aria-stage-more-menu,
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] .cover-speed-popover {
+  background-color: var(--lg-glass-popover-fill) !important;
+  background-image: var(--lg-sheen) !important;
+  backdrop-filter: blur(26px) saturate(195%) brightness(var(--lg-bright)) !important;
+  -webkit-backdrop-filter: blur(26px) saturate(195%) brightness(var(--lg-bright)) !important;
+  border: none !important;
+  border-radius: 22px !important;
+  padding: 8px !important;
+  box-shadow: var(--lg-shadow-island) !important;
+}
+
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] .aria-stage-tabs {
+  border-radius: 9999px !important;
+  background: var(--lg-canvas-well) !important;
+  padding: 3px !important;
+}
+
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] .aria-stage-tabs > .pl-seg-thumb,
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] .aria-stage-tab {
+  border-radius: 9999px !important;
+}
+
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] .aria-stage-tabs > .pl-seg-thumb {
+  background: var(--lg-glass-lens-fill) !important;
+  box-shadow: var(--lg-shadow-lens) !important;
+}
+
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] .aria-stage-tab {
+  color: var(--lg-ink-2) !important;
+}
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] .aria-stage-tab:hover,
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] .aria-stage-tab.is-active {
+  color: var(--lg-ink-1) !important;
+}
+
+html#ariaRoot .top-action-buttons #ariaStageMoreBtn.is-open {
+  background: var(--lg-chrome-hover) !important;
+  color: var(--lg-ink-1) !important;
+  box-shadow: none !important;
+}
+
 html#ariaRoot .ctx-item,
 html#ariaRoot .speed-option,
-html#ariaRoot .more-item,
-html#ariaRoot .aria-stage-menu-item { border-radius: 12px !important; color: var(--lg-ink-1) !important; }
+html#ariaRoot .more-item { border-radius: 12px !important; color: var(--lg-ink-1) !important; }
+html#ariaRoot .aria-stage-menu-item { color: var(--lg-ink-1) !important; }
 html#ariaRoot .ctx-item:hover,
 html#ariaRoot .speed-option:hover,
 html#ariaRoot .more-item:hover,
@@ -2317,6 +2529,163 @@ html#ariaRoot .aria-feature-overlay .aria-feature-modal {
   border-radius: 26px !important;
 }
 
+/* Liquid Glass 弹窗标题、关闭按钮与分区卡片与 .lyric-source-panel 统一 */
+html#ariaRoot .aria-feature-modal .favorites-title,
+html#ariaRoot #desktopWidgetsOverlay .favorites-title,
+html#ariaRoot .lp-studio-title,
+html#ariaRoot .lyric-source-title {
+  font-size: 19px !important;
+  font-weight: 700 !important;
+  line-height: 1.25 !important;
+  letter-spacing: -0.02em !important;
+  color: var(--lg-ink-1) !important;
+}
+
+html#ariaRoot .lyric-source-close,
+html#ariaRoot .view-mode-close,
+html#ariaRoot .st-close,
+html#ariaRoot .eq-close,
+html#ariaRoot .aria-feature-overlay .search-close,
+html#ariaRoot #desktopWidgetsOverlay .search-close,
+html#ariaRoot #lyricPosterOverlay .search-close {
+  width: 32px !important;
+  height: 32px !important;
+  padding: 0 !important;
+  border-radius: 50% !important;
+  border: 0.5px solid var(--lg-hairline) !important;
+  background: var(--lg-btn-fill) !important;
+  color: var(--lg-ink-2) !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  line-height: 1 !important;
+  flex-shrink: 0 !important;
+}
+
+html#ariaRoot .lyric-source-close:hover,
+html#ariaRoot .view-mode-close:hover,
+html#ariaRoot .st-close:hover,
+html#ariaRoot .eq-close:hover,
+html#ariaRoot .aria-feature-overlay .search-close:hover,
+html#ariaRoot #desktopWidgetsOverlay .search-close:hover,
+html#ariaRoot #lyricPosterOverlay .search-close:hover {
+  background: var(--lg-btn-fill-hover) !important;
+  color: var(--lg-ink-1) !important;
+}
+
+html#ariaRoot .aria-feat-section:not(.aria-feat-section-foot),
+html#ariaRoot .dw-card,
+html#ariaRoot .lp-section {
+  background: var(--lg-canvas-well) !important;
+  border: 0.5px solid var(--lg-hairline) !important;
+  border-radius: 16px !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html#ariaRoot #lyricPosterOverlay.lp-studio-overlay .lp-studio-modal {
+  background: #161922 !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border: 1px solid var(--lg-hairline) !important;
+}
+
+html#ariaRoot[data-aria-mod-mode="light"] #lyricPosterOverlay.lp-studio-overlay .lp-studio-modal {
+  background: #f3f4f8 !important;
+}
+
+html#ariaRoot .lp-studio-header,
+html#ariaRoot .lp-controls-col,
+html#ariaRoot .lp-studio-footer {
+  background: #161922 !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html#ariaRoot[data-aria-mod-mode="light"] .lp-studio-header,
+html#ariaRoot[data-aria-mod-mode="light"] .lp-controls-col,
+html#ariaRoot[data-aria-mod-mode="light"] .lp-studio-footer {
+  background: #f3f4f8 !important;
+}
+
+html#ariaRoot .lp-preview-stage {
+  background: #10131b !important;
+}
+
+html#ariaRoot[data-aria-mod-mode="light"] .lp-preview-stage {
+  background: #e9ecf4 !important;
+}
+
+html#ariaRoot .lp-section {
+  background: #1e222f !important;
+  border: 1px solid var(--lg-hairline) !important;
+  border-radius: 16px !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html#ariaRoot[data-aria-mod-mode="light"] .lp-section {
+  background: #ffffff !important;
+}
+
+html#ariaRoot[data-aria-mod-mode="light"] .lp-preview-canvas {
+  box-shadow: 0 10px 26px rgba(15, 23, 42, 0.12), 0 2px 6px rgba(15, 23, 42, 0.06) !important;
+}
+
+html#ariaRoot .lp-mode-chip {
+  background: var(--lg-btn-fill) !important;
+  border: 0.5px solid var(--lg-hairline) !important;
+  color: var(--lg-ink-1) !important;
+}
+
+html#ariaRoot .lp-mode-chip.active {
+  background: var(--lg-accent) !important;
+  border-color: transparent !important;
+  color: #ffffff !important;
+}
+
+html#ariaRoot .lp-studio-subtitle,
+html#ariaRoot .lp-preview-meta,
+html#ariaRoot .lp-section-hint,
+html#ariaRoot .lp-line-trans,
+html#ariaRoot .lp-empty-lines {
+  color: var(--lg-ink-2) !important;
+}
+
+html#ariaRoot .lp-section-label,
+html#ariaRoot .lp-line-orig,
+html#ariaRoot .lp-line-item {
+  color: var(--lg-ink-1) !important;
+}
+
+html#ariaRoot .lp-pill,
+html#ariaRoot .lp-toggle-chip,
+html#ariaRoot .lp-mini-btn,
+html#ariaRoot .lp-btn:not(.primary) {
+  background: var(--lg-btn-fill) !important;
+  border: 0.5px solid var(--lg-hairline) !important;
+  color: var(--lg-ink-1) !important;
+}
+
+html#ariaRoot .lp-pill.active {
+  background: var(--lg-accent) !important;
+  border-color: transparent !important;
+  color: #ffffff !important;
+}
+
+html#ariaRoot .lp-line-list {
+  background: var(--lg-canvas-well) !important;
+  border: 0.5px solid var(--lg-hairline) !important;
+}
+
+html#ariaRoot .lp-line-item.selected {
+  background: color-mix(in srgb, var(--lg-accent) 18%, transparent) !important;
+  border: 1.5px solid var(--lg-accent) !important;
+  color: var(--lg-ink-1) !important;
+}
+
 /* 多音轨混音台与 3D 空间乐器舞台跟随 Liquid Glass 材质与主题色 */
 html#ariaRoot #ariaStemMixerPanel.stem-panel {
   --st-ink-1: var(--lg-ink-1);
@@ -2490,4 +2859,344 @@ html#ariaRoot .aria-scguide-kbd {
 
 html#ariaRoot .aria-scguide-foot {
   color: var(--lg-ink-2) !important;
+}
+
+/* ============================================================================
+ * v6.1 Apple SwiftUI Liquid Glass HIG 统一组件规范
+ *  1. 严格二层分离：
+ *     · Floating Chrome / Sheets / Spotlight -> 真实 Liquid Glass (28px + WebGL2 光学折射)
+ *     · Content Cards / Song & Playlist Grids / Inset Lists -> 实色 grouped 卡片 (#FFF / #1C1C1E)
+ *  2. ContainerRelativeShape 同心圆角：
+ *     · Sheet 28px -> Group 16px -> Control 10px
+ *     · Media Card 20px (padding 8px) -> Cover Art 12px
+ *  3. SwiftUI 原生控件：
+ *     · Picker(.segmented) systemFill 槽 + 悬浮胶囊滑块 (GlassLens 弹簧光学透镜)
+ *     · Button (.glassProminent / .bordered / .glass) 全胶囊规范 + #007AFF/#0A84FF 焦点环
+ *     · Toggle 系统绿 (#34C759 / #30D158) + Tabular Numerals
+ * ============================================================================ */
+
+/* 1. 悬浮弹层与焦点台：SwiftUI 28px 连续同心圆角 + Liquid Glass 光学材质 */
+html#ariaRoot .pl-stage-spotlight,
+html#ariaRoot #eqPanel,
+html#ariaRoot .aria-scguide-modal {
+  border-radius: var(--lg-radius-sheet, 28px) !important;
+}
+
+html#ariaRoot .pl-stage-spotlight {
+  background: var(--lg-glass-fill) !important;
+  backdrop-filter: blur(var(--lg-blur, 10px)) saturate(150%) !important;
+  -webkit-backdrop-filter: blur(var(--lg-blur, 10px)) saturate(150%) !important;
+  border: none !important;
+  box-shadow: var(--lg-shadow-island) !important;
+}
+
+/* 详情页头卡：SwiftUI Grouped 实色卡片 + Large Title 排版（20px 外圆角 → 12px 封面同心） */
+html#ariaRoot .pl-detail-hero {
+  background: var(--lg-solid-surface) !important;
+  border: none !important;
+  border-radius: var(--lg-radius-card, 20px) !important;
+  box-shadow: var(--lg-shadow-group) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html#ariaRoot .pl-detail-hero-title {
+  font-size: 28px !important;
+  font-weight: 700 !important;
+  letter-spacing: -0.025em !important;
+  line-height: 1.18 !important;
+  color: var(--lg-ink-1) !important;
+}
+
+/* 2. SwiftUI Picker(.segmented)：systemFill 全胶囊槽 + 悬浮白/灰激活胶囊（联动 WebGL2 GlassLens） */
+html#ariaRoot .pl-gal-seg,
+html#ariaRoot .pl-gal-density,
+html#ariaRoot .pl-gal-filters {
+  background: var(--lg-canvas-well) !important;
+  border: none !important;
+  border-radius: 9999px !important;
+  padding: 3px !important;
+  gap: 2px !important;
+}
+
+html#ariaRoot .pl-gal-seg-btn,
+html#ariaRoot .pl-gal-den-btn,
+html#ariaRoot .pl-gal-filter-pill {
+  border-radius: 9999px !important;
+  border: none !important;
+  color: var(--lg-ink-2) !important;
+  font-size: 12.5px !important;
+  font-weight: 500 !important;
+  transition: color 0.18s ease, background-color 0.18s ease, box-shadow 0.18s ease !important;
+}
+
+html#ariaRoot .pl-gal-seg-btn:hover,
+html#ariaRoot .pl-gal-den-btn:hover,
+html#ariaRoot .pl-gal-filter-pill:hover {
+  color: var(--lg-ink-1) !important;
+}
+
+html#ariaRoot .pl-seg-thumb {
+  z-index: 0 !important;
+  background: var(--lg-glass-lens-fill) !important;
+  box-shadow: var(--lg-shadow-lens) !important;
+  border-radius: 9999px !important;
+}
+
+html#ariaRoot .pl-gal-seg-btn,
+html#ariaRoot .pl-gal-den-btn {
+  position: relative !important;
+  z-index: 2 !important;
+}
+
+html#ariaRoot .pl-gal-seg-btn > svg,
+html#ariaRoot .pl-gal-seg-btn > span,
+html#ariaRoot .pl-gal-den-btn > svg,
+html#ariaRoot .pl-gal-den-btn > span {
+  position: relative !important;
+  z-index: 2 !important;
+}
+
+html#ariaRoot .pl-gal-seg-btn.is-active,
+html#ariaRoot .pl-gal-den-btn.is-active,
+html#ariaRoot .pl-gal-filter-pill.is-active {
+  background: var(--lg-glass-lens-fill) !important;
+  color: var(--lg-ink-1) !important;
+  font-weight: 600 !important;
+  box-shadow: var(--lg-shadow-lens) !important;
+}
+
+/* 滑块就位后：由底层 .pl-seg-thumb 执行弹簧平滑滑动，激活按钮本体透出滑块 */
+html#ariaRoot .pl-gal-seg.is-thumb-ready > .pl-gal-seg-btn.is-active,
+html#ariaRoot .pl-gal-density.is-thumb-ready > .pl-gal-den-btn.is-active {
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+/* 3. SwiftUI Button 体系（.buttonStyle(.bordered) 内容区二级按钮 / .buttonStyle(.glassProminent) 主按钮） */
+html#ariaRoot .play-all-btn,
+html#ariaRoot .pl-head-pill,
+html#ariaRoot .pl-spot-btn,
+html#ariaRoot .hp-action-btn,
+html#ariaRoot .pl-gal-plat-chip,
+html#ariaRoot .pl-detail-filter-box {
+  border-radius: 9999px !important;
+}
+
+/* 内容区二级操作胶囊采用 SwiftUI systemFill，不把玻璃材质滥用到普通内容按钮 */
+html#ariaRoot .pl-head-pill:not(.is-accent),
+html#ariaRoot .hp-action-btn:not(.is-primary) {
+  background: var(--lg-btn-fill) !important;
+  color: var(--lg-ink-1) !important;
+  border: none !important;
+  box-shadow: none !important;
+  font-weight: 500 !important;
+}
+html#ariaRoot .pl-head-pill:not(.is-accent):hover,
+html#ariaRoot .hp-action-btn:not(.is-primary):hover {
+  background: var(--lg-btn-fill-hover) !important;
+}
+
+/* 悬浮聚焦台内按钮采用 .buttonStyle(.glass) */
+html#ariaRoot .pl-spot-btn:not(.is-primary) {
+  background: var(--lg-btn-fill) !important;
+  color: var(--lg-ink-1) !important;
+  border: none !important;
+  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.22) !important;
+}
+
+/* 主操作按钮：SwiftUI .buttonStyle(.glassProminent) */
+html#ariaRoot .play-all-btn,
+html#ariaRoot .pl-head-pill.is-accent,
+html#ariaRoot .pl-spot-btn.is-primary,
+html#ariaRoot .hp-action-btn.is-primary {
+  background: var(--lg-accent) !important;
+  color: #ffffff !important;
+  border: none !important;
+  font-weight: 600 !important;
+  box-shadow:
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.34),
+    0 6px 18px -6px rgba(var(--lg-accent-rgb), 0.48) !important;
+}
+
+html#ariaRoot .pl-gal-seg-btn:focus-visible,
+html#ariaRoot .pl-gal-den-btn:focus-visible,
+html#ariaRoot .pl-spot-btn:focus-visible,
+html#ariaRoot .pl-head-pill:focus-visible,
+html#ariaRoot .play-all-btn:focus-visible,
+html#ariaRoot .hp-action-btn:focus-visible {
+  outline: none !important;
+  box-shadow: 0 0 0 2.5px var(--lg-accent), var(--lg-shadow-lens) !important;
+}
+
+/* 4. SwiftUI Slider 统一主题点缀色（Toggle 保持上方纯正系统绿 #34C759 / #30D158，严禁覆写为蓝色） */
+html#ariaRoot .setting-slider,
+html#ariaRoot input[type="range"].setting-slider {
+  accent-color: var(--lg-accent) !important;
+}
+
+/* 5. 歌单 & 全站歌曲画廊内容层：严格 SwiftUI 实色分组卡片（高特异性覆盖 playlist-gallery.css，全量深浅高对比） */
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] .pl-gal-root,
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] .pl-uni-aura-host,
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] .pl-detail-enhanced,
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"][data-aria-mod-mode="light"] .pl-gal-root,
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"][data-aria-mod-mode="light"] .pl-uni-aura-host,
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"][data-aria-mod-mode="light"] .pl-detail-enhanced {
+  --gal-surface: var(--lg-solid-surface);
+  --gal-surface-hover: var(--lg-solid-elev);
+  --gal-surface-strong: var(--lg-solid-elev);
+  --gal-border: var(--lg-hairline);
+  --gal-border-hover: rgba(var(--lg-accent-rgb), 0.36);
+  --gal-text-1: var(--lg-ink-1);
+  --gal-text-2: var(--lg-ink-2);
+  --gal-text-3: var(--lg-ink-3);
+  --gal-seg-bg: var(--lg-canvas-well);
+  --gal-seg-active-bg: var(--lg-glass-lens-fill);
+  --gal-seg-active-fg: var(--lg-ink-1);
+  --gal-play-bg: var(--lg-accent);
+  --gal-play-fg: #ffffff;
+  --gal-divider: var(--lg-hairline);
+  --gal-row-hover: var(--lg-chrome-hover);
+  --dt-surface: var(--lg-solid-surface);
+  --dt-surface-hover: var(--lg-solid-elev);
+  --dt-border: var(--lg-hairline);
+  --dt-text-1: var(--lg-ink-1);
+  --dt-text-2: var(--lg-ink-2);
+  --dt-text-3: var(--lg-ink-3);
+}
+
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"][data-aria-mod-mode="light"] .pl-gal-root,
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"][data-aria-mod-mode="light"] .pl-uni-aura-host,
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"][data-aria-mod-mode="light"] .pl-detail-enhanced {
+  --gal-art-bg: #e5e5ea;
+  --dt-art-bg: #e5e5ea;
+}
+
+/* SwiftUI 语义徽章与详情头文字高对比修正（红心收藏 / 曲目数 / 歌手摘要） */
+html#ariaRoot .pl-detail-hero-badge,
+html#ariaRoot .pl-spot-badge {
+  background: rgba(var(--lg-accent-rgb), 0.14) !important;
+  color: var(--lg-accent) !important;
+  border: none !important;
+  font-weight: 600 !important;
+}
+
+html#ariaRoot .pl-detail-hero-meta,
+html#ariaRoot .pl-detail-hero-sub,
+html#ariaRoot .pl-detail-hero-count,
+html#ariaRoot .pl-detail-count,
+html#ariaRoot .pl-song-count-label,
+html#ariaRoot .rank-head-meta,
+html#ariaRoot .pl-sleeve-sub {
+  color: var(--lg-ink-2) !important;
+}
+
+html#ariaRoot .pl-sleeve-title {
+  color: var(--lg-ink-1) !important;
+}
+
+/* 封面展台与歌曲画廊底部安全区：确保不与悬浮胶囊底栏重叠 */
+html#ariaRoot .pl-detail-enhanced,
+html#ariaRoot .pl-song-gallery-host {
+  padding-bottom: 116px !important;
+}
+
+/* 媒体封套同心圆角（ContainerRelativeShape: 外卡 20px - 内边距 8px = 封面 12px） */
+html#ariaRoot .pl-sleeve-inner {
+  border-radius: var(--lg-radius-card, 20px) !important;
+  background: var(--lg-solid-surface) !important;
+  border: none !important;
+  box-shadow: var(--lg-shadow-group) !important;
+  /* 严格遵循 SwiftUI 二层原则 + 60fps 铁律：重复内容卡绝不叠 backdrop-filter */
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html#ariaRoot .pl-sleeve-card:hover .pl-sleeve-inner {
+  background: var(--lg-solid-elev) !important;
+}
+
+html#ariaRoot .pl-sleeve-art {
+  border-radius: 12px !important;
+}
+
+/* SwiftUI Music ListStyle(.insetGrouped) 歌曲列表行：0.5px 内缩发丝底线 + 清晰排版 + 等宽数字 */
+html#ariaRoot .pl-detail-enhanced:not(.is-song-gallery-active) .pl-track-row,
+html#ariaRoot .result-item {
+  border-radius: 12px !important;
+  min-height: 52px;
+  border: none !important;
+  box-shadow: inset 0 -0.5px 0 var(--lg-hairline) !important;
+  transition: background-color 140ms ease !important;
+}
+
+html#ariaRoot .pl-detail-enhanced:not(.is-song-gallery-active) .pl-track-row:last-child,
+html#ariaRoot .result-item:last-child {
+  box-shadow: none !important;
+}
+
+html#ariaRoot .pl-detail-enhanced:not(.is-song-gallery-active) .pl-track-row:hover,
+html#ariaRoot .result-item:hover {
+  background: var(--lg-solid-surface) !important;
+}
+
+html#ariaRoot .result-item .result-cover,
+html#ariaRoot .pl-track-row .result-cover {
+  border-radius: 10px !important;
+  box-shadow: 0 0 0 0.5px var(--lg-hairline);
+}
+
+html#ariaRoot .result-title {
+  font-size: 14.5px !important;
+  font-weight: 500 !important;
+  letter-spacing: -0.01em;
+}
+
+html#ariaRoot .result-artist,
+html#ariaRoot .result-meta-col {
+  font-size: 12.5px !important;
+  font-variant-numeric: tabular-nums;
+}
+
+html#ariaRoot .rank-idx,
+html#ariaRoot .pl-track-idx,
+html#ariaRoot .setting-value,
+html#ariaRoot .aria-ws-time {
+  font-variant-numeric: tabular-nums;
+}
+
+html#ariaRoot[data-aria-mod-mode="light"] .pl-stage-spotlight {
+  border-color: transparent !important;
+}
+
+/* 软件渲染 / 低性能档位零模糊保护（严格锚定 html#ariaRoot） */
+html#ariaRoot.is-software-renderer .pl-stage-spotlight,
+html#ariaRoot body.perf-low .pl-stage-spotlight,
+html#ariaRoot body.perf-minimal .pl-stage-spotlight,
+html#ariaRoot.is-software-renderer .pl-sleeve-inner,
+html#ariaRoot body.perf-low .pl-sleeve-inner,
+html#ariaRoot body.perf-minimal .pl-sleeve-inner {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* 专注模式隐藏信息与控件区时，液态玻璃舞台左侧卡片壳同步淡出为透明（兼容深/浅/WebGL2/软件渲染） */
+html#ariaRoot.is-zen[data-zen-scope~="info"] .player-container.view-cover:not(.preview-player) .player-controls-wrapper,
+html#ariaRoot.is-zen[data-zen-scope~="info"][data-aria-mod-engine="webgl2"] .player-container.view-cover:not(.preview-player) .player-controls-wrapper,
+html#ariaRoot.is-zen[data-zen-scope~="info"][data-aria-mod-engine="webgl2"][data-aria-mod-mode="light"] .player-container.view-cover:not(.preview-player) .player-controls-wrapper,
+html#ariaRoot.is-zen[data-zen-scope~="info"].is-software-renderer .player-container.view-cover:not(.preview-player) .player-controls-wrapper,
+html#ariaRoot.is-zen[data-zen-scope~="info"][data-aria-mod-mode="light"].is-software-renderer .player-container.view-cover:not(.preview-player) .player-controls-wrapper,
+html#ariaRoot.is-zen[data-zen-scope~="info"] body.perf-low .player-container.view-cover:not(.preview-player) .player-controls-wrapper,
+html#ariaRoot.is-zen[data-zen-scope~="info"][data-aria-mod-mode="light"] body.perf-low .player-container.view-cover:not(.preview-player) .player-controls-wrapper,
+html#ariaRoot.is-zen[data-zen-scope~="info"] body.perf-minimal .player-container.view-cover:not(.preview-player) .player-controls-wrapper,
+html#ariaRoot.is-zen[data-zen-scope~="info"][data-aria-mod-mode="light"] body.perf-minimal .player-container.view-cover:not(.preview-player) .player-controls-wrapper {
+  background: transparent !important;
+  background-color: transparent !important;
+  background-image: none !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  transition: background-color var(--zen-fade-out, 420ms) var(--zen-ease, ease),
+              box-shadow var(--zen-fade-out, 420ms) var(--zen-ease, ease) !important;
 }

@@ -596,16 +596,16 @@ export class AstrolabeVisualizer extends VisualizerBase {
                 const basePalette = this._resolvePalette();
                 const shotPal = this._resolveShotPalette(basePalette, renderShot);
                 this._printParams = resolveAstrolabePrintParams(this.opts.astrolabePrintLevel);
-                const drawMs = Math.max(renderShot.startTimeMs + 80, renderShot.endTimeMs - 40);
-                this._posterFullReveal = true;
-                try {
-                    const ctx = this._ctx;
-                    ctx.save();
-                    ctx.setTransform(this._dpr, 0, 0, this._dpr, 0, 0);
-                    ctx.fillStyle = shotPal.bg;
-                    ctx.fillRect(0, 0, w, h);
-                    this._drawPrintGrain(ctx, w, h, shotPal);
-                    this._renderSingleShot(ctx, renderShot, 0.88, drawMs, w, h, shotPal, 1, 0, true);
+            const drawMs = renderShot.endTimeMs + 80;
+            this._posterFullReveal = true;
+            try {
+                const ctx = this._ctx;
+                ctx.save();
+                ctx.setTransform(this._dpr, 0, 0, this._dpr, 0, 0);
+                ctx.fillStyle = shotPal.bg;
+                ctx.fillRect(0, 0, w, h);
+                this._drawPrintGrain(ctx, w, h, shotPal);
+                this._renderSingleShot(ctx, renderShot, 1.0, drawMs, w, h, shotPal, 1, 0, true);
                     this._drawPrintVignette(ctx, w, h, shotPal);
                     if (this.opts.astrolabeCropMarks) {
                         this._drawCropFrame(ctx, w, h, shotPal);

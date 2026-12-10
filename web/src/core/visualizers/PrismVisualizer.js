@@ -506,7 +506,7 @@ export class PrismVisualizer extends VisualizerBase {
             if (w > 4 && h > 4) {
                 const palette = this._resolvePalette();
                 const lowPerf = this._isLowPerf();
-                const drawMs = Math.max(renderShot.startTimeMs + 80, renderShot.endTimeMs - 30);
+                const drawMs = renderShot.endTimeMs + 80;
                 this._posterFullReveal = true;
                 try {
                     const ctx = this._ctx;
@@ -518,8 +518,8 @@ export class PrismVisualizer extends VisualizerBase {
                     g.addColorStop(1, mixHex(palette.bg, '#020408', 0.45));
                     ctx.fillStyle = g;
                     ctx.fillRect(0, 0, w, h);
-                    this._renderSingleShot(ctx, renderShot, 0.88, drawMs, drawMs, w, h, palette, lowPerf, 1, 0, true);
-                    this._renderVignetteAndHud(ctx, renderShot, 0.88, drawMs, w, h, palette);
+                    this._renderSingleShot(ctx, renderShot, 1.0, drawMs, drawMs, w, h, palette, lowPerf, 1, 0, true);
+                    this._renderVignetteAndHud(ctx, renderShot, 1.0, drawMs, w, h, palette);
                     ctx.restore();
                 } finally {
                     this._posterFullReveal = false;

@@ -161,16 +161,18 @@ async function crossLookupKugouClimax(title, artist, durationSec) {
     const lists = (raw && raw.data && Array.isArray(raw.data.lists))
         ? raw.data.lists
         : (raw && raw.data && Array.isArray(raw.data.info) ? raw.data.info : []);
+    let tried = 0;
     for (const item of lists) {
         const iTitle = item && (item.SongName || item.songname || item.FileName || '') || '';
         const iArtist = item && (item.SingerName || item.singername || '') || '';
-        const hash = item && (item.FileHash || item.hash || item.SQFileHash || '') || '';
+        const hash = item && (item.FileHash || item.hash || item.SQFileHash || item.HQFileHash || '') || '';
         if (!hash || !isMetaMatch(title, artist, iTitle, iArtist)) continue;
         const iDur = Number(item.Duration || item.duration || 0);
         if (durationSec > 20 && iDur > 20 && Math.abs(iDur - durationSec) > 18) continue;
         const segs = await queryKugouClimaxByHash(hash, durationSec);
         if (segs.length > 0) return segs;
-        break;
+        tried++;
+        if (tried >= 2) break;
     }
     return [];
 }
@@ -191,14 +193,7 @@ export async function fetchSelfhostChorus(songData, durationSec = 0) {
         const title = String(songData.title || songData.song || songData.name || '').trim();
         const artist = String(songData.artist || songData.singer || '').trim();
 
-        /* 1. 同平台直查（0 搜索延迟） */
-        if (src === 'netease' && running.netease && songData.id) {
-            const segs = await queryNeteaseChorusById(songData.id, durationSec);
-            if (segs.length) {
-                logInfo(TAG, `命中网易云官方副歌接口 (${segs.length} 段)`);
-                return segs;
-            }
-        }
+        /* 1. 同平台直查（0 搜索延迟；酷狗 /song/climax 高潮区间最完整，直查优先） */
         if (src === 'kugou' && running.kugou) {
             const hash = songData.hash || songData.fileHash || songData.mid || songData.id;
             if (hash && /^[a-f0-9]{16,}$/i.test(String(hash))) {
@@ -209,20 +204,27 @@ export async function fetchSelfhostChorus(songData, durationSec = 0) {
                 }
             }
         }
-
-        /* 2. 跨平台精确匹配辅助（QQ / 本地 / 其他音源借用网易云或酷狗官方高潮库） */
-        if (title) {
-            if (running.netease) {
-                const segs = await crossLookupNeteaseChorus(title, artist, durationSec);
-                if (segs.length) {
-                    logInfo(TAG, `跨平台命中网易云官方副歌 (${title}, ${segs.length} 段)`);
-                    return segs;
-                }
+        if (src === 'netease' && running.netease && songData.id) {
+            const segs = await queryNeteaseChorusById(songData.id, durationSec);
+            if (segs.length) {
+                logInfo(TAG, `命中网易云官方副歌接口 (${segs.length} 段)`);
+                return segs;
             }
+        }
+
+        /* 2. 跨平台精确匹配辅助：优先检索酷狗官方高潮点（/song/climax），再回退网易云副歌 */
+        if (title) {
             if (running.kugou) {
                 const segs = await crossLookupKugouClimax(title, artist, durationSec);
                 if (segs.length) {
                     logInfo(TAG, `跨平台命中酷狗官方高潮 (${title}, ${segs.length} 段)`);
+                    return segs;
+                }
+            }
+            if (running.netease && src !== 'netease') {
+                const segs = await crossLookupNeteaseChorus(title, artist, durationSec);
+                if (segs.length) {
+                    logInfo(TAG, `跨平台命中网易云官方副歌 (${title}, ${segs.length} 段)`);
                     return segs;
                 }
             }

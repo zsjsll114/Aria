@@ -902,6 +902,9 @@ export class DimensionVisualizer extends VisualizerBase {
             this.camera.rot.y = 0;
             this.camera.rot.z = 0;
         }
+        /* 先渲染一帧，确保目标行懒创建的 ent.domEl 与相邻可见行均已挂载到 DOM */
+        this.renderFrame(0);
+        this.updateTranslation(idx);
         if (ent && ent.domEl && Array.isArray(ent.domEl._dimChars)) {
             for (const c of ent.domEl._dimChars) {
                 if (!c || !c.el) continue;

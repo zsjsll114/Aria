@@ -284,7 +284,8 @@ describe('UX 关键接线防回归断言', () => {
         assert.match(modCss.match(/^[ \t]*\.rec-status-bar\s*\{[^}]+\}/m)?.[0] || '', /var\(--rec-surface-hi\)|rgba\(14,\s*16,\s*22,\s*0\.44\)/);
         assert.match(diagCss.match(/^html#ariaRoot \.diag-section\s*\{[^}]+\}/m)?.[0] || '', glassRe);
         assert.match(diagCss.match(/^html#ariaRoot \.diag-hint\s*\{[^}]+\}/m)?.[0] || '', glassRe);
-        assert.match(posterCss.match(/^\.lp-section\s*\{[^}]+\}/m)?.[0] || '', glassRe);
+        /* 歌词海报工坊按用户要求使用纯色实体面板（禁用毛玻璃防抓图期性能与色彩干扰） */
+        assert.match(posterCss.match(/^\.lp-section\s*\{[^}]+\}/m)?.[0] || '', /backdrop-filter:\s*none\s*!important/);
         assert.match(rankCss.match(/^\.stats-block\s*\{[^}]+\}/m)?.[0] || '', glassRe);
     });
 

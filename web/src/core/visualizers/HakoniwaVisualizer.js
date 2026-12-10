@@ -111,7 +111,12 @@ export class HakoniwaVisualizer extends VisualizerBase {
         this._hintEl = null;
 
         this._currentSceneId = null;
+        this._mountedSceneId = null;
+        this._mountedGen = 0;
         this._loadedDensity = null;
+        this._sceneMounted = false;
+        this._posterLocked = false;
+        this._posterSongOverride = null;
         this._loadGen = 0;
         this._sceneLoadQueued = false;
         this._sceneLoadForce = false;
@@ -346,7 +351,7 @@ export class HakoniwaVisualizer extends VisualizerBase {
 
     async _ensureSceneLoaded(forceRebuild) {
         const isPrev = this._isPreview();
-        const songData = typeof globalThis !== 'undefined' ? globalThis.currentSongData : null;
+        const songData = this._posterSongOverride || (typeof globalThis !== 'undefined' ? globalThis.currentSongData : null);
         const targetId = resolveHakoniwaScene(this.opts.hakoniwaScene, songData, this.aiData);
         const density = isPrev ? 'standard' : this.opts.hakoniwaDensity;
         if (!forceRebuild && targetId === this._currentSceneId && density === this._loadedDensity) {
@@ -354,7 +359,7 @@ export class HakoniwaVisualizer extends VisualizerBase {
             return;
         }
         // 主舞台被设置面板完全遮挡且已经加载过场景时，延后到关闭设置再切换，避免与预览框双 WebGL 并发编译卡顿
-        if (!isPrev && this._occluded && this._currentSceneId) {
+        if (!isPrev && !this._posterSongOverride && this._occluded && this._currentSceneId) {
             this._pendingDeferredReload = true;
             return;
         }
@@ -372,11 +377,15 @@ export class HakoniwaVisualizer extends VisualizerBase {
             const handle = buildFn({ density, isPreview: isPrev });
             if (this._destroyed || gen !== this._loadGen || !this._engine) return;
             this._engine.mountScene(handle);
+            this._sceneMounted = true;
+            this._mountedSceneId = targetId;
+            this._mountedGen = gen;
             this._engine.setStyleMode(this.opts.hakoniwaStyle);
             this._engine.setCameraMode(this.opts.hakoniwaCamera);
             this._engine.setLyricPos(this.opts.hakoniwaLyricPos);
             this._pushDiegetic();
             this._syncCameraShot(this.activeLineIndex);
+            this._renderCurrentFrame();
         } catch (e) {
             if (this.viewContainer) this.viewContainer.classList.remove('is-loading');
             logCatch('hakoniwa', e);
@@ -385,7 +394,14 @@ export class HakoniwaVisualizer extends VisualizerBase {
 
     _pushDiegetic() {
         if (!this._engine) return;
-        const meta = readTrackMeta();
+        const meta = this._posterSongOverride
+            ? {
+                title: String(this._posterSongOverride.title || '').trim(),
+                artist: String(this._posterSongOverride.artist || '').trim(),
+                nextTitle: '',
+                isPlaying: true,
+            }
+            : readTrackMeta();
         this._engine.updateDiegetic({
             title: meta.title,
             artist: meta.artist,
@@ -484,6 +500,7 @@ export class HakoniwaVisualizer extends VisualizerBase {
     }
 
     onLineChange(idx) {
+        if (this._posterLocked) return;
         this._renderActiveLine(idx, true);
         this._syncCameraShot(idx);
     }
@@ -551,6 +568,7 @@ export class HakoniwaVisualizer extends VisualizerBase {
     }
 
     onUpdate(timeMs, timeSec, activeIdx) {
+        if (this._posterLocked) return;
         this._lastTimeSec = timeSec;
         if (activeIdx >= 0 && activeIdx !== this._activeRenderedIdx) {
             this._renderActiveLine(activeIdx, true);
@@ -600,6 +618,211 @@ export class HakoniwaVisualizer extends VisualizerBase {
         }
         this._audioBass += (bass - this._audioBass) * 0.16;
         this._audioMid += (mid - this._audioMid) * 0.14;
+    }
+
+    _renderCurrentFrame() {
+        if (!this._engine || this._destroyed || !this._sceneMounted) return;
+        try {
+            if (this._engine.renderer && this._engine.renderer.shadowMap) {
+                this._engine.renderer.shadowMap.needsUpdate = true;
+            }
+            this._engine.render({
+                dt: 0.016,
+                time: this._elapsed || 1.2,
+                audioBass: this._audioBass || 0.22,
+                audioMid: this._audioMid || 0.22,
+                isPlaying: true,
+                isChorus: this._isTimeInChorus(this._lastTimeSec),
+            });
+        } catch (e) {
+            logCatch('hakoniwa', e);
+        }
+    }
+
+    /** 海报抓帧前锁定目标句 100% 高亮、隐藏加载/操作提示胶囊，并同步渲染清晰 3D 微缩场景帧 */
+    stageForPoster(targetLineIndex) {
+        if (!this.viewContainer || !this._activeEl) return null;
+        this._posterLocked = true;
+        const prevIdx = this._activeRenderedIdx;
+        const idx = (Number.isInteger(targetLineIndex) && targetLineIndex >= 0 && targetLineIndex < this.lines.length)
+            ? targetLineIndex
+            : Math.max(0, Math.min(this.lines.length - 1, Number(this.activeLineIndex) || 0));
+
+        const wasLoading = this.viewContainer.classList.contains('is-loading');
+        this.viewContainer.classList.remove('is-loading');
+        const loadPill = this.viewContainer.querySelector('.hako-loading-pill');
+        const prevLoadDisp = loadPill ? loadPill.style.display : '';
+        if (loadPill) loadPill.style.display = 'none';
+        const prevHintDisp = this._hintEl ? this._hintEl.style.display : '';
+        if (this._hintEl) this._hintEl.style.display = 'none';
+        /* ★ 还原箱庭原生左上角留白排版与底部细线（.hako-divider），禁止套白底卡片框：
+           离屏舞台不含桌面 48px 标题栏与 56px 左侧导轨，必须清零两项偏移量让歌词回到真正左上角 */
+        const prevRailOff = this.viewContainer.style.getPropertyValue('--hako-rail-offset');
+        const prevTbOff = this.viewContainer.style.getPropertyValue('--titlebar-top-offset');
+        this.viewContainer.style.setProperty('--hako-rail-offset', '0px');
+        this.viewContainer.style.setProperty('--titlebar-top-offset', '0px');
+
+        const lyricBlock = this._lyricWrapEl || this.viewContainer.querySelector('.hako-lyrics-wrap');
+        const prevBlockCss = lyricBlock ? {
+            top: lyricBlock.style.top,
+            left: lyricBlock.style.left,
+            maxWidth: lyricBlock.style.maxWidth,
+        } : null;
+        if (lyricBlock && this.opts.hakoniwaLyricPos === 'top-left') {
+            lyricBlock.style.top = '26px';
+            lyricBlock.style.left = '28px';
+            lyricBlock.style.maxWidth = '68%';
+        }
+
+        const dividerEl = this.viewContainer.querySelector('.hako-divider');
+        const prevDividerCss = dividerEl ? {
+            display: dividerEl.style.display,
+            width: dividerEl.style.width,
+            height: dividerEl.style.height,
+            bg: dividerEl.style.background,
+            op: dividerEl.style.opacity,
+        } : null;
+        if (dividerEl && this.opts.hakoniwaLyricPos !== 'minimal') {
+            dividerEl.style.display = 'block';
+            dividerEl.style.width = '68px';
+            dividerEl.style.height = '3px';
+            dividerEl.style.borderRadius = '2px';
+            dividerEl.style.background = 'var(--hako-accent, var(--hako-divider))';
+            dividerEl.style.opacity = '0.96';
+        }
+
+        /* ★ 仅在海报定格期在左上角歌词背后铺一层无边界柔羽化角纱（无卡片边框/白底框），
+           既保留箱庭原生通透感，又让白天花店场景下的电线与深色屋檐不再干扰主歌词与英文译文阅读 */
+        const isLightScene = this.viewContainer.classList.contains('is-light-scene')
+            || Boolean(this.container && this.container.classList.contains('hako-light-scene'));
+        let posterCornerScrim = null;
+        if (lyricBlock && this.opts.hakoniwaLyricPos === 'top-left' && typeof document !== 'undefined') {
+            posterCornerScrim = document.createElement('div');
+            posterCornerScrim.className = 'hako-poster-corner-scrim';
+            posterCornerScrim.style.cssText = [
+                'position:absolute',
+                'top:0',
+                'left:0',
+                'width:78%',
+                'height:52%',
+                'pointer-events:none',
+                'z-index:5',
+                isLightScene
+                    ? 'background:radial-gradient(ellipse 96% 90% at 8% 8%, rgba(224,234,242,0.92) 0%, rgba(224,234,242,0.74) 46%, rgba(224,234,242,0.28) 70%, rgba(224,234,242,0) 88%)'
+                    : 'background:radial-gradient(ellipse 94% 88% at 8% 8%, rgba(10,14,24,0.62) 0%, rgba(10,14,24,0.34) 48%, rgba(10,14,24,0) 84%)',
+            ].join(';');
+            this.viewContainer.insertBefore(posterCornerScrim, lyricBlock);
+        }
+        const prevZIdx = lyricBlock ? lyricBlock.style.zIndex : '';
+        if (lyricBlock) lyricBlock.style.zIndex = '20';
+
+        const prevTextCss = {
+            activeShadow: this._activeEl ? this._activeEl.style.textShadow : '',
+            prevShadow: this._prevEl ? this._prevEl.style.textShadow : '',
+            prevColor: this._prevEl ? this._prevEl.style.color : '',
+            subShadow: this._subEl ? this._subEl.style.textShadow : '',
+            subColor: this._subEl ? this._subEl.style.color : '',
+            subOp: this._subEl ? this._subEl.style.opacity : '',
+        };
+        if (isLightScene) {
+            if (this._activeEl) this._activeEl.style.textShadow = '0 0 14px rgba(236,244,250,0.98), 0 1px 4px rgba(255,255,255,0.98)';
+            if (this._prevEl) {
+                this._prevEl.style.textShadow = '0 0 10px rgba(236,244,250,0.96), 0 1px 2px rgba(255,255,255,0.94)';
+                this._prevEl.style.color = 'rgba(26, 36, 44, 0.72)';
+            }
+            if (this._subEl) {
+                this._subEl.style.textShadow = '0 0 12px rgba(236,244,250,0.98), 0 1px 3px rgba(255,255,255,0.98)';
+                this._subEl.style.color = '#17232c';
+                this._subEl.style.opacity = '0.94';
+            }
+        } else {
+            if (this._activeEl) this._activeEl.style.textShadow = '0 2px 14px rgba(0,0,0,0.72)';
+            if (this._subEl) this._subEl.style.textShadow = '0 1px 10px rgba(0,0,0,0.72)';
+        }
+
+        this._activeRenderedIdx = -1;
+        this._renderActiveLine(idx, false);
+        this._syncCameraShot(idx);
+        this._activeEl.classList.remove('is-entering');
+
+        const cs = typeof getComputedStyle === 'function' ? getComputedStyle(this.viewContainer) : null;
+        const litCol = (cs && cs.getPropertyValue('--hako-lit').trim()) || '#f8f4ea';
+        const emoCol = (cs && cs.getPropertyValue('--hako-emotion').trim()) || '#ff7d54';
+        const savedUnits = [];
+        for (const m of (this._unitMeta || [])) {
+            if (!m || !m.el) continue;
+            const isEmo = m.el.classList.contains('is-emotion');
+            const targetCol = isEmo ? emoCol : litCol;
+            m.el.classList.remove('is-sweeping');
+            m.el.classList.add('is-sung');
+            if (m.lit) {
+                savedUnits.push([m.lit, m.lit.style.clipPath, m.lit.style.color, m.lit.style.opacity]);
+                m.lit.style.clipPath = 'inset(-0.45em -0.36em -0.45em -0.24em)';
+                m.lit.style.color = targetCol;
+                m.lit.style.opacity = '1';
+            }
+        }
+
+        if (this._engine && this._sceneMounted) {
+            /* 快速推进镜头收敛到目标叙事机位并强制刷新阴影贴图 */
+            for (let step = 0; step < 4; step++) {
+                this._engine.render({
+                    dt: 0.6,
+                    time: (this._elapsed || 1.0) + step * 0.1,
+                    audioBass: 0.22,
+                    audioMid: 0.22,
+                    isPlaying: true,
+                    isChorus: false,
+                });
+            }
+            this._renderCurrentFrame();
+        }
+
+        return () => {
+            this._posterLocked = false;
+            if (wasLoading && !this._sceneMounted) this.viewContainer.classList.add('is-loading');
+            if (loadPill) loadPill.style.display = prevLoadDisp;
+            if (this._hintEl) this._hintEl.style.display = prevHintDisp;
+            if (prevRailOff) this.viewContainer.style.setProperty('--hako-rail-offset', prevRailOff);
+            else this.viewContainer.style.removeProperty('--hako-rail-offset');
+            if (prevTbOff) this.viewContainer.style.setProperty('--titlebar-top-offset', prevTbOff);
+            else this.viewContainer.style.removeProperty('--titlebar-top-offset');
+            if (posterCornerScrim && posterCornerScrim.parentNode) {
+                posterCornerScrim.parentNode.removeChild(posterCornerScrim);
+            }
+            if (lyricBlock && prevBlockCss) {
+                lyricBlock.style.top = prevBlockCss.top;
+                lyricBlock.style.left = prevBlockCss.left;
+                lyricBlock.style.maxWidth = prevBlockCss.maxWidth;
+                lyricBlock.style.zIndex = prevZIdx;
+            }
+            if (this._activeEl) this._activeEl.style.textShadow = prevTextCss.activeShadow;
+            if (this._prevEl) {
+                this._prevEl.style.textShadow = prevTextCss.prevShadow;
+                this._prevEl.style.color = prevTextCss.prevColor;
+            }
+            if (this._subEl) {
+                this._subEl.style.textShadow = prevTextCss.subShadow;
+                this._subEl.style.color = prevTextCss.subColor;
+                this._subEl.style.opacity = prevTextCss.subOp;
+            }
+            if (dividerEl && prevDividerCss) {
+                dividerEl.style.display = prevDividerCss.display;
+                dividerEl.style.width = prevDividerCss.width;
+                dividerEl.style.height = prevDividerCss.height;
+                dividerEl.style.background = prevDividerCss.bg;
+                dividerEl.style.opacity = prevDividerCss.op;
+            }
+            for (const [litEl, cp, col, op] of savedUnits) {
+                litEl.style.clipPath = cp;
+                litEl.style.color = col;
+                litEl.style.opacity = op;
+            }
+            this._activeRenderedIdx = -1;
+            const restoreIdx = (Number.isInteger(prevIdx) && prevIdx >= 0 && prevIdx < this.lines.length)
+                ? prevIdx : this.activeLineIndex;
+            if (restoreIdx >= 0) this._renderActiveLine(restoreIdx, false);
+        };
     }
 
     start() {

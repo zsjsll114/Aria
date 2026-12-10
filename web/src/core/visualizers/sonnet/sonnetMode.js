@@ -455,55 +455,131 @@ export function getSonnetEngine() {
 }
 
 /**
- * 海报抓帧前将 诗境(pv) 引擎定格到「当前句完整显形」的瞬间（全部字素入场完毕、未退场前）。
- * 解决截帧恰好落在刚唱头两个字（如仅显示「一眨」）时海报缺少整句歌词的问题。
+ * 将任意 SonnetEngine（主引擎或离屏海报引擎）定格到「目标句完整显形」的瞬间。
+ * 3 级镜头匹配（文本精准匹配 → 时间区间匹配 → 距目标时间最近的有效镜头），彻底杜绝落在段落间隙出空画布。
+ * @param {SonnetEngine} targetEngine
  * @param {number} [targetLineIndex]
  * @returns {(() => void)|null}
  */
-export function stageSonnetForPoster(targetLineIndex) {
-    if (!engine || !engine.app || !engine.program) return null;
-    const prevTime = engine.currentTime || 0;
-    const prevSuspended = suspended;
+export function stageSonnetEngineForPoster(targetEngine, targetLineIndex, lyricsOverride) {
+    if (!targetEngine || !targetEngine.app) return null;
+    const rawLyrics = Array.isArray(lyricsOverride) && lyricsOverride.length
+        ? lyricsOverride
+        : ((typeof globalThis.lyrics !== 'undefined' && Array.isArray(globalThis.lyrics)) ? globalThis.lyrics : []);
+    if ((!targetEngine.program || !Array.isArray(targetEngine.program.paragraphs) || !targetEngine.program.paragraphs.length) && rawLyrics.length) {
+        targetEngine.setLyrics(rawLyrics);
+    }
+    if (!targetEngine.program) return null;
+
+    const prevTime = targetEngine.currentTime || 0;
+    const prevEnginePaused = !!targetEngine.paused;
     let queryTime = prevTime;
-    const rawLyrics = (typeof globalThis.lyrics !== 'undefined' && Array.isArray(globalThis.lyrics))
-        ? globalThis.lyrics : [];
+    let targetNormText = '';
     if (Number.isInteger(targetLineIndex) && targetLineIndex >= 0 && rawLyrics[targetLineIndex]) {
         const isMs = rawLyrics.some((l) => l && typeof l.start === 'number' && l.start >= 1000);
         const div = isMs ? 1000 : 1;
         const item = rawLyrics[targetLineIndex];
+        targetNormText = String(item.original || item.text || '').replace(/\s+/g, '').trim();
         const st = Number(item.start ?? item.time) / div;
         const ed = item.end != null ? Number(item.end) / div : st + 3.0;
         if (Number.isFinite(st)) {
             queryTime = st + Math.max(0.05, ed - st) * 0.55;
         }
     }
-    const paragraphs = engine.program.paragraphs || [];
+
+    const paragraphs = targetEngine.program.paragraphs || [];
     let bestTime = queryTime;
     let matchedParaIdx = -1;
     let matchedPara = null;
     let matchedShotIdx = -1;
     let matchedHit = null;
-    for (let pIdx = 0; pIdx < paragraphs.length; pIdx++) {
-        const para = paragraphs[pIdx];
-        if (!para || !Array.isArray(para.shots)) continue;
-        let hitIdx = para.shots.findIndex((sh) => queryTime >= sh.startTime && queryTime <= sh.endTime);
-        if (hitIdx < 0 && queryTime >= para.startTime && queryTime <= para.endTime && para.shots.length > 0) {
-            hitIdx = 0;
+
+    const shotTextOf = (sh) => {
+        if (!sh) return '';
+        if (typeof sh.text === 'string' && sh.text.trim()) return sh.text.replace(/\s+/g, '');
+        if (typeof sh.fullText === 'string' && sh.fullText.trim()) return sh.fullText.replace(/\s+/g, '');
+        if (Array.isArray(sh.segments)) {
+            return sh.segments.map((s) => String(s?.text || '')).join('').replace(/\s+/g, '');
         }
-        if (hitIdx >= 0) {
-            matchedParaIdx = pIdx;
-            matchedPara = para;
-            matchedShotIdx = hitIdx;
-            matchedHit = para.shots[hitIdx];
-            const span = Math.max(0.1, matchedHit.endTime - matchedHit.startTime);
-            bestTime = Math.min(matchedHit.endTime - Math.min(0.12, span * 0.08), matchedHit.startTime + span * 0.86);
-            break;
+        if (Array.isArray(sh.lines)) {
+            return sh.lines.map((l) => String(l?.text || l?.fullText || '')).join('').replace(/\s+/g, '');
+        }
+        return '';
+    };
+
+    /* 1) 优先按目标歌词文本精准匹配镜头（容忍切词或起止微偏移） */
+    if (targetNormText) {
+        let bestTextDist = Infinity;
+        for (let pIdx = 0; pIdx < paragraphs.length; pIdx++) {
+            const para = paragraphs[pIdx];
+            if (!para || !Array.isArray(para.shots)) continue;
+            for (let sIdx = 0; sIdx < para.shots.length; sIdx++) {
+                const sh = para.shots[sIdx];
+                const stxt = shotTextOf(sh);
+                if (!stxt) continue;
+                if (stxt === targetNormText || stxt.includes(targetNormText) || targetNormText.includes(stxt)) {
+                    const mid = (sh.startTime + sh.endTime) * 0.5;
+                    const d = Math.abs(mid - queryTime);
+                    if (d < bestTextDist) {
+                        bestTextDist = d;
+                        matchedParaIdx = pIdx;
+                        matchedPara = para;
+                        matchedShotIdx = sIdx;
+                        matchedHit = sh;
+                    }
+                }
+            }
         }
     }
-    const prevEnginePaused = !!engine.paused;
-    suspended = true;
-    engine.setPaused(true);
-    engine.renderAtTimeSync(bestTime);
+
+    /* 2) 按时间区间精确匹配 */
+    if (!matchedHit) {
+        for (let pIdx = 0; pIdx < paragraphs.length; pIdx++) {
+            const para = paragraphs[pIdx];
+            if (!para || !Array.isArray(para.shots)) continue;
+            let hitIdx = para.shots.findIndex((sh) => queryTime >= sh.startTime && queryTime <= sh.endTime);
+            if (hitIdx < 0 && queryTime >= para.startTime && queryTime <= para.endTime && para.shots.length > 0) {
+                hitIdx = 0;
+            }
+            if (hitIdx >= 0) {
+                matchedParaIdx = pIdx;
+                matchedPara = para;
+                matchedShotIdx = hitIdx;
+                matchedHit = para.shots[hitIdx];
+                break;
+            }
+        }
+    }
+
+    /* 3) 最终兜底：吸附到全曲时间上最近的有效镜头，杜绝落入空白间奏 */
+    if (!matchedHit) {
+        let bestDist = Infinity;
+        for (let pIdx = 0; pIdx < paragraphs.length; pIdx++) {
+            const para = paragraphs[pIdx];
+            if (!para || !Array.isArray(para.shots)) continue;
+            for (let sIdx = 0; sIdx < para.shots.length; sIdx++) {
+                const sh = para.shots[sIdx];
+                if (!sh || !Number.isFinite(sh.startTime)) continue;
+                const mid = (sh.startTime + sh.endTime) * 0.5;
+                const d = Math.abs(mid - queryTime);
+                if (d < bestDist) {
+                    bestDist = d;
+                    matchedParaIdx = pIdx;
+                    matchedPara = para;
+                    matchedShotIdx = sIdx;
+                    matchedHit = sh;
+                }
+            }
+        }
+    }
+
+    if (matchedHit) {
+        const span = Math.max(0.1, matchedHit.endTime - matchedHit.startTime);
+        bestTime = Math.min(matchedHit.endTime - Math.min(0.04, span * 0.03), matchedHit.startTime + span * 0.94);
+    }
+
+    targetEngine.setPaused(true);
+    targetEngine.renderAtTimeSync(bestTime);
     if (matchedHit && matchedPara) {
         const span = Math.max(0.1, matchedHit.endTime - matchedHit.startTime);
         const nextShot = matchedPara.shots[matchedShotIdx + 1];
@@ -517,7 +593,7 @@ export function stageSonnetForPoster(targetLineIndex) {
         }
         exitCeiling = Math.max(matchedHit.startTime + Math.min(0.1, span * 0.5), exitCeiling);
 
-        const scene = matchedParaIdx >= 0 ? engine.scenes?.get?.(matchedParaIdx) : null;
+        const scene = matchedParaIdx >= 0 ? targetEngine.scenes?.get?.(matchedParaIdx) : null;
         const shotView = scene?.shots?.get?.(matchedHit.id);
         if (shotView?.segments) {
             let maxStart = matchedHit.startTime;
@@ -530,18 +606,133 @@ export function stageSonnetForPoster(targetLineIndex) {
                     if (Number.isFinite(g?.settleTime) && g.settleTime > maxSettle) maxSettle = g.settleTime;
                 }
             }
-            const fullRevealMin = Math.min(matchedHit.endTime - 0.03, maxStart + 0.04);
-            const settledTarget = Math.max(fullRevealMin, Math.min(exitCeiling, maxSettle + 0.02));
+            const fullRevealMin = Math.min(matchedHit.endTime - 0.02, maxStart + 0.08);
+            const settledTarget = Math.max(fullRevealMin, Math.min(exitCeiling, maxSettle + 0.06));
             const targetTime = Math.max(bestTime, settledTarget);
             if (Math.abs(targetTime - bestTime) > 0.01) {
                 bestTime = targetTime;
-                engine.renderAtTimeSync(bestTime);
+                targetEngine.renderAtTimeSync(bestTime);
             }
+            /* ★ 屏幕空间（app.stage）安全框居中校正：直接在 1:1 像素坐标系测量真实文字包围盒，
+               若左/右/上/下超出画布边缘，等比微缩并精准平移回居中安全区（绝不触碰局部相机坐标系） */
+            try {
+                const app = targetEngine.app;
+                const stage = app && app.stage;
+                const sw = app?.screen?.width || 0;
+                const sh = app?.screen?.height || 0;
+                if (stage && sw > 200 && sh > 200) {
+                    stage.scale.set(1, 1);
+                    stage.position.set(0, 0);
+                    app.renderer.render(stage);
+                    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+                    for (const seg of shotView.segments) {
+                        if (!seg || seg.role === 'decoration') continue;
+                        for (const g of seg.glyphs || []) {
+                            if (!g || g.isTextGlyph === false) continue;
+                            const d = g.display;
+                            if (!d || !d.visible || typeof d.getBounds !== 'function') continue;
+                            const b = d.getBounds();
+                            if (b && b.width > 1 && b.height > 1) {
+                                if (b.x < minX) minX = b.x;
+                                if (b.x + b.width > maxX) maxX = b.x + b.width;
+                                if (b.y < minY) minY = b.y;
+                                if (b.y + b.height > maxY) maxY = b.y + b.height;
+                            }
+                        }
+                    }
+                    const padX = Math.round(sw * 0.08);
+                    const padY = Math.round(sh * 0.10);
+                    const textW = maxX - minX;
+                    const textH = maxY - minY;
+                    if (Number.isFinite(textW) && textW > 20 && (minX < padX || maxX > sw - padX || minY < padY || maxY > sh - padY)) {
+                        const availW = sw - padX * 2;
+                        const availH = sh - padY * 2;
+                        const fit = Math.max(0.42, Math.min(1, availW / textW, textH > 20 ? (availH / textH) : 1));
+                        const cx = (minX + maxX) * 0.5;
+                        const cy = (minY + maxY) * 0.5;
+                        stage.scale.set(fit, fit);
+                        stage.position.set(sw * 0.5 - cx * fit, sh * 0.5 - cy * fit);
+                        app.renderer.render(stage);
+                    }
+                }
+            } catch (e) { logCatch('sonnetMode', e); }
         }
     }
     return () => {
-        suspended = prevSuspended;
-        engine.renderAtTimeSync(audioTime());
-        engine.setPaused(prevEnginePaused);
+        if (!targetEngine.destroyed) {
+            try {
+                if (targetEngine.app?.stage) {
+                    targetEngine.app.stage.scale.set(1, 1);
+                    targetEngine.app.stage.position.set(0, 0);
+                }
+            } catch (e) { logCatch('sonnetMode', e); }
+            targetEngine.renderAtTimeSync(prevTime);
+            targetEngine.setPaused(prevEnginePaused);
+        }
     };
+}
+
+/**
+ * 海报抓帧前将主 诗境(pv) 引擎定格到「当前句完整显形」的瞬间。
+ * @param {number} [targetLineIndex]
+ * @returns {(() => void)|null}
+ */
+export function stageSonnetForPoster(targetLineIndex) {
+    if (!engine || !engine.app) return null;
+    const prevSuspended = suspended;
+    suspended = true;
+    const restore = stageSonnetEngineForPoster(engine, targetLineIndex);
+    return () => {
+        suspended = prevSuspended;
+        if (restore) restore();
+        if (engine && !engine.destroyed) {
+            engine.renderAtTimeSync(audioTime());
+        }
+    };
+}
+
+/** 创建独立离屏 SonnetEngine（供海报工坊预览，完全不影响主舞台与主单例） */
+export async function createDetachedSonnetEngine(container, lyrics, opts = {}) {
+    const created = new SonnetEngine(container);
+    const palette = (opts && opts.palette) || (typeof window !== 'undefined' && window.coverPalette) || null;
+    const emoList = (opts && Array.isArray(opts.emotionWords)) ? opts.emotionWords : currentEmotionList();
+    created.theme = {
+        name: 'Aria',
+        backgroundColor: deriveCoverBackground(palette),
+        primaryColor: '#f4f4f5',
+        secondaryColor: (palette && (palette.secondary || palette.primary)) || '#71717a',
+        accentColor: (palette && palette.accent) || '#E8BE6A',
+        fontStyle: 'sans',
+        fontFamily: null,
+        fontFamilyStack: null,
+        fontWeight: null,
+        wordColors: emotionWordsToColors(emoList),
+        animationIntensity: 'normal',
+    };
+    /* 方图/竖幅容器按比例收紧基础字号，配合上方包围盒校正杜绝首字裁切与尾字孤行 */
+    const cw = (container && (container.clientWidth || parseFloat(container.style?.width))) || 0;
+    const ch = (container && (container.clientHeight || parseFloat(container.style?.height))) || 0;
+    const isNarrowOrSquare = cw > 0 && ch > 0 && (cw / ch) < 1.35;
+    const baseScale = isNarrowOrSquare ? Math.max(0.58, Math.min(0.76, cw / 1420)) : 1;
+    created.lyricsFontScale = baseScale;
+    try {
+        const pv = (opts && opts.settings)
+            || (typeof globalThis !== 'undefined' && globalThis.appSettings
+                && globalThis.appSettings.modeSettings && globalThis.appSettings.modeSettings.pv)
+            || null;
+        if (pv) created.applySettings(pv);
+        if (isNarrowOrSquare) {
+            created.lyricsFontScale = Math.min(created.lyricsFontScale || 1, baseScale);
+        }
+        const explicitPvFont = pv && pv.fontFamily && pv.fontFamily !== 'default' && pv.fontFamily !== 'inherit';
+        if (!explicitPvFont) {
+            const stack = (opts && opts.fontStack) || currentFontStack();
+            if (stack) created.fontFamily = stack;
+        }
+    } catch (e) { logCatch('sonnetMode', e); }
+    await created.init();
+    const list = Array.isArray(lyrics) && lyrics.length ? lyrics : buildSonnetVirtualStaffLines();
+    created.setLyrics(list);
+    created.setPaused(true);
+    return created;
 }

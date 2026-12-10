@@ -15,6 +15,7 @@ import { hasRealWordTiming, lyricMatchRate } from '../parsers/lyricMatch.js';
 import { WORD_UPGRADE_MIN_COVERAGE, WORD_UPGRADE_MIN_LINES, WORD_UPGRADE_MIN_MATCH_RATE, orderWordCandidateSources, wordUpgradeWanted } from '../config/wordPerChar.js';
 import { selfhostEnabled } from './selfhost-runtime.js';
 import { platformKeyOf } from '../services/playSource.js';
+import { isInstrumentalTrack } from '../core/spectralEmotion.js';
 import { logCatch, logInfo } from '../services/log.js';
 
 const TAG = 'wordUpgrade';
@@ -131,6 +132,11 @@ async function pickWordSource(currentLines, myGen) {
         ordered = rest;
     }
     const durMs = expectedDurMs();
+    const instCheck = isInstrumentalTrack({ songData: csd, lyrics: currentLines });
+    if (instCheck.isInstrumental) {
+        logInfo(TAG, `[WordUpgrade] 检测到纯音乐/伴奏（${instCheck.reason}），禁止自动替换逐字歌词`);
+        return null;
+    }
     const nonEmptyChars = currentLines.reduce((acc, l) => acc + String((l && (l.original || l.text)) || '').replace(/\s+/g, '').length, 0);
     if (currentLines.length < 4 || (currentLines.length < WORD_UPGRADE_MIN_LINES && nonEmptyChars < 45)) {
         logInfo(TAG, `[WordUpgrade] 当前歌词只有 ${currentLines.length} 行（${nonEmptyChars}字），样本太小不自动换`);
@@ -185,6 +191,15 @@ export function maybeUpgradeToWordLyrics(lines) {
     if (typeof window === 'undefined') return;
     if (!wordUpgradeWanted(globalThis.appSettings)) return;
     if (!Array.isArray(lines) || lines.length < 2) return;
+    /* 纯音乐/伴奏/仅有制作名单或纯音乐提示的曲目绝不自动跨源换逐字歌词 */
+    const instGuard = isInstrumentalTrack({
+        songData: typeof globalThis !== 'undefined' ? globalThis.currentSongData : null,
+        lyrics: lines,
+    });
+    if (instGuard.isInstrumental) {
+        logInfo(TAG, `[WordUpgrade] 跳过纯音乐（${instGuard.reason}）`);
+        return;
+    }
     /* 已经有真逐字 → 无事可做（合成行不算，见 lyricMatch.hasRealWordTiming） */
     if (hasRealWordTiming(lines)) return;
     const key = songKey();

@@ -12,6 +12,7 @@
  * ============================================================ */
 import { audio } from './20-lyrics-render.js';
 import { volumePercentToGain } from '../utils/volumeCurve.js';
+import { state } from '../infrastructure/state.js';
 import { playerContainer } from './40-playback-state.js';
 import { mobilePageMq, syncMobilePageState } from './60-mobile-dual-page.js';
 import { logCatch } from '../services/log.js';
@@ -123,6 +124,15 @@ import { logCatch } from '../services/log.js';
     bindSlider(volumeTrack, volumeFill, function (pct) {
         if (typeof window !== 'undefined' && window.Aria && window.Aria.__npActive && window.Aria.__npActive()) return; /* 接管只读：音量不可调 */
         if (!audio) return;
-        try { audio.volume = volumePercentToGain(pct * 100); } catch (_) { logCatch('touchGestures', _); }
+        const pct100 = Math.max(0, Math.min(100, pct * 100));
+        try {
+            if (typeof globalThis.updateVolume === 'function') {
+                globalThis.updateVolume(pct100);
+            } else {
+                state.volume = pct100;
+                audio.muted = pct100 <= 0;
+                audio.volume = volumePercentToGain(pct100);
+            }
+        } catch (_) { logCatch('touchGestures', _); }
     });
 })();

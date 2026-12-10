@@ -19,6 +19,7 @@ const { initScheduler, onTimeUpdate, notifyTrackStarted, automixSnapshot,
 const { crossfaderPhase, abortCrossfade, CROSSFADER_ARMED, CROSSFADER_CROSSING } =
     await import('../../web/src/core/automix/crossfader.js');
 const { _resetCrossfaderForTest } = await import('../../web/src/core/automix/crossfader.js');
+const { volumePercentToGain } = await import('../../web/src/utils/volumeCurve.js');
 const { getLogs, lastLogSeq } = await import('../../web/src/services/log.js');
 
 /* dualDeck 的 deckB 由 document.createElement 创建——stub 直接用 makeEl 同构 */
@@ -347,9 +348,13 @@ test('交叉完成 → 旧 A 收尾 + swapRoles + onSwappedMeta 通知（含 nex
     assert.equal(s.events.meta.length, 1, 'onSwappedMeta 恰好一次');
     assert.equal(s.events.meta[0].next.index, 1, 'meta 带 next 引用');
     assert.equal(s.events.meta[0].next.track.title, 'B 曲');
-    /* swapRoles 后：新活跃元素是原 B */
+    /* swapRoles 后：新活跃元素是原 B，终态音量按对数音量曲线（80% ≈ 0.2512）严格落位 */
     assert.equal(getActiveAudio(), s.b(), 'B 已顶替为活跃 deck');
-    assert.ok(s.b().volume > 0.7 && s.b().volume <= 0.8, `B 终态音量=用户增益（0.8），实际 ${s.b().volume}`);
+    const expectedGain = volumePercentToGain(80);
+    assert.ok(
+        Math.abs(s.b().volume - expectedGain) < 1e-4,
+        `B 终态音量=对数用户增益（${expectedGain.toFixed(4)}），实际 ${s.b().volume}`,
+    );
     assert.equal(getShadowAudio(), s.a, '旧 A 进入影子位');
 });
 

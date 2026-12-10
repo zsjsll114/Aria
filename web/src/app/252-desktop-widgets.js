@@ -14,10 +14,12 @@
  * ============================================================ */
 import Aria from './000-aria-ns.js';
 import { audio } from './20-lyrics-render.js';
+import { initEqAudioGraph } from './90-eq.js';
 import { state } from '../infrastructure/state.js';
 import { registerAudioListener } from '../core/dualDeck.js';
 import { getActiveModStyleIds } from '../core/modRuntime.js';
 import { translatePhrase, applyLanguageToUiRoots } from '../core/i18n.js';
+import { isBackgroundHidden, isFullscreenGameActive } from '../core/backgroundThrottle.js';
 import { logCatch } from '../services/log.js';
 import { esc } from '../utils/formatters.js';
 
@@ -26,38 +28,54 @@ const OVERLAY_ID = 'desktopWidgetsOverlay';
 const LS_CFG = 'aria_widgets_cfg_v1';
 const LS_STATE = 'aria_widget_state_v1';
 const LS_CMD = 'aria_widget_cmd_ls';
+const SENDER_ID = `w_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+
+function isWallpaperMirrorContext() {
+    if (typeof window === 'undefined') return false;
+    if (/[?&]wallpaper=1(?:&|$)/.test(window.location.search || '')) return true;
+    if (typeof document !== 'undefined' && (
+        document.documentElement.classList.contains('is-wallpaper-mirror')
+        || Boolean(document.body && document.body.classList.contains('aria-wallpaper-mode'))
+    )) return true;
+    try {
+        const lbl = window.__TAURI__?.window?.getCurrentWindow?.()?.label;
+        if (lbl === 'desktop_wallpaper') return true;
+    } catch (_e) { /* ignore */ }
+    return false;
+}
+const IS_WALLPAPER_MIRROR = isWallpaperMirrorContext();
 
 const WIDGET_DEFS = [
     {
         kind: 'island',
         name: '灵动音乐岛',
-        desc: '悬浮胶囊呈现旋转封面、实时歌词与快捷播控，悬停展开进度条',
-        width: 392,
-        height: 118,
+        desc: 'Material 3 Expressive 弹性灵动胶囊：平时自动收缩小胶囊，悬停弹簧展开波浪进度条与播控',
+        width: 444,
+        height: 160,
         needsFft: true,
     },
     {
         kind: 'vinyl',
         name: '桌面黑胶唱片机',
-        desc: '拟真旋转黑胶与摆动唱针，专辑封面作唱片中标，点击进度直达副歌',
-        width: 268,
-        height: 316,
+        desc: 'M3E 十二瓣花形唱片底盘与旋转黑胶、波浪进度条及联动实色播控组',
+        width: 280,
+        height: 350,
         needsFft: false,
     },
     {
         kind: 'card',
         name: '迷你封面卡片',
-        desc: '带专辑氛围光晕的横向小卡片，歌名、歌手、实时歌词与红心一应俱全',
-        width: 356,
-        height: 146,
+        desc: 'Android 16 M3E 实色大封面卡片：高对比排版、波浪进度条与可变形态播放键',
+        width: 396,
+        height: 186,
         needsFft: false,
     },
     {
         kind: 'spectrum',
         name: '桌面频谱律动条',
-        desc: '极简桌面音频频谱柱，随音乐低中高频实时跃动并支持一键启停',
-        width: 368,
-        height: 112,
+        desc: 'M3E 三色调 32 段对数真实时 FFT 圆润胶囊频谱柱，随低中高频真实跃动',
+        width: 440,
+        height: 158,
         needsFft: true,
     },
 ];
@@ -112,15 +130,17 @@ function saveConfig() {
     try { localStorage.setItem(LS_CFG, JSON.stringify(cfg)); } catch (e) { logCatch(TAG, e); }
 }
 
-/* ==================== 广播通道 ==================== */
+/* ==================== 广播通道（仅主窗口启用，壁纸镜像窗绝不向小组件广播） ==================== */
 let bcSync = null;
 let bcCmd = null;
-try {
-    if (typeof BroadcastChannel !== 'undefined') {
-        bcSync = new BroadcastChannel('aria_widget_sync');
-        bcCmd = new BroadcastChannel('aria_widget_cmd');
-    }
-} catch (e) { logCatch(TAG, e); }
+if (!IS_WALLPAPER_MIRROR) {
+    try {
+        if (typeof BroadcastChannel !== 'undefined') {
+            bcSync = new BroadcastChannel('aria_widget_sync');
+            bcCmd = new BroadcastChannel('aria_widget_cmd');
+        }
+    } catch (e) { logCatch(TAG, e); }
+}
 
 /* ==================== 外观模组与主题色探测 ==================== */
 function parseColorToRgb(raw) {
@@ -169,34 +189,111 @@ function probeThemeSnapshot(force = false) {
             || cs.getPropertyValue('--app-font-family').trim()
             || '';
 
-        _themeCache = { modId, mode, accent, accentRgb, fontFamily };
+        /* 透传 Material 3 Expressive 全套实色 Tonal 色板，确保小组件与主界面配色浑然一体 */
+        const m3Keys = [
+            '--md-sys-color-primary',
+            '--md-sys-color-on-primary',
+            '--md-sys-color-primary-container',
+            '--md-sys-color-on-primary-container',
+            '--md-sys-color-secondary',
+            '--md-sys-color-secondary-container',
+            '--md-sys-color-on-secondary-container',
+            '--md-sys-color-tertiary',
+            '--md-sys-color-tertiary-container',
+            '--md-sys-color-on-tertiary-container',
+            '--md-sys-color-surface',
+            '--md-sys-color-surface-container-low',
+            '--md-sys-color-surface-container',
+            '--md-sys-color-surface-container-high',
+            '--md-sys-color-surface-container-highest',
+            '--md-sys-color-on-surface',
+            '--md-sys-color-on-surface-variant',
+            '--md-sys-color-outline-variant',
+        ];
+        /** @type {Record<string, string>} */
+        const m3 = {};
+        for (const k of m3Keys) {
+            const v = cs.getPropertyValue(k).trim();
+            if (v) m3[k] = v;
+        }
+
+        _themeCache = { modId, mode, accent, accentRgb, fontFamily, m3 };
     } catch (e) {
         logCatch(TAG, e);
-        _themeCache = { modId: '', mode: 'dark', accent: '#fa2d48', accentRgb: '250, 45, 72', fontFamily: '' };
+        _themeCache = { modId: '', mode: 'dark', accent: '#e4b7ff', accentRgb: '228, 183, 255', fontFamily: '', m3: {} };
     }
     return _themeCache;
 }
 
-/* ==================== 实时播放状态与频谱采样 ==================== */
+/* ==================== 实时播放状态与真 WebAudio FFT 频谱采样 ==================== */
 let _fftBuf = null;
-function sampleFftBins(count = 28) {
+let _lastAnalyserTryAt = 0;
+let _analyserBooting = false;
+
+/**
+ * 桌面频谱/灵动岛/动态壁纸开启时自动懒唤醒 WebAudio Analyser，
+ * 避免用户没打开过均衡器导致 window.playerAudioAnalyser 为 null 而拿不到真频谱。
+ */
+function ensureRealtimeAnalyser() {
+    try {
+        const analyser = typeof window !== 'undefined' ? window.playerAudioAnalyser : null;
+        if (analyser && typeof analyser.getByteFrequencyData === 'function') {
+            if (state.audioCtx && state.audioCtx.state === 'suspended') {
+                state.audioCtx.resume().catch((e) => logCatch(TAG, e));
+            }
+            return;
+        }
+        if (_analyserBooting || state.eqInited || state.eqInitFailed) return;
+        if (!audio || !audio.src || audio.paused) return;
+        const now = Date.now();
+        if (now - _lastAnalyserTryAt < 2500) return;
+        _lastAnalyserTryAt = now;
+        _analyserBooting = true;
+        Promise.resolve(initEqAudioGraph())
+            .catch((e) => logCatch(TAG, e))
+            .finally(() => { _analyserBooting = false; });
+    } catch (e) {
+        _analyserBooting = false;
+        logCatch(TAG, e);
+    }
+}
+
+/**
+ * 32 段人耳对数频段映射：低频细致区分鼓点/贝斯，高频适度能量补偿，杜绝线性切片后半段死平。
+ */
+function sampleFftBins(count = 32) {
     try {
         const analyser = typeof window !== 'undefined' ? window.playerAudioAnalyser : null;
         if (!analyser || typeof analyser.getByteFrequencyData !== 'function') return null;
-        const len = analyser.frequencyBinCount || 64;
+        const len = analyser.frequencyBinCount || 128;
         if (!_fftBuf || _fftBuf.length !== len) _fftBuf = new Uint8Array(len);
         analyser.getByteFrequencyData(_fftBuf);
         const out = new Array(count);
-        const usable = Math.max(count, Math.min(len, Math.floor(len * 0.78)));
+        const minBin = 1;
+        const maxBin = Math.max(minBin + count, Math.min(len - 1, Math.floor(len * 0.86)));
+        const logMin = Math.log(minBin);
+        const logMax = Math.log(maxBin);
         let nonZero = 0;
         for (let i = 0; i < count; i++) {
-            const start = Math.floor((i / count) * usable);
-            const end = Math.max(start + 1, Math.floor(((i + 1) / count) * usable));
+            const t0 = i / count;
+            const t1 = (i + 1) / count;
+            const b0 = Math.max(minBin, Math.floor(Math.exp(logMin + (logMax - logMin) * t0)));
+            const b1 = Math.max(b0 + 1, Math.min(len, Math.ceil(Math.exp(logMin + (logMax - logMin) * t1))));
+            let peak = 0;
             let sum = 0;
-            for (let j = start; j < end && j < len; j++) sum += _fftBuf[j];
-            const avg = Math.round(sum / Math.max(1, end - start));
-            if (avg > 2) nonZero++;
-            out[i] = avg;
+            let n = 0;
+            for (let j = b0; j < b1 && j < len; j++) {
+                const v = _fftBuf[j];
+                if (v > peak) peak = v;
+                sum += v;
+                n++;
+            }
+            const avg = n > 0 ? sum / n : 0;
+            /* 融合 65% 峰值 + 35% 均值，并对中高频做温和感知增益（1.0 → 1.28） */
+            const tilt = 1.0 + 0.28 * t0;
+            const val = Math.min(255, Math.round((peak * 0.65 + avg * 0.35) * tilt));
+            if (val > 2) nonZero++;
+            out[i] = val;
         }
         return nonZero > 0 ? out : null;
     } catch (e) {
@@ -261,6 +358,7 @@ function readCurrentTrackSnapshot(forceTheme = false) {
     const durSec = (audio && Number.isFinite(audio.duration) && audio.duration > 0) ? audio.duration : (Number(tr.duration) || 0);
 
     return {
+        senderId: SENDER_ID,
         title: title || 'Aria',
         artist: artist || tx('等待播放…'),
         cover,
@@ -281,7 +379,8 @@ let _lastLsPushAt = 0;
 let _lastStructSig = '';
 
 function pushSnapshot(force = false) {
-    if (!force && openKinds.size === 0) return;
+    if (IS_WALLPAPER_MIRROR || isWallpaperMirrorContext()) return;
+    if (!force && openKinds.size === 0 && !wallpaperActive) return;
     try {
         const snap = readCurrentTrackSnapshot(force);
         if (bcSync) {
@@ -298,17 +397,19 @@ function pushSnapshot(force = false) {
 }
 
 function pushFftFrame() {
-    if (!bcSync || openKinds.size === 0) return;
+    if (IS_WALLPAPER_MIRROR || isWallpaperMirrorContext()) return;
+    if (!bcSync || (openKinds.size === 0 && !wallpaperActive)) return;
+    if (isBackgroundHidden() && isFullscreenGameActive()) return;
     const playing = Boolean(audio && !audio.paused && !state.isBuffering);
     if (!playing) return;
-    const bins = sampleFftBins(28);
-    if (!bins) return;
-    try { bcSync.postMessage({ bins }); } catch (e) { logCatch(TAG, e); }
+    ensureRealtimeAnalyser();
+    const bins = sampleFftBins(32);
+    try { bcSync.postMessage({ senderId: SENDER_ID, bins: bins || null, realFft: Boolean(bins) }); } catch (e) { logCatch(TAG, e); }
 }
 
 function syncRuntimeLoops() {
-    const active = openKinds.size > 0;
-    const needsFft = active && (openKinds.has('island') || openKinds.has('spectrum'));
+    const active = openKinds.size > 0 || wallpaperActive;
+    const needsFft = openKinds.has('island') || openKinds.has('spectrum') || wallpaperActive;
 
     if (active && !_stateTimer) {
         _stateTimer = setInterval(() => {
@@ -325,16 +426,17 @@ function syncRuntimeLoops() {
                     }
                 }
             }
-            if (openKinds.size === 0) { syncRuntimeLoops(); return; }
+            if (openKinds.size === 0 && !wallpaperActive) { syncRuntimeLoops(); return; }
             pushSnapshot(false);
-        }, 260);
+        }, 220);
     } else if (!active && _stateTimer) {
         clearInterval(_stateTimer);
         _stateTimer = 0;
     }
 
     if (needsFft && !_fftTimer) {
-        _fftTimer = setInterval(pushFftFrame, 66);
+        ensureRealtimeAnalyser();
+        _fftTimer = setInterval(pushFftFrame, 33);
     } else if (!needsFft && _fftTimer) {
         clearInterval(_fftTimer);
         _fftTimer = 0;
@@ -342,7 +444,7 @@ function syncRuntimeLoops() {
 
     if (active && !_themeObserver && typeof MutationObserver !== 'undefined') {
         _themeObserver = new MutationObserver(() => {
-            if (openKinds.size > 0) pushSnapshot(true);
+            if (openKinds.size > 0 || wallpaperActive) pushSnapshot(true);
         });
         _themeObserver.observe(document.documentElement, {
             attributes: true,
@@ -594,28 +696,24 @@ function handleWidgetCommand(msg) {
         saveConfig();
         syncRuntimeLoops();
         refreshToolbarBtn();
-        if (wallpaperActive && openKinds.size === 0) {
-            void toggleWallpaperMode(false);
-        }
         renderModalIfOpen();
         return;
     }
     if (action === 'focus') {
-        if (wallpaperActive) {
-            void toggleWallpaperMode(false);
-        }
         try { window.focus(); } catch (e) { logCatch(TAG, e); }
     }
 }
 
-if (bcCmd) {
-    bcCmd.onmessage = (ev) => handleWidgetCommand(ev?.data);
-}
-window.addEventListener('storage', (e) => {
-    if (e.key === LS_CMD && e.newValue) {
-        try { handleWidgetCommand(JSON.parse(e.newValue)); } catch (err) { logCatch(TAG, err); }
+if (!IS_WALLPAPER_MIRROR) {
+    if (bcCmd) {
+        bcCmd.onmessage = (ev) => handleWidgetCommand(ev?.data);
     }
-});
+    window.addEventListener('storage', (e) => {
+        if (e.key === LS_CMD && e.newValue) {
+            try { handleWidgetCommand(JSON.parse(e.newValue)); } catch (err) { logCatch(TAG, err); }
+        }
+    });
+}
 
 /* ==================== 顶部按钮状态刷新 ==================== */
 function refreshToolbarBtn() {
@@ -663,33 +761,13 @@ function previewArtworkHtml(kind) {
 }
 
 let wallpaperActive = false;
-let wallpaperAutoSwitchedFromCover = false;
 
 function _applyWallpaperUiState(active) {
+    /* ★ 2026-12-05：动态壁纸改由独立 desktop_wallpaper 窗口全屏渲染，
+       主窗口 100% 保留原样且不再隐藏任何控件，仅同步壁纸状态与广播循环。 */
     wallpaperActive = Boolean(active);
-    document.body.classList.toggle('aria-wallpaper-mode', wallpaperActive);
-    if (wallpaperActive) {
-        /* 确保只展示纯净的歌词/视觉舞台，不留 Hub 页面与任何播放控制栏 */
-        try {
-            if (Aria.workspace && typeof Aria.workspace.goStage === 'function') {
-                Aria.workspace.goStage();
-            }
-        } catch (e) { logCatch(TAG, e); }
-        try {
-            const curMode = /** @type {any} */ (globalThis).currentViewMode;
-            if ((!curMode || curMode === 'cover') && typeof /** @type {any} */ (globalThis).switchView === 'function') {
-                wallpaperAutoSwitchedFromCover = true;
-                /** @type {any} */ (globalThis).switchView('lyrics');
-            }
-        } catch (e) { logCatch(TAG, e); }
-    } else if (wallpaperAutoSwitchedFromCover) {
-        wallpaperAutoSwitchedFromCover = false;
-        try {
-            if (typeof /** @type {any} */ (globalThis).switchView === 'function') {
-                /** @type {any} */ (globalThis).switchView('cover');
-            }
-        } catch (e) { logCatch(TAG, e); }
-    }
+    syncRuntimeLoops();
+    if (wallpaperActive) pushSnapshot(true);
 }
 
 export async function toggleWallpaperMode(forceState) {
@@ -702,16 +780,11 @@ export async function toggleWallpaperMode(forceState) {
     }
     const target = typeof forceState === 'boolean' ? forceState : !wallpaperActive;
     try {
-        if (target && openKinds.size === 0) {
-            /* 自动唤起灵动音乐岛作为「一键退出壁纸 / 恢复主窗口」的安全浮窗 */
-            await openDesktopWidget('island');
-        }
         const active = await invoke('desktop_wallpaper_toggle', { enable: target });
         _applyWallpaperUiState(Boolean(active));
         if (wallpaperActive) {
-            closeDesktopWidgets();
             if (typeof globalThis.showToast === 'function') {
-                globalThis.showToast(tx('已进入桌面动态壁纸模式 · 点击小组件「恢复主窗」或关闭小组件可随时退出'));
+                globalThis.showToast(tx('已开启全屏动态壁纸 · 主窗口已保留，可随时在本面板关闭'));
             }
         } else if (typeof globalThis.showToast === 'function') {
             globalThis.showToast(tx('已退出动态壁纸模式'));
@@ -744,7 +817,7 @@ function renderModalContent(overlay) {
                     <div class="dw-card-title">${esc(tx('桌面动态壁纸模式'))}</div>
                     <span class="dw-status-pill ${wallpaperActive ? 'is-on' : ''}">${esc(wallpaperActive ? tx('壁纸运行中') : tx('未开启'))}</span>
                 </div>
-                <div class="dw-card-desc">${esc(tx('将 Aria 视觉舞台设为 Windows 桌面动态壁纸（位于图标后方），自动附带悬浮灵动岛方便随时双击还原'))}</div>
+                <div class="dw-card-desc">${esc(tx('以独立全屏窗口在桌面图标后方同步运行 Aria 真实歌词与全部视觉舞台（无控件栏/无黑边），主窗口原样保留'))}</div>
                 <div class="dw-card-actions">
                     <button type="button" class="dw-primary-btn ${wallpaperActive ? 'is-open' : ''}" data-dw-action="wallpaper" data-dw-kind="wallpaper">${esc(wallpaperActive ? tx('退出壁纸') : tx('设为壁纸'))}</button>
                 </div>
@@ -872,7 +945,7 @@ export function openDesktopWidgets() {
     if (invoke) {
         invoke('desktop_wallpaper_status').then((active) => {
             wallpaperActive = Boolean(active);
-            document.body.classList.toggle('aria-wallpaper-mode', wallpaperActive);
+            syncRuntimeLoops();
             renderModalIfOpen();
         }).catch((e) => logCatch(TAG, e));
     }
@@ -910,11 +983,16 @@ window.addEventListener('aria:languagechange', () => {
     renderModalIfOpen();
 });
 
-/* 播放事件即时触发快照推送（走 dualDeck 常驻监听，跨 Automix/WASAPI 切轨自动搬运） */
-for (const evName of ['play', 'pause', 'loadedmetadata', 'seeked']) {
-    registerAudioListener(evName, () => {
-        if (openKinds.size > 0) pushSnapshot(false);
-    });
+/* 播放事件即时触发快照推送（走 dualDeck 常驻监听，跨 Automix/WASAPI 切轨自动搬运；壁纸镜像窗跳过） */
+if (!IS_WALLPAPER_MIRROR) {
+    for (const evName of ['play', 'pause', 'loadedmetadata', 'seeked']) {
+        registerAudioListener(evName, () => {
+            if (openKinds.size > 0 || wallpaperActive) {
+                if (evName === 'play') ensureRealtimeAnalyser();
+                pushSnapshot(false);
+            }
+        });
+    }
 }
 
 window.addEventListener('aria:wallpaper-change', (ev) => {
@@ -935,13 +1013,15 @@ if (document.readyState === 'loading') {
     bindEntry();
 }
 
-/* 启动时自动恢复用户上次开启的小组件（延迟 1.6s，不拖慢冷启动首屏） */
-setTimeout(() => {
-    if (!cfg.autoStart) return;
-    if (!getInvoke()) return; /* 浏览器模式不自动弹多个弹窗，避免被拦截 */
-    for (const d of WIDGET_DEFS) {
-        if (cfg[d.kind] && cfg[d.kind].enabled) {
-            openDesktopWidget(d.kind);
+/* 启动时自动恢复用户上次开启的小组件（延迟 1.6s，不拖慢冷启动首屏；壁纸镜像窗禁止自启） */
+if (!IS_WALLPAPER_MIRROR) {
+    setTimeout(() => {
+        if (!cfg.autoStart) return;
+        if (!getInvoke()) return; /* 浏览器模式不自动弹多个弹窗，避免被拦截 */
+        for (const d of WIDGET_DEFS) {
+            if (cfg[d.kind] && cfg[d.kind].enabled) {
+                openDesktopWidget(d.kind);
+            }
         }
-    }
-}, 1600);
+    }, 1600);
+}

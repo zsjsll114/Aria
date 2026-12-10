@@ -9,7 +9,8 @@
  * ============================================================ */
 
 .pl-gal-root,
-.pl-uni-aura-host {
+.pl-uni-aura-host,
+.pl-detail-enhanced {
     position: relative;
     --gal-aura-rgb: var(--aria-accent-rgb, 104, 199, 159);
     --gal-surface: rgba(255, 255, 255, 0.048);
@@ -157,8 +158,35 @@
     margin-left: auto;
 }
 
+/* 右侧密度胶囊外层平滑折叠容器：外层做宽度/淡出动画，内部 .pl-gal-density 保持原尺寸，确保滑块零错位 */
+.pl-gal-density-wrap {
+    display: inline-flex;
+    align-items: center;
+    max-width: 240px;
+    opacity: 1;
+    transform: scale(1);
+    transform-origin: right center;
+    overflow: hidden;
+    flex-shrink: 0;
+    transition:
+        max-width 280ms cubic-bezier(0.22, 1, 0.36, 1),
+        opacity 200ms ease,
+        transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
+        margin-left 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.pl-gal-density-wrap.is-collapsed {
+    max-width: 0;
+    opacity: 0;
+    transform: scale(0.9);
+    margin-left: -8px;
+    pointer-events: none;
+}
+
 .pl-gal-seg,
 .pl-gal-density {
+    position: relative;
+    isolation: isolate;
     display: inline-flex;
     align-items: center;
     padding: 3px;
@@ -166,10 +194,50 @@
     border: 1px solid var(--gal-border);
     background: var(--gal-seg-bg);
     gap: 2px;
+    flex-shrink: 0;
+}
+
+.pl-gal-density {
+    width: max-content;
+}
+
+.pl-gal-density[hidden] {
+    display: none !important;
+}
+
+.pl-seg-thumb {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 0;
+    height: 0;
+    border-radius: var(--aria-radius-full, 999px);
+    background: var(--gal-seg-active-bg);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14);
+    pointer-events: none;
+    z-index: 0;
+    opacity: 0;
+    transform: translate3d(0, 0, 0);
+    will-change: transform, width;
+    transition:
+        transform 340ms cubic-bezier(0.34, 1.32, 0.64, 1),
+        width 340ms cubic-bezier(0.34, 1.32, 0.64, 1),
+        height 240ms var(--e-enter-soft),
+        opacity 140ms ease;
+}
+
+.pl-seg-thumb.is-visible {
+    opacity: 1;
+}
+
+.pl-seg-thumb.is-no-anim {
+    transition: none !important;
 }
 
 .pl-gal-seg-btn,
 .pl-gal-den-btn {
+    position: relative;
+    z-index: 2;
     appearance: none;
     height: 26px;
     padding: 0 10px;
@@ -183,9 +251,19 @@
     display: inline-flex;
     align-items: center;
     gap: 5px;
+    flex-shrink: 0;
+    white-space: nowrap;
     cursor: pointer;
     transition: background var(--d-fast) var(--e-enter-soft),
                 color var(--d-fast) var(--e-enter-soft);
+}
+
+.pl-gal-seg-btn > svg,
+.pl-gal-seg-btn > span,
+.pl-gal-den-btn > svg,
+.pl-gal-den-btn > span {
+    position: relative;
+    z-index: 2;
 }
 
 .pl-gal-seg-btn:hover,
@@ -198,6 +276,26 @@
     background: var(--gal-seg-active-bg);
     color: var(--gal-seg-active-fg);
     font-weight: 600;
+}
+
+/* 弹簧滑块就位后：由底层 .pl-seg-thumb 承载激活药丸视觉，按钮本体透明确保丝滑滑动 */
+.pl-gal-seg.is-thumb-ready > .pl-gal-seg-btn.is-active,
+.pl-gal-density.is-thumb-ready > .pl-gal-den-btn.is-active {
+    background: transparent !important;
+    box-shadow: none !important;
+}
+
+/* 视图面板轻量淡入过渡（不位移、不抖动） */
+.pl-gal-canvas,
+.pl-song-lattice-grid:not([hidden]),
+.pl-song-stage-wrap:not([hidden]),
+.pl-uni-stage-wrap:not([hidden]) {
+    animation: plViewSwapFade 200ms var(--e-enter-soft) both;
+}
+
+@keyframes plViewSwapFade {
+    from { opacity: 0.35; }
+    to { opacity: 1; }
 }
 
 .pl-gal-actions {
@@ -721,9 +819,21 @@ html#ariaRoot .is-sleeve-grid .pl-sleeve-card:active {
     transition: transform var(--d-layer) var(--e-enter), opacity var(--d-base) var(--e-enter-soft);
 }
 
+/* 表冠式连续旋转中：完全交给 rAF 临界阻尼弹簧逐帧驱动，移除 CSS transition 防止双重缓动拖尾；
+   仅对当前可见的 ≤7 张展台卡片开启 will-change，避免大歌单把数百张隐藏卡全部抬升为 GPU 纹理层 */
+.pl-stage-viewport.is-crown-rolling .pl-stage-card:not(.is-hidden) {
+    transition: none !important;
+    will-change: transform, opacity;
+}
+
+.pl-stage-viewport.is-crown-dragging {
+    cursor: grabbing;
+    user-select: none;
+}
+
 .pl-stage-card.is-hidden {
+    display: none;
     pointer-events: none;
-    visibility: hidden;
 }
 
 .pl-stage-sleeve {
@@ -971,43 +1081,69 @@ html#ariaRoot .is-sleeve-grid .pl-sleeve-card:active {
     font-size: 12px;
 }
 
-/* 底部微缩封面定位条 */
+/* 底部微缩封面横向定位胶片条（支持任意数量歌单、自动平滑居中聚焦，绝不截断或换行挤爆） */
 .pl-stage-rail {
+    position: relative;
     display: flex;
     align-items: center;
-    justify-content: center;
-    gap: 7px;
-    flex-wrap: wrap;
-    padding: 2px 4px;
+    gap: 8px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+    padding: 8px 20px;
+    scroll-behavior: auto;
+    overscroll-behavior-x: contain;
+}
+
+.pl-stage-rail::-webkit-scrollbar {
+    display: none;
+}
+
+.pl-stage-rail.is-overflowing {
+    -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 28px, #000 calc(100% - 28px), transparent 100%);
+    mask-image: linear-gradient(90deg, transparent 0%, #000 28px, #000 calc(100% - 28px), transparent 100%);
+}
+
+/* 少量歌单自动水平居中；超出宽度时自动退回左起滚动，避免 justify-content:center 裁切左侧 */
+.pl-stage-rail > .pl-stage-dot:first-child {
+    margin-left: auto;
+}
+
+.pl-stage-rail > .pl-stage-dot:last-child {
+    margin-right: auto;
 }
 
 .pl-stage-dot {
     appearance: none;
-    width: 32px;
-    height: 32px;
+    flex: 0 0 auto;
+    width: 34px;
+    height: 34px;
     padding: 0;
-    border-radius: 8px;
+    border-radius: 9px;
     border: 2px solid transparent;
     background: var(--gal-surface);
     overflow: hidden;
     cursor: pointer;
-    opacity: 0.54;
-    transform: scale(0.92);
+    opacity: 0.5;
+    transform: scale(0.9);
     transition: opacity var(--d-fast) var(--e-enter-soft),
                 transform var(--d-fast) var(--e-enter-soft),
-                border-color var(--d-fast) var(--e-enter-soft);
+                border-color var(--d-fast) var(--e-enter-soft),
+                box-shadow var(--d-fast) var(--e-enter-soft);
 }
 
 .pl-stage-dot:hover {
-    opacity: 0.88;
-    transform: scale(1);
+    opacity: 0.9;
+    transform: scale(1.02);
 }
 
 .pl-stage-dot.is-active {
     opacity: 1;
-    transform: scale(1.1);
-    border-color: rgba(var(--gal-aura-rgb), 0.92);
-    box-shadow: 0 4px 12px rgba(var(--gal-aura-rgb), 0.36);
+    transform: scale(1.16);
+    border-color: rgba(var(--gal-aura-rgb), 0.95);
+    box-shadow: 0 4px 14px rgba(var(--gal-aura-rgb), 0.44);
 }
 
 .pl-stage-dot img {
@@ -1119,7 +1255,8 @@ html#ariaRoot .is-sleeve-grid .pl-sleeve-card:active {
  * 注意：modRuntime 在 html#ariaRoot 挂载的是 data-aria-mod-id（非 data-aria-mod）
  * ============================================================ */
 html#ariaRoot[data-aria-mod-mode="light"] .pl-gal-root,
-html#ariaRoot[data-aria-mod-mode="light"] .pl-uni-aura-host {
+html#ariaRoot[data-aria-mod-mode="light"] .pl-uni-aura-host,
+html#ariaRoot[data-aria-mod-mode="light"] .pl-detail-enhanced {
     --gal-surface: rgba(18, 22, 32, 0.04);
     --gal-surface-hover: rgba(18, 22, 32, 0.075);
     --gal-surface-strong: rgba(18, 22, 32, 0.07);
@@ -1160,7 +1297,8 @@ html#ariaRoot[data-aria-mod-mode="light"] .pl-sleeve-card:focus-visible .pl-slee
 }
 
 html#ariaRoot[data-aria-mod-id="google-material-ui"] .pl-gal-root,
-html#ariaRoot[data-aria-mod-id="google-material-ui"] .pl-uni-aura-host {
+html#ariaRoot[data-aria-mod-id="google-material-ui"] .pl-uni-aura-host,
+html#ariaRoot[data-aria-mod-id="google-material-ui"] .pl-detail-enhanced {
     --gal-surface: var(--md-sys-color-surface-container, rgba(255, 255, 255, 0.06));
     --gal-surface-hover: var(--md-sys-color-surface-container-high, rgba(255, 255, 255, 0.1));
     --gal-surface-strong: var(--md-sys-color-surface-container-highest, rgba(255, 255, 255, 0.12));
@@ -1178,7 +1316,8 @@ html#ariaRoot[data-aria-mod-id="google-material-ui"] .pl-uni-aura-host {
 }
 
 html#ariaRoot[data-aria-mod-id="google-material-ui"][data-aria-mod-mode="light"] .pl-gal-root,
-html#ariaRoot[data-aria-mod-id="google-material-ui"][data-aria-mod-mode="light"] .pl-uni-aura-host {
+html#ariaRoot[data-aria-mod-id="google-material-ui"][data-aria-mod-mode="light"] .pl-uni-aura-host,
+html#ariaRoot[data-aria-mod-id="google-material-ui"][data-aria-mod-mode="light"] .pl-detail-enhanced {
     --gal-seg-bg: var(--md-sys-color-surface-container-high, #f0ece5);
     --gal-seg-active-bg: var(--md-sys-color-secondary-container, #e4dccf);
     --gal-seg-active-fg: var(--md-sys-color-on-secondary-container, #1d1b16);
@@ -1213,7 +1352,8 @@ html#ariaRoot[data-aria-mod-id="google-material-ui"][data-aria-mod-mode="light"]
 }
 
 html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"][data-aria-mod-mode="light"] .pl-gal-root,
-html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"][data-aria-mod-mode="light"] .pl-uni-aura-host {
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"][data-aria-mod-mode="light"] .pl-uni-aura-host,
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"][data-aria-mod-mode="light"] .pl-detail-enhanced {
     --gal-surface: rgba(255, 255, 255, 0.62);
     --gal-surface-hover: rgba(255, 255, 255, 0.82);
     --gal-surface-strong: rgba(255, 255, 255, 0.76);
@@ -1250,12 +1390,27 @@ html#ariaRoot body.perf-minimal .pl-sleeve-glint {
     display: none;
 }
 
+html#ariaRoot body.perf-minimal .pl-seg-thumb,
+html#ariaRoot.is-software-renderer .pl-seg-thumb {
+    transition: transform 180ms ease, width 180ms ease !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
     .pl-sleeve-inner {
         transform: none !important;
     }
     .pl-sleeve-glint {
         display: none;
+    }
+    .pl-seg-thumb,
+    .pl-gal-density-wrap {
+        transition: none !important;
+    }
+    .pl-gal-canvas,
+    .pl-song-lattice-grid:not([hidden]),
+    .pl-song-stage-wrap:not([hidden]),
+    .pl-uni-stage-wrap:not([hidden]) {
+        animation: none !important;
     }
     .pl-detail-hero-wrap.is-entering,
     .pl-detail-enhanced .pl-track-row.pl-stagger-in,
@@ -1866,6 +2021,184 @@ html#ariaRoot.is-software-renderer .pl-gal-root.is-returning,
 html#ariaRoot body.perf-low .pl-gal-root.is-returning,
 html#ariaRoot body.perf-minimal .pl-gal-root.is-returning {
     animation: none !important;
+}
+
+/* ============================================================
+ * 全站歌曲列表四视图（列表 / 光影晶格 / 封面展台 / 经典宫格）
+ * 与歌单画廊 100% 共享 .pl-sleeve-card 与 .pl-stage-shell 视觉基因
+ * ============================================================ */
+.pl-detail-enhanced [data-song-view-btn] {
+    display: none !important;
+}
+
+.pl-detail-enhanced.is-song-gallery-active .pl-track-row,
+.pl-detail-enhanced.is-song-gallery-active .hp-tracks {
+    display: none !important;
+}
+
+.pl-song-view-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin: 2px 0 14px;
+}
+
+.pl-song-bar-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex: 1 1 220px;
+    min-width: 0;
+}
+
+.pl-song-view-controls {
+    flex-shrink: 0;
+}
+
+.pl-song-gallery-host {
+    position: relative;
+    z-index: 1;
+    padding-bottom: 48px;
+}
+
+.pl-song-gallery-host[hidden],
+.pl-song-lattice-grid[hidden],
+.pl-song-stage-wrap[hidden] {
+    display: none !important;
+}
+
+.pl-song-lattice-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(186px, 1fr));
+    gap: 16px;
+    padding: 10px 16px 28px;
+    margin: -6px -16px 0;
+    overflow: visible;
+    contain: layout style;
+}
+
+.pl-song-lattice-grid[data-density="compact"] {
+    grid-template-columns: repeat(auto-fill, minmax(146px, 1fr));
+    gap: 12px;
+}
+
+.pl-song-lattice-grid[data-density="poster"] {
+    grid-template-columns: repeat(auto-fill, minmax(236px, 1fr));
+    gap: 20px;
+}
+
+/* 歌曲卡片虚拟化跳过离屏布局/绘制，避免 100~500 首大歌单滚动掉帧 */
+.pl-song-sleeve-card {
+    content-visibility: auto;
+    contain-intrinsic-size: 186px 248px;
+}
+
+.pl-song-lattice-grid[data-density="compact"] .pl-song-sleeve-card {
+    contain-intrinsic-size: 146px 206px;
+}
+
+.pl-song-lattice-grid[data-density="poster"] .pl-song-sleeve-card {
+    contain-intrinsic-size: 236px 298px;
+}
+
+.pl-song-sleeve-card:hover,
+.pl-song-sleeve-card:focus-within {
+    content-visibility: visible;
+}
+
+/* 歌曲卡片徽章与声波角标禁用逐卡 backdrop-filter，杜绝数百个实时模糊层拖垮帧率 */
+.pl-song-sleeve-card .pl-sleeve-badge,
+.pl-song-stage-wrap .pl-sleeve-badge {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: rgba(12, 15, 22, 0.74);
+}
+
+.pl-song-sleeve-body {
+    gap: 4px;
+}
+
+.pl-song-sleeve-card.is-playing-song .pl-sleeve-inner {
+    border-color: rgba(var(--card-aura-rgb, var(--detail-aura-rgb)), 0.52);
+    box-shadow:
+        0 14px 30px -16px rgba(var(--card-aura-rgb, var(--detail-aura-rgb)), 0.45),
+        0 0 0 1px rgba(var(--card-aura-rgb, var(--detail-aura-rgb)), 0.28);
+}
+
+.pl-song-playing-pill {
+    position: absolute;
+    left: 9px;
+    bottom: 9px;
+    z-index: 4;
+    padding: 5px 8px;
+    border-radius: 999px;
+    background: rgba(12, 15, 22, 0.8);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.pl-song-card-acts {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    z-index: 4;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    opacity: 0;
+    transform: translateY(-2px);
+    transition: opacity var(--d-fast) var(--e-enter-soft), transform var(--d-fast) var(--e-enter-soft);
+}
+
+.pl-song-sleeve-card:hover .pl-song-card-acts,
+.pl-song-sleeve-card:focus-within .pl-song-card-acts {
+    opacity: 1;
+    transform: translateY(0);
+}
+
+.pl-song-card-act {
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    background: rgba(14, 17, 24, 0.68);
+    color: rgba(255, 255, 255, 0.9);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background var(--d-instant) var(--e-enter-soft), color var(--d-instant) var(--e-enter-soft), transform var(--d-instant) var(--e-enter-soft);
+}
+
+.pl-song-card-act:hover {
+    background: rgba(var(--card-aura-rgb, var(--detail-aura-rgb)), 0.92);
+    color: #0c1218;
+    transform: scale(1.06);
+}
+
+.pl-song-card-act.is-fav,
+.pl-spot-btn.is-fav {
+    color: #f4687c;
+}
+
+.pl-song-gal-empty {
+    grid-column: 1 / -1;
+}
+
+.pl-detail-enhanced .pl-stage-floor-glow {
+    background: radial-gradient(ellipse at center, rgba(var(--detail-aura-rgb, var(--gal-aura-rgb)), 0.32), transparent 72%);
+}
+
+html#ariaRoot.is-software-renderer .pl-song-playing-pill,
+html#ariaRoot body.perf-low .pl-song-playing-pill,
+html#ariaRoot body.perf-minimal .pl-song-playing-pill {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: rgba(12, 15, 22, 0.88);
 }
 
 html#ariaRoot.is-software-renderer .pl-eq-wave i,

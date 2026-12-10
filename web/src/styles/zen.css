@@ -38,10 +38,18 @@ html#ariaRoot.is-software-renderer {
    #plmPanel / #mobilePageToggle 自带 opacity 过渡，不在此列（重复声明反而会
    把它们自己的 transform 动画值抄一份过来变成第二份事实源）。 */
 html#ariaRoot .player-container .top-action-buttons,
-html#ariaRoot .player-container .player-controls-wrapper,
+html#ariaRoot .player-container .song-info-container,
+html#ariaRoot .player-container .controls-area,
 html#ariaRoot .player-container .lyric-offset-control,
 html#ariaRoot #appTitlebar {
     transition: opacity var(--zen-fade-in) var(--zen-ease), visibility 0s;
+}
+html#ariaRoot .player-container .player-controls-wrapper {
+    transition: opacity var(--zen-fade-in) var(--zen-ease),
+                visibility 0s,
+                background-color var(--zen-fade-in) var(--zen-ease),
+                border-color var(--zen-fade-in) var(--zen-ease),
+                box-shadow var(--zen-fade-in) var(--zen-ease);
 }
 html#ariaRoot .player-container .bottom-control-bar {
     transition: opacity var(--zen-fade-in) var(--zen-ease),
@@ -129,12 +137,28 @@ html#ariaRoot.is-zen[data-zen-scope~="bottom"] .player-container .bottom-control
 
 /* ③ 歌名歌手与主控制区（默认开）。
    ★ 2026-09-27 不再藏 .player-controls-wrapper 整列——封面（.cover-area）留在画面，
-   由 282 的 coverShiftToCenter 平移到视口中心；这里只藏文字与控制按钮。 */
-html#ariaRoot.is-zen[data-zen-scope~="info"] .player-container .song-info-container {
+   由 282 的 coverShiftToCenter 平移到视口中心；这里隐藏文字、主控制区与倍速浮层，
+   并将外层卡片壳（M3E / 液态玻璃等外观 mod）淡出为透明，只留封面与歌词。 */
+html#ariaRoot.is-zen[data-zen-scope~="info"] .player-container .song-info-container,
+html#ariaRoot.is-zen[data-zen-scope~="info"] .player-container .controls-area,
+html#ariaRoot.is-zen[data-zen-scope~="info"] .cover-speed-popover {
     opacity: 0 !important;
     visibility: hidden !important;
     pointer-events: none !important;
     transition: opacity var(--zen-fade-out) var(--zen-ease), visibility 0s var(--zen-fade-out) !important;
+}
+
+html#ariaRoot.is-zen[data-zen-scope~="info"] .player-container.view-cover:not(.preview-player) .player-controls-wrapper {
+    background: transparent !important;
+    background-color: transparent !important;
+    background-image: none !important;
+    border-color: transparent !important;
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    transition: background-color var(--zen-fade-out) var(--zen-ease),
+                border-color var(--zen-fade-out) var(--zen-ease),
+                box-shadow var(--zen-fade-out) var(--zen-ease) !important;
 }
 
 /* ④ 桌面端无边框标题栏（默认关：Tauri 三大金刚键也一起没了，留给用户自选） */

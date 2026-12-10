@@ -356,14 +356,189 @@ export function snapChorusToLyricBoundaries(segs, lyrics) {
 }
 
 /**
+ * 压缩碎片化高潮段：
+ *   1. 合并间距 <= mergeGapSec（默认 8s）的相邻段，消除副歌换气/过门导致的断片；
+ *   2. 若存在 >= 12s 的完整副歌，过滤掉 < 11s 的零碎短段；
+ *   3. 最多保留 maxSegments（默认 2）段最具代表性的连续高潮，避免「3 段又碎又短」。
+ * @param {ChorusSeg[]} segs
+ * @param {number} [durationSec=0]
+ * @param {{ mergeGapSec?: number, minKeepSec?: number, maxSegments?: number }} [opts]
+ * @returns {ChorusSeg[]}
+ */
+export function compactChorusSegments(segs, durationSec = 0, opts = {}) {
+    const mergeGap = Number.isFinite(opts.mergeGapSec) ? Number(opts.mergeGapSec) : 8;
+    const minKeep = Number.isFinite(opts.minKeepSec) ? Number(opts.minKeepSec) : 11;
+    const maxSegs = Number.isFinite(opts.maxSegments) ? Number(opts.maxSegments) : 2;
+    const base = sanitizeChorusSegments(segs, durationSec);
+    if (!base.length) return [];
+
+    /** @type {ChorusSeg[]} */
+    const merged = [];
+    for (const seg of base) {
+        const prev = merged.length ? merged[merged.length - 1] : null;
+        if (prev && seg.start - prev.end <= mergeGap) {
+            prev.end = Math.max(prev.end, seg.end);
+            prev.duration = Math.round((prev.end - prev.start) * 10) / 10;
+            prev.energy = Math.max(prev.energy || 0, seg.energy || 0);
+            prev.confidence = Math.max(prev.confidence || 0, seg.confidence || 0);
+        } else {
+            merged.push({ ...seg });
+        }
+    }
+
+    let kept = merged;
+    if (kept.length > 1) {
+        const substantial = kept.filter((s) => (s.end - s.start) >= minKeep);
+        if (substantial.length > 0) kept = substantial;
+    }
+
+    if (kept.length > maxSegs) {
+        kept = kept
+            .slice()
+            .sort((a, b) => {
+                const durA = Math.max(4, a.end - a.start);
+                const durB = Math.max(4, b.end - b.start);
+                const scoreA = ((a.confidence || 0.85) * 0.45 + (a.energy || 0.8) * 0.55) * Math.min(1.25, Math.sqrt(durA / 24));
+                const scoreB = ((b.confidence || 0.85) * 0.45 + (b.energy || 0.8) * 0.55) * Math.min(1.25, Math.sqrt(durB / 24));
+                return scoreB - scoreA;
+            })
+            .slice(0, maxSegs)
+            .sort((a, b) => a.start - b.start);
+    }
+
+    return kept;
+}
+
+/**
+ * 结合 FFT 0.5s 频谱画像对高潮段（包括酷狗/网易官方高潮与声学/歌词高潮）进行起止边界精校：
+ *   - 起点在 ±3.5s 内对齐人声能量 + 谱通量（鼓点/情绪爆发）跃升沿；
+ *   - 终点在 ±4.5s 内对齐能量回落沿；
+ *   - 自动合并碎片、剔除短碎段并限制最多 2 段主高潮。
+ * @param {ChorusSeg[]} segs
+ * @param {Array<{time:number,energy:number,vocalEnergy?:number,flux?:number,brightness?:number}>} spectralProfile
+ * @param {number} [durationSec=0]
+ * @returns {ChorusSeg[]}
+ */
+export function refineChorusWithSpectrum(segs, spectralProfile, durationSec = 0) {
+    const compacted = compactChorusSegments(segs, durationSec);
+    if (!compacted.length) return [];
+    if (!Array.isArray(spectralProfile) || spectralProfile.length < 8) return compacted;
+
+    const sp = spectralProfile;
+    const maxDur = (typeof durationSec === 'number' && Number.isFinite(durationSec) && durationSec > 10)
+        ? durationSec
+        : (sp[sp.length - 1]?.time || 0);
+
+    /** 组合人声能量 + 总能量 + 谱通量作为高潮边界强度 @param {any} pt */
+    const sigAt = (pt) => {
+        if (!pt) return 0;
+        const v = Number(pt.vocalEnergy ?? pt.energy) || 0;
+        const e = Number(pt.energy) || 0;
+        const fl = Number(pt.flux) || 0;
+        return v * 0.48 + e * 0.34 + fl * 0.18;
+    };
+
+    const refined = compacted.map((seg) => {
+        let sumIn = 0;
+        let cntIn = 0;
+        for (const pt of sp) {
+            if (pt && pt.time >= seg.start && pt.time <= seg.end) {
+                sumIn += sigAt(pt);
+                cntIn++;
+            }
+        }
+        const meanIn = cntIn > 0 ? sumIn / cntIn : 0.65;
+        const riseThreshold = Math.max(0.32, meanIn * 0.72);
+
+        /* 1. 起点精校：在 [start - 3.5, start + 3.5] 找能量阶跃最大的起爆点 */
+        let bestStart = seg.start;
+        let bestRiseScore = 0.08;
+        for (let i = 1; i < sp.length - 1; i++) {
+            const pt = sp[i];
+            if (!pt) continue;
+            const dt = pt.time - seg.start;
+            if (dt < -3.5 || dt > 3.5) continue;
+            const before = (sigAt(sp[i - 1]) + sigAt(sp[Math.max(0, i - 2)])) * 0.5;
+            const after = (sigAt(pt) + sigAt(sp[i + 1])) * 0.5;
+            const step = after - before;
+            const fluxBoost = (Number(pt.flux) || 0) * 0.22;
+            const prox = 1 - Math.abs(dt) / 5.5;
+            if (after >= riseThreshold && step > 0.04) {
+                const score = (step + fluxBoost) * prox;
+                if (score > bestRiseScore) {
+                    bestRiseScore = score;
+                    bestStart = pt.time;
+                }
+            }
+        }
+
+        /* 2. 终点精校：在 [end - 4.0, end + 4.5] 找高潮能量回落点 */
+        let bestEnd = seg.end;
+        let bestDropScore = 0.08;
+        for (let i = 1; i < sp.length - 1; i++) {
+            const pt = sp[i];
+            if (!pt) continue;
+            const dt = pt.time - seg.end;
+            if (dt < -4.0 || dt > 4.5) continue;
+            const before = (sigAt(sp[i - 1]) + sigAt(pt)) * 0.5;
+            const after = (sigAt(sp[i + 1]) + sigAt(sp[Math.min(sp.length - 1, i + 2)])) * 0.5;
+            const drop = before - after;
+            const prox = 1 - Math.abs(dt) / 6.5;
+            if (before >= riseThreshold * 0.85 && drop > 0.05) {
+                const score = drop * prox;
+                if (score > bestDropScore) {
+                    bestDropScore = score;
+                    bestEnd = sp[i + 1].time;
+                }
+            }
+        }
+
+        if (maxDur > 10) {
+            bestStart = Math.max(0, Math.min(maxDur - 8, bestStart));
+            bestEnd = Math.max(bestStart + 10, Math.min(maxDur, bestEnd));
+        } else if (bestEnd - bestStart < 10) {
+            bestStart = seg.start;
+            bestEnd = seg.end;
+        }
+
+        /* 用精校区间内真实 FFT 均值刷新 energy */
+        let eSum = 0;
+        let eCnt = 0;
+        for (const pt of sp) {
+            if (pt && pt.time >= bestStart && pt.time <= bestEnd) {
+                eSum += sigAt(pt);
+                eCnt++;
+            }
+        }
+        const realEnergy = eCnt > 0 ? Math.min(0.99, Math.max(0.45, eSum / eCnt)) : (seg.energy || 0.88);
+        const reasonBase = seg.reason || '高潮段';
+        const reason = reasonBase.includes('FFT') ? reasonBase : `${reasonBase}+FFT频谱精校`;
+
+        return {
+            ...seg,
+            start: Math.round(bestStart * 10) / 10,
+            end: Math.round(bestEnd * 10) / 10,
+            duration: Math.round((bestEnd - bestStart) * 10) / 10,
+            energy: Math.round(realEnergy * 100) / 100,
+            confidence: Math.round(Math.min(0.99, (seg.confidence || 0.88) + 0.02) * 100) / 100,
+            reason,
+        };
+    });
+
+    return compactChorusSegments(refined, durationSec);
+}
+
+/**
  * 三层高潮融合主入口：
- *   1. 自建官方高潮接口优先（置信度最高），若同时有歌词则微吸附到歌词句首；
- *   2. 若有歌词重复段 + 声学高潮段：用声学能量为歌词副歌加权排序、保留精确歌词边界；
+ *   1. 自建官方高潮接口优先（酷狗 /song/climax、网易云 /song/chorus），
+ *      若有 FFT 频谱画像则进行边界精校 + 去碎片，并柔和吸附到歌词句首；
+ *   2. 若有歌词重复段 + 声学高潮段：用声学能量与 FFT 频谱验证并收口至 1~2 段主高潮；
  *   3. 否则回落至歌词重复段或升级版声学高潮段。
  * @param {{
  *   selfhostSegments?: ChorusSeg[],
  *   lyricSegments?: ChorusSeg[],
  *   acousticSegments?: ChorusSeg[],
+ *   spectralProfile?: Array<{time:number,energy:number,vocalEnergy?:number,flux?:number,brightness?:number}>,
  *   lyrics?: Array<any>,
  *   durationSec?: number,
  * }} input
@@ -372,15 +547,19 @@ export function snapChorusToLyricBoundaries(segs, lyrics) {
 export function fuseChorusSources(input = {}) {
     const dur = Number(input.durationSec) || 0;
     const lyrics = Array.isArray(input.lyrics) ? input.lyrics : [];
-    const official = sanitizeChorusSegments(input.selfhostSegments || [], dur);
+    const spectralProfile = Array.isArray(input.spectralProfile) ? input.spectralProfile : [];
+    const hasSpectrum = spectralProfile.length >= 8;
+
+    const official = compactChorusSegments(input.selfhostSegments || [], dur);
     if (official.length > 0) {
-        const snapped = snapChorusToLyricBoundaries(official, lyrics);
+        const refined = hasSpectrum ? refineChorusWithSpectrum(official, spectralProfile, dur) : official;
+        const snapped = snapChorusToLyricBoundaries(refined, lyrics);
         const firstSrc = (snapped[0] && snapped[0].source) || 'selfhost';
         return { segments: snapped, source: firstSrc };
     }
 
-    const lyricSegs = sanitizeChorusSegments(input.lyricSegments || [], dur);
-    const acousticSegs = sanitizeChorusSegments(input.acousticSegments || [], dur);
+    const lyricSegs = compactChorusSegments(input.lyricSegments || [], dur);
+    const acousticSegs = compactChorusSegments(input.acousticSegments || [], dur);
 
     if (lyricSegs.length > 0 && acousticSegs.length > 0) {
         /* 融合：歌词提供精准句边界，声学能量确认哪几段是真高潮 */
@@ -403,15 +582,18 @@ export function fuseChorusSources(input = {}) {
                 reason: ovRatio >= 0.25 ? '歌词+声学双验证' : (ls.reason || '歌词副歌复现'),
             };
         });
-        return { segments: boosted, source: 'lyrics+acoustic' };
+        const finalBoosted = hasSpectrum ? refineChorusWithSpectrum(boosted, spectralProfile, dur) : compactChorusSegments(boosted, dur);
+        return { segments: finalBoosted, source: 'lyrics+acoustic' };
     }
 
     if (lyricSegs.length > 0) {
-        return { segments: lyricSegs, source: 'lyrics-repetition' };
+        const finalLyric = hasSpectrum ? refineChorusWithSpectrum(lyricSegs, spectralProfile, dur) : lyricSegs;
+        return { segments: finalLyric, source: 'lyrics-repetition' };
     }
 
     if (acousticSegs.length > 0) {
-        const snapped = snapChorusToLyricBoundaries(acousticSegs, lyrics);
+        const refinedAc = hasSpectrum ? refineChorusWithSpectrum(acousticSegs, spectralProfile, dur) : acousticSegs;
+        const snapped = snapChorusToLyricBoundaries(refinedAc, lyrics);
         return {
             segments: snapped.map((s) => ({
                 ...s,

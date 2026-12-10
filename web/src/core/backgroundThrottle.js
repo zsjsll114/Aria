@@ -33,7 +33,7 @@ export const TIER_NONE = '';
 export const TIER_IDLE = 'idle';
 export const TIER_HIDDEN = 'hidden';
 
-export const BG_THROTTLE_DEFAULTS = { enabled: true, blurGraceMs: 500, reassertMs: 3000 };
+export const BG_THROTTLE_DEFAULTS = { enabled: true, blurGraceMs: 500, reassertMs: 3000, aggressiveBlur: false };
 
 /** 目标表：{id, tier, get, isBusy, pause, resume, skipWhen?} */
 /** @type {any[]} */
@@ -48,6 +48,8 @@ let _env = null;
 let _installed = false;
 let _tier = TIER_NONE;
 let _occluded = false;
+let _nativeOccluded = false;
+let _fullscreenGame = false;
 let _stageOccluded = false;
 /** @type {any} */
 let _blurTimer = null;
@@ -72,10 +74,15 @@ export function bgThrottlePrefs() {
         const cfg = s && s.playback && s.playback.bgThrottle;
         if (cfg && typeof cfg === 'object') {
             if (typeof cfg.enabled === 'boolean') p.enabled = cfg.enabled;
+            if (typeof cfg.aggressiveBlur === 'boolean') p.aggressiveBlur = cfg.aggressiveBlur;
             const g = num(cfg.blurGraceMs, -1);
             if (g >= 0) p.blurGraceMs = Math.min(g, 60000);
             const r = num(cfg.reassertMs, -1);
             if (r >= 500) p.reassertMs = Math.min(r, 60000);
+        }
+        /* 单屏/游戏省电偏好挂在 appSettings.interface.bgHibernateOnBlur（全量持久化） */
+        if (s && s.interface && typeof s.interface.bgHibernateOnBlur === 'boolean') {
+            p.aggressiveBlur = s.interface.bgHibernateOnBlur;
         }
     } catch (e) {
         logCatch('backgroundThrottle', e);
@@ -149,6 +156,10 @@ export function isBackgroundHidden() {
     return _tier === TIER_HIDDEN;
 }
 
+export function isWindowHidden() {
+    return isWindowEffectivelyHidden();
+}
+
 export function backgroundThrottleTier() {
     return _tier;
 }
@@ -166,10 +177,38 @@ export function backgroundThrottleSnapshot() {
         hidden,
         focused,
         occluded: _occluded,
+        nativeOccluded: _nativeOccluded,
+        fullscreenGame: _fullscreenGame,
         stageOccluded: _stageOccluded,
+        windowHidden: isWindowEffectivelyHidden(),
         paused: Array.from(_paused.keys()),
         targets: _targets.map(t => t.id),
     };
+}
+
+/**
+ * 桌面壳（Tauri Win32）真遮挡 / 全屏或无边框游戏状态信号：
+ * Windows 无边框窗口或未最小化切游戏时 document.hidden 恒为 false，
+ * 由原生窗口探针检测前台覆盖/全屏 D3D 游戏后直接触发 TIER_HIDDEN 零 GPU 休眠。
+ * @param {boolean} occluded
+ * @param {boolean} [fullscreenGame]
+ */
+export function setNativeWindowOccluded(occluded, fullscreenGame = false) {
+    const nextOcc = !!occluded;
+    const nextFs = !!fullscreenGame;
+    if (_nativeOccluded === nextOcc && _fullscreenGame === nextFs) return _tier;
+    _nativeOccluded = nextOcc;
+    _fullscreenGame = nextFs;
+    if (!nextOcc) clearBlurTimer();
+    return syncBackgroundThrottle(nextOcc ? (nextFs ? 'native-fullscreen-game' : 'native-occluded') : 'native-visible');
+}
+
+export function isNativeWindowOccluded() {
+    return _nativeOccluded;
+}
+
+export function isFullscreenGameActive() {
+    return _fullscreenGame;
 }
 
 /**
@@ -194,6 +233,12 @@ function emit(reason) {
     _listeners.forEach(fn => {
         try { fn(snap); } catch (e) { logCatch('backgroundThrottle', e); }
     });
+    try {
+        const win = _env && _env.window;
+        if (win && typeof win.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+            win.dispatchEvent(new CustomEvent('aria:bg-throttle', { detail: snap }));
+        }
+    } catch (e) { logCatch('backgroundThrottle', e); }
 }
 
 /**
@@ -207,14 +252,36 @@ export function onBackgroundThrottleChange(listener) {
     return () => { _listeners.delete(listener); };
 }
 
+/**
+ * 判断「整个应用窗口」是否真正不可见（最小化/标签隐藏/Win32 被游戏或他窗遮挡/单屏失焦休眠）。
+ * ★ 刻意排除 `_stageOccluded`（工作区发现/歌单页盖住底层歌词舞台时，窗口本身在前台可见，
+ *   绝不能冻结前台页面的 CSS 入场动画或液态玻璃渲染，否则除歌词页外其余页面会停在 opacity:0 变空白）。
+ */
+function isWindowEffectivelyHidden() {
+    const prefs = bgThrottlePrefs();
+    if (!prefs.enabled) return false;
+    const doc = _env && _env.document;
+    if (!doc) return _nativeOccluded;
+    if (doc.hidden === true) return true;
+    if (_nativeOccluded) return true;
+    if (_occluded && typeof doc.hasFocus === 'function' && doc.hasFocus() === false && prefs.aggressiveBlur) {
+        return true;
+    }
+    return false;
+}
+
 function computeTier() {
-    if (!bgThrottlePrefs().enabled) return TIER_NONE;
+    const prefs = bgThrottlePrefs();
+    if (!prefs.enabled) return TIER_NONE;
     if (_stageOccluded) return TIER_HIDDEN;
     const doc = _env && _env.document;
-    if (!doc) return TIER_NONE;
+    if (!doc) return _nativeOccluded ? TIER_HIDDEN : TIER_NONE;
     if (doc.hidden === true) return TIER_HIDDEN;
+    if (_nativeOccluded) return TIER_HIDDEN;
     /* hasFocus 是现值：blur 事件丢得掉，现值丢不掉。宽限期只决定「何时开始降」 */
-    if (_occluded && typeof doc.hasFocus === 'function' && doc.hasFocus() === false) return TIER_IDLE;
+    if (_occluded && typeof doc.hasFocus === 'function' && doc.hasFocus() === false) {
+        return prefs.aggressiveBlur ? TIER_HIDDEN : TIER_IDLE;
+    }
     return TIER_NONE;
 }
 
@@ -268,8 +335,10 @@ function markRoot(tier) {
         const doc = _env && _env.document;
         const root = doc && doc.documentElement;
         if (!root || !root.classList) return;
+        const winHidden = !!tier && isWindowEffectivelyHidden();
         root.classList.toggle('is-bg-throttled', !!tier);
         root.classList.toggle('is-bg-hidden', tier === TIER_HIDDEN);
+        root.classList.toggle('is-window-hidden', winHidden);
         if (typeof root.setAttribute === 'function') {
             if (tier) root.setAttribute('data-bg-throttle', tier);
             else root.removeAttribute('data-bg-throttle');
@@ -303,6 +372,10 @@ function onVisibility() {
        防止 WebView2 / Tauri 恢复可见但未同步派发 window.focus 时永久卡死在 TIER_IDLE。 */
     if (doc && doc.hidden === false) {
         _occluded = false;
+        if (typeof doc.hasFocus === 'function' && doc.hasFocus() === true) {
+            _nativeOccluded = false;
+            _fullscreenGame = false;
+        }
     }
     syncBackgroundThrottle('visibilitychange');
 }
@@ -325,27 +398,35 @@ function onBlur() {
 function onFocus() {
     clearBlurTimer();
     _occluded = false;
+    _nativeOccluded = false;
+    _fullscreenGame = false;
     syncBackgroundThrottle('focus');
 }
 
 function onPageShow() {
     clearBlurTimer();
     _occluded = false;
+    _nativeOccluded = false;
+    _fullscreenGame = false;
     syncBackgroundThrottle('pageshow');
 }
 
 function onUserWake() {
     const doc = _env && _env.document;
-    if (_tier === TIER_NONE && !_occluded) return;
+    if (_tier === TIER_NONE && !_occluded && !_nativeOccluded) return;
     if (doc && doc.hidden === true) return;
     clearBlurTimer();
     _occluded = false;
+    _nativeOccluded = false;
+    _fullscreenGame = false;
     syncBackgroundThrottle('interaction');
 }
 
 function onPageHide() {
     /* bfcache/退出：立刻恢复，别把「我们停掉的循环」留在页面上等着被忘掉 */
     _occluded = false;
+    _nativeOccluded = false;
+    _fullscreenGame = false;
     syncBackgroundThrottle('pagehide');
 }
 
@@ -398,6 +479,8 @@ export function installBackgroundThrottle(deps = {}) {
         clearBlurTimer();
         stopReassert();
         _occluded = false;
+        _nativeOccluded = false;
+        _fullscreenGame = false;
         _stageOccluded = false;
         /** @type {any[]} */ (unbinds).forEach(fn => { try { fn(); } catch (e) { logCatch('backgroundThrottle', e); } });
         /* 卸载必须把停下过的循环交还原主，不能给下一次装配留脏账 */

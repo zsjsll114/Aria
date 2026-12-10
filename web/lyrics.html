@@ -74,8 +74,8 @@
     word-break: normal;
     overflow-wrap: normal;
   }
-  .word.word-latin { margin-right: 0.25em; } /* 仅拉丁词保留词间距，等价正常英文空格宽度 */
-  .word.word-latin:last-child, .word:last-child { margin-right: 0; } /* 行末词不出间距，保证居中对齐精确 */
+  .word.word-latin { margin-inline-end: 0.26em; } /* 空格分词语言（英/俄/法/德/西/越/阿/韩等）词间距，RTL 自动镜像 */
+  .word.word-latin:last-child, .word:last-child { margin-inline-end: 0; } /* 行末词不出间距，保证居中对齐精确 */
   .word > span {
     display: inline-block;
     position: relative;
@@ -348,16 +348,49 @@
   function startAnim() { if (!anim.running) { anim.running = true; requestAnimationFrame(animTick); } }
   function stopAnim() { anim.running = false; }
 
+  /* 非空格分词文字（中/日/泰/老挝/高棉/缅甸） */
+  var NO_SPACE_SCRIPT_RE = /[\u4E00-\u9FFF\u3400-\u4DBF\u3040-\u30FF\u31F0-\u31FF\uFF66-\uFF9F\u0E00-\u0E7F\u0E80-\u0EFF\u1780-\u17FF\u1000-\u109F]/u;
+  /* 空格分词字母/音节文字（拉丁含重音/西里尔俄语/希腊/阿拉伯/希伯来/天城文/亚美尼亚/格鲁吉亚/南亚等） */
+  var SPACED_SCRIPT_RE = /[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Devanagari}\p{Script=Armenian}\p{Script=Georgian}\p{Script=Bengali}\p{Script=Tamil}\p{Script=Telugu}\p{Script=Gurmukhi}\p{Script=Gujarati}]/u;
+  var CLOSING_PUNCT_RE = /^[,.\!?;:)\]}»"'”’…，。！？；：]/;
+  var OPENING_JOINER_RE = /[(\[{«"'“‘\-–—]$/;
+
   function wordHTMLs(words, fill) {
     if (!Array.isArray(words) || !words.length) return '';
     var out = '';
     for (var i = 0; i < words.length; i++) {
       var w = words[i];
-      /* trim 掉词文本内嵌的尾随空格；拉丁词间距交由 .word-latin 的 margin 提供，避免中/日等非拉丁字符逐字留白 */
-      var txt = String((w && w.text ? w.text : '') || '').trim();
-      if (!txt) txt = '\u200B';
-      var isLatin = /^[a-zA-Z0-9\s\p{P}\p{S}]+$/u.test(txt) && /[a-zA-Z]/.test(txt);
-      var fclss = isLatin ? ' word-latin' : '';
+      var rawTxt = String((w && w.text ? w.text : '') || '');
+      /* 保留原始首尾空格语义：韩语/俄语/法德西越阿等语言若源歌词带空格，优先按真实空格留白 */
+      var hasTrailingSpace = /\s+$/.test(rawTxt);
+      var txt = rawTxt.trim();
+      /* 纯空格 token 不单独占空 span，而是把间距交给前一个词（兼容空格单独成词的逐字歌词） */
+      if (!txt) {
+        if (rawTxt.length > 0 && out.length > 0) {
+          out = out.replace(/(<span class="word)(">)(?![\s\S]*<span class="word)/, '$1 word-latin$2');
+        }
+        continue;
+      }
+      var nextRaw = '';
+      var nextTxt = '';
+      for (var j = i + 1; j < words.length; j++) {
+        var nr = String((words[j] && words[j].text ? words[j].text : '') || '');
+        if (nr.trim()) { nextRaw = nr; nextTxt = nr.trim(); break; }
+        if (nr.length > 0) hasTrailingSpace = true;
+      }
+      var nextHasLeadingSpace = /^\s+/.test(nextRaw);
+      var isSpacedWord = !NO_SPACE_SCRIPT_RE.test(txt) && SPACED_SCRIPT_RE.test(txt);
+      var nextIsSpacedOrNum = !!nextTxt && !NO_SPACE_SCRIPT_RE.test(nextTxt) && (SPACED_SCRIPT_RE.test(nextTxt) || /^[0-9]/.test(nextTxt));
+      var needSpace = false;
+      if (nextTxt) {
+        if (hasTrailingSpace || nextHasLeadingSpace) {
+          needSpace = !CLOSING_PUNCT_RE.test(nextTxt);
+        } else if (isSpacedWord && nextIsSpacedOrNum && !CLOSING_PUNCT_RE.test(nextTxt) && !OPENING_JOINER_RE.test(txt)) {
+          /* 部分 KRC/QRC/YRC 源会剥离俄语/欧语/阿语等词间空格，按文字脚本自动补回词距 */
+          needSpace = true;
+        }
+      }
+      var fclss = needSpace ? ' word-latin' : '';
       /* ★ 情感词颜色只在扫过的 fill 层出现（随歌词进度逐步显示），
          底层 .stroke 保持主题/白色，避免一进歌词整段情感词同时上色 */
       var emc = '';
@@ -771,6 +804,15 @@
 
   /* ---------- 拖动：OS 原生 start_dragging，彻底无抖动 ---------- */
   var dragStarted = false;
+  var dragPollTimer = 0;
+  var lastPersistedPosKey = '';
+  var lastPersistedCenterKey = '';
+  function stopDragPoll() {
+    if (dragPollTimer) {
+      clearInterval(dragPollTimer);
+      dragPollTimer = 0;
+    }
+  }
   function onBarDown(e) {
     if (e.button !== 0) return;
     if (locked) return;
@@ -786,24 +828,27 @@
         if (invoke) {
           invoke('desktop_lyrics_start_drag').then(function () {
             bar.classList.remove('dragging');
-            /* ★ 位置持久化（save-on-change）：轮询窗口位置，与上次持久化位置差
-               >1px 就立即 captureAnchor + savePos。不依赖 start_dragging 的
-               resolve 时序——该时序各平台不一致（有开始即返回、有结束才返回），
-               此前两版分别按两种假设实现，各错一半。 */
-            var lastSavedX = null, lastSavedY = null;
+            /* ★ 位置持久化（save-on-change，自动收尾防泄漏）：
+               此前每次拖动都新建永不清除的 setInterval(400) 导致定时器持续累积；
+               现复用单一 dragPollTimer，连续 6 次无位移（~2.4s）即自动停止。 */
+            stopDragPoll();
+            var lastSavedX = null, lastSavedY = null, stableTicks = 0;
             invoke('desktop_lyrics_pos').then(function (p) {
                 lastSavedX = p[0]; lastSavedY = p[1];
             }).catch(function () {});
-            setInterval(function () {
-                if (document.hidden) return;
+            dragPollTimer = setInterval(function () {
+                if (document.hidden) { stopDragPoll(); return; }
                 invoke('desktop_lyrics_pos').then(function (p) {
                     if (lastSavedX === null) { lastSavedX = p[0]; lastSavedY = p[1]; return; }
                     if (Math.abs(p[0] - lastSavedX) > 1 || Math.abs(p[1] - lastSavedY) > 1) {
                         lastSavedX = p[0]; lastSavedY = p[1];
+                        stableTicks = 0;
                         captureAnchor();
                         savePos();
+                    } else if (++stableTicks >= 6) {
+                        stopDragPoll();
                     }
-                }).catch(function () {});
+                }).catch(function () { stopDragPoll(); });
             }, 400);
           }).catch(function () {
             bar.classList.remove('dragging');
@@ -827,10 +872,18 @@
     if (document.hidden) return;
     if (!invoke) return;
     invoke('desktop_lyrics_pos').then(function (p) {
-      try { localStorage.setItem('aria_dtk_pos', JSON.stringify([p[0], p[1]])); } catch (_) {}
+      var posKey = JSON.stringify([p[0], p[1]]);
+      if (posKey !== lastPersistedPosKey) {
+        lastPersistedPosKey = posKey;
+        try { localStorage.setItem('aria_dtk_pos', posKey); } catch (_) {}
+      }
       /* 同时落盘锚点中点：重启后按「中点 − 新宽/2」恢复，跨会话也不漂 */
       if (anchorCenterX !== null) {
-        try { localStorage.setItem('aria_dtk_center', String(anchorCenterX)); } catch (_) {}
+        var centerKey = String(anchorCenterX);
+        if (centerKey !== lastPersistedCenterKey) {
+          lastPersistedCenterKey = centerKey;
+          try { localStorage.setItem('aria_dtk_center', centerKey); } catch (_) {}
+        }
       }
     }).catch(function () {});
   }
@@ -839,11 +892,9 @@
     clearTimeout(window._dtk_posT);
     window._dtk_posT = setTimeout(savePos, 400);
   });
-  /* ★ 拖动结束已 savePos，再叠加低频定时保存 + 离开/隐藏时保存，
-       确保任何方式移动窗口后重启应用都能恢复到上次位置 */
-  setInterval(function () { if (invoke) savePos(); }, 3000);
-  document.addEventListener('visibilitychange', function () { if (document.hidden) savePos(); });
-  window.addEventListener('pagehide', savePos);
+  /* ★ 拖动结束已 savePos，仅在窗口隐藏/退出时补存兜底，避免每 3s 无意义 IPC 轮询 */
+  document.addEventListener('visibilitychange', function () { if (document.hidden) { stopDragPoll(); savePos(); } });
+  window.addEventListener('pagehide', function () { stopDragPoll(); savePos(); });
 
   applyLockedUI();
   requestAnimationFrame(autoResize);

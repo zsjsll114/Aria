@@ -53,6 +53,7 @@ import './232-nowplaying-follow.js';
 import './240-titlebar.js';
 import './250-desktop-lyrics.js';
 import './252-desktop-widgets.js';  /* 桌面小组件中心（灵动音乐岛 / 黑胶唱片机 / 迷你卡片 / 频谱条） */
+import './253-wallpaper-mirror.js'; /* 动态桌面壁纸纯舞台实时镜像（同步主窗全部 17 种歌词/视觉模式，零 GUI） */
 import './256-listen-stats.js';
 import './258-rankings.js';
 import './259-selfhost-favorites.js';

@@ -33,14 +33,21 @@ import {
 
    三个刷新回调对应活实现里三种不同的重渲染范围，别合并：拖频段时只刷新数值文本与
    预设高亮，绝不重建滑块，否则拖拽会被自己的重渲染打断。 */
+function _emitEqFxChange() {
+    if (typeof window !== 'undefined') {
+        try { window.dispatchEvent(new CustomEvent('aria:stage-fx-change')); } catch (_e) { /* ignore */ }
+    }
+}
+
 initEqualizer({
     audio,
     onPlayError: () => handleAudioPlayError(),
-    onChanged: () => buildEqPresets(),
-    onPresetApplied: () => { buildEqBands(); buildEqPresets(); },
+    onChanged: () => { buildEqPresets(); _emitEqFxChange(); },
+    onPresetApplied: () => { buildEqBands(); buildEqPresets(); _emitEqFxChange(); },
     onBandChanged: (idx) => {
         const valEl = typeof document !== 'undefined' ? document.getElementById('eq-val-' + idx) : null;
         if (valEl) valEl.textContent = (eqGains[idx] > 0 ? '+' : '') + eqGains[idx];
+        _emitEqFxChange();
     },
 });
 
@@ -84,7 +91,8 @@ function buildEqPresets() {
                 return `<button class="eq-preset${active}" data-preset="${_escapeHtml(name)}">${_escapeHtml(name)}</button>`;
             }).join('');
             container.querySelectorAll('.eq-preset').forEach(btn => {
-                btn?.addEventListener('click', () => {
+                btn?.addEventListener('click', (e) => {
+                    e.stopPropagation();
                     applyEqPreset(btn.dataset.preset);
                 });
             });
@@ -150,19 +158,83 @@ async function openEqPanel() {            /* 懒初始化音频图（异步，�
             const targetTop = minTop + Math.max(0, (maxBottom - minTop - h) / 2);
             panel.style.left = Math.max(minLeft, Math.min(targetLeft, maxRight - w)) + 'px';
             panel.style.top = Math.max(minTop, Math.min(targetTop, maxBottom - h)) + 'px';
+            startEqOverlayAutoClose();
         }
 
 function hideEqPanel() {
-document.getElementById('eqPanel').classList.remove('visible');
+            stopEqOverlayAutoClose();
+            document.getElementById('eqPanel')?.classList.remove('visible');
         }
 
+/* 当均衡器开启期间打开其它任意弹窗/功能页时自动收起均衡器（保留均衡器内“保存预设”输入框 .aria-dialog-overlay） */
+const EQ_OTHER_OVERLAY_IDS = [
+    'viewModeOverlay', 'sleepTimerOverlay', 'lyricSourceOverlay', 'playSourceOverlay',
+    'diagnosticsOverlay', 'colorPickerOverlay', 'desktopWidgetsOverlay', 'settingsOverlay',
+    'favoritesOverlay', 'playlistsOverlay', 'rankingsOverlay', 'hotPlaylistsOverlay',
+    'searchOverlay', 'modMarketplaceOverlay', 'roamingOverlay', 'recentOverlay',
+    'statsOverlay', 'audioRecognizeOverlay', 'lyricSearchOverlay', 'artistOverlay',
+    'addToPlaylistOverlay', 'importPlaylistOverlay', 'createPlaylistModalOverlay',
+    'selfFavOverlay', 'ariaStemMixerPanel', 'ariaMvExportOverlay',
+    'ariaLyricNotesOverlay', 'ariaListenTogetherOverlay', 'shortcutGuideOverlay',
+];
+let eqAutoCloseObserver = null;
+let eqBodyChildObserver = null;
+function stopEqOverlayAutoClose() {
+    if (eqAutoCloseObserver) { eqAutoCloseObserver.disconnect(); eqAutoCloseObserver = null; }
+    if (eqBodyChildObserver) { eqBodyChildObserver.disconnect(); eqBodyChildObserver = null; }
+}
+function startEqOverlayAutoClose() {
+    if (typeof document === 'undefined' || typeof MutationObserver !== 'function') return;
+    stopEqOverlayAutoClose();
+    const onOtherOpen = () => {
+        const eq = document.getElementById('eqPanel');
+        if (eq && eq.classList.contains('visible')) hideEqPanel();
+    };
+    eqAutoCloseObserver = new MutationObserver((muts) => {
+        for (const m of muts) {
+            const t = m.target;
+            if (t instanceof Element && t.classList.contains('visible')) {
+                onOtherOpen();
+                return;
+            }
+        }
+    });
+    for (const id of EQ_OTHER_OVERLAY_IDS) {
+        const el = document.getElementById(id);
+        if (el) eqAutoCloseObserver.observe(el, { attributes: true, attributeFilter: ['class'] });
+    }
+    eqBodyChildObserver = new MutationObserver((muts) => {
+        for (const m of muts) {
+            for (const n of m.addedNodes) {
+                if (!(n instanceof Element)) continue;
+                if (n.classList.contains('aria-dialog-overlay')) continue;
+                if (n.classList.contains('aria-feature-overlay')
+                    || n.classList.contains('aria-scguide-overlay')
+                    || n.classList.contains('vfx-recipe-overlay')
+                    || n.id === 'ariaStemMixerPanel') {
+                    onOtherOpen();
+                    return;
+                }
+            }
+        }
+    });
+    if (document.body) eqBodyChildObserver.observe(document.body, { childList: true });
+}
+
 if (typeof document !== 'undefined') {
-            document.getElementById('eqCloseBtn')?.addEventListener('click', hideEqPanel);
-            document.getElementById('eqResetBtn')?.addEventListener('click', () => {
+            const eqPanelEl = document.getElementById('eqPanel');
+            eqPanelEl?.addEventListener('click', (e) => e.stopPropagation());
+            document.getElementById('eqCloseBtn')?.addEventListener('click', (e) => {
+                e.stopPropagation();
+                hideEqPanel();
+            });
+            document.getElementById('eqResetBtn')?.addEventListener('click', (e) => {
+                e.stopPropagation();
                 applyEqPreset('默认');
             });
             /* ★ 保存为自定义预设：毛玻璃命名弹窗（showGlassPrompt 由 258 提供） */
-            document.getElementById('eqSaveBtn')?.addEventListener('click', () => {
+            document.getElementById('eqSaveBtn')?.addEventListener('click', (e) => {
+                e.stopPropagation();
                 if (typeof window.showGlassPrompt !== 'function') { if (typeof setHint === 'function') setHint('预设面板暂不可用'); return; }
                 window.showGlassPrompt({
                     title: '保存为自定义预设',
@@ -175,20 +247,7 @@ if (typeof document !== 'undefined') {
             });
         }
 
-/* 点击面板外部关闭 */
-if (typeof document !== "undefined") document.addEventListener('click', (e) => {
-            const panel = typeof document !== 'undefined' ? document.getElementById('eqPanel') : null;
-            if (!panel || !panel.classList.contains('visible')) return;
-            if (!panel.contains(e.target) &&
-                !e.target.closest('#eqPanel') &&
-                !e.target.closest('#coverEqBtn') &&
-                !e.target.closest('#ariaStageMoreBtn') &&
-                !e.target.closest('#ariaStageMoreMenu') &&
-                !e.target.closest('#setOpenEq')) {
-                hideEqPanel();
-            }
-        });
-
+/* 均衡器常驻调音体验：允许连续调节多个频段/预设/重置而不意外关闭，仅通过右上角关闭按钮或 Escape 退出 */
 if (typeof document !== "undefined") document.addEventListener('keydown', (e) => {
             if (e.key === 'Escape') hideEqPanel();
         });
@@ -607,16 +666,124 @@ const moreBtn = typeof document !== 'undefined'
     ? (document.getElementById('moreBtn') || document.getElementById('ariaStageMoreBtn'))
     : null;
 
+/* 默认（封面）模式右侧播控键：从均衡器切换为倍速弹层（均衡器已升格进右上角控制中心快捷磁贴） */
+let _coverSpeedPop = null;
+function syncCoverSpeedUi() {
+    const rate = typeof currentPlaybackRate === 'number' && Number.isFinite(currentPlaybackRate) ? currentPlaybackRate : 1;
+    const isCustom = Math.abs(rate - 1) > 0.001;
+    const badge = typeof document !== 'undefined' ? document.getElementById('coverSpeedBadge') : null;
+    if (coverEqBtn) {
+        coverEqBtn.classList.toggle('is-speed-active', isCustom);
+        const label = isCustom ? `播放速度 ${rate}x` : '播放速度';
+        coverEqBtn.setAttribute('data-tooltip', label);
+        coverEqBtn.setAttribute('aria-label', label);
+        coverEqBtn.title = label;
+    }
+    if (badge) {
+        badge.textContent = `${rate}x`;
+        badge.hidden = !isCustom;
+    }
+    const bVal = typeof document !== 'undefined' ? document.getElementById('bottomSpeedValue') : null;
+    if (bVal) bVal.textContent = `${rate}x`;
+    const bSub = typeof document !== 'undefined' ? document.getElementById('speedSubmenu') : null;
+    if (bSub) {
+        bSub.querySelectorAll('.speed-option[data-speed]').forEach((o) => {
+            o.classList.toggle('active', Math.abs(parseFloat(o.dataset.speed || '1') - rate) < 0.001);
+        });
+        const bPitch = document.getElementById('bottomPitchToggle');
+        if (bPitch) bPitch.classList.toggle('active', Boolean(preservesPitch));
+    }
+}
+
+function hideCoverSpeedPopover() {
+    if (_coverSpeedPop) _coverSpeedPop.classList.remove('visible');
+    coverEqBtn?.setAttribute('aria-expanded', 'false');
+}
+
+function renderCoverSpeedPopover() {
+    if (typeof document === 'undefined') return null;
+    if (!_coverSpeedPop) {
+        _coverSpeedPop = document.createElement('div');
+        _coverSpeedPop.id = 'coverSpeedPopover';
+        _coverSpeedPop.className = 'cover-speed-popover';
+        _coverSpeedPop.setAttribute('role', 'menu');
+        _coverSpeedPop.addEventListener('click', (e) => e.stopPropagation());
+        document.body.appendChild(_coverSpeedPop);
+    }
+    const rate = typeof currentPlaybackRate === 'number' && Number.isFinite(currentPlaybackRate) ? currentPlaybackRate : 1;
+    const pitchOn = Boolean(preservesPitch);
+    _coverSpeedPop.innerHTML = `
+        <div class="csp-head">
+            <span class="csp-title">播放速度</span>
+            <button type="button" class="csp-pitch${pitchOn ? ' is-on' : ''}" data-csp-pitch="1">变速不变调</button>
+        </div>
+        <div class="csp-pills">
+            ${RATE_OPTIONS.map((r) => `<button type="button" class="csp-pill${Math.abs(rate - r) < 0.001 ? ' is-on' : ''}" data-csp-rate="${r}">${r}x</button>`).join('')}
+        </div>
+    `;
+    _coverSpeedPop.querySelectorAll('[data-csp-rate]').forEach((el) => {
+        el.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const r = parseFloat(el.getAttribute('data-csp-rate') || '1');
+            if (Number.isFinite(r)) {
+                applyPlaybackRate(r);
+                syncCoverSpeedUi();
+                renderCoverSpeedPopover();
+            }
+        });
+    });
+    _coverSpeedPop.querySelector('[data-csp-pitch]')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        applyPreservesPitch(!preservesPitch);
+        syncCoverSpeedUi();
+        renderCoverSpeedPopover();
+    });
+    return _coverSpeedPop;
+}
+
+function toggleCoverSpeedPopover() {
+    if (!coverEqBtn) return;
+    if (_coverSpeedPop && _coverSpeedPop.classList.contains('visible')) {
+        hideCoverSpeedPopover();
+        return;
+    }
+    const pop = renderCoverSpeedPopover();
+    if (!pop) return;
+    pop.classList.add('visible');
+    const r = coverEqBtn.getBoundingClientRect();
+    const pw = pop.offsetWidth || 236;
+    const ph = pop.offsetHeight || 96;
+    const left = Math.max(12, Math.min(window.innerWidth - pw - 12, Math.round(r.left + r.width / 2 - pw / 2)));
+    const top = Math.max(12, Math.round(r.top - ph - 10));
+    pop.style.left = `${left}px`;
+    pop.style.top = `${top}px`;
+    coverEqBtn.setAttribute('aria-expanded', 'true');
+}
+
 coverEqBtn?.addEventListener('click', (e) => {
             e.stopPropagation();
             hideCtxMenu();
-            const panel = typeof document !== 'undefined' ? document.getElementById('eqPanel') : null;
-            if (panel && panel.classList.contains('visible')) {
-                hideEqPanel();
-            } else {
-                openEqPanel();
-            }
+            toggleCoverSpeedPopover();
         });
+
+if (typeof document !== 'undefined') {
+    document.addEventListener('click', (e) => {
+        if (!_coverSpeedPop || !_coverSpeedPop.classList.contains('visible')) return;
+        const t = e.target;
+        if (t instanceof Element && (t.closest('#coverSpeedPopover') || t.closest('#coverEqBtn'))) return;
+        hideCoverSpeedPopover();
+    });
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') hideCoverSpeedPopover();
+    });
+}
+if (typeof window !== 'undefined') {
+    window.addEventListener('aria:rate-change', () => {
+        syncCoverSpeedUi();
+        if (_coverSpeedPop && _coverSpeedPop.classList.contains('visible')) renderCoverSpeedPopover();
+    });
+}
+syncCoverSpeedUi();
 
 moreBtn?.addEventListener('click', (e) => {
             e.stopPropagation();

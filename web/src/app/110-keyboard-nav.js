@@ -12,6 +12,7 @@ import { updateVolume } from './70-audio-engine.js';
 import { moreBtn } from './90-eq.js';
 import { logCatch } from '../services/log.js';
 import { handleShortcutKeys } from '../core/shortcutManager.js';
+import { volumePercentToGain } from '../utils/volumeCurve.js';
 
 /* ========== 全键盘导航系统 ==========
            Tab / Shift+Tab → 在功能区之间切换
@@ -147,8 +148,13 @@ function kbAdjustSelectedSlider(delta) {
             const type = el.getAttribute('data-kb-slider');
             if (type === 'volume') {
                 const cur = Math.round(typeof volume !== 'undefined' ? volume : 80);
-                if (typeof updateVolume === 'function') updateVolume(cur + delta);
-                else audio.volume = Math.max(0, Math.min(1, ((cur + delta) / 100)));
+                const nextPct = Math.max(0, Math.min(100, cur + delta));
+                if (typeof updateVolume === 'function') updateVolume(nextPct);
+                else {
+                    globalThis.volume = nextPct;
+                    audio.muted = nextPct <= 0;
+                    audio.volume = volumePercentToGain(nextPct);
+                }
             } else {
                 const durationSec = getDuration() / 1000;
                 if (durationSec > 0 && isFinite(durationSec)) {

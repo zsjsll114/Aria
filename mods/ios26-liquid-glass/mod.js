@@ -1,25 +1,23 @@
 /* ============================================================================
- * mods/ios26-liquid-glass/mod.js — iOS 26 Liquid Glass v5.0
- *   (Analytic-Normal WebGL2 Crystal Bevel Optics + Zero-Washout Specular Rim)
+ * mods/ios26-liquid-glass/mod.js — Liquid Glass v6.0
+ *   (bilalgursen/liquid-glass Optical Shader + Analytic Spring Physics Engine)
  *
- * v5.0 光学与性能双重重构：
- *   1. 告别厚重塑料枕边与紫边脏晕：
- *      · 边环宽度精准收敛至 7.5–13.5px 光学倒角（小胶囊自适应 5.5–7px），绝不覆盖内部图标/文字；
- *      · 彻底移除拉黑边缘的 meniscusFold 与人工夸大 5.8× 的紫色色散伪影，改为真实解析 SDF 法线 +
- *        双角棚拍菲涅尔镜面细线（顶左主高光 + 底右反焦散）+ 柔和物理色散 + 指针跟随水晶流光；
- *      · 底层 CSS 采用 14–26px 高饱和通透毛玻璃，令滚动卡片化作柔和绚丽色场，文字零重影清晰锐利；
- *   2. 修复舞台浅色自适应与浏览页真实封面代理：
- *      · syncStageLuma() 精确区分亮色舞台（默认封面/歌词/飞入/词云/版画/白昼琉璃）与深色 3D 舞台，
- *        彻底解决浅色舞台导轨白字白底不可读问题；
- *      · HUB_PROXY_SEL 修正为真实 `.mm-card-cover` 与歌单/榜单封面节点；
- *      · 舞台 `.player-controls-wrapper` 纳入 WebGL2 光学边环，整体质感高度统一；
- *   3. 性能大幅优化：
- *      · 着色器采用解析法线（1 次 SDF 计算替代 5 次中心差分），片元开销降至约 1/4；
- *      · 玻璃岛几何缓存 + 指针邻近唤醒（光标远离玻璃岛时 0 帧渲染、0 强制布局回流）。
+ * v6.0 全面对标 https://github.com/bilalgursen/liquid-glass (MIT)：
+ *   1. WebGL2 光学内核重构：
+ *      · Glisse / iOS 26 弧面微倒角折射公式：pull = bevelPull * (1 - sqrt((2-x)*x))；
+ *      · 7 采样平滑光谱色散（红远/绿中/蓝近平滑融合，彻底杜绝假紫边）；
+ *      · 1.22px 双向棚拍微弧高光边（toLight = abs(n.x + n.y)，顶左主光 + 底右光学回声）；
+ *      · 1.5× 鲜活度提纯 + 暖底焦散 + 按压内部辉光（Press Internal Glow）与指针局部光斑；
+ *   2. 完整移植解析欠阻尼弹簧物理（physics.ts）：
+ *      · GlassButton：X/Y 异相欠阻尼液滴悬停微颤（omega 17/12, zeta 0.42/0.34）+ 可选凝胶拖拽回弹；
+ *      · GlassTabs / GlassLens：分段器切换时发射透明折射滑块透镜（SLIDE 弹簧 omega=14, zeta=0.75）；
+ *      · Switch / RangeSlider：翻转与拖拽时按 PRESS 弹簧（omega=16, zeta=0.6）膨胀为清透放大水滴透镜；
+ *   3. 零回流高性能与全站兼容：
+ *      · 纳入新歌曲光影晶格/封面展台封面到实时折射代理；空闲零帧零功耗、软件渲染自动降级。
  * ============================================================================ */
 (function () {
     const cfg = ctx.settings || {};
-    const glassTone = String(cfg.glassTone || 'apple-dark');
+    const glassTone = String(cfg.glassTone || 'tahoe-dark');
     const opticsLevel = String(cfg.opticsLevel || 'standard');
     const liquidFlow = String(cfg.liquidFlow || 'medium');
     const railStyle = String(cfg.railStyle || 'floating-sidebar');
@@ -41,47 +39,51 @@
     const railW = railStyle === 'floating-rail' ? '84px' : '232px';
     ctx.setVar('--lg-rail-w', railW);
     ctx.setVar('--aria-ws-rail-w', railW);
+    /* 同步浅/深色全局语义文字令牌，避免 manifest 深色默认 --aria-text-* 覆盖浅色卡片文字 */
+    ctx.setVar('--aria-text-1', isLight ? 'rgba(0, 0, 0, 0.92)' : '#ffffff');
+    ctx.setVar('--aria-text-2', isLight ? 'rgba(60, 60, 67, 0.64)' : 'rgba(235, 235, 245, 0.60)');
+    ctx.setVar('--aria-text-3', isLight ? 'rgba(60, 60, 67, 0.44)' : 'rgba(235, 235, 245, 0.36)');
 
-    /* ---------- v5.0 晶透光学档位：薄而锐利的水晶倒角 + 高饱和柔光毛玻璃 ---------- */
+    /* ---------- v6.0 光学档位（对标 bilalgursen/liquid-glass：晶透折边 + 1.5× 鲜活度 + 1.22px 镜面光） ---------- */
     const OPTICS_MAP = {
         subtle: {
             ior: 1.44,
-            dispersion: 0.015,
-            rimPx: 7.5,
-            refractScale: 0.95,
-            heightScale: 0.72,
-            rimOpacity: isLight ? 0.30 : 0.38,
-            fresnelBoost: isLight ? 0.56 : 0.52,
-            blurPx: '26px',
-            bright: isLight ? '1.03' : '1.05',
+            dispersion: 0.04,
+            rimPx: 9.0,
+            bezelPull: 11.5,
+            bezelShine: isLight ? 0.56 : 0.44,
+            rimOpacity: isLight ? 0.34 : 0.42,
+            fresnelBoost: isLight ? 0.48 : 0.44,
+            blurPx: '14px',
+            bright: isLight ? '1.02' : '1.04',
         },
         standard: {
-            ior: 1.50,
-            dispersion: 0.032,
-            rimPx: 10.5,
-            refractScale: 1.35,
-            heightScale: 0.88,
-            rimOpacity: isLight ? 0.38 : 0.46,
-            fresnelBoost: isLight ? 0.72 : 0.68,
-            blurPx: '20px',
-            bright: isLight ? '1.04' : '1.06',
+            ior: 1.52,
+            dispersion: 0.12,
+            rimPx: 13.0,
+            bezelPull: 18.5,
+            bezelShine: isLight ? 0.78 : 0.62,
+            rimOpacity: isLight ? 0.44 : 0.52,
+            fresnelBoost: isLight ? 0.66 : 0.62,
+            blurPx: '10px',
+            bright: isLight ? '1.03' : '1.05',
         },
         prism: {
-            ior: 1.58,
-            dispersion: 0.062,
-            rimPx: 13.5,
-            refractScale: 1.85,
-            heightScale: 1.04,
-            rimOpacity: isLight ? 0.46 : 0.56,
-            fresnelBoost: isLight ? 0.84 : 0.82,
-            blurPx: '14px',
-            bright: isLight ? '1.05' : '1.08',
+            ior: 1.60,
+            dispersion: 0.22,
+            rimPx: 16.5,
+            bezelPull: 25.0,
+            bezelShine: isLight ? 0.92 : 0.78,
+            rimOpacity: isLight ? 0.54 : 0.62,
+            fresnelBoost: isLight ? 0.82 : 0.78,
+            blurPx: '6px',
+            bright: isLight ? '1.04' : '1.07',
         },
     };
-    const FLOW_MAP = { calm: 0.0, medium: 0.24, vivid: 0.58 };
+    const FLOW_MAP = { calm: 0.0, medium: 0.28, vivid: 0.62 };
 
     const opt = OPTICS_MAP[opticsLevel] || OPTICS_MAP.standard;
-    const flowAmp = FLOW_MAP[liquidFlow] !== undefined ? FLOW_MAP[liquidFlow] : 0.24;
+    const flowAmp = FLOW_MAP[liquidFlow] !== undefined ? FLOW_MAP[liquidFlow] : 0.28;
 
     ctx.setVar('--lg-blur', opt.blurPx);
     ctx.setVar('--lg-bright', opt.bright);
@@ -90,8 +92,41 @@
         ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
         : false;
 
-    /* ---------- 颜色工具与封面动态色板 ---------- */
-    let auraRgb1 = isBlue ? [10, 132, 255] : [250, 45, 72];
+    /* ---------- 解析欠阻尼弹簧（完整移植 bilalgursen/liquid-glass physics.ts） ---------- */
+    const SPRINGS = {
+        press:  { omega: 16, zeta: 0.60 },
+        hoverX: { omega: 17, zeta: 0.42 },
+        hoverY: { omega: 12, zeta: 0.34 },
+        slide:  { omega: 14, zeta: 0.75 },
+    };
+
+    function stepSpring(s, target, omega, zeta, dt) {
+        const d = s.x - target;
+        if (zeta > 0.9995) {
+            const b = s.v + omega * d;
+            const e = Math.exp(-omega * dt);
+            s.x = target + (d + b * dt) * e;
+            s.v = (s.v - omega * b * dt) * e;
+        } else {
+            const wd = omega * Math.sqrt(1 - zeta * zeta);
+            const b = (s.v + zeta * omega * d) / wd;
+            const e = Math.exp(-zeta * omega * dt);
+            const cos = Math.cos(wd * dt);
+            const sin = Math.sin(wd * dt);
+            const x = (d * cos + b * sin) * e;
+            s.x = target + x;
+            s.v = e * wd * (b * cos - d * sin) - zeta * omega * x;
+        }
+        const settled = Math.abs(s.x - target) < 5e-4 * Math.max(1, Math.abs(target)) && Math.abs(s.v) < 0.005;
+        if (settled) {
+            s.x = target;
+            s.v = 0;
+        }
+        return !settled;
+    }
+
+    /* ---------- 颜色工具与封面动态色板（严格对标 Apple SwiftUI HIG System Blue / Apple Music Red） ---------- */
+    let auraRgb1 = isBlue ? (isLight ? [0, 122, 255] : [10, 132, 255]) : (isLight ? [250, 35, 59] : [250, 45, 72]);
     let auraRgb2 = isBlue ? [94, 92, 230] : [99, 102, 241];
     let accentRgb = isBlue ? (isLight ? [0, 122, 255] : [10, 132, 255]) : (isLight ? [250, 35, 59] : [250, 45, 72]);
 
@@ -225,10 +260,11 @@ void main() {
 }
 `;
 
-    /* 解析圆角 SDF + 光学纯净镜面着色器：
-       - 单次 SDF 同时求距离 d 与精确外法线 n2（0 中心差分开销）
-       - 仅在最外沿 6–13.5px 倒角绘制透明折射微光与 1.2px 双角水晶高光边线
-       - 彻底杜绝暗灰脏环、紫色荧光假色散及对 DOM 文字/图标的遮挡 */
+    /* bilalgursen/liquid-glass v6.0 光学着色器（MIT 参考）：
+       - 弧面微倒角折射 pull = bezelPull * (1 - sqrt((2 - x) * x)) + 7 采样平滑光谱色散
+       - 1.22px 双向棚拍微弧高光边（toLight = abs(dir.x + dir.y)）
+       - 1.5× 鲜活度提纯 + 暖底焦散 + 按压内部辉光（Press Internal Glow）与指针光斑
+       - 双模式：bodyMode=0 仅绘微倒角折光与高光边（文字 100% 锐利零遮挡）；bodyMode=1 绘清透放大液滴透镜 */
     const ISLAND_FS = `#version 300 es
 precision highp float;
 
@@ -241,15 +277,20 @@ uniform sampler2D uTexWide;
 
 uniform vec2 uResolution;
 uniform vec4 uRect;        // x, y, w, h (CSS px)
-uniform vec4 uShape;       // x=radius, y=cornerExp, z=rimPx, w=bodyMode (0=rim chrome, 1=full lens droplet)
-uniform vec4 uOptics;      // x=ior, y=dispersion, z=refractScale, w=heightScale
+uniform vec4 uShape;       // x=radius, y=bezelShine, z=rimPx, w=bodyMode (0=rim chrome, 1=full lens droplet)
+uniform vec4 uOptics;      // x=ior, y=dispersion, z=bezelPullPx, w=lensFrost(0..1)
 uniform vec4 uVisual;      // x=isLight, y=rimOpacity, z=fresnelBoost, w=flowAmp
 uniform vec4 uPointer;     // x=px, y=py, z=active(0..1), w=timeSec
+uniform vec4 uPressGlow;   // x=px, y=py, z=radiusPx, w=strength(0..1)
 uniform vec3 uTintColor;
 
 out vec4 fragColor;
 
-/* 精确圆角矩形 SDF + 解析 2D 单位外法线（与 CSS border-radius 0.0px 严丝合缝） */
+float dimSrgb(float k) {
+    return pow(clamp(k, 0.0, 1.0), 1.0 / 2.2);
+}
+
+/* 精确圆角矩形 SDF + 解析 2D 单位外法线 */
 vec3 sdGlassBoxGrad(vec2 p, vec2 halfSize, float radius) {
     float r = min(radius, min(halfSize.x, halfSize.y));
     vec2 inner = max(halfSize - vec2(r), vec2(0.0));
@@ -283,155 +324,171 @@ vec3 sampleBlurred(vec2 uv, float scatter) {
 void main() {
     vec2 halfSize = uRect.zw * 0.5;
     float r = uShape.x;
-    float rimPx = max(uShape.z, 4.0);
+    float bezelShine = uShape.y;
+    float rimPx = max(uShape.z, 5.0);
     float bodyMode = uShape.w;
 
     vec3 sdg = sdGlassBoxGrad(vLocalPx, halfSize, r);
     float d = sdg.x;
     vec2 nOut = sdg.yz; // 指向边界外的 2D 单位法线
 
-    if (d > 0.55) discard;
+    if (d > 0.65) discard;
 
-    float effRim = bodyMode > 0.5 ? max(rimPx, min(halfSize.x, halfSize.y) * 0.92) : rimPx;
+    float effRim = bodyMode > 0.5 ? max(rimPx, min(halfSize.x, halfSize.y) * 0.94) : rimPx;
     float u = clamp(-d / effRim, 0.0, 1.0);
 
-    // 面板中心平坦文字/图标区直接早退：100% 锐利零遮挡、零纹理采样
-    if (bodyMode < 0.5 && u >= 0.992) discard;
+    // 非透镜容器在平坦文字区早退（仅保留微倒角折光、高光边线与按压内部微光）
+    float pressStrength = uPressGlow.w;
+    if (bodyMode < 0.5 && u >= 0.992 && pressStrength < 0.01) discard;
 
-    float edgeMask = 1.0 - smoothstep(-0.75, 0.25, d);
+    float edgeMask = 1.0 - smoothstep(-0.75, 0.35, d);
+    float isLight = uVisual.x;
 
-    // 光滑球面微倒角厚度与解析斜率（外沿陡峭折光，内侧平缓归零，无暗槽假阴影）
-    float inv = 1.0 - u;
-    float bevel = sqrt(max(0.0, 1.0 - inv * inv));
-    // 温和解析斜率 dh/du = inv / sqrt(1 - inv^2 + eps)
-    float slope = inv / sqrt(max(0.08, 1.0 - inv * inv));
+    // 1. bilalgursen/liquid-glass (Glisse) 精确弧面微倒角拉引曲线
+    float x = clamp(-d / effRim, 0.0, 1.0);
+    float pullCurve = 1.0 - sqrt(max(0.0, (2.0 - x) * x));
 
-    // 可选极轻液态流变微扰（仅调制斜率，不破坏轮廓）
-    float flowShift = 0.0;
+    // 温和可选液态微扰
+    float flowMod = 1.0;
     if (uVisual.w > 0.005) {
         float t = uPointer.w * 0.95;
-        float wv = sin(vLocalPx.x * 0.038 + t) * cos(vLocalPx.y * 0.034 - t * 0.68);
-        flowShift = wv * 0.14 * uVisual.w * inv * smoothstep(0.0, 0.18, u);
+        flowMod += sin(vLocalPx.x * 0.036 + t) * cos(vLocalPx.y * 0.032 - t * 0.68) * 0.10 * uVisual.w * (1.0 - u);
     }
 
-    // 3D 表面法线：外缘朝向边界外倾斜，构成晶透凸面微倒角
-    float slopeGain = uOptics.w * (bodyMode > 0.5 ? 0.68 : 0.46) * (1.0 + flowShift);
-    vec3 N = normalize(vec3(nOut * (slope * slopeGain), 1.0));
+    float lensFrost = clamp(uOptics.w, 0.0, 1.0);
+    float lensClear = bodyMode > 0.5 ? (1.0 - lensFrost) : 1.0;
+    float pullPx = uOptics.z * pullCurve * flowMod * (bodyMode > 0.5 ? mix(0.12, 1.25, lensClear) : 0.86);
 
-    // 斯涅尔定律三通道折射 + 精致物理色散（色散极小时走单采样快路径，省 3× 纹理采样）
-    vec3 I = vec3(0.0, 0.0, -1.0);
-    float ior = uOptics.x;
-    float disp = uOptics.y;
-    float pathPx = (0.35 + bevel * 0.92) * effRim * uOptics.z * (bodyMode > 0.5 ? 1.15 : 0.82);
     vec2 screenUv = vFragPx / max(uResolution, vec2(1.0));
     screenUv.y = 1.0 - screenUv.y;
+
+    // 透镜中心轻微凸面放大效应
+    vec2 magOff = vec2(0.0);
+    if (bodyMode > 0.5) {
+        float hDome = sqrt(max(0.0, 1.0 - (1.0 - u) * (1.0 - u)));
+        magOff = (-vLocalPx * 0.065 * hDome * lensClear) / max(uResolution, vec2(1.0));
+        magOff.y = -magOff.y;
+    }
+
+    vec2 pullUv = vec2(-nOut.x, nOut.y) * (pullPx / max(uResolution, vec2(1.0)));
+    vec2 baseUv = screenUv + pullUv + magOff;
+
     float scatter = bodyMode > 0.5
-        ? mix(0.06, 0.24, u)
-        : mix(0.18, 0.55, smoothstep(0.06, 0.88, u));
+        ? mix(0.04, 0.42, lensFrost)
+        : mix(0.10, 0.42, smoothstep(0.05, 0.85, u));
 
+    // 2. 7 采样平滑光谱色散（红远/绿中/蓝近平滑融合，零刺眼霓虹假紫边）
+    float disp = uOptics.y * lensClear;
+    vec2 spreadUv = pullUv * disp * (bodyMode > 0.5 ? 0.55 : 0.36);
+    float spreadPxSq = dot(spreadUv * uResolution, spreadUv * uResolution);
     vec3 refracted;
-    float chR;
-    float chG;
-    float chB;
-    if (disp < 0.004) {
-        vec3 tG = refract(I, N, 1.0 / ior);
-        vec2 offG = (tG.xy / max(0.32, -tG.z)) * pathPx / max(uResolution, vec2(1.0));
-        offG.y = -offG.y;
-        refracted = sampleBlurred(screenUv + offG, scatter);
-        chR = refracted.r;
-        chG = refracted.g;
-        chB = refracted.b;
+    if (spreadPxSq >= 0.06 && disp > 0.01) {
+        vec3 sa = sampleBlurred(baseUv + spreadUv, scatter);
+        vec3 sb = sampleBlurred(baseUv + spreadUv * 0.6667, scatter);
+        vec3 sc = sampleBlurred(baseUv + spreadUv * 0.3333, scatter);
+        vec3 sd = sampleBlurred(baseUv, scatter);
+        vec3 sf = sampleBlurred(baseUv - spreadUv * 0.3333, scatter);
+        vec3 sg = sampleBlurred(baseUv - spreadUv * 0.6667, scatter);
+        vec3 sk = sampleBlurred(baseUv - spreadUv, scatter);
+        refracted = vec3(
+            (sa.r + sb.r * 0.6667 + sc.r * 0.3333) * 0.5,
+            (sb.g * 0.3333 + sc.g * 0.6667 + sd.g + sf.g * 0.6667 + sg.g * 0.3333) / 3.0,
+            (sf.b * 0.3333 + sg.b * 0.6667 + sk.b) * 0.5
+        );
     } else {
-        vec3 tR = refract(I, N, 1.0 / max(1.05, ior - disp));
-        vec3 tG = refract(I, N, 1.0 / ior);
-        vec3 tB = refract(I, N, 1.0 / (ior + disp));
-        vec2 offR = (tR.xy / max(0.32, -tR.z)) * pathPx / max(uResolution, vec2(1.0));
-        vec2 offG = (tG.xy / max(0.32, -tG.z)) * pathPx / max(uResolution, vec2(1.0));
-        vec2 offB = (tB.xy / max(0.32, -tB.z)) * pathPx / max(uResolution, vec2(1.0));
-        offR.y = -offR.y;
-        offG.y = -offG.y;
-        offB.y = -offB.y;
-        chR = sampleBlurred(screenUv + offR, scatter).r;
-        chG = sampleBlurred(screenUv + offG, scatter).g;
-        chB = sampleBlurred(screenUv + offB, scatter).b;
-        refracted = vec3(chR, chG, chB);
+        refracted = sampleBlurred(baseUv, scatter);
     }
 
-    // 清透色彩提亮与纯净饱和（彻底去除旧版 meniscusFold 发暗灰环）
-    float isLight = uVisual.x;
+    // 3. GlassCard 招牌 1.5× 鲜活度提纯（避免毛玻璃发灰变脏）
     float luma = dot(refracted, vec3(0.2126, 0.7152, 0.0722));
-    refracted = mix(vec3(luma), refracted, 1.22);
-    float causticLift = 1.0 + (isLight > 0.5 ? 0.14 : 0.18) * exp(-pow((u - 0.12) / 0.14, 2.0));
-    refracted = refracted * causticLift;
+    refracted = max(mix(vec3(luma), refracted, 1.50), 0.0);
 
-    // 极克制的自然微棱镜彩边（仅贴合最外沿高光处，绝无脏紫晕）
-    vec3 naturalDisp = clamp(vec3(chR - chG, 0.0, chB - chG) * (0.38 + disp * 2.1), vec3(-0.08), vec3(0.12));
-    refracted = clamp(refracted + naturalDisp * (1.0 - u), 0.0, 1.25);
-
-    // 浅色玻璃保持亮洁通透基底，深色玻璃透出细腻微光
-    if (isLight > 0.5) {
-        refracted = mix(refracted, vec3(0.98, 0.99, 1.0), 0.36);
+    // 4. 材质融合：浅色为明亮白晶，深色为炭灰曜石；透镜静止态柔雾，按压/滑动时澄澈
+    if (bodyMode > 0.5) {
+        vec3 restColor = isLight > 0.5 ? vec3(0.976, 0.980, 0.988) : vec3(0.165, 0.173, 0.192);
+        refracted = mix(refracted, restColor, lensFrost * 0.88);
     } else {
-        refracted = mix(refracted, refracted * 0.90 + vec3(0.06, 0.07, 0.095), 0.16);
+        if (isLight > 0.5) {
+            refracted = mix(refracted, vec3(0.985, 0.99, 1.0), 0.32);
+        } else {
+            refracted = mix(refracted, vec3(0.157, 0.157, 0.157), 0.24);
+        }
     }
 
-    // Schlick 菲涅尔掠射 + Apple 招牌双角棚拍高光（顶左主镜面 + 底右反焦散 + 指针跟随水晶流光）
+    // 5. 内阴影深度 + 暖底焦散（bilalgursen/liquid-glass inner shading & warm caustic）
+    float h = sqrt(max(0.0, 1.0 - (1.0 - u) * (1.0 - u)));
+    float depth = clamp(1.0 - h, 0.0, 1.0);
+    float up = clamp(-nOut.y, 0.0, 1.0);
+    float down = clamp(nOut.y, 0.0, 1.0);
+    float left = clamp(-nOut.x, 0.0, 1.0);
+    float right = clamp(nOut.x, 0.0, 1.0);
+
+    vec3 color = refracted;
+    if (bodyMode > 0.5 && lensClear > 0.05) {
+        float innerBand = smoothstep(effRim * -0.22, effRim * -0.025, d);
+        color *= dimSrgb(1.0 - innerBand * (up + left * 0.55 + right * 0.28 + down * 0.15) * 0.18 * lensClear);
+        // 底部暖光焦散
+        color += vec3(1.0, 0.92, 0.86) * smoothstep(0.68, 0.98, depth) * down * 0.12 * lensClear;
+    }
+
+    // 6. Schlick 菲涅尔 + 指针跟随水晶流光
+    float inv = 1.0 - u;
+    float slope = inv / sqrt(max(0.09, 1.0 - inv * inv));
+    vec3 N = normalize(vec3(nOut * (slope * (bodyMode > 0.5 ? 0.65 : 0.45)), 1.0));
     vec3 V = vec3(0.0, 0.0, 1.0);
     float ndv = clamp(dot(N, V), 0.0, 1.0);
-    float f0 = pow((ior - 1.0) / (ior + 1.0), 2.0);
-    float fresnel = f0 + (1.0 - f0) * pow(1.0 - ndv, 3.2);
-
-    vec3 L1 = normalize(vec3(-0.56, -0.76, 0.34));
-    vec3 L2 = normalize(vec3(0.56, 0.76, 0.34));
-    float spec1 = pow(max(dot(N, normalize(L1 + V)), 0.0), 42.0);
-    float spec2 = pow(max(dot(N, normalize(L2 + V)), 0.0), 28.0);
+    float f0 = pow((uOptics.x - 1.0) / (uOptics.x + 1.0), 2.0);
+    float fresnel = f0 + (1.0 - f0) * pow(1.0 - ndv, 4.5);
 
     vec2 toPtr = uPointer.xy - vFragPx;
     float ptrFalloff = exp(-dot(toPtr, toPtr) / (145.0 * 145.0)) * uPointer.z;
     vec3 Lp = normalize(vec3(toPtr / 115.0, 0.52));
-    float ptrSpec = pow(max(dot(N, normalize(Lp + V)), 0.0), 22.0) * ptrFalloff;
+    float ptrSpec = pow(max(dot(N, normalize(Lp + V)), 0.0), 24.0) * ptrFalloff;
 
-    // 1.15px 精准内切水晶镜面细线（沿外轮廓顶左高亮、底右柔反光，零灰线零双圈）
-    float hairline = (1.0 - smoothstep(0.0, 1.20, abs(d + 0.65))) * edgeMask;
-    float innerSoftRim = (1.0 - smoothstep(0.0, 2.8, -d)) * smoothstep(-0.2, 0.6, -d) * edgeMask;
-    float ny = vLocalPx.y / max(halfSize.y, 1.0);
-    float nx = vLocalPx.x / max(halfSize.x, 1.0);
-    float topLeftArc = clamp(0.62 - 0.42 * ny - 0.24 * nx, 0.12, 1.0);
-    float botRightArc = clamp(0.18 + 0.36 * ny + 0.20 * nx, 0.0, 0.52);
-    float rimArc = max(topLeftArc, botRightArc);
+    color += vec3(1.0) * (fresnel * uVisual.z * 0.26 * lensClear + ptrSpec * 0.48);
 
-    // 指针靠近边线时点亮该段水晶细线
-    float ptrRim = hairline * ptrFalloff * 0.85;
+    // 7. 按压内部辉光与指针白光（bilalgursen LIGHT & GLOW 物理提亮）
+    float pressGlowAt = 0.0;
+    if (pressStrength > 0.005) {
+        float distPress = length(vFragPx - uPressGlow.xy);
+        float pRad = max(uPressGlow.z, 36.0);
+        float radialFall = max(1.0 - distPress / pRad, 0.0);
+        pressGlowAt = radialFall * radialFall * pressStrength;
+        float glassL = max(dot(color, vec3(0.2126, 0.7152, 0.0722)), 0.004);
+        color *= pow(glassL, 1.0 / (1.0 + pressGlowAt * 0.9)) / glassL;
+        float whitePeak = (isLight > 0.5 ? 0.30 : 0.16) * radialFall * pressStrength;
+        color = mix(color, vec3(1.0), min(whitePeak, 0.38));
+    }
 
-    vec3 specColor = isLight > 0.5 ? vec3(1.0, 1.0, 1.0) : vec3(0.95, 0.975, 1.0);
-    // 细微彩色镜面棱光：仅在指针高光或高曲率顶角显现极淡冷暖折射感
-    vec3 prismGlint = mix(vec3(0.86, 0.94, 1.0), vec3(1.0, 0.92, 0.96), clamp(nx * 0.5 + 0.5, 0.0, 1.0));
+    // 8. bilalgursen / iOS 26 招牌 1.22px 双向棚拍弧光边（toLight = abs(nOut.x + nOut.y)）
+    float toLight = abs(nOut.x + nOut.y);
+    float along = max(-d, 0.0) / (1.22 * sqrt(max(1.0, toLight)));
+    float shineMask = 0.0;
+    if (along < 1.0) {
+        shineMask = bezelShine * pow(min(1.0, toLight), 1.5) * (1.0 - pow(along, 1.5));
+        color = mix(color, vec3(1.0), shineMask);
+    }
 
-    float rimLineStrength = isLight > 0.5 ? 0.92 : 0.62;
-    float softRimStrength = isLight > 0.5 ? 0.26 : 0.18;
-
-    vec3 color = refracted;
-    color += specColor * (fresnel * uVisual.z * (isLight > 0.5 ? 0.34 : 0.32));
-    color += prismGlint * (spec1 * (isLight > 0.5 ? 0.56 : 0.52) + spec2 * 0.24);
-    color += specColor * (ptrSpec * 0.55 + ptrRim * 0.65);
-    color += specColor * (hairline * rimArc * rimLineStrength + innerSoftRim * rimArc * softRimStrength);
+    // 深色 GlassCard 精确 0.95px 内白线（45%）+ 浅色零灰线纯光影轮廓
+    float darkInnerRim = 0.0;
+    if (isLight < 0.5 && bodyMode < 0.5) {
+        darkInnerRim = (1.0 - smoothstep(0.0, 0.95, abs(d + 0.55))) * 0.42;
+        color = mix(color, vec3(1.0), darkInnerRim);
+    }
 
     float alpha;
     if (bodyMode > 0.5) {
-        // 交互水滴放大透镜（滑块 / 开关 / 分段器）
-        alpha = edgeMask * clamp(0.82 + fresnel * 0.14 + hairline * 0.14, 0.0, 0.96);
+        alpha = edgeMask * clamp(mix(0.84, 0.96, lensFrost) + fresnel * 0.12 + shineMask * 0.15, 0.0, 0.97);
     } else {
-        // 光学轻薄边环：柔和透明折射带（0..62% 处自然羽化归零） + 清晰高光边线，绝不糊住按钮/文字
-        float refractBand = (1.0 - smoothstep(0.06, 0.72, u)) * uVisual.y;
-        float specLayer =
-            fresnel * uVisual.z * 0.28 * (1.0 - smoothstep(0.15, 0.85, u))
-            + (spec1 * 0.42 + spec2 * 0.18 + ptrSpec * 0.46) * (1.0 - u * 0.75)
-            + hairline * (rimArc * (isLight > 0.5 ? 0.84 : 0.58) + ptrFalloff * 0.45)
-            + innerSoftRim * rimArc * (isLight > 0.5 ? 0.20 : 0.14);
-        alpha = edgeMask * clamp(max(refractBand, specLayer), 0.0, isLight > 0.5 ? 0.90 : 0.86);
+        float refractBand = (1.0 - smoothstep(0.04, 0.76, u)) * uVisual.y;
+        float specLayer = max(
+            max(shineMask * 0.95, darkInnerRim),
+            max(ptrSpec * 0.55 * (1.0 - u * 0.7), pressGlowAt * (isLight > 0.5 ? 0.36 : 0.28))
+        );
+        alpha = edgeMask * clamp(max(refractBand, specLayer), 0.0, isLight > 0.5 ? 0.92 : 0.88);
     }
 
-    color = clamp(color, 0.0, 1.25);
+    color = clamp(color, 0.0, 1.2);
     fragColor = vec4(color * alpha, alpha);
 }
 `;
@@ -469,6 +526,7 @@ void main() {
     let pointerActive = 0;
     let pointerNearIsland = false;
     let pointerStopTimer = 0;
+    const pressGlowState = { active: false, held: false, x: 0, y: 0, radius: 110, startMs: 0, releaseMs: 0, peak: 0 };
     let lastLiveStageTapMs = 0;
     let lastLiveUploadMs = 0;
     let lastHubScrollMs = 0;
@@ -684,11 +742,11 @@ void main() {
         return null;
     }
 
-    /* 浏览页实时 DOM 场景代理：修正为真实 `.mm-card-cover` 与歌单/榜单封面节点 */
+    /* 浏览页实时 DOM 场景代理：仅采样顶层粗粒度大封面（不扫描数百条 .result-cover / 歌曲卡片，杜绝滚动卡顿） */
     const HUB_PROXY_SEL = [
         '.mm-card-cover', '.mm-banner', '.mm-card',
-        '.hp-card-cover-wrap', '.hp-detail-hero', '.rank-board-card', '.rank-card',
-        '.pl-cloud-card-art', '.roam-banner', '.stats-hero', '.settings-group',
+        '.pl-detail-hero-art', '.hp-detail-hero', '.rank-board-card',
+        '.roam-banner', '.stats-hero',
     ].join(',');
 
     function paintHubDomProxy(c, vw, vh) {
@@ -711,14 +769,33 @@ void main() {
 
             const img = el.tagName === 'IMG' ? el : (typeof el.querySelector === 'function' ? el.querySelector('img') : null);
             if (img && img.complete && img.naturalWidth > 0 && img.naturalHeight > 0) {
-                try {
-                    const ir = img.getBoundingClientRect();
-                    if (ir.width > 16 && ir.height > 16 && ir.bottom > 0 && ir.top < vh) {
-                        c.drawImage(img, ir.left * sx, ir.top * sy, ir.width * sx, ir.height * sy);
+                const srcStr = String(img.currentSrc || img.getAttribute('src') || '');
+                const isSafeOrigin = srcStr.startsWith('data:')
+                    || srcStr.startsWith('blob:')
+                    || srcStr.startsWith('/')
+                    || (typeof location !== 'undefined' && srcStr.startsWith(location.origin));
+                if (isSafeOrigin) {
+                    try {
+                        const ir = img.getBoundingClientRect();
+                        if (ir.width > 16 && ir.height > 16 && ir.bottom > 0 && ir.top < vh) {
+                            c.drawImage(img, ir.left * sx, ir.top * sy, ir.width * sx, ir.height * sy);
+                            drawn++;
+                            continue;
+                        }
+                    } catch (_e) { /* safe fallback */ }
+                } else {
+                    const cardEl = typeof el.closest === 'function' ? el.closest('.pl-sleeve-card, .pl-stage-card') : null;
+                    const cardRgb = (cardEl && cardEl.style && cardEl.style.getPropertyValue('--card-aura-rgb').trim()) || '';
+                    if (cardRgb) {
+                        const g = c.createLinearGradient(x, y, x + w, y + h);
+                        g.addColorStop(0, `rgba(${cardRgb}, 0.72)`);
+                        g.addColorStop(1, `rgba(${cardRgb}, 0.28)`);
+                        c.fillStyle = g;
+                        c.fillRect(x, y, w, h);
                         drawn++;
                         continue;
                     }
-                } catch (_e) { /* cross-origin fallback */ }
+                }
             }
 
             if (el.classList && el.classList.contains('mm-card-cover')) {
@@ -759,7 +836,7 @@ void main() {
         const [r2, g2, b2] = auraRgb2;
 
         c.globalAlpha = 1;
-        c.fillStyle = isLight ? '#f2f4f8' : '#0a0c12';
+        c.fillStyle = isLight ? '#f2f2f7' : '#000000';
         c.fillRect(0, 0, BG_W, BG_H);
 
         if (loadedCoverImg && loadedCoverImg.naturalWidth > 0 && loadedCoverImg.naturalHeight > 0) {
@@ -791,10 +868,19 @@ void main() {
             paintHubDomProxy(c, glWidth || 1280, glHeight || 800);
         }
 
-        gl.bindTexture(gl.TEXTURE_2D, texSharp);
-        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 1);
-        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, backdropCanvas);
-        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 0);
+        try {
+            gl.bindTexture(gl.TEXTURE_2D, texSharp);
+            gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 1);
+            gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, backdropCanvas);
+            gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 0);
+        } catch (_e) {
+            /* 若偶发跨域污染，立即重建干净离屏画布确保折射永不中断 */
+            backdropCanvas = ctx.doc.createElement('canvas');
+            backdropCanvas.width = BG_W;
+            backdropCanvas.height = BG_H;
+            backdropCtx = typeof backdropCanvas.getContext === 'function' ? backdropCanvas.getContext('2d') : null;
+            return;
+        }
 
         buildKawasePyramidFromSharp();
     }
@@ -831,6 +917,7 @@ void main() {
         '.lyric-offset-control',
         '.bottom-control-bar',
         '.plm-toggle',
+        '.pl-stage-spotlight',
         '.player-container.view-cover:not(.preview-player) .player-controls-wrapper',
     ];
     const STAGE_ONLY_SEL = '.player-container, .top-action-buttons, #lyricOffsetControl, #playlistManagerToggle, .bottom-control-bar';
@@ -872,6 +959,10 @@ void main() {
 
         const modalBlocking = Boolean(ctx.doc.querySelector(MODAL_BLOCKER_SEL));
         const inHub = Boolean(ctx.body && ctx.body.classList.contains('aria-hub-open'));
+        const isZen = Boolean(ctx.root && ctx.root.classList.contains('is-zen'));
+        const zenScopes = isZen
+            ? new Set(String(ctx.root.getAttribute('data-zen-scope') || '').split(/\s+/).filter(Boolean))
+            : null;
 
         if (!modalBlocking) {
             for (let i = 0; i < CHROME_ISLAND_SELECTORS.length; i++) {
@@ -879,6 +970,17 @@ void main() {
                 if (!el || !el.isConnected || typeof el.getBoundingClientRect !== 'function') continue;
                 if (inHub && typeof el.closest === 'function' && el.closest(STAGE_ONLY_SEL)) continue;
                 if (!inHub && el.id === 'ariaWsBottomBar') continue;
+                if (isZen) {
+                    if (el.id === 'ariaWsRail' || el.id === 'ariaWsSubbar'
+                        || el.classList.contains('aria-tb-search')
+                        || el.classList.contains('aria-tb-nav')) {
+                        continue;
+                    }
+                    if (zenScopes && zenScopes.has('info') && el.classList.contains('player-controls-wrapper')) continue;
+                    if (zenScopes && zenScopes.has('bottom') && el.classList.contains('bottom-control-bar')) continue;
+                    if (zenScopes && zenScopes.has('queue') && el.classList.contains('plm-toggle')) continue;
+                    if (zenScopes && zenScopes.has('offset') && el.classList.contains('lyric-offset-control')) continue;
+                }
                 const cs = typeof getComputedStyle === 'function' ? getComputedStyle(el) : null;
                 if (cs && (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) < 0.05)) continue;
                 const r = el.getBoundingClientRect();
@@ -887,17 +989,18 @@ void main() {
                 const rawR = cs ? parseFloat(cs.borderTopLeftRadius) : 24;
                 const minHalf = Math.min(r.width, r.height) * 0.5;
                 const radius = Math.min(Number.isFinite(rawR) ? rawR : 24, minHalf);
-                // 严控倒角厚度上限（<= 34% 短半轴），绝不侵入内部图标与文字区
-                const rimPx = Math.min(opt.rimPx, Math.max(5.5, minHalf * 0.34));
+                // 严控倒角厚度上限（<= 38% 短半轴），绝不侵入内部图标与文字区
+                const rimPx = Math.min(opt.rimPx, Math.max(6.0, minHalf * 0.38));
                 list.push({
                     x: r.left,
                     y: r.top,
                     w: r.width,
                     h: r.height,
                     radius,
-                    squircleN: 2.0,
+                    bezelShine: opt.bezelShine,
                     rimPx,
                     bodyMode: 0.0,
+                    frost: 0.0,
                 });
             }
         }
@@ -922,8 +1025,9 @@ void main() {
             const rect = entry.rectOverride || (key && typeof key.getBoundingClientRect === 'function' ? key.getBoundingClientRect() : null);
             if (!rect || rect.width < 6 || rect.height < 6) continue;
             const sw = entry.swell || 1;
+            const swY = entry.swellY || sw;
             const w = rect.width * sw;
-            const h = rect.height * sw;
+            const h = rect.height * swY;
             const x = rect.left + (rect.width - w) * 0.5;
             const y = rect.top + (rect.height - h) * 0.5;
             const radius = Math.min(w, h) * 0.5;
@@ -933,9 +1037,10 @@ void main() {
                 w,
                 h,
                 radius,
-                squircleN: 2.0,
-                rimPx: Math.max(8.0, radius * 0.88),
-                bodyMode: 1.0,
+                bezelShine: Math.min(0.95, opt.bezelShine * 1.15),
+                rimPx: entry.bodyMode === 0.0 ? Math.min(opt.rimPx, Math.max(5.0, radius * 0.42)) : Math.max(9.0, radius * 0.90),
+                bodyMode: entry.bodyMode !== undefined ? entry.bodyMode : 1.0,
+                frost: entry.frost !== undefined ? entry.frost : 0.0,
             });
         }
         return list;
@@ -979,16 +1084,32 @@ void main() {
         gl.uniform1i(progIsland.u.uTexWide, 2);
 
         const lowPerf = isLowPerfTier();
+        // 按压内部辉光衰减计算（bilalgursen LIGHT: rise 0.24s / fade 0.42s）
+        let pGlowStrength = 0.0;
+        if (pressGlowState.active) {
+            const ageSec = Math.max(0, (nowMs - pressGlowState.startMs) * 0.001);
+            if (pressGlowState.held) {
+                pGlowStrength = Math.min(1.0, ageSec / 0.20);
+            } else {
+                const fadeAge = Math.max(0, (nowMs - pressGlowState.releaseMs) * 0.001);
+                pGlowStrength = pressGlowState.peak * Math.max(0, 1 - fadeAge / 0.42);
+                if (pGlowStrength <= 0.004) {
+                    pressGlowState.active = false;
+                    pGlowStrength = 0.0;
+                }
+            }
+        }
         gl.uniform2f(progIsland.u.uResolution, glWidth, glHeight);
-        gl.uniform4f(progIsland.u.uOptics, opt.ior, lowPerf ? 0.0 : opt.dispersion, opt.refractScale, opt.heightScale);
         gl.uniform4f(progIsland.u.uVisual, isLight ? 1.0 : 0.0, opt.rimOpacity, opt.fresnelBoost, (reducedMotion || lowPerf) ? 0.0 : flowAmp);
         gl.uniform4f(progIsland.u.uPointer, pointerX, pointerY, enablePortal ? pointerActive : 0.0, (nowMs - startPerfMs) * 0.001);
+        gl.uniform4f(progIsland.u.uPressGlow, pressGlowState.x, pressGlowState.y, pressGlowState.radius, pGlowStrength);
         gl.uniform3f(progIsland.u.uTintColor, accentRgb[0] / 255, accentRgb[1] / 255, accentRgb[2] / 255);
 
         for (let i = 0; i < islands.length; i++) {
             const it = islands[i];
             gl.uniform4f(progIsland.u.uRect, it.x, it.y, it.w, it.h);
-            gl.uniform4f(progIsland.u.uShape, it.radius, it.squircleN, it.rimPx, it.bodyMode);
+            gl.uniform4f(progIsland.u.uShape, it.radius, it.bezelShine, it.rimPx, it.bodyMode);
+            gl.uniform4f(progIsland.u.uOptics, opt.ior, lowPerf ? 0.0 : opt.dispersion, opt.bezelPull, it.frost || 0.0);
             gl.drawArrays(gl.TRIANGLES, 0, 6);
         }
     }
@@ -1008,8 +1129,28 @@ void main() {
         drawIslandsOnly(nowMs);
     }
 
+    function isBgThrottled() {
+        if (!ctx.doc) return false;
+        if (ctx.doc.hidden) return true;
+        const root = ctx.doc.documentElement;
+        if (!root || !root.classList) return false;
+        if (root.classList.contains('is-window-hidden')) return true;
+        /* 仅在真正失焦节流时停液态玻璃；前台打开发现/曲库玻璃层（aria-hub-open）保持正常渲染 */
+        if (root.classList.contains('is-bg-throttled') && typeof ctx.doc.hasFocus === 'function' && ctx.doc.hasFocus() === false) {
+            return true;
+        }
+        return false;
+    }
+
     function requestRender(durationMs) {
         if (destroyed || !gl) return;
+        if (isBgThrottled()) {
+            if (rafId && typeof cancelAnimationFrame === 'function') {
+                cancelAnimationFrame(rafId);
+                rafId = 0;
+            }
+            return;
+        }
         if (isSoftwareOrMinimal()) {
             if (glCanvas && glCanvas.style.display !== 'none') glCanvas.style.display = 'none';
             return;
@@ -1019,7 +1160,7 @@ void main() {
         if (rafId || typeof requestAnimationFrame !== 'function') return;
         const tick = (ts) => {
             rafId = 0;
-            if (destroyed || !gl) return;
+            if (destroyed || !gl || isBgThrottled()) return;
             if (isSoftwareOrMinimal()) {
                 if (glCanvas && glCanvas.style.display !== 'none') glCanvas.style.display = 'none';
                 return;
@@ -1035,7 +1176,7 @@ void main() {
 
     function onLiveStageFrame(ev) {
         if (destroyed || !gl) return;
-        if (ctx.doc && ctx.doc.hidden) return;
+        if (isBgThrottled()) return;
         if (ctx.body && ctx.body.classList.contains('aria-hub-open')) return;
         const srcCanvas = ev && ev.detail;
         if (!srcCanvas) return;
@@ -1051,32 +1192,146 @@ void main() {
         }
     }
 
-    /* ---------- 指针镜面流光与交互传送门水滴透镜（邻近按需唤醒，远离零功耗） ---------- */
+    /* ---------- v6.0 交互弹簧引擎（bilalgursen/liquid-glass：Press / Travel / Flip / Slide） ---------- */
     if (enablePortal && !reducedMotion && ctx.doc && typeof ctx.doc.addEventListener === 'function') {
         const activeScrubs = new Map();
-        const portalTimers = new WeakMap();
+        const wobbleButtons = new Map();
+        const GLASS_BTN_SEL = '.play-all-btn, .pl-head-pill, .pl-spot-btn, .hp-action-btn, .top-action-buttons .icon-action-btn, .plm-toggle';
+        const GLASS_SEG_SEL = '.pl-gal-seg, .pl-gal-density, .setting-btn-group';
+        let wobbleRafId = 0;
+        let wobbleLastMs = 0;
+        /** @type {{ el: HTMLElement, sx: {x:number,v:number}, sy: {x:number,v:number}, tx: {x:number,v:number}, ty: {x:number,v:number}, downX: number, downY: number, pid: number } | null} */
+        let activePull = null;
+        /** 记录每个分段容器上一次选中按钮的矩形，用于发射 GlassLens 弹簧折射滑块 */
+        const lastSegRectMap = new WeakMap();
 
-        function flashPortalOnElement(el, durationMs, swellScale) {
-            if (!el) return;
-            const prevTimer = portalTimers.get(el);
-            if (prevTimer) {
-                if (typeof ctx.clearTimeout === 'function') ctx.clearTimeout(prevTimer);
-                else clearTimeout(prevTimer);
+        function stepWobbleLoop(ts) {
+            wobbleRafId = 0;
+            if (destroyed || isSoftwareOrMinimal()) {
+                for (const el of wobbleButtons.keys()) el.style.transform = '';
+                wobbleButtons.clear();
+                return;
             }
-            activePortals.set(el, { rectOverride: null, swell: swellScale || 1.10 });
-            requestRender(durationMs + 40);
-            const tEnd = ctx.setTimeout(() => {
-                activePortals.delete(el);
-                portalTimers.delete(el);
-                requestRender(32);
-            }, durationMs);
-            portalTimers.set(el, tEnd);
+            const now = typeof ts === 'number' ? ts : (typeof performance !== 'undefined' ? performance.now() : Date.now());
+            const dt = Math.min(0.05, Math.max(0.004, (now - (wobbleLastMs || now - 16)) * 0.001));
+            wobbleLastMs = now;
+            let anyAlive = false;
+            for (const [el, st] of wobbleButtons) {
+                if (!el.isConnected) {
+                    wobbleButtons.delete(el);
+                    continue;
+                }
+                const a1 = stepSpring(st.sx, st.txS, SPRINGS.hoverX.omega, SPRINGS.hoverX.zeta, dt);
+                const a2 = stepSpring(st.sy, st.tyS, SPRINGS.hoverY.omega, SPRINGS.hoverY.zeta, dt);
+                const a3 = stepSpring(st.px, st.tpx, SPRINGS.press.omega, SPRINGS.press.zeta, dt);
+                const a4 = stepSpring(st.py, st.tpy, SPRINGS.press.omega, SPRINGS.press.zeta, dt);
+                if (a1 || a2 || a3 || a4) {
+                    anyAlive = true;
+                    el.style.transform = `translate3d(${st.px.x.toFixed(2)}px, ${st.py.x.toFixed(2)}px, 0) scale(${st.sx.x.toFixed(4)}, ${st.sy.x.toFixed(4)})`;
+                } else if (st.txS === 1 && st.tyS === 1 && st.tpx === 0 && st.tpy === 0) {
+                    el.style.transform = '';
+                    wobbleButtons.delete(el);
+                } else {
+                    el.style.transform = `translate3d(${st.px.x.toFixed(2)}px, ${st.py.x.toFixed(2)}px, 0) scale(${st.sx.x.toFixed(4)}, ${st.sy.x.toFixed(4)})`;
+                }
+            }
+            if (anyAlive && typeof requestAnimationFrame === 'function') {
+                wobbleRafId = requestAnimationFrame(stepWobbleLoop);
+            }
+        }
+
+        function ensureButtonSpring(el) {
+            let st = wobbleButtons.get(el);
+            if (!st) {
+                st = {
+                    sx: { x: 1, v: 0 }, sy: { x: 1, v: 0 },
+                    px: { x: 0, v: 0 }, py: { x: 0, v: 0 },
+                    txS: 1, tyS: 1, tpx: 0, tpy: 0,
+                };
+                wobbleButtons.set(el, st);
+            }
+            if (!wobbleRafId && typeof requestAnimationFrame === 'function') {
+                wobbleLastMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+                wobbleRafId = requestAnimationFrame(stepWobbleLoop);
+            }
+            return st;
+        }
+
+        function triggerPressGlow(clientX, clientY, targetEl) {
+            const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+            let rad = 110;
+            if (targetEl && typeof targetEl.getBoundingClientRect === 'function') {
+                const r = targetEl.getBoundingClientRect();
+                rad = Math.max(48, Math.min(180, Math.max(r.width, r.height) * 0.9));
+            }
+            pressGlowState.active = true;
+            pressGlowState.held = true;
+            pressGlowState.x = clientX;
+            pressGlowState.y = clientY;
+            pressGlowState.radius = rad;
+            pressGlowState.startMs = now;
+            pressGlowState.peak = 1.0;
+            requestRender(320);
+        }
+
+        function releasePressGlow() {
+            if (!pressGlowState.active || !pressGlowState.held) return;
+            const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+            const ageSec = Math.max(0, (now - pressGlowState.startMs) * 0.001);
+            pressGlowState.held = false;
+            pressGlowState.releaseMs = now;
+            pressGlowState.peak = Math.max(0.45, Math.min(1.0, ageSec / 0.20));
+            requestRender(460);
+        }
+
+        /* 悬停异相液滴微颤（仅在 flowAmp > 0 时启用） */
+        if (flowAmp > 0.05) {
+            ctx.on(ctx.doc, 'pointerover', (ev) => {
+                if (isSoftwareOrMinimal() || ev.pointerType === 'touch') return;
+                const t = ev.target;
+                if (!t || typeof t.closest !== 'function') return;
+                const btn = t.closest(GLASS_BTN_SEL);
+                if (!btn || (ev.relatedTarget && btn.contains(ev.relatedTarget))) return;
+                const st = ensureButtonSpring(btn);
+                st.txS = 1.036;
+                st.tyS = 1.044;
+                st.sx.v += 0.35;
+                st.sy.v -= 0.18;
+            }, { passive: true });
+
+            ctx.on(ctx.doc, 'pointerout', (ev) => {
+                const t = ev.target;
+                if (!t || typeof t.closest !== 'function') return;
+                const btn = t.closest(GLASS_BTN_SEL);
+                if (!btn || (ev.relatedTarget && btn.contains(ev.relatedTarget))) return;
+                const st = wobbleButtons.get(btn);
+                if (st && (!activePull || activePull.el !== btn)) {
+                    st.txS = 1;
+                    st.tyS = 1;
+                    st.tpx = 0;
+                    st.tpy = 0;
+                    ensureButtonSpring(btn);
+                }
+            }, { passive: true });
         }
 
         ctx.on(ctx.doc, 'pointermove', (ev) => {
             if (!gl || isSoftwareOrMinimal()) return;
             pointerX = ev.clientX;
             pointerY = ev.clientY;
+            if (activePull && ev.pointerId === activePull.pid && activePull.el.isConnected) {
+                const dx = ev.clientX - activePull.downX;
+                const dy = ev.clientY - activePull.downY;
+                const dist = Math.hypot(dx, dy);
+                const reach = 8.5;
+                const pullDist = reach * (1 - Math.exp(-dist * 0.032));
+                const ang = Math.atan2(dy, dx);
+                const st = ensureButtonSpring(activePull.el);
+                st.tpx = Math.cos(ang) * pullDist;
+                st.tpy = Math.sin(ang) * pullDist;
+                st.txS = 1.04 + Math.abs(Math.cos(ang)) * (pullDist / reach) * 0.04;
+                st.tyS = 1.04 + Math.abs(Math.sin(ang)) * (pullDist / reach) * 0.04;
+            }
             const scrub = activeScrubs.get(ev.pointerId);
             if (scrub && scrub.el) {
                 const entry = activePortals.get(scrub.el);
@@ -1111,26 +1366,82 @@ void main() {
         }, { passive: true });
 
         ctx.on(ctx.doc, 'pointerdown', (ev) => {
-            if (ev.button !== 0) return;
+            if (ev.button !== 0 || isSoftwareOrMinimal()) return;
             const t = ev.target;
             if (!t || typeof t.closest !== 'function') return;
+
+            /* 记录分段器点击前激活项的位置，供 click 发射 GlassLens 弹簧折射滑块 */
+            const segGroup = t.closest(GLASS_SEG_SEL);
+            if (segGroup) {
+                const prevActive = segGroup.querySelector('.is-active, .active');
+                if (prevActive && typeof prevActive.getBoundingClientRect === 'function') {
+                    lastSegRectMap.set(segGroup, prevActive.getBoundingClientRect());
+                }
+            }
+
+            /* 按压内部辉光：命任意玻璃岛或液态玻璃按钮时点亮 */
+            const hitIslandOrBtn = t.closest(
+                `${GLASS_BTN_SEL}, #ariaWsRail, #ariaWsBottomBar, .aria-tb-search, .aria-tb-nav, .top-action-buttons, .bottom-control-bar, .pl-stage-spotlight`
+            );
+            if (hitIslandOrBtn) {
+                triggerPressGlow(ev.clientX, ev.clientY, hitIslandOrBtn);
+            }
+
+            /* 按钮按压液态膨胀 + vivid 模式凝胶拖拽 */
+            const btn = t.closest(GLASS_BTN_SEL);
+            if (btn && flowAmp > 0.05) {
+                const st = ensureButtonSpring(btn);
+                st.txS = 0.965;
+                st.tyS = 0.965;
+                if (flowAmp >= 0.5) {
+                    activePull = { el: btn, downX: ev.clientX, downY: ev.clientY, pid: ev.pointerId };
+                }
+            }
+
+            /* RangeSlider 水滴放大透镜（PRESS 弹簧展开至 44×24 澄澈折射镜头） */
             const scrubTrack = t.closest('.aria-ws-prog-track, .progress-bar, .setting-slider, input[type="range"]');
             if (scrubTrack && typeof scrubTrack.getBoundingClientRect === 'function') {
-                const lensW = 40;
-                const lensH = 22;
+                const lensW = 44;
+                const lensH = 24;
                 const makeRect = (clientX) => {
                     const r = scrubTrack.getBoundingClientRect();
                     const cx = Math.max(r.left, Math.min(r.right, clientX));
                     const cy = r.top + r.height * 0.5;
                     return { left: cx - lensW * 0.5, top: cy - lensH * 0.5, width: lensW, height: lensH };
                 };
-                activePortals.set(scrubTrack, { rectOverride: makeRect(ev.clientX), swell: 1.06 });
+                const entry = { rectOverride: makeRect(ev.clientX), swell: 0.85, swellY: 0.85, frost: 0.85 };
+                activePortals.set(scrubTrack, entry);
                 activeScrubs.set(ev.pointerId, { el: scrubTrack, makeRect });
-                requestRender(120);
+                const sp = { x: 0, v: 0 };
+                let lastMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+                const stepExpand = (ts) => {
+                    if (!activePortals.has(scrubTrack) || destroyed) return;
+                    const now = typeof ts === 'number' ? ts : (typeof performance !== 'undefined' ? performance.now() : Date.now());
+                    const dt = Math.min(0.05, Math.max(0.004, (now - lastMs) * 0.001));
+                    lastMs = now;
+                    const alive = stepSpring(sp, 1, SPRINGS.press.omega, SPRINGS.press.zeta, dt);
+                    const p = Math.max(0, Math.min(1.18, sp.x));
+                    entry.swell = 0.82 + p * 0.28;
+                    entry.swellY = 0.82 + p * 0.24;
+                    entry.frost = Math.max(0, 1 - p);
+                    requestRender(40);
+                    if (alive && typeof requestAnimationFrame === 'function') requestAnimationFrame(stepExpand);
+                };
+                if (typeof requestAnimationFrame === 'function') requestAnimationFrame(stepExpand);
+                requestRender(160);
             }
         }, { passive: true });
 
-        const releaseScrub = (ev) => {
+        const releasePointer = (ev) => {
+            releasePressGlow();
+            if (activePull && ev.pointerId === activePull.pid) {
+                const st = ensureButtonSpring(activePull.el);
+                st.tpx = 0;
+                st.tpy = 0;
+                st.txS = 1;
+                st.tyS = 1;
+                activePull = null;
+            }
             const scrub = activeScrubs.get(ev.pointerId);
             if (scrub && scrub.el) {
                 activePortals.delete(scrub.el);
@@ -1138,63 +1449,164 @@ void main() {
                 requestRender(40);
             }
         };
-        ctx.on(ctx.doc, 'pointerup', releaseScrub, { passive: true });
-        ctx.on(ctx.doc, 'pointercancel', releaseScrub, { passive: true });
+        ctx.on(ctx.doc, 'pointerup', releasePointer, { passive: true });
+        ctx.on(ctx.doc, 'pointercancel', releasePointer, { passive: true });
         if (typeof window !== 'undefined') {
             ctx.on(window, 'blur', () => {
+                releasePressGlow();
+                activePull = null;
                 for (const v of activeScrubs.values()) activePortals.delete(v.el);
                 activeScrubs.clear();
                 pointerActive = 0;
                 pointerNearIsland = false;
                 requestRender(32);
             }, { passive: true });
+            ctx.on(window, 'aria:bg-throttle', (ev) => {
+                const tier = ev && ev.detail ? ev.detail.tier : '';
+                if (!tier && !destroyed && gl) {
+                    islandsDirty = true;
+                    requestRender(48);
+                }
+            });
         }
+
+        function launchSegGlassLens(lensKey, fromRect, toRect, localSpec) {
+            if (!lensKey || !fromRect || !toRect || isSoftwareOrMinimal()) return;
+            const useLocal = Boolean(
+                localSpec && localSpec.fromLocal && localSpec.toLocal
+                && typeof lensKey.getBoundingClientRect === 'function'
+            );
+            const startX = useLocal ? localSpec.fromLocal.left : fromRect.left;
+            const targetX = useLocal ? localSpec.toLocal.left : toRect.left;
+            const startW = useLocal ? localSpec.fromLocal.width : fromRect.width;
+            const targetW = useLocal ? localSpec.toLocal.width : toRect.width;
+            const targetY = useLocal ? localSpec.toLocal.top : toRect.top;
+            const targetH = useLocal ? localSpec.toLocal.height : toRect.height;
+            if (Math.abs(targetX - startX) <= 3) return;
+
+            const resolveRect = (curX, curW) => {
+                if (useLocal && lensKey.isConnected) {
+                    const gr = lensKey.getBoundingClientRect();
+                    return { left: gr.left + curX, top: gr.top + targetY, width: curW, height: targetH };
+                }
+                return { left: curX, top: targetY, width: curW, height: targetH };
+            };
+
+            /* 分段器含文字与图标：严格使用 bodyMode: 0.0（仅绘微倒角折光与弧光边，中心 100% 透明绝不遮挡文字与图标） */
+            const entry = {
+                rectOverride: resolveRect(startX, startW),
+                swell: 1.0,
+                swellY: 1.0,
+                bodyMode: 0.0,
+                frost: 0.0,
+            };
+            activePortals.set(lensKey, entry);
+            const sx = { x: startX, v: 0 };
+            const swSp = { x: startW, v: 0 };
+            let lastMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+            const stepLens = (ts) => {
+                if (!activePortals.has(lensKey) || destroyed) return;
+                const now = typeof ts === 'number' ? ts : (typeof performance !== 'undefined' ? performance.now() : Date.now());
+                const dt = Math.min(0.05, Math.max(0.004, (now - lastMs) * 0.001));
+                lastMs = now;
+                const a1 = stepSpring(sx, targetX, SPRINGS.slide.omega, SPRINGS.slide.zeta, dt);
+                const a2 = stepSpring(swSp, targetW, SPRINGS.slide.omega, SPRINGS.slide.zeta, dt);
+                const speedNorm = Math.min(1, Math.abs(sx.v) / 620);
+                entry.swell = 1 + speedNorm * 0.06;
+                entry.swellY = 1 + speedNorm * 0.04;
+                entry.rectOverride = resolveRect(sx.x, swSp.x);
+                requestRender(40);
+                if ((a1 || a2) && typeof requestAnimationFrame === 'function') {
+                    requestAnimationFrame(stepLens);
+                } else {
+                    activePortals.delete(lensKey);
+                    islandsDirty = true;
+                    requestRender(32);
+                }
+            };
+            if (typeof requestAnimationFrame === 'function') requestAnimationFrame(stepLens);
+            else ctx.setTimeout(() => { activePortals.delete(lensKey); requestRender(32); }, 240);
+            islandsDirty = true;
+            requestRender(260);
+        }
+
+        /* 监听全站分段滑块事件（实时锚定 group 坐标，即使右侧密度条收起/展开导致控件位移也绝不错位） */
+        ctx.on(ctx.doc, 'aria:seg-slide', (ev) => {
+            const d = ev && ev.detail;
+            if (!d || !d.group || !d.fromRect || !d.toRect) return;
+            launchSegGlassLens(d.group, d.fromRect, d.toRect, { fromLocal: d.fromLocal, toLocal: d.toLocal });
+        });
 
         ctx.on(ctx.doc, 'click', (ev) => {
             const t = ev.target;
             if (!t || typeof t.closest !== 'function') return;
 
-            /* ★ 侧栏焦点药丸（#ariaWsRailIndicator）与分段滑块（.aria-seg-thumb）自带 CSS 液态玻璃
-               弹簧过渡并位于图标/文字下方（z-index: 0）；切勿再用 WebGL 顶层 bodyMode:1.0 传送门覆盖，
-               否则会绘出一层黑色不透明玻璃块并直接遮挡吞掉上方图标与文字。仅温和唤醒边环重绘即可。 */
+            /* GlassTabs / GlassLens：设置页分段按钮切换时同步发射透明折射透镜 */
+            const segBtn = t.closest('.setting-btn-group > .setting-btn');
+            if (segBtn) {
+                const group = segBtn.closest(GLASS_SEG_SEL);
+                const fromRect = group ? lastSegRectMap.get(group) : null;
+                if (group && fromRect && typeof segBtn.getBoundingClientRect === 'function') {
+                    launchSegGlassLens(group, fromRect, segBtn.getBoundingClientRect());
+                }
+                return;
+            }
+
             if (t.closest('.aria-ws-rail-item[data-ws-route], .source-btn, .artist-tab')) {
                 islandsDirty = true;
                 requestRender(260);
                 return;
             }
 
+            /* Switch Flip：PRESS 欠阻尼弹簧水滴透镜翻转 */
             const sw = t.closest('.toggle-switch, .mm-switch, .setting-toggle');
             if (sw && typeof sw.getBoundingClientRect === 'function') {
                 const input = sw.querySelector('input[type="checkbox"]');
                 const checked = input ? input.checked : sw.classList.contains('on');
                 const r = sw.getBoundingClientRect();
-                const knobW = 32;
+                const knobW = 34;
                 const knobH = 22;
                 const startX = checked ? r.left + 2 : r.right - knobW - 2;
                 const endX = checked ? r.right - knobW - 2 : r.left + 2;
                 const topY = r.top + (r.height - knobH) * 0.5;
-                const entry = { rectOverride: { left: startX, top: topY, width: knobW, height: knobH }, swell: 1.10 };
+                const entry = { rectOverride: { left: startX, top: topY, width: knobW, height: knobH }, swell: 1.06, swellY: 1.06, frost: 0.12 };
                 activePortals.set(sw, entry);
-                const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
-                const dur = 220;
-                const stepKnob = () => {
+                const sp = { x: 0, v: 0 };
+                let lastMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+                const stepKnob = (ts) => {
                     if (!activePortals.has(sw) || destroyed) return;
-                    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-                    const p = Math.min(1, (now - t0) / dur);
-                    const ease = 1 - Math.pow(1 - p, 3);
-                    entry.swell = 1 + Math.sin(p * Math.PI) * 0.14;
-                    entry.rectOverride = { left: startX + (endX - startX) * ease, top: topY, width: knobW, height: knobH };
+                    const now = typeof ts === 'number' ? ts : (typeof performance !== 'undefined' ? performance.now() : Date.now());
+                    const dt = Math.min(0.05, Math.max(0.004, (now - lastMs) * 0.001));
+                    lastMs = now;
+                    const alive = stepSpring(sp, 1, SPRINGS.press.omega, SPRINGS.press.zeta, dt);
+                    const p = Math.max(-0.1, Math.min(1.12, sp.x));
+                    const mid = Math.sin(Math.max(0, Math.min(1, p)) * Math.PI);
+                    entry.swell = 1 + mid * 0.22;
+                    entry.swellY = 1 + mid * 0.14;
+                    entry.frost = Math.max(0.04, 1 - mid * 0.95);
+                    entry.rectOverride = { left: startX + (endX - startX) * p, top: topY, width: knobW, height: knobH };
                     requestRender(40);
-                    if (p < 1 && typeof requestAnimationFrame === 'function') requestAnimationFrame(stepKnob);
+                    if (alive && typeof requestAnimationFrame === 'function') requestAnimationFrame(stepKnob);
                     else {
                         activePortals.delete(sw);
                         requestRender(32);
                     }
                 };
                 if (typeof requestAnimationFrame === 'function') requestAnimationFrame(stepKnob);
-                else ctx.setTimeout(() => { activePortals.delete(sw); requestRender(32); }, dur);
+                else ctx.setTimeout(() => { activePortals.delete(sw); requestRender(32); }, 240);
             }
         }, { passive: true });
+
+        ctx.onCleanup(() => {
+            if (wobbleRafId && typeof cancelAnimationFrame === 'function') {
+                cancelAnimationFrame(wobbleRafId);
+                wobbleRafId = 0;
+            }
+            for (const el of wobbleButtons.keys()) {
+                if (el && el.isConnected) el.style.transform = '';
+            }
+            wobbleButtons.clear();
+        });
     }
 
     /* ---------- 配色、封面取色与启动屏同步 ---------- */
@@ -1217,7 +1629,7 @@ void main() {
             ctx.setVar('--lg-tint-rgb', accentRgb.join(', '));
         } else if (isBlue) {
             accentRgb = isLight ? [0, 122, 255] : [10, 132, 255];
-            const hex = isLight ? '#007aff' : '#0a84ff';
+            const hex = isLight ? '#007AFF' : '#0A84FF';
             ctx.setVar('--lg-accent', hex);
             ctx.setVar('--lg-accent-rgb', accentRgb.join(', '));
             ctx.setVar('--aria-accent', hex);
@@ -1236,14 +1648,14 @@ void main() {
 
     function publishGlassSplash(accentHex) {
         if (typeof ctx.setSplashTheme !== 'function') return;
-        const accent = accentHex || (isBlue ? (isLight ? '#007aff' : '#0a84ff') : (isLight ? '#fa2d48' : '#ff375f'));
+        const accent = accentHex || (isBlue ? (isLight ? '#007AFF' : '#0A84FF') : (isLight ? '#FA233B' : '#FA2D48'));
         ctx.setSplashTheme({
             mode: isLight ? 'light' : 'dark',
             bg: isLight
-                ? 'radial-gradient(66% 56% at 50% 44%, rgba(255, 255, 255, 0.96) 0%, #eaedf4 100%)'
+                ? 'radial-gradient(66% 56% at 50% 44%, rgba(255, 255, 255, 0.96) 0%, #f2f2f7 100%)'
                 : (isTinted
-                    ? 'radial-gradient(66% 56% at 50% 44%, rgba(44, 54, 78, 0.56) 0%, #090c14 100%)'
-                    : 'radial-gradient(66% 56% at 50% 44%, rgba(30, 36, 52, 0.62) 0%, #080a10 100%)'),
+                    ? 'radial-gradient(66% 56% at 50% 44%, rgba(44, 54, 78, 0.50) 0%, #000000 100%)'
+                    : 'radial-gradient(66% 56% at 50% 44%, rgba(28, 28, 30, 0.72) 0%, #000000 100%)'),
             fg: isLight ? '#16181d' : 'rgba(248, 250, 255, 0.95)',
             muted: isLight ? 'rgba(22, 24, 29, 0.54)' : 'rgba(235, 240, 255, 0.48)',
             accent,
@@ -1363,9 +1775,12 @@ void main() {
     if (ctx.doc && typeof ctx.doc.addEventListener === 'function') {
         ctx.on(ctx.doc, 'aria:stage-frame', onLiveStageFrame);
         let hubScrollEndTimer = 0;
-        ctx.on(ctx.doc, 'scroll', () => {
+        ctx.on(ctx.doc, 'scroll', (ev) => {
             if (!gl || isSoftwareOrMinimal()) return;
             if (!ctx.body || !ctx.body.classList.contains('aria-hub-open')) return;
+            /* 忽略展台底部微缩胶片条的 60fps 横向追焦滚动，避免每帧触发 FBO 重建 */
+            const st = ev && ev.target;
+            if (st && st.classList && st.classList.contains('pl-stage-rail')) return;
             const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
             if (hubScrollEndTimer) {
                 if (typeof ctx.clearTimeout === 'function') ctx.clearTimeout(hubScrollEndTimer);
@@ -1464,6 +1879,26 @@ void main() {
             if (ov) mo.observe(ov, { attributes: true, attributeFilter: ['class'] });
         }
         ctx.onCleanup(() => mo.disconnect());
+    }
+
+    if (typeof MutationObserver !== 'undefined' && ctx.root) {
+        const getZenKey = () => (ctx.root.classList.contains('is-zen') ? '1' : '0')
+            + '|' + (ctx.root.getAttribute('data-zen-scope') || '');
+        let lastZenKey = getZenKey();
+        const zenMo = new MutationObserver(() => {
+            const nextKey = getZenKey();
+            if (nextKey === lastZenKey) return;
+            lastZenKey = nextKey;
+            islandsDirty = true;
+            requestRender(480);
+            ctx.setTimeout(() => {
+                if (destroyed) return;
+                islandsDirty = true;
+                requestRender(120);
+            }, 420);
+        });
+        zenMo.observe(ctx.root, { attributes: true, attributeFilter: ['class', 'data-zen-scope'] });
+        ctx.onCleanup(() => zenMo.disconnect());
     }
 
     const coverNodes = [

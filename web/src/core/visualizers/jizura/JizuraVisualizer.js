@@ -462,7 +462,11 @@ export class JizuraVisualizer extends VisualizerBase {
      * @returns {(() => void)|null} 还原函数；返回 null 表示本次不补（调用方照原样抓）
      */
     stageForPoster(targetLineIndex) {
-        if (this._destroyed || !this.J || !this.plan || !this.ctx) return null;
+        if (this._destroyed || !this.J || !this.ctx) return null;
+        if (!this.plan) {
+            const key = jizuraPlanKey(this.lines, this.modeOptions);
+            if (!this._rebuildPlan(key) || !this.plan) return null;
+        }
         const lines = Array.isArray(this.lines) ? this.lines : [];
         const fallbackIdx = (this.activeLineIndex >= 0 && lines[this.activeLineIndex]) ? this.activeLineIndex : 0;
         const idx = (Number.isInteger(targetLineIndex) && targetLineIndex >= 0 && lines[targetLineIndex])
@@ -487,17 +491,13 @@ export class JizuraVisualizer extends VisualizerBase {
             (c) => c && planLine && Number(c.line) === Number(planLine.index));
         let t = Math.max(startSec, visEnd - step);
         if (cuts.length) {
-            const scoreCut = (c) => {
-                const len = Array.isArray(c.words) ? c.words.length : String(c.text || '').length;
-                const dur = Math.max(0, (Number(c.end) || 0) - (Number(c.start) || 0));
-                return len * 100 + dur;
-            };
-            const cut = cuts.reduce((best, c) => (scoreCut(c) > scoreCut(best) ? c : best), cuts[0]);
+            /* 取本行最后一个切镜的定格后段，确保整行最后一个字已 100% 完整显形 */
+            const cut = cuts[cuts.length - 1];
             const inDur = Number(cut.inDur) || 0;
             const outDur = Number(cut.outDur) || 0;
             const holdStart = Number(cut.start) + inDur;
             const holdEnd = Math.max(holdStart, Number(cut.end) - outDur);
-            t = Math.max(startSec, Math.max(holdStart, holdEnd - Math.min(0.08, (holdEnd - holdStart) * 0.08)));
+            t = Math.max(startSec, Math.max(holdStart, holdEnd - Math.min(0.03, (holdEnd - holdStart) * 0.04)));
         }
         const prevIdx = this._lastFrameIdx;
         try {

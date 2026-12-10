@@ -21,6 +21,7 @@
 import { logInfo, logWarn, logCatch } from '../../services/log.js';
 import { ensureDeckSource, getEqAudioContext, getEqMixBus, resetDeckStrip } from '../equalizer.js';
 import { cancelAllFades } from '../fadeController.js';
+import { volumePercentToGain } from '../../utils/volumeCurve.js';
 
 export const CROSSFADER_IDLE = 'IDLE';
 export const CROSSFADER_ARMED = 'ARMED';
@@ -698,16 +699,15 @@ function _userGain() {
     try {
         const vp = (typeof globalThis !== 'undefined' && typeof globalThis.volume === 'number')
             ? globalThis.volume : 80;
-        const g = (typeof globalThis !== 'undefined' && typeof globalThis.volumePercentToGain === 'function')
-            ? globalThis.volumePercentToGain(vp) : Math.max(0, Math.min(1, vp / 100));
+        const g = volumePercentToGain(vp);
         return Math.max(0, Math.min(1, g));
-    } catch { return 0.8; }
+    } catch { return volumePercentToGain(80); }
 }
 
 function _makeVolumeWriteFn() {
-    const ug = _userGain();
     const balB = (_plan && _plan.gainBalanceB) || 1;
     return (p) => {
+        const ug = _userGain();
         const g = equalPowerGains(p);
         const balBlend = p <= 0.65 ? balB : balB + (1 - balB) * smoothstep01((p - 0.65) / 0.35);
         _deps.setElementVolume(_decks.a, ug * g.gainA);
@@ -723,6 +723,7 @@ function _settleEndState() {
         resetDeckStrip(_chans.recB, t);
         try { _chans.gainA.gain.value = 0; } catch (e) { logCatch('crossfader', e); }
         try { _chans.gainB.gain.value = 1; } catch (e) { logCatch('crossfader', e); }
+        if (_deps) _deps.setElementVolume(_decks.b, _userGain());
     } else if (_deps) {
         _deps.setElementVolume(_decks.a, 0);
         _deps.setElementVolume(_decks.b, _userGain());

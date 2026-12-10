@@ -514,30 +514,40 @@ export function drawPoster(ctx, opts) {
 	const song = (opts && opts.song) || {};
 	const cover = (opts && opts.cover) || null;
 	const logo = (opts && opts.logo) || null;
+	const lightStage = Boolean(opts && opts.lightStage);
 	let drewBackdrop = false;
 
 	/* ① 底 */
-	ctx.fillStyle = '#08080a';
+	ctx.fillStyle = lightStage ? '#dce4f0' : '#08080a';
 	ctx.fillRect(0, 0, W, H);
 
 	/* ② 铺底：**画面自己**拉伸铺满 + 重模糊。
 	   ★★ 绝不能用封面：封面和画面是两张图，色调一对不上，交界处就露出一块整齐的色块，
-	   用户看到的正是那个「毛玻璃框」。用画面自己拉伸（畸变被重模糊吃掉）⇒ 真正无缝。 */
+	   用户看到的正是那个「毛玻璃框」。用画面自己拉伸（畸变被重模糊吃掉）⇒ 真正无缝。
+	   浅色舞台（如 M3E Light / 液态玻璃浅色）保持与画面一致的明度，不压出上下两条黑带。 */
 	if (L.hasBackdrop) {
 		const bgSrc = view || cover;
 		if (bgSrc) {
 			const bs = srcSize(bgSrc, L.viewW, L.viewH);
+			/* 内嵌模式下外扩 14% 绘制模糊铺底，避免 canvas filter:blur 在画布四边向内渗出灰黑边影 */
+			const pad = L.fullBleed ? 0 : Math.round(Math.max(W, H) * 0.14);
+			const br = pad > 0
+				? coverRect2(bs.w, bs.h, -pad, -pad, W + pad * 2, H + pad * 2)
+				: { x: 0, y: 0, w: W, h: H };
 			ctx.save();
-			try { ctx.filter = `blur(${Math.round(Math.min(W, H) * 0.055)}px) saturate(1.12) brightness(0.52)`; } catch (e) { logCatch('poster', e); }
-			try { ctx.drawImage(bgSrc, 0, 0, W, H); drewBackdrop = true; } catch (e) { logCatch('poster', e); }
+			try {
+				ctx.filter = lightStage
+					? `blur(${Math.round(Math.min(W, H) * 0.055)}px) saturate(1.14) brightness(0.96)`
+					: `blur(${Math.round(Math.min(W, H) * 0.055)}px) saturate(1.12) brightness(0.52)`;
+			} catch (e) { logCatch('poster', e); }
+			try { ctx.drawImage(bgSrc, br.x, br.y, br.w, br.h); drewBackdrop = true; } catch (e) { logCatch('poster', e); }
 			ctx.restore();
-			void bs;
 			ctx.save();
-			ctx.fillStyle = 'rgba(6,6,8,0.22)';
+			ctx.fillStyle = lightStage ? 'rgba(255,255,255,0.06)' : 'rgba(6,6,8,0.22)';
 			ctx.fillRect(0, 0, W, H);
 			const aura = ctx.createRadialGradient(W / 2, H * 0.36, 0, W / 2, H * 0.36, Math.max(W, H) * 0.65);
-			aura.addColorStop(0, withAlpha(accent, 0.22));
-			aura.addColorStop(1, 'rgba(6,6,8,0)');
+			aura.addColorStop(0, withAlpha(accent, lightStage ? 0.14 : 0.22));
+			aura.addColorStop(1, lightStage ? 'rgba(255,255,255,0)' : 'rgba(6,6,8,0)');
 			ctx.fillStyle = aura;
 			ctx.fillRect(0, 0, W, H);
 			ctx.restore();
@@ -558,10 +568,11 @@ export function drawPoster(ctx, opts) {
 		ctx.restore();
 	}
 
-	/* ③b 边缘收敛：内嵌模式下柔和化上下接缝，消去硬切横边感，并压暗角落聚焦中心。 */
+	/* ③b 边缘收敛：内嵌模式下柔和化上下接缝，消去硬切横边感，并压暗角落聚焦中心。
+	   浅色舞台下仅保留极轻柔环境融合，不画深色/泛白横带。 */
 	if (L.hasBackdrop && !L.fullBleed) {
 		ctx.save();
-		if (view && hr.h < L.info.y - 8) {
+		if (!lightStage && view && hr.h < L.info.y - 8) {
 			const edge = Math.min(48, Math.max(22, Math.round(hr.h * 0.08)));
 			if (hr.y > 4) {
 				const topFade = ctx.createLinearGradient(0, hr.y, 0, hr.y + edge);
@@ -579,12 +590,14 @@ export function drawPoster(ctx, opts) {
 				ctx.fillRect(hr.x, botY - edge, hr.w, edge);
 			}
 		}
-		const g = ctx.createRadialGradient(W / 2, H * 0.44, Math.min(W, H) * 0.32,
-			W / 2, H * 0.44, Math.max(W, H) * 0.78);
-		g.addColorStop(0, 'rgba(6,6,8,0)');
-		g.addColorStop(1, 'rgba(6,6,8,0.52)');
-		ctx.fillStyle = g;
-		ctx.fillRect(0, 0, W, H);
+		if (!lightStage) {
+			const g = ctx.createRadialGradient(W / 2, H * 0.44, Math.min(W, H) * 0.32,
+				W / 2, H * 0.44, Math.max(W, H) * 0.78);
+			g.addColorStop(0, 'rgba(6,6,8,0)');
+			g.addColorStop(1, 'rgba(6,6,8,0.52)');
+			ctx.fillStyle = g;
+			ctx.fillRect(0, 0, W, H);
+		}
 		ctx.restore();
 	}
 
@@ -599,20 +612,23 @@ export function drawPoster(ctx, opts) {
 	const I = L.info;
 	ctx.save();
 	if (L.infoOverlay) {
-		/* 叠在画面下缘：渐变把画面压下去，再铺半透明底 */
-		const g = ctx.createLinearGradient(0, I.y - 150, 0, I.y + 12);
-		g.addColorStop(0, 'rgba(8,8,10,0)');
-		g.addColorStop(1, 'rgba(8,8,10,0.94)');
+		/* 叠在画面下缘：渐变把画面柔和过渡到底栏；浅色舞台采用通透浅色底栏而非黑条 */
+		const fadeH = lightStage ? 92 : 150;
+		const barRgb = lightStage ? '248,249,252' : '8,8,10';
+		const barAlpha = lightStage ? 0.90 : 0.94;
+		const g = ctx.createLinearGradient(0, I.y - fadeH, 0, I.y + 8);
+		g.addColorStop(0, `rgba(${barRgb},0)`);
+		g.addColorStop(1, `rgba(${barRgb},${barAlpha})`);
 		ctx.fillStyle = g;
-		ctx.fillRect(0, I.y - 150, W, 154);
-		ctx.fillStyle = 'rgba(8,8,10,0.94)';
+		ctx.fillRect(0, I.y - fadeH, W, fadeH + 10);
+		ctx.fillStyle = `rgba(${barRgb},${barAlpha})`;
 		ctx.fillRect(0, I.y, W, I.h);
 	} else {
-		ctx.fillStyle = '#0e0e11';
+		ctx.fillStyle = lightStage ? '#f5f6fa' : '#0e0e11';
 		ctx.fillRect(0, I.y, W, I.h);
 	}
 	/* 发丝分隔线：只做"边界"，不做"装饰" */
-	ctx.fillStyle = 'rgba(255,255,255,0.07)';
+	ctx.fillStyle = lightStage ? 'rgba(15,23,42,0.08)' : 'rgba(255,255,255,0.07)';
 	ctx.fillRect(0, I.y, W, 1);
 	ctx.restore();
 
@@ -664,7 +680,7 @@ export function drawPoster(ctx, opts) {
 	ctx.save();
 	ctx.textAlign = 'left';
 	ctx.textBaseline = 'top';
-	ctx.fillStyle = '#ffffff';
+	ctx.fillStyle = lightStage ? '#161822' : '#ffffff';
 	ctx.font = `700 ${I.titleSize}px ${font}`;
 	titleLines.forEach((t, i) => {
 		ctx.fillText(t, I.textX, blockTop + i * lineH + Math.round((lineH - I.titleSize) / 2));
@@ -675,7 +691,7 @@ export function drawPoster(ctx, opts) {
 	let sub = album ? `${artist}   ·   ${album}` : artist;
 	/* 副标题超宽就丢掉专辑（只留歌手）——旧版一律拼「歌手 · 专辑」，长名直接糊出边界 */
 	if (album && ctx.measureText(sub).width > (W - I.padX - I.textX)) sub = artist;
-	ctx.fillStyle = 'rgba(255,255,255,0.58)';
+	ctx.fillStyle = lightStage ? 'rgba(22,24,34,0.62)' : 'rgba(255,255,255,0.58)';
 	ctx.fillText(sub, I.textX, blockTop + tl * lineH + Math.round(subH * 0.14));
 	ctx.restore();
 
@@ -722,7 +738,7 @@ export function drawPoster(ctx, opts) {
 			drewLogo = true;
 		} catch (e) { logCatch('poster', e); }
 	}
-	ctx.fillStyle = 'rgba(255,255,255,0.44)';
+	ctx.fillStyle = lightStage ? 'rgba(22,24,34,0.48)' : 'rgba(255,255,255,0.44)';
 	ctx.fillText(footText, rightX, footYc);
 	ctx.textAlign = 'left';
 	ctx.textBaseline = 'alphabetic';

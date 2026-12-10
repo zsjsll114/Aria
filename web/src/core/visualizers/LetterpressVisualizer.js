@@ -769,8 +769,10 @@ export class LetterpressVisualizer extends VisualizerBase {
     const lines = Array.isArray(this.lines) ? this.lines : [];
     const targetIdx = (Number.isInteger(targetLineIndex) && targetLineIndex >= 0 && targetLineIndex < lines.length)
       ? targetLineIndex
-      : -1;
-    if (targetIdx >= 0 && targetIdx !== prevIdx && lines[targetIdx]) {
+      : (prevIdx >= 0 && prevIdx < lines.length ? prevIdx : (lines.length ? 0 : -1));
+    if (targetIdx >= 0 && (targetIdx !== prevIdx || !this.charEls.length) && lines[targetIdx]) {
+      /* 同步放行字体就绪门，确保抓帧前纸页 .lp-paper.is-active 与逐字 span 已即时落地 */
+      this._fontsReady = true;
       this.onLineChange(targetIdx, lines[targetIdx]);
     }
     const charRestore = this.charEls.map((sp) => [sp, sp.classList.contains('lp-sung'), sp.classList.contains('lp-active')]);

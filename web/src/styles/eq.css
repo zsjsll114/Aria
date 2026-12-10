@@ -1,16 +1,16 @@
-        /* ========== 均衡器面板（iOS 18 毛玻璃） ========== */
+        /* ========== 均衡器面板（与全站右上角弹窗共享 --aria-glass-* 视觉令牌） ========== */
         .eq-panel {
             position: fixed;
-            z-index: 100030;
+            z-index: 10020;
             width: 520px;
             max-width: calc(100vw - 32px);
-            background: rgba(255, 255, 255, 0.18);
-            backdrop-filter: blur(40px) saturate(200%);
-            -webkit-backdrop-filter: blur(40px) saturate(200%);
-            border: 1px solid rgba(255, 255, 255, 0.25);
-            border-radius: 16px;
+            background: var(--aria-glass-bg, rgba(16, 20, 30, 0.72));
+            backdrop-filter: saturate(var(--aria-glass-saturate, 180%)) blur(var(--aria-glass-blur, 28px));
+            -webkit-backdrop-filter: saturate(var(--aria-glass-saturate, 180%)) blur(var(--aria-glass-blur, 28px));
+            border: 1px solid var(--aria-glass-border, rgba(255, 255, 255, 0.16));
+            border-radius: var(--aria-radius-xl, 20px);
             padding: 18px 20px 16px;
-            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
+            box-shadow: var(--aria-glass-shadow, 0 18px 48px rgba(0, 0, 0, 0.46));
             visibility: hidden;
             opacity: 0;
             transform: scale(0.92) translateY(-8px);

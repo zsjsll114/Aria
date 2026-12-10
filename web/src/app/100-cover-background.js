@@ -283,12 +283,25 @@ function shouldUsePrebakedBlur() {
            Boolean(window.__isSoftwareRenderer);
 }
 
+function isLightBackdropMode() {
+    if (typeof document === 'undefined') return false;
+    return document.documentElement.getAttribute('data-aria-mod-mode') === 'light'
+        || Boolean(document.body && document.body.classList.contains('light-theme'));
+}
+
 function generatePrebakedBlurBackground(imageUrl, blurPx = 60, brightness = 0.35, bakeSize = 160) {
     return new Promise((resolve) => {
         if (!imageUrl || typeof document === 'undefined') return resolve(imageUrl);
         const effBlur = shouldUsePrebakedBlur() ? Math.max(48, Number(blurPx) || 0) : (Number(blurPx) || 60);
         const BAKE_SIZE = Math.max(128, Math.min(256, Number(bakeSize) || 160));
-        const cacheKey = `${imageUrl}_${effBlur}_${brightness}_${BAKE_SIZE}`;
+        const lightMode = isLightBackdropMode();
+        const rawBright = Number.isFinite(Number(brightness)) ? Number(brightness) : 0.35;
+        /* 浅色模式以通透明亮亮度烘焙专辑底图（避免把 0.35 暗底再叠白雾变成灰墙与 8-bit 环带） */
+        const effBrightness = lightMode
+            ? Number(Math.max(0.92, Math.min(1.18, rawBright + 0.58)).toFixed(2))
+            : rawBright;
+        const effSat = lightMode ? 1.42 : 1.28;
+        const cacheKey = `${imageUrl}_${effBlur}_${effBrightness}_${BAKE_SIZE}_${lightMode ? 'L' : 'D'}`;
         if (prebakedBlurCache.has(cacheKey)) {
             return resolve(prebakedBlurCache.get(cacheKey));
         }
@@ -324,14 +337,14 @@ function generatePrebakedBlurBackground(imageUrl, blurPx = 60, brightness = 0.35
                             const scaleRatio = BAKE_SIZE / 160;
                             const r = Math.max(6, Math.min(24, Math.round(effBlur * 0.16 * scaleRatio)));
                             if (tctx) {
-                                tctx.filter = `blur(${r}px) saturate(1.28)`;
+                                tctx.filter = `blur(${r}px) saturate(${effSat})`;
                                 tctx.drawImage(canvas, 0, 0);
                                 ctx.clearRect(0, 0, BAKE_SIZE, BAKE_SIZE);
-                                ctx.filter = `blur(${Math.max(4, Math.round(r * 0.65))}px) brightness(${brightness})`;
+                                ctx.filter = `blur(${Math.max(4, Math.round(r * 0.65))}px) brightness(${effBrightness})`;
                                 ctx.drawImage(tmp, 0, 0);
                                 ctx.filter = 'none';
                             } else {
-                                ctx.filter = `blur(${r}px) saturate(1.25) brightness(${brightness})`;
+                                ctx.filter = `blur(${r}px) saturate(${effSat}) brightness(${effBrightness})`;
                                 ctx.drawImage(canvas, 0, 0);
                                 ctx.filter = 'none';
                             }
@@ -352,19 +365,23 @@ function generatePrebakedBlurBackground(imageUrl, blurPx = 60, brightness = 0.35
                             ctx.imageSmoothingEnabled = true;
                             ctx.drawImage(smallCanvas, 0, 0, BAKE_SIZE, BAKE_SIZE);
                         }
-                        ctx.fillStyle = `rgba(0, 0, 0, ${Math.max(0, Math.min(1, 1 - brightness))})`;
-                        ctx.fillRect(0, 0, BAKE_SIZE, BAKE_SIZE);
+                        if (!lightMode) {
+                            ctx.fillStyle = `rgba(0, 0, 0, ${Math.max(0, Math.min(1, 1 - effBrightness))})`;
+                            ctx.fillRect(0, 0, BAKE_SIZE, BAKE_SIZE);
+                        }
                     }
 
-                    /* 4. 柔和暗角渐变：提升文字/玻璃卡片对比度，且避免平滑渐变带状色块 */
-                    const vg = ctx.createRadialGradient(
-                        BAKE_SIZE * 0.5, BAKE_SIZE * 0.45, BAKE_SIZE * 0.18,
-                        BAKE_SIZE * 0.5, BAKE_SIZE * 0.5, BAKE_SIZE * 0.78
-                    );
-                    vg.addColorStop(0, 'rgba(0, 0, 0, 0)');
-                    vg.addColorStop(1, 'rgba(4, 6, 12, 0.24)');
-                    ctx.fillStyle = vg;
-                    ctx.fillRect(0, 0, BAKE_SIZE, BAKE_SIZE);
+                    /* 4. 柔和暗角渐变：仅深色模式使用，浅色模式保持通透明亮不发灰 */
+                    if (!lightMode) {
+                        const vg = ctx.createRadialGradient(
+                            BAKE_SIZE * 0.5, BAKE_SIZE * 0.45, BAKE_SIZE * 0.18,
+                            BAKE_SIZE * 0.5, BAKE_SIZE * 0.5, BAKE_SIZE * 0.78
+                        );
+                        vg.addColorStop(0, 'rgba(0, 0, 0, 0)');
+                        vg.addColorStop(1, 'rgba(4, 6, 12, 0.24)');
+                        ctx.fillStyle = vg;
+                        ctx.fillRect(0, 0, BAKE_SIZE, BAKE_SIZE);
+                    }
 
                     /* 优先异步 canvas.toBlob(WebP) + ObjectURL（后台编码零阻塞主线程），不可用时退回 toDataURL */
                     const commitBakedUrl = (bakedUrl) => {
@@ -522,7 +539,8 @@ function setBlurBackground(imageUrl) {
                 inactiveLayer.dataset.rawBgUrl = imageUrl;
                 generatePrebakedBlurBackground(imageUrl, blurPx, brightness, bakeSize).then(bakedUrl => {
                     if (myGen !== bgGen) return;
-                    const actuallyBaked = typeof bakedUrl === 'string' && bakedUrl.startsWith('data:');
+                    /* 兼容 canvas.toBlob 生成的 blob: URL 与 toDataURL 生成的 data: URL，杜绝被误判为未烘焙而叠二次模糊与二次压暗 */
+                    const actuallyBaked = typeof bakedUrl === 'string' && (bakedUrl.startsWith('data:') || bakedUrl.startsWith('blob:'));
                     applyBgImage(bakedUrl, actuallyBaked);
                     tryCrossfade();
                 }).catch(() => {

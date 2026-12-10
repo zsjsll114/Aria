@@ -47,6 +47,7 @@ import {
 } from '../services/aiAudioApi.js';
 import { saveTrackHarmonicMeta } from '../core/harmonicSort.js';
 import { detectPitchYIN, gradeFromScore, scorePitchSample } from '../core/pitchCoach.js';
+import { isInstrumentalTrack } from '../core/spectralEmotion.js';
 import { logCatch, logInfo, logWarn } from '../services/log.js';
 
 const TAG = 'stemMixerUI';
@@ -1521,6 +1522,11 @@ function _scheduleAutoLocalWordAlign() {
         if (!key || _autoAlignAttempted.has(key) || _alignStore.has(key)) return;
         const list = Array.isArray(globalThis.lyrics) ? globalThis.lyrics : [];
         if (!list.length || _hasRealWordTiming(list)) return;
+        if (isInstrumentalTrack({ songData: globalThis.currentSongData, lyrics: list }).isInstrumental) {
+            logInfo(TAG, '[AutoAlign] 检测到纯音乐/伴奏，跳过自动离线逐字对齐');
+            _autoAlignAttempted.add(key);
+            return;
+        }
         _autoAlignAttempted.add(key);
         void runOfflineWordAlign();
     }, 1200);

@@ -318,61 +318,66 @@ html#ariaRoot body::before {
 }
 
 /* M3E Light 浅色舞台背景与高可读深墨逐字歌词：
-   保留专辑封面柔和漫射色彩，仅叠轻盈浅雾确保深墨逐字歌词清晰可读；
-   严格限定经典浅底歌词模式，避免暗色 3D 视觉器被强涂黑字 */
-html#ariaRoot[data-aria-mod-mode="light"] .blur-background {
-  filter: blur(52px) brightness(1.20) saturate(1.38) !important;
-  opacity: 0.74 !important;
+   仅对 .visible 层生效且不再对 .is-prebaked 叠二次高斯模糊，让专辑封面漫射色彩鲜活透出；
+   轻盈日光雾幕既衬托封面氛围又保障上下行歌词清晰可读 */
+html#ariaRoot[data-aria-mod-mode="light"] .blur-background.visible.is-prebaked {
+  filter: brightness(1.06) saturate(1.18) !important;
+  opacity: 0.90 !important;
 }
 
-html#ariaRoot[data-aria-mod-mode="light"].is-software-renderer .blur-background,
-html#ariaRoot[data-aria-mod-mode="light"] body.perf-low .blur-background,
-html#ariaRoot[data-aria-mod-mode="light"] body.perf-minimal .blur-background {
-  filter: brightness(1.18) saturate(1.24) !important;
-  opacity: 0.68 !important;
+html#ariaRoot[data-aria-mod-mode="light"] .blur-background.visible:not(.is-prebaked) {
+  filter: blur(48px) brightness(1.08) saturate(1.36) !important;
+  opacity: 0.90 !important;
+}
+
+html#ariaRoot[data-aria-mod-mode="light"].is-software-renderer .blur-background.visible,
+html#ariaRoot[data-aria-mod-mode="light"] body.perf-low .blur-background.visible,
+html#ariaRoot[data-aria-mod-mode="light"] body.perf-minimal .blur-background.visible {
+  filter: brightness(1.06) saturate(1.18) !important;
+  opacity: 0.86 !important;
 }
 
 html#ariaRoot[data-aria-mod-mode="light"] .player-container.view-cover:not(.preview-player),
 html#ariaRoot[data-aria-mod-mode="light"] .player-container.view-lyrics:not(.preview-player),
 html#ariaRoot[data-aria-mod-mode="light"] .player-container.view-flyin:not(.preview-player),
 html#ariaRoot[data-aria-mod-mode="light"] .player-container.view-wordcloud:not(.preview-player) {
-  background: radial-gradient(ellipse 84% 72% at 50% 42%, rgba(255, 251, 255, 0.36) 0%, rgba(245, 240, 252, 0.54) 100%) !important;
+  background: radial-gradient(ellipse 84% 72% at 50% 42%, rgba(255, 253, 255, 0.14) 0%, rgba(246, 243, 252, 0.28) 100%) !important;
 }
 
 html#ariaRoot[data-aria-mod-mode="light"] .player-container.view-flyin:not(.preview-player)::before {
-  background: linear-gradient(135deg, rgba(255, 252, 255, 0.24), rgba(244, 239, 250, 0.20)) !important;
+  background: linear-gradient(135deg, rgba(255, 252, 255, 0.18), rgba(244, 239, 250, 0.16)) !important;
 }
 
 html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .line:not(.active) .lrc-original,
 html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .line:not(.active) .word,
 html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .line:not(.active) .word-highlight,
 html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .lyric-line:not(.active) {
-  color: rgba(28, 20, 40, 0.86) !important;
-  text-shadow: 0 1px 8px rgba(255, 255, 255, 0.62) !important;
+  color: rgba(20, 15, 32, 0.92) !important;
+  text-shadow: 0 1px 10px rgba(255, 255, 255, 0.78) !important;
 }
 
-/* 浅色模式下 .line 已由 blur-d* 承担距离透明度，拉高近景可读性防止双重乘法过淡 */
-html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line:not(.active) { opacity: 0.56; }
-html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line.blur-d1 { opacity: 0.72; }
-html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line.blur-d2 { opacity: 0.60; }
-html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line.blur-d3 { opacity: 0.50; }
-html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line.blur-d4 { opacity: 0.42; }
-html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line.blur-d5 { opacity: 0.36; }
+/* 浅色模式下显著拉升上下相邻歌词行可读性（覆盖动态 blur-style 过低透明度） */
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line:not(.active) { opacity: 0.68; }
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line.blur-d1 { opacity: 0.84 !important; }
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line.blur-d2 { opacity: 0.72 !important; }
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line.blur-d3 { opacity: 0.62 !important; }
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line.blur-d4 { opacity: 0.52 !important; }
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line.blur-d5 { opacity: 0.44 !important; }
 html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line:hover { background-color: rgba(28, 20, 40, 0.06); }
 html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line-time {
-  background-color: rgba(28, 20, 40, 0.12);
-  color: rgba(28, 20, 40, 0.88);
+  background-color: rgba(28, 20, 40, 0.14);
+  color: rgba(28, 20, 40, 0.92);
 }
 
 html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .line.active .word,
 html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .line.active .word.active {
-  color: rgba(28, 20, 40, 0.52) !important;
-  text-shadow: 0 1px 10px rgba(255, 255, 255, 0.62) !important;
+  color: rgba(24, 18, 38, 0.62) !important;
+  text-shadow: 0 1px 10px rgba(255, 255, 255, 0.76) !important;
 }
 
 html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .line.active .word:not(.word-emotion) > .word-highlight {
   color: var(--md-sys-color-on-surface) !important;
-  text-shadow: 0 1px 12px rgba(255, 255, 255, 0.72) !important;
+  text-shadow: 0 1px 12px rgba(255, 255, 255, 0.84) !important;
 }
 
 html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .line.active .word:not(.word-emotion) > .word-highlight:not(.rtl-highlight) {
@@ -384,14 +389,14 @@ html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .vie
 html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .lyric-line.active,
 html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .lyric-line.active .lyric-char {
   color: var(--md-sys-color-on-surface) !important;
-  text-shadow: 0 1px 12px rgba(255, 255, 255, 0.72) !important;
+  text-shadow: 0 1px 12px rgba(255, 255, 255, 0.84) !important;
 }
 
 html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .line .lrc-translation,
 html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .line .lrc-romaji,
 html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .lyric-line .lyric-translation {
-  color: var(--md-sys-color-on-surface-variant) !important;
-  text-shadow: 0 1px 8px rgba(255, 255, 255, 0.55) !important;
+  color: rgba(24, 18, 36, 0.82) !important;
+  text-shadow: 0 1px 10px rgba(255, 255, 255, 0.72) !important;
 }
 
 /* Material 3 Expressive Ink Ripple */
@@ -1074,7 +1079,7 @@ html#ariaRoot body.aria-ws-ready #settingsOverlay > .settings-panel > .settings-
   border-bottom: none !important;
 }
 
-html#ariaRoot body.aria-ws-ready .search-modal-header .favorites-title,
+html#ariaRoot body.aria-ws-ready .search-modal:not(.aria-feature-modal):not(.dw-modal) .search-modal-header .favorites-title,
 html#ariaRoot body.aria-ws-ready .search-modal-header .stats-title,
 html#ariaRoot body.aria-ws-ready #lyricSearchOverlay .ls-title,
 html#ariaRoot body.aria-ws-ready #settingsOverlay .settings-title,
@@ -1554,6 +1559,21 @@ html#ariaRoot[data-aria-mod-stage="m3-split"] .player-container.view-cover:not(.
   align-self: center !important;
   height: auto !important;
   max-height: calc(100vh - var(--titlebar-height, 54px) - 52px);
+  transition: background-color var(--zen-fade-in, 240ms) var(--zen-ease, ease),
+              box-shadow var(--zen-fade-in, 240ms) var(--zen-ease, ease);
+}
+
+/* 专注模式隐藏信息与控件区时，M3E 左侧舞台卡片壳同步淡出为透明，只留居中封面与歌词 */
+html#ariaRoot.is-zen[data-zen-scope~="info"] .player-container.view-cover:not(.preview-player) .player-controls-wrapper,
+html#ariaRoot.is-zen[data-zen-scope~="info"][data-aria-mod-stage="m3-split"] .player-container.view-cover:not(.preview-player) .player-controls-wrapper {
+  background: transparent !important;
+  background-color: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  transition: background-color var(--zen-fade-out, 420ms) var(--zen-ease, ease),
+              box-shadow var(--zen-fade-out, 420ms) var(--zen-ease, ease) !important;
 }
 
 html#ariaRoot[data-aria-mod-stage="m3-split"] .player-container.view-cover:not(.preview-player) .controls-area {
@@ -1599,7 +1619,13 @@ html#ariaRoot .player-container.view-cover:not(.preview-player) .cover-area {
 }
 
 html#ariaRoot[data-aria-mod-shape="cookie-12"] .player-container.view-cover:not(.preview-player) .cover-area,
-html#ariaRoot[data-aria-mod-shape="clover"] .player-container.view-cover:not(.preview-player) .cover-area {
+html#ariaRoot[data-aria-mod-shape="clover"] .player-container.view-cover:not(.preview-player) .cover-area,
+html#ariaRoot[data-aria-mod-shape="cookie-12"].is-software-renderer .player-container.view-cover:not(.preview-player) .cover-area,
+html#ariaRoot[data-aria-mod-shape="clover"].is-software-renderer .player-container.view-cover:not(.preview-player) .cover-area,
+html#ariaRoot[data-aria-mod-shape="cookie-12"] body.perf-minimal .player-container.view-cover:not(.preview-player) .cover-area,
+html#ariaRoot[data-aria-mod-shape="clover"] body.perf-minimal .player-container.view-cover:not(.preview-player) .cover-area {
+  background: transparent !important;
+  border: none !important;
   box-shadow: none !important;
   overflow: visible !important;
   filter: drop-shadow(0 14px 26px rgba(0, 0, 0, 0.28));
@@ -4011,6 +4037,20 @@ html#ariaRoot .vfx-recipe-modal,
 html#ariaRoot .lyric-search-modal,
 html#ariaRoot .ai-models-modal,
 html#ariaRoot .ai-status-panel,
+html#ariaRoot #ariaOobeOverlay,
+html#ariaRoot[data-aria-mod-mode="light"] #ariaOobeOverlay,
+html#ariaRoot[data-aria-mod-mode="dark"] #ariaOobeOverlay {
+  --oobe-bg: var(--md-sys-color-surface-container-high) !important;
+  --oobe-surface: var(--md-sys-color-surface-container) !important;
+  --oobe-surface-hi: var(--md-sys-color-surface-container-highest) !important;
+  --oobe-border: var(--md-sys-color-outline-variant) !important;
+  --oobe-ink-1: var(--md-sys-color-on-surface) !important;
+  --oobe-ink-2: var(--md-sys-color-on-surface-variant) !important;
+  --oobe-ink-3: color-mix(in srgb, var(--md-sys-color-on-surface-variant) 78%, transparent) !important;
+  --oobe-accent: var(--md-sys-color-primary) !important;
+  --oobe-on-accent: var(--md-sys-color-on-primary) !important;
+}
+
 html#ariaRoot .aria-oobe-card.win11-oobe {
   background: var(--md-sys-color-surface-container-high) !important;
   backdrop-filter: none !important;
@@ -4057,11 +4097,50 @@ html#ariaRoot .lyric-source-title,
 html#ariaRoot .color-picker-title,
 html#ariaRoot .st-title,
 html#ariaRoot .eq-title,
-html#ariaRoot .vr-title {
+html#ariaRoot .vr-title,
+html#ariaRoot .lp-studio-title,
+html#ariaRoot .aria-feature-modal .favorites-title,
+html#ariaRoot #desktopWidgetsOverlay .favorites-title {
   color: var(--md-sys-color-on-surface) !important;
   font-weight: 800 !important;
-  font-size: 22px;
-  letter-spacing: -0.025em;
+  font-size: 20px !important;
+  line-height: 1.25 !important;
+  letter-spacing: -0.025em !important;
+}
+
+/* M3E 所有独立弹窗关闭按钮统一为 32×32 圆形 tonal 图标按钮 */
+html#ariaRoot .lyric-source-close,
+html#ariaRoot .view-mode-close,
+html#ariaRoot .st-close,
+html#ariaRoot .eq-close,
+html#ariaRoot .vr-close,
+html#ariaRoot .aria-feature-overlay .search-close,
+html#ariaRoot #desktopWidgetsOverlay .search-close,
+html#ariaRoot #lyricPosterOverlay .search-close {
+  width: 32px !important;
+  height: 32px !important;
+  padding: 0 !important;
+  border-radius: 50% !important;
+  border: none !important;
+  background: var(--md-sys-color-surface-container-highest) !important;
+  color: var(--md-sys-color-on-surface-variant) !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  line-height: 1 !important;
+  flex-shrink: 0 !important;
+}
+
+html#ariaRoot .lyric-source-close:hover,
+html#ariaRoot .view-mode-close:hover,
+html#ariaRoot .st-close:hover,
+html#ariaRoot .eq-close:hover,
+html#ariaRoot .vr-close:hover,
+html#ariaRoot .aria-feature-overlay .search-close:hover,
+html#ariaRoot #desktopWidgetsOverlay .search-close:hover,
+html#ariaRoot #lyricPosterOverlay .search-close:hover {
+  background: var(--md-sys-color-secondary-container) !important;
+  color: var(--md-sys-color-on-secondary-container) !important;
 }
 
 html#ariaRoot .aria-dialog-desc {
@@ -4128,6 +4207,7 @@ html#ariaRoot .speed-submenu,
 html#ariaRoot .volume-slider-popup,
 html#ariaRoot .more-submenu,
 html#ariaRoot #ariaStageMoreMenu.aria-stage-more-menu,
+html#ariaRoot .cover-speed-popover,
 html#ariaRoot .roam-channel-popover {
   background: var(--md-sys-color-surface-container-high) !important;
   backdrop-filter: none !important;
@@ -4170,8 +4250,25 @@ html#ariaRoot .aria-stage-menu-item.is-on,
 html#ariaRoot .aria-stage-speed-pill.is-on {
   background: var(--md-sys-color-secondary-container) !important;
   color: var(--md-sys-color-on-secondary-container) !important;
-  border-radius: var(--md-shape-full) !important;
-  font-weight: 700 !important;
+  border-radius: 12px !important;
+  font-weight: 600 !important;
+}
+
+html#ariaRoot .aria-stage-tabs {
+  background: var(--md-sys-color-surface-container) !important;
+  border-radius: 14px !important;
+}
+html#ariaRoot .aria-stage-tabs > .pl-seg-thumb {
+  background: var(--md-sys-color-secondary-container) !important;
+  border-radius: 11px !important;
+  box-shadow: none !important;
+}
+html#ariaRoot .aria-stage-tab {
+  color: var(--md-sys-color-on-surface-variant) !important;
+  border-radius: 11px !important;
+}
+html#ariaRoot .aria-stage-tab.is-active {
+  color: var(--md-sys-color-on-secondary-container) !important;
 }
 
 /* 队列 FAB：M3E 弹簧形变 FAB（20px 方圆 ↔ 28px 全圆 + 按压 12px） */
@@ -4279,10 +4376,211 @@ html#ariaRoot #desktopWidgetsOverlay .dw-modal,
 html#ariaRoot .aria-feature-overlay .aria-feature-modal {
   background: var(--md-sys-color-surface-container-high) !important;
   border: none !important;
-  border-radius: 28px !important;
+  border-radius: var(--md-shape-xl) !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
-  box-shadow: var(--md-elev-4) !important;
+  box-shadow: var(--md-elev-3) !important;
+}
+
+/* 与 .lyric-source-panel / .view-mode-modal 保持完全一致的 M3E 弹窗顶栏与内部 Tonal 分区卡片 */
+html#ariaRoot .aria-feature-modal .search-modal-header,
+html#ariaRoot #desktopWidgetsOverlay .search-modal-header,
+html#ariaRoot .lyric-source-header,
+html#ariaRoot .lp-studio-header {
+  border-bottom: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 55%, transparent) !important;
+}
+
+html#ariaRoot .aria-feat-section:not(.aria-feat-section-foot),
+html#ariaRoot .dw-card,
+html#ariaRoot .lp-section {
+  background: var(--md-sys-color-surface-container) !important;
+  border: none !important;
+  border-radius: 20px !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html#ariaRoot .aria-feature-modal .aria-seg-group {
+  background: var(--md-sys-color-surface-container-high) !important;
+  border: none !important;
+  border-radius: 14px !important;
+  padding: 3px !important;
+}
+
+html#ariaRoot .aria-feature-modal .aria-seg-btn {
+  border-radius: 11px !important;
+  color: var(--md-sys-color-on-surface-variant) !important;
+}
+
+html#ariaRoot .aria-feature-modal .aria-seg-btn.is-on {
+  background: var(--md-sys-color-primary) !important;
+  color: var(--md-sys-color-on-primary) !important;
+}
+
+html#ariaRoot .aria-feature-modal .dw-chip-btn,
+html#ariaRoot #desktopWidgetsOverlay .dw-chip-btn {
+  background: var(--md-sys-color-surface-container-high) !important;
+  border: none !important;
+  color: var(--md-sys-color-on-surface) !important;
+}
+
+html#ariaRoot .aria-feature-modal .dw-chip-btn:hover,
+html#ariaRoot #desktopWidgetsOverlay .dw-chip-btn:hover {
+  background: var(--md-sys-color-secondary-container) !important;
+  color: var(--md-sys-color-on-secondary-container) !important;
+}
+
+html#ariaRoot .aria-feature-modal .aria-feat-field input,
+html#ariaRoot .aria-feature-modal .aria-feat-field textarea {
+  background: var(--md-sys-color-surface-container-high) !important;
+  border: 1px solid var(--md-sys-color-outline-variant) !important;
+  border-radius: 14px !important;
+  color: var(--md-sys-color-on-surface) !important;
+}
+
+/* 海报工坊（#lyricPosterOverlay）M3E 深浅模式纯色不透明表面与主次按钮层级（禁用毛玻璃） */
+html#ariaRoot #lyricPosterOverlay.lp-studio-overlay .lp-studio-modal {
+  background: var(--md-sys-color-surface-container-low) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border: 1px solid var(--md-sys-color-outline-variant) !important;
+  color: var(--md-sys-color-on-surface) !important;
+}
+
+html#ariaRoot .lp-studio-header {
+  background: var(--md-sys-color-surface-container-low) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html#ariaRoot .lp-studio-title {
+  color: var(--md-sys-color-on-surface) !important;
+}
+
+html#ariaRoot .lp-studio-subtitle,
+html#ariaRoot .lp-preview-meta,
+html#ariaRoot .lp-section-hint,
+html#ariaRoot .lp-line-trans,
+html#ariaRoot .lp-empty-lines {
+  color: var(--md-sys-color-on-surface-variant) !important;
+}
+
+html#ariaRoot .lp-controls-col {
+  background: var(--md-sys-color-surface-container-low) !important;
+  border-left-color: color-mix(in srgb, var(--md-sys-color-outline-variant) 55%, transparent) !important;
+}
+
+html#ariaRoot .lp-preview-stage {
+  background: var(--md-sys-color-surface-container) !important;
+}
+
+html#ariaRoot[data-aria-mod-mode="light"] .lp-preview-canvas {
+  box-shadow: 0 10px 26px rgba(15, 23, 42, 0.12), 0 2px 6px rgba(15, 23, 42, 0.06) !important;
+}
+
+html#ariaRoot .lp-mode-chip {
+  background: var(--md-sys-color-surface-container-high) !important;
+  border: 1px solid transparent !important;
+  color: var(--md-sys-color-on-surface) !important;
+}
+
+html#ariaRoot .lp-mode-chip:hover {
+  background: var(--md-sys-color-surface-container-highest) !important;
+}
+
+html#ariaRoot .lp-mode-chip.active {
+  background: var(--md-sys-color-primary) !important;
+  border-color: transparent !important;
+  color: var(--md-sys-color-on-primary) !important;
+  font-weight: 700 !important;
+}
+
+html#ariaRoot .lp-studio-footer {
+  background: var(--md-sys-color-surface-container-low) !important;
+  border-top-color: color-mix(in srgb, var(--md-sys-color-outline-variant) 55%, transparent) !important;
+}
+
+html#ariaRoot .lp-toggle-chip,
+html#ariaRoot .lp-mini-btn,
+html#ariaRoot .lp-btn:not(.primary) {
+  background: var(--md-sys-color-surface-container-high) !important;
+  border: 1px solid transparent !important;
+  color: var(--md-sys-color-on-surface) !important;
+}
+
+html#ariaRoot .lp-toggle-chip:hover,
+html#ariaRoot .lp-mini-btn:hover,
+html#ariaRoot .lp-btn:not(.primary):hover {
+  background: var(--md-sys-color-surface-container-highest) !important;
+}
+
+html#ariaRoot .lp-section-label,
+html#ariaRoot .lp-style-name,
+html#ariaRoot .lp-line-orig {
+  color: var(--md-sys-color-on-surface) !important;
+}
+
+html#ariaRoot .lp-style-card,
+html#ariaRoot .lp-pill {
+  background: var(--md-sys-color-surface-container-high) !important;
+  border: 1px solid transparent !important;
+  color: var(--md-sys-color-on-surface) !important;
+}
+
+html#ariaRoot .lp-style-card.active,
+html#ariaRoot .lp-pill.active {
+  background: var(--md-sys-color-primary) !important;
+  border-color: transparent !important;
+  color: var(--md-sys-color-on-primary) !important;
+  font-weight: 700 !important;
+}
+
+html#ariaRoot .lp-style-card.active .lp-style-name,
+html#ariaRoot .lp-style-card.active .lp-style-desc {
+  color: var(--md-sys-color-on-secondary-container) !important;
+}
+
+html#ariaRoot .lp-line-list {
+  background: var(--md-sys-color-surface-container-high) !important;
+  border: none !important;
+  border-radius: 14px !important;
+}
+
+html#ariaRoot .lp-line-item {
+  background: transparent !important;
+  color: var(--md-sys-color-on-surface) !important;
+}
+
+html#ariaRoot .lp-line-item:hover {
+  background: var(--md-state-hover) !important;
+}
+
+html#ariaRoot .lp-line-item.selected {
+  background: var(--md-sys-color-secondary-container) !important;
+  border: 1.5px solid var(--md-sys-color-primary) !important;
+  color: var(--md-sys-color-on-secondary-container) !important;
+}
+
+html#ariaRoot .lp-line-item.selected .lp-line-orig {
+  color: var(--md-sys-color-on-secondary-container) !important;
+  font-weight: 700 !important;
+}
+
+html#ariaRoot .lp-line-check {
+  border-color: var(--md-sys-color-outline) !important;
+  color: var(--md-sys-color-on-primary) !important;
+}
+
+html#ariaRoot .lp-line-item.selected .lp-line-check {
+  background: var(--md-sys-color-primary) !important;
+  border-color: var(--md-sys-color-primary) !important;
+}
+
+html#ariaRoot .lp-btn.primary {
+  background: var(--md-sys-color-primary) !important;
+  color: var(--md-sys-color-on-primary) !important;
+  font-weight: 700 !important;
 }
 
 /* 多音轨混音台与 3D 空间乐器舞台跟随 Material 3 Expressive 色彩角色 */

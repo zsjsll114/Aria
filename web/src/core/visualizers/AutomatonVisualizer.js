@@ -601,10 +601,12 @@ export class AutomatonVisualizer extends VisualizerBase {
     }
 
     onLineChange(index) {
+        if (this._posterLocked) return;
         this._renderPlate(index, true);
     }
 
     onUpdate(timeMs, timeSec) {
+        if (this._posterLocked) return;
         const ms = Number.isFinite(timeMs) ? timeMs : 0;
         this._timeSec = Number.isFinite(timeSec) ? timeSec : (ms / 1000);
         this._updateClock(this._timeSec);
@@ -612,6 +614,105 @@ export class AutomatonVisualizer extends VisualizerBase {
             this._renderPlate(this.activeLineIndex, true);
         }
         this._updateKaraoke(ms);
+    }
+
+    _renderCurrentFrame() {
+        if (!this._horology) return;
+        const dur = Math.max(1, this._durationSec || 180);
+        const prog = clamp((this._timeSec || 0) / dur, 0, 1);
+        const c = this._comp || MONOGRAPH_COMPOSITIONS[0];
+        this._horology.render({
+            dt: 0.016,
+            time: this._elapsed || 1.2,
+            theme: this._theme,
+            complexity: this.opts.automatonGears,
+            audioBass: this._audioBass || 0.25,
+            audioBins: this._freqBuf,
+            impulse: this._impulse || 0.2,
+            progress: prog,
+            wordProgress: this._wordProgress || 1,
+            anchorX: c.gearX,
+            anchorY: c.gearY,
+            anchorR: c.gearR,
+        });
+    }
+
+    /** 海报抓帧前将机械诗定格在目标句完整显形状态（禁用 is-entering 淡入与 background-clip:text 透明丢失） */
+    stageForPoster(targetLineIndex) {
+        if (!this.viewContainer || !this._heroEl) return null;
+        this._posterLocked = true;
+        const prevIdx = this._activeRenderedIdx;
+        const prevTimeSec = this._timeSec || 0;
+        const idx = (Number.isInteger(targetLineIndex) && targetLineIndex >= 0 && targetLineIndex < this.lines.length)
+            ? targetLineIndex
+            : Math.max(0, Math.min(this.lines.length - 1, Number(this.activeLineIndex) || 0));
+
+        this._activeRenderedIdx = -1;
+        this._renderPlate(idx, false);
+        this._heroEl.classList.remove('is-entering');
+        const prevHeroOp = this._heroEl.style.opacity;
+        const prevHeroTf = this._heroEl.style.transform;
+        this._heroEl.style.opacity = '1';
+        this._heroEl.style.transform = 'none';
+
+        if (idx >= 0 && this.lines[idx]) {
+            const { start, end } = getLineTiming(this.lines[idx], idx, this.lines);
+            this._timeSec = end / 1000;
+            this._updateClock(this._timeSec);
+            this._wordProgress = 1;
+        }
+
+        const cs = typeof getComputedStyle === 'function' ? getComputedStyle(this.viewContainer) : null;
+        const inkColor = (cs && cs.getPropertyValue('--auto-ink').trim()) || '#ece8df';
+        const emoInkColor = (cs && cs.getPropertyValue('--auto-emo-ink').trim()) || '#111111';
+
+        const saved = [];
+        for (const el of this._unitEls) {
+            if (!el || el.classList.contains('is-space')) continue;
+            el.classList.add('is-done');
+            el.classList.remove('is-active');
+            el.style.setProperty('--p', '100%');
+            el.style.setProperty('--f', '0%');
+            const base = el.querySelector('.auto-u-base');
+            const lit = el.querySelector('.auto-u-lit');
+            const isEmo = el.classList.contains('is-emotion');
+            if (base && !isEmo) {
+                saved.push([base, base.style.color, base.style.backgroundImage, base.style.webkitBackgroundClip, base.style.backgroundClip]);
+                base.style.color = inkColor;
+                base.style.backgroundImage = 'none';
+                base.style.webkitBackgroundClip = 'border-box';
+                base.style.backgroundClip = 'border-box';
+            }
+            if (lit && isEmo) {
+                saved.push([lit, lit.style.color, lit.style.clipPath, '', '']);
+                lit.style.setProperty('--p', '100%');
+                lit.style.clipPath = 'none';
+                lit.style.color = emoInkColor;
+            }
+        }
+        if (this._vernierEl) this._vernierEl.style.opacity = '0';
+        this._renderCurrentFrame();
+
+        return () => {
+            this._posterLocked = false;
+            this._heroEl.style.opacity = prevHeroOp;
+            this._heroEl.style.transform = prevHeroTf;
+            for (const [node, col, bgOrClip, wkClip, stdClip] of saved) {
+                node.style.color = col;
+                if (node.classList.contains('auto-u-lit')) {
+                    node.style.clipPath = bgOrClip;
+                } else {
+                    node.style.backgroundImage = bgOrClip;
+                    node.style.webkitBackgroundClip = wkClip;
+                    node.style.backgroundClip = stdClip;
+                }
+            }
+            this._timeSec = prevTimeSec;
+            this._activeRenderedIdx = -1;
+            const restoreIdx = (Number.isInteger(prevIdx) && prevIdx >= 0 && prevIdx < this.lines.length)
+                ? prevIdx : this.activeLineIndex;
+            if (restoreIdx >= 0) this._renderPlate(restoreIdx, false);
+        };
     }
 
     start() {

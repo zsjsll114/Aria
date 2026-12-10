@@ -106,7 +106,7 @@ if (typeof window !== 'undefined') {
    预览的 fullText = original 首当其冲。修补：Latin/希腊/西里尔 ↔ 同类字母的拼接缝
    若两侧都无空白则补一个空格；CJK 边界一律不动（中日韩歌词的「中英混排无空格」
    是排版意图，不能插入西式空格）。 */
-const LATIN_ADJACENT = /[A-Za-z0-9\u00C0-\u024F\u0370-\u03FF\u0400-\u04FF\u1E00-\u1EFF]/;
+const LATIN_ADJACENT = /[A-Za-z0-9\u00C0-\u024F\u0370-\u03FF\u0400-\u052F\u0530-\u058F\u05D0-\u05EA\u0621-\u064A\u0904-\u0939\u10A0-\u10FF\u1E00-\u1EFF]/;
 /* 左侧允许收尾标点（fallin' / word) / quote"），这些词仍是 Latin 词 */
 const LATIN_TAIL_PUNCT = /[''"")}»\u2019\u201D]$/;
 /** @param {any[]} words */

@@ -788,8 +788,269 @@ html#ariaRoot.is-zen body.aria-ws-slim-tb .top-action-buttons > #ariaStageMoreBt
 .aria-stage-menu-sep {
     height: 1px;
     background: rgba(255, 255, 255, 0.1);
-    margin: 4px 6px;
+    margin: 5px 6px;
 }
+
+/* ==================== 统一右上角「⋯」三分页菜单（单一规范列表，与全站弹窗共享 --aria-glass-* 令牌） ==================== */
+body.aria-stage-menu-open .lyric-offset-control,
+body.aria-stage-menu-open #lyricOffsetControl {
+    opacity: 0 !important;
+    pointer-events: none !important;
+    transition: opacity 150ms ease !important;
+}
+
+body.aria-ws-ready .top-action-buttons {
+    padding: 4px 5px;
+    gap: 3px;
+}
+body.aria-ws-ready .top-action-buttons .icon-action-btn,
+body.aria-ws-ready .top-action-buttons #openViewModeBtn {
+    width: 32px;
+    height: 32px;
+    margin-left: 0;
+    background: transparent;
+    border-color: transparent;
+}
+body.aria-ws-ready .top-action-buttons .icon-action-btn.tb-group-start::before {
+    display: none;
+}
+body.aria-ws-ready .top-action-buttons #ariaStageMoreBtn.is-open {
+    background: rgba(255, 255, 255, 0.14);
+    color: #ffffff;
+}
+body.aria-ws-ready .top-action-buttons #ariaStageMoreBtn.has-active-fx {
+    color: var(--aria-accent, #68c79f);
+}
+
+/* 与 #eqPanel / .lyric-source-panel / .view-mode-modal / .cover-speed-popover 共享同一套弹窗外壳令牌 */
+#ariaStageMoreMenu.aria-stage-more-menu {
+    width: 264px;
+    min-width: 256px;
+    padding: 8px;
+    gap: 6px;
+    border-radius: var(--aria-radius-xl, 20px);
+    background: var(--aria-glass-bg, rgba(16, 20, 30, 0.72));
+    backdrop-filter: saturate(var(--aria-glass-saturate, 180%)) blur(var(--aria-glass-blur, 28px));
+    -webkit-backdrop-filter: saturate(var(--aria-glass-saturate, 180%)) blur(var(--aria-glass-blur, 28px));
+    border: 1px solid var(--aria-glass-border, rgba(255, 255, 255, 0.16));
+    box-shadow: var(--aria-glass-shadow, 0 18px 48px rgba(0, 0, 0, 0.44));
+    transform-origin: top right;
+}
+
+/* 顶部三分段标签栏（常用 / 创作 / 工具）+ 弹簧滑动 .pl-seg-thumb */
+.aria-stage-tabs {
+    position: relative;
+    isolation: isolate;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 2px;
+    padding: 3px;
+    border-radius: 11px;
+    background: rgba(255, 255, 255, 0.065);
+}
+
+.aria-stage-tabs > .pl-seg-thumb {
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.15);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
+}
+
+.aria-stage-tab {
+    position: relative;
+    z-index: 2;
+    appearance: none;
+    border: none;
+    background: transparent;
+    color: rgba(255, 255, 255, 0.66);
+    height: 28px;
+    border-radius: 8px;
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: color 140ms ease;
+}
+.aria-stage-tab:hover {
+    color: rgba(255, 255, 255, 0.92);
+}
+.aria-stage-tab.is-active {
+    background: rgba(255, 255, 255, 0.15);
+    color: #ffffff;
+    font-weight: 600;
+}
+.aria-stage-tabs.is-thumb-ready > .aria-stage-tab.is-active {
+    background: transparent !important;
+    box-shadow: none !important;
+}
+
+/* 统一单列功能列表：每项完全一致的行高、图标、字重与交互反馈 */
+.aria-stage-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+.aria-stage-list.is-list-swap {
+    animation: ariaStageListFade 150ms ease both;
+}
+@keyframes ariaStageListFade {
+    from { opacity: 0.45; }
+    to { opacity: 1; }
+}
+
+.aria-stage-list .aria-stage-menu-item {
+    padding: 8px 10px;
+    min-height: 35px;
+    border-radius: 10px;
+    font-size: 13px;
+    font-weight: 400 !important;
+    gap: 9px;
+}
+.aria-stage-list .aria-stage-menu-lbl {
+    font-weight: 400 !important;
+}
+.aria-stage-list .aria-stage-menu-item.is-on {
+    background: rgba(var(--aria-accent-rgb, 104, 199, 159), 0.12);
+    color: var(--aria-accent, #68c79f);
+}
+
+/* 通用浅色主题中性适配 */
+html#ariaRoot[data-aria-mod-mode="light"] body.aria-ws-ready .top-action-buttons #ariaStageMoreBtn.is-open,
+body.light-theme.aria-ws-ready .top-action-buttons #ariaStageMoreBtn.is-open {
+    background: rgba(24, 20, 36, 0.09);
+    color: var(--md-sys-color-on-surface, #1d192b);
+}
+html#ariaRoot[data-aria-mod-mode="light"] .aria-stage-tabs,
+body.light-theme .aria-stage-tabs {
+    background: rgba(24, 20, 36, 0.06);
+}
+html#ariaRoot[data-aria-mod-mode="light"] .aria-stage-tabs > .pl-seg-thumb,
+body.light-theme .aria-stage-tabs > .pl-seg-thumb {
+    background: rgba(255, 255, 255, 0.92);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.09);
+}
+html#ariaRoot[data-aria-mod-mode="light"] .aria-stage-tab,
+body.light-theme .aria-stage-tab {
+    color: rgba(24, 20, 36, 0.62);
+}
+html#ariaRoot[data-aria-mod-mode="light"] .aria-stage-tab:hover,
+html#ariaRoot[data-aria-mod-mode="light"] .aria-stage-tab.is-active,
+body.light-theme .aria-stage-tab:hover,
+body.light-theme .aria-stage-tab.is-active {
+    color: var(--md-sys-color-on-surface, #1d192b);
+}
+html#ariaRoot[data-aria-mod-mode="light"] .aria-stage-menu-badge,
+body.light-theme .aria-stage-menu-badge {
+    color: rgba(24, 20, 36, 0.56);
+}
+
+/* 默认封面模式倍速按钮与悬浮弹层 */
+.control-button.cover-speed-btn {
+    position: relative;
+}
+.control-button.cover-speed-btn.is-speed-active .cover-speed-ico {
+    display: none;
+}
+.cover-speed-badge {
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: var(--aria-accent, currentColor);
+}
+
+.cover-speed-popover {
+    position: fixed;
+    width: 244px;
+    padding: 10px;
+    border-radius: var(--aria-radius-xl, 20px);
+    background: var(--aria-glass-bg, rgba(16, 20, 30, 0.72));
+    backdrop-filter: saturate(var(--aria-glass-saturate, 180%)) blur(var(--aria-glass-blur, 28px));
+    -webkit-backdrop-filter: saturate(var(--aria-glass-saturate, 180%)) blur(var(--aria-glass-blur, 28px));
+    border: 1px solid var(--aria-glass-border, rgba(255, 255, 255, 0.16));
+    box-shadow: var(--aria-glass-shadow, 0 18px 48px rgba(0, 0, 0, 0.44));
+    z-index: 100025;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    opacity: 0;
+    visibility: hidden;
+    transform: translateY(6px) scale(0.97);
+    pointer-events: none;
+    transition: opacity 0.16s ease, transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 0.16s;
+}
+.cover-speed-popover.visible {
+    opacity: 1;
+    visibility: visible;
+    transform: translateY(0) scale(1);
+    pointer-events: auto;
+    transition: opacity 0.18s ease, transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 0s;
+}
+.csp-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+.csp-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.78);
+}
+.csp-pitch {
+    appearance: none;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.06);
+    color: rgba(255, 255, 255, 0.82);
+    border-radius: 999px;
+    padding: 3px 9px;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+}
+.csp-pitch.is-on {
+    background: rgba(var(--aria-accent-rgb, 104, 199, 159), 0.22);
+    border-color: rgba(var(--aria-accent-rgb, 104, 199, 159), 0.52);
+    color: var(--aria-accent, #68c79f);
+}
+.csp-pills {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 5px;
+}
+.csp-pill {
+    appearance: none;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.06);
+    color: rgba(255, 255, 255, 0.88);
+    border-radius: 9px;
+    padding: 6px 0;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+.csp-pill:hover { background: rgba(255, 255, 255, 0.14); color: #fff; }
+.csp-pill.is-on {
+    background: rgba(var(--aria-accent-rgb, 104, 199, 159), 0.24);
+    border-color: rgba(var(--aria-accent-rgb, 104, 199, 159), 0.56);
+    color: var(--aria-accent, #68c79f);
+}
+html#ariaRoot[data-aria-mod-mode="light"] .cover-speed-popover,
+body.light-theme .cover-speed-popover {
+    background: var(--md-sys-color-surface-container-high, rgba(250, 248, 255, 0.96));
+    border-color: rgba(24, 20, 36, 0.12);
+    box-shadow: 0 14px 36px rgba(20, 16, 36, 0.16);
+}
+html#ariaRoot[data-aria-mod-mode="light"] .csp-title,
+body.light-theme .csp-title { color: var(--md-sys-color-on-surface-variant, #49454f); }
+html#ariaRoot[data-aria-mod-mode="light"] .csp-pitch,
+html#ariaRoot[data-aria-mod-mode="light"] .csp-pill,
+body.light-theme .csp-pitch,
+body.light-theme .csp-pill {
+    background: rgba(24, 20, 36, 0.05);
+    border-color: rgba(24, 20, 36, 0.12);
+    color: var(--md-sys-color-on-surface, #1d192b);
+}
+html#ariaRoot[data-aria-mod-mode="light"] .csp-pill:hover,
+body.light-theme .csp-pill:hover { background: rgba(24, 20, 36, 0.10); color: #111; }
 
 /* ==================== 3. 整窗连续液态毛玻璃底幕（保留舞台景深折射，绝不点击误退） ==================== */
 body.aria-ws-ready:not(.aria-hub-open) .player-container:not(.preview-player) {

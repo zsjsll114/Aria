@@ -15,13 +15,13 @@ import { clearStaleActiveLines, updateLyricsHighlight } from './57-wordcloud-cam
 import { PAUSE_ICON_PATH, PLAY_ICON_PATH, updatePlaybackPosition } from './65-playback-position.js';
 import { nextTrack } from './95-track-loading.js';
 import { computeNextQueueDecision } from '../core/playlistQueue.js';
-import { fadeInVolume } from '../core/fadeController.js';
+import { fadeInVolume, cancelAllFades } from '../core/fadeController.js';
 import { logCatch, logError } from '../services/log.js';
 import { initStallDetector, startStallCheck, stopStallCheck, setBuffering } from '../core/stallDetector.js';
 /* ★ 帧时埋点（todos #21）：逐字高亮 rAF 是播放期间每帧都要跑的循环，
    滚动卡顿时它与 57 的弹簧循环谁是瓶颈，只能靠设备自己回传帧时区分。 */
 import { frame as probeFrame, registerLoop } from '../core/frameProbe.js';
-import { registerAudioListener, onRoleSwap } from '../core/dualDeck.js';
+import { registerAudioListener, onRoleSwap, getShadowAudio } from '../core/dualDeck.js';
 import { crossfaderPhase, abortCrossfade, automixSwapJustCompleted } from '../core/automix/crossfader.js';
 import { bindProgressHoverTip, calcProgressPercent, hideProgressTimeTip, showProgressTimeTip } from '../core/progressPreview.js';
 import { isBackgroundHidden } from '../core/backgroundThrottle.js';
@@ -563,9 +563,20 @@ function persistVolume(v) {
 
 function updateVolume(newVolume) {
             if ((typeof window !== 'undefined' && window.Aria && window.Aria.__npActive && window.Aria.__npActive())) return; /* 接管只读：音量不可调 */
+            /* 取消在途淡入淡出，避免 rAF/timeout 下一帧把用户刚调低的音量顶回旧目标值 */
+            cancelAllFades();
             volume = Math.max(0, Math.min(100, Number(newVolume) || 0));
+            const targetGain = volumePercentToGain(volume);
             audio.muted = volume <= 0;
-            audio.volume = volumePercentToGain(volume);
+            audio.volume = targetGain;
+            /* 同步影子 deck 音量：防止 Automix 预载/角色切换时 deckB 残留默认 1.0 或旧音量 */
+            try {
+                const shadow = getShadowAudio();
+                if (shadow && shadow !== audio) {
+                    shadow.muted = volume <= 0;
+                    if (crossfaderPhase() !== 'CROSSING') shadow.volume = targetGain;
+                }
+            } catch (e) { logCatch('audioEngine', e); }
             if (volumeBar) volumeBar.style.width = `${volume}%`;
             if (typeof window !== 'undefined' && window.Aria && typeof window.Aria.__syncBottomBarVolume === 'function') {
                 try { window.Aria.__syncBottomBarVolume(); } catch (e) { logCatch('audioEngine', e); }

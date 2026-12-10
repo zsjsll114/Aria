@@ -18,6 +18,7 @@ import { fetchSelfhostChorus } from './chorusApi.js';
 import { GEMINI_DEFAULT_MODEL, cleanApiBase, formatGeminiError, testGeminiConnection as testGeminiClient } from './aiClient.js';
 import { aiCacheCount, aiCacheGet, aiCacheSet, chorusCacheGet, chorusCacheSet } from './aiCache.js';
 import { buildEmotionSystemPrompt, buildAIRequest, extractAIStreamChunk, extractAIResponseText, computeEmotionWordQuota, enforceEmotionWordQuota } from '../core/aiAnalyzer.js';
+import { computeLineAcousticProfile, isInstrumentalTrack, modulateEmotionWordsWithSpectrum } from '../core/spectralEmotion.js';
 import { generateLineAnalyses } from '../core/proceduralLayout.js';
 import { registerAudioListener } from '../core/dualDeck.js';
 import { t } from '../core/i18n.js';
@@ -26,6 +27,7 @@ import { logInfo, logWarn, logError, logCatch } from './log.js';
 let _currentChorusSegments = [];
 let _fullChorusSegments = [];
 let _audioRhythm = null;
+let _audioSpectralProfile = [];
 
 const _hooks = {
     getAudio: () => (typeof document !== 'undefined' ? document.getElementById('audioPlayer') : null),
@@ -68,13 +70,46 @@ function _getAudioRhythm() {
     return _audioRhythm;
 }
 
-function _setChorusState(cur, full, rhythm) {
+function _setChorusState(cur, full, rhythm, spectralProfile) {
     _currentChorusSegments = Array.isArray(cur) ? cur : [];
     _fullChorusSegments = Array.isArray(full) ? full : [];
     _audioRhythm = rhythm || null;
+    if (spectralProfile !== undefined) {
+        _audioSpectralProfile = Array.isArray(spectralProfile) ? spectralProfile : [];
+    }
     if (typeof _hooks.setChorusState === 'function') {
         _hooks.setChorusState(_currentChorusSegments, _fullChorusSegments, _audioRhythm);
     }
+}
+
+function _isCurrentTrackInstrumental(lyricsInput) {
+    const lyr = lyricsInput !== undefined ? lyricsInput : (Array.isArray(state.lyrics) ? state.lyrics : []);
+    return isInstrumentalTrack({
+        songData: state.currentSongData,
+        lyrics: lyr,
+        spectralProfile: _audioSpectralProfile,
+    }).isInstrumental;
+}
+
+function _modulateEmotionWords(words, lyricsTextFallback) {
+    if (_isCurrentTrackInstrumental(Array.isArray(state.lyrics) && state.lyrics.length ? state.lyrics : lyricsTextFallback)) {
+        return [];
+    }
+    const base = enforceEmotionWordQuota(words, lyricsTextFallback !== undefined ? lyricsTextFallback : (state.lyrics || []));
+    if (!base.length) return [];
+    const liveLyrics = Array.isArray(state.lyrics) ? state.lyrics : [];
+    if (!liveLyrics.length) return base;
+    const chorusForMod = (_getCurrentChorus() && _getCurrentChorus().length > 0)
+        ? _getCurrentChorus()
+        : (_getFullChorus() || []);
+    return modulateEmotionWordsWithSpectrum(
+        base,
+        liveLyrics,
+        _audioSpectralProfile,
+        chorusForMod,
+        _getAudioRhythm(),
+        state.currentSongData
+    );
 }
 
 function _setPlaylistsHint(text) {
@@ -89,6 +124,18 @@ function _setPlaylistsHint(text) {
                 const chorusList = (_getFullChorus() && _getFullChorus().length > 0)
                     ? _getFullChorus()
                     : ((_getCurrentChorus() && _getCurrentChorus().length > 0) ? _getCurrentChorus() : []);
+                const acousticProfiles = _audioSpectralProfile.length >= 4
+                    ? computeLineAcousticProfile(state.lyrics || [], _audioSpectralProfile, chorusList, _getAudioRhythm())
+                    : [];
+                const acousticTagFor = (lineIdx) => {
+                    const p = acousticProfiles[lineIdx];
+                    if (!p) return '';
+                    const ePct = Math.round(p.vocalEnergy * 100);
+                    const rPct = Math.round(p.flux * 100);
+                    if (p.intensity >= 0.72) return `[PEAK E${ePct}/R${rPct}]`;
+                    if (p.intensity >= 0.52) return `[BEAT E${ePct}/R${rPct}]`;
+                    return '';
+                };
 
                 const isLineInChorus = (lineStartSec, lineEndSec) => {
                     if (!chorusList || chorusList.length === 0) return false;
@@ -137,8 +184,9 @@ function _setPlaylistsHint(text) {
                         if (!text.trim()) continue;
 
                         const inChorus = isLineInChorus(lineStart / 1000, lineEnd / 1000);
-                        /* 高潮区间内或单句时长 > 3秒标记为 ★，中等时长标记为 ◆ */
-                        const weight = inChorus ? '★[CHORUS]' : (duration > 3000 ? '★' : duration > 1500 ? '◆' : '');
+                        /* 高潮区间内或单句时长 > 3秒标记为 ★，中等时长标记为 ◆，附带频谱能量/节奏标注 */
+                        const aTag = acousticTagFor(i);
+                        const weight = inChorus ? `★[CHORUS]${aTag}` : (duration > 3000 ? `★${aTag}` : (duration > 1500 ? `◆${aTag}` : aTag));
                         lines.push(`L${i} ${weight ? `[${duration}ms]${weight} ${text}` : `[${duration}ms] ${text}`}`);
                     }
                     return lines.join('\n').substring(0, 6000);
@@ -152,7 +200,8 @@ function _setPlaylistsHint(text) {
                         const lineStartSec = (l.start || 0) > 1000 ? l.start / 1000 : (l.start || 0);
                         const lineEndSec = (l.end || 0) > 1000 ? l.end / 1000 : (l.end || 0);
                         const inChorus = isLineInChorus(lineStartSec, lineEndSec);
-                        const tag = inChorus ? '★[CHORUS] ' : '';
+                        const aTag = acousticTagFor(i);
+                        const tag = inChorus ? `★[CHORUS]${aTag} ` : (aTag ? `${aTag} ` : '');
                         lines.push(`L${i} ${tag}${text}`);
                     }
                     return lines.join('\n').substring(0, 6000);
@@ -356,7 +405,7 @@ function _setPlaylistsHint(text) {
                 const applyQuota = (obj) => {
                     if (!obj || typeof obj !== 'object') return obj;
                     if (!Array.isArray(obj.emotion_words)) return obj;
-                    return { ...obj, emotion_words: enforceEmotionWordQuota(obj.emotion_words, lyricsText || '') };
+                    return { ...obj, emotion_words: _modulateEmotionWords(obj.emotion_words, lyricsText || '') };
                 };
                 /* 检查内存缓存（手动触发时跳过缓存） */
                 if (!forceRefresh && state.aiThemeCache[cacheKey]) {
@@ -805,8 +854,8 @@ function _setPlaylistsHint(text) {
                                 line: typeof ew.line === 'number' ? ew.line : null
                             });
                         }
-                        themeObj.emotion_words = enforceEmotionWordQuota(cleanedWords, lyricsText || '');
-                        logInfo('settingsPanel', '[AI清洗] emotion_words 清洗+配额后:', themeObj.emotion_words.length, '条（原' + rawCount + '条）');
+                        themeObj.emotion_words = _modulateEmotionWords(cleanedWords, lyricsText || '');
+                        logInfo('settingsPanel', '[AI清洗] emotion_words 清洗+频谱节奏调制后:', themeObj.emotion_words.length, '条（原' + rawCount + '条）');
                     }
 
 /* ★ 情感词「流式提前上色」：第一路请求还在流式传输时，用「补全 JSON 括号」的容错解析
@@ -838,7 +887,7 @@ function _tryParseStreamEmotionWords(raw) {
 }
 function _scheduleStreamEmotion(content) {
     if (!_emotionStreamGate || _emotionStreamTimer || !content || !content.trim()) return;
-    if (computeEmotionWordQuota(_emotionStreamLyrics).max === 0) return;
+    if (_isCurrentTrackInstrumental(_emotionStreamLyrics) || computeEmotionWordQuota(_emotionStreamLyrics).max === 0) return;
     _emotionStreamTimer = setTimeout(() => {
         _emotionStreamTimer = null;
         if (!_emotionStreamGate) return;
@@ -846,9 +895,9 @@ function _scheduleStreamEmotion(content) {
             const words = _tryParseStreamEmotionWords(content.trim());
             if (!words || !words.length) return;
             const normRaw = words
-                .map(w => (typeof w === 'string' ? { word: w, color: normalizeEmotionColor('#ff2a6d') } : { word: w && w.word, color: normalizeEmotionColor((w && w.color) || '#ff2a6d') }))
+                .map(w => (typeof w === 'string' ? { word: w, color: normalizeEmotionColor('#ff2a6d') } : { word: w && w.word, color: normalizeEmotionColor((w && w.color) || '#ff2a6d'), line: typeof (w && w.line) === 'number' ? w.line : null }))
                 .filter(w => w.word && String(w.word).trim());
-            const norm = enforceEmotionWordQuota(normRaw, _emotionStreamLyrics);
+            const norm = _modulateEmotionWords(normRaw, _emotionStreamLyrics);
             if (!norm.length) return;
             const sig = `${norm.length}:${norm[0].word}`;
             if (sig === _emotionStreamSig) return;
@@ -970,46 +1019,85 @@ function ensureEmotionWordStyle() {
 .word, .word.word-emotion, .word.word-emotion > span:last-child { overflow: visible !important; contain: none !important; }
 .width-wrap { overflow: visible !important; }
 
-/* 逐字歌词：情感词仅在【当前高亮行、且被逐字高亮扫到的词】上显示情感色，非高亮行完全隐藏 */
-.word.word-emotion > span:last-child { color: inherit; opacity: 1; text-shadow: none; transition: color 0.3s ease, opacity 0.3s ease, text-shadow 0.3s ease; }
-.word.word-emotion .word-highlight { color: var(--highlight-color, #fff) !important; transition: color 0.3s ease; }
-.word.word-emotion { overflow: visible !important; }
-.word.word-emotion .word-highlight { contain: none !important; }
-
-/* 仅高亮行中已被扫到的情感词亮起（★ 性能优化：精简为双层紧凑发光，杜绝多层高斯模糊掉帧。
-   注意：will-change/translateZ 合成层提升只保留在词云模式——该模式整页 3D zoom 补间
-   需要独立栅格层才不会每帧重绘模糊；其余模式每次切行都创建/销毁合成层（层 churn）
-   反而引入微卡顿，纯 text-shadow 即可） */
-.line.active .word.word-emotion.active > span:last-child {
-    color: var(--emotion-color) !important;
-    opacity: 1 !important;
-    text-shadow: 0 0 var(--emotion-glow, 8px) var(--emotion-color),
-                 0 0 calc(var(--emotion-glow, 8px) * 1.6) var(--emotion-color) !important;
+/* 逐字歌词：未高亮底层完全继承普通词颜色与发光（浅色模式保留柔和白晕、深色模式与普通词一致），
+   不再写 text-shadow:none 导致情感词在扫过前“缺发光”；高亮色与情感色光晕挂在 .word-highlight 上随 --reveal 从左到右平滑晕染 */
+.word.word-emotion > span:last-child {
+    color: inherit;
+    opacity: 1;
+    text-shadow: inherit;
+    transition: opacity 0.22s ease;
 }
-.line.active .word.word-emotion.active .word-highlight {
-    color: var(--emotion-color) !important;
-    text-shadow: none !important;
+.word.word-emotion { overflow: visible !important; }
+.word.word-emotion > .word-highlight {
+    left: -0.5em;
+    width: calc(100% + 1.0em);
+    padding-left: 0.5em;
+    padding-right: 0.5em;
+    overflow: visible !important;
     contain: none !important;
+    color: var(--highlight-color, #fff) !important;
+    transition: color 0.25s ease, text-shadow 0.25s ease;
+}
+
+/* 逐字扫过情感词（深色模式）：纯同色柔和渐变光晕，随频谱节奏倍率 --emotion-glow-scale 动态呼吸 */
+.line.active .word.word-emotion > .word-highlight {
+    color: var(--emotion-color) !important;
+    text-shadow:
+        0 1px 2px rgba(0, 0, 0, 0.28),
+        0 0 calc(var(--emotion-glow, 10px) * var(--emotion-glow-scale, 1) * 0.85) color-mix(in srgb, var(--emotion-color) 55%, transparent),
+        0 0 calc(var(--emotion-glow, 10px) * var(--emotion-glow-scale, 1) * 1.7) color-mix(in srgb, var(--emotion-color) 26%, transparent) !important;
+}
+
+/* 逐字扫过情感词（浅色模式）：纯同色柔和扩散光晕 + 略加深高饱字芯形成自然明暗层次（无白边描框） */
+html#ariaRoot[data-aria-mod-mode="light"] .line.active .word.word-emotion > .word-highlight,
+body.light-theme .line.active .word.word-emotion > .word-highlight {
+    color: color-mix(in srgb, var(--emotion-color) 76%, #14101f 24%) !important;
+    text-shadow:
+        0 0 calc(var(--emotion-glow, 10px) * var(--emotion-glow-scale, 1) * 0.9) color-mix(in srgb, var(--emotion-color) 52%, transparent),
+        0 0 calc(var(--emotion-glow, 10px) * var(--emotion-glow-scale, 1) * 1.85) color-mix(in srgb, var(--emotion-color) 26%, transparent) !important;
+}
+
+/* 整词完全扫过后隐去底层未高亮白晕，防止底影透出混浊情感色光 */
+.line.active .word.word-emotion.word-done > span:last-child {
+    opacity: 0 !important;
 }
 
 /* ★ 词云模式特化性能保障：词云画布整屏逐帧进行 3D 摄像机与 zoom 补间，
    发光收敛为轻量单层 + 独立合成层（translateZ），避免 Skia 每帧对模糊文本重栅格 */
-.view-wordcloud .line.active .word.word-emotion.active > span:last-child {
-    text-shadow: 0 0 8px var(--emotion-color) !important;
+.view-wordcloud .line.active .word.word-emotion > .word-highlight {
+    text-shadow:
+        0 0 9px color-mix(in srgb, var(--emotion-color) 58%, transparent) !important;
     will-change: transform, opacity;
     transform: translateZ(0);
 }
 
-/* 纯文本歌词：情感词仅在当前高亮行显示，离开高亮行即恢复普通色 */
-.lrc-emotion-word { color: inherit; opacity: 1; text-shadow: none; transition: opacity 0.3s ease, text-shadow 0.3s ease, color 0.3s ease; font-weight: inherit; overflow: visible !important; }
+/* 纯文本歌词：未高亮行完全继承普通词样式与发光，进入当前高亮行后呈现清晰情感色与光晕 */
+.lrc-emotion-word {
+    color: inherit;
+    opacity: 1;
+    text-shadow: inherit;
+    transition: opacity 0.25s ease, text-shadow 0.25s ease, color 0.25s ease;
+    font-weight: inherit;
+    overflow: visible !important;
+}
 .line.active .lrc-emotion-word {
     color: var(--emotion-color) !important;
     opacity: 1 !important;
-    text-shadow: 0 0 var(--emotion-glow, 8px) var(--emotion-color),
-                 0 0 calc(var(--emotion-glow, 8px) * 1.6) var(--emotion-color) !important;
+    text-shadow:
+        0 1px 2px rgba(0, 0, 0, 0.28),
+        0 0 calc(var(--emotion-glow, 10px) * var(--emotion-glow-scale, 1) * 0.85) color-mix(in srgb, var(--emotion-color) 55%, transparent),
+        0 0 calc(var(--emotion-glow, 10px) * var(--emotion-glow-scale, 1) * 1.7) color-mix(in srgb, var(--emotion-color) 26%, transparent) !important;
+}
+html#ariaRoot[data-aria-mod-mode="light"] .line.active .lrc-emotion-word,
+body.light-theme .line.active .lrc-emotion-word {
+    color: color-mix(in srgb, var(--emotion-color) 76%, #14101f 24%) !important;
+    text-shadow:
+        0 0 calc(var(--emotion-glow, 10px) * var(--emotion-glow-scale, 1) * 0.9) color-mix(in srgb, var(--emotion-color) 52%, transparent),
+        0 0 calc(var(--emotion-glow, 10px) * var(--emotion-glow-scale, 1) * 1.85) color-mix(in srgb, var(--emotion-color) 26%, transparent) !important;
 }
 .view-wordcloud .line.active .lrc-emotion-word {
-    text-shadow: 0 0 8px var(--emotion-color) !important;
+    text-shadow:
+        0 0 9px color-mix(in srgb, var(--emotion-color) 58%, transparent) !important;
     will-change: transform, opacity;
     transform: translateZ(0);
 }
@@ -1038,6 +1126,7 @@ function ensureEmotionWordStyle() {
                 mainScroll.querySelectorAll('.word-emotion').forEach(el => {
                     el.classList.remove('word-emotion');
                     el.style.removeProperty('--emotion-color');
+                    el.style.removeProperty('--emotion-glow-scale');
                 });
                 mainScroll.querySelectorAll('.lrc-emotion-word').forEach(el => {
                     const parent = el.parentNode;
@@ -1051,6 +1140,11 @@ function ensureEmotionWordStyle() {
                     delete el.dataset.emotionProcessed;
                 });
 
+                if (_isCurrentTrackInstrumental()) {
+                    logInfo('settingsPanel', '[EmotionWord] 检测到纯音乐/无实质歌词，跳过情感词着色');
+                    return;
+                }
+
                 if (!state.aiEmotionWords || aiEmotionWords.length === 0) {
                     logInfo('settingsPanel', '[EmotionWord] state.aiEmotionWords为空，跳过应用');
                     return;
@@ -1060,10 +1154,16 @@ function ensureEmotionWordStyle() {
                 /* 情感词组计数器，用于标记同一情感词的多个 word 元素（整组同时激活） */
                 let emotionGroupCounter = 0;
 
-                /* 构建查找表：word → color，按词长度降序排列（优先匹配长词） */
+                /* 构建查找表：word → color + 目标声学爆发行（lines），按词长度降序排列（优先匹配长词） */
                 const emotionEntries = state.aiEmotionWords
                     .filter(ew => ew.word && ew.color)
-                    .map(ew => ({ word: ew.word, color: ew.color, line: typeof ew.line === 'number' ? ew.line : null }))
+                    .map(ew => ({
+                        word: ew.word,
+                        color: ew.color,
+                        line: typeof ew.line === 'number' ? ew.line : null,
+                        lineSet: Array.isArray(ew.lines) && ew.lines.length > 0 ? new Set(ew.lines) : null,
+                        glowScale: Number.isFinite(ew.glowScale) ? ew.glowScale : 1,
+                    }))
                     .sort((a, b) => b.word.length - a.word.length);
                 if (emotionEntries.length === 0) {
                     logInfo('settingsPanel', '[EmotionWord] emotionEntries为空（过滤后无有效条目），跳过应用');
@@ -1132,8 +1232,9 @@ function ensureEmotionWordStyle() {
                     }
                     if (!fullText) continue;
 
-                    for (const { word, color } of emotionEntries) {
+                    for (const { word, color, lineSet, glowScale } of emotionEntries) {
                         if (!word) continue;
+                        if (lineSet && !lineSet.has(lineIdx)) continue;
 
                         /* 在当前行内查找匹配位置（带词边界检查，大小写不敏感匹配） */
                         const isLatin = isLatinWord(word);
@@ -1201,6 +1302,7 @@ function ensureEmotionWordStyle() {
                                         }
                                     }
                                     wordEl.style.setProperty('--emotion-color', color);
+                                    wordEl.style.setProperty('--emotion-glow-scale', String(glowScale));
                                     wordEl.classList.add('word-emotion');
                                     wordEl.dataset.emotionGroup = groupIdx;
                                 }
@@ -1219,10 +1321,15 @@ function ensureEmotionWordStyle() {
                     if (origEl.dataset.emotionProcessed) return;
                     origEl.dataset.emotionProcessed = 'true';
 
+                    const lineParent = origEl.closest('.line');
+                    const domLineIdx = lineParent && lineParent.dataset && lineParent.dataset.index !== undefined
+                        ? Number(lineParent.dataset.index)
+                        : elIdx;
                     let html = origEl.innerHTML;
                     /* 按词长度降序处理，优先匹配长词（避免短词破坏长词匹配） */
-                    for (const { word, color } of emotionEntries) {
+                    for (const { word, color, lineSet, glowScale } of emotionEntries) {
                         if (!word) continue;
+                        if (lineSet && Number.isFinite(domLineIdx) && !lineSet.has(domLineIdx)) continue;
 
                         const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
                         /* 使用空格分词的语言（拉丁/西里尔/希腊等）用 \b 词边界，避免 love 匹配到 Glover；中文直接匹配 */
@@ -1237,7 +1344,7 @@ function ensureEmotionWordStyle() {
                             const lastGt = before.lastIndexOf('>');
                             if (lastLt > lastGt) return match; /* 在标签内，跳过 */
                             replaced = true;
-                            return `<span class="lrc-emotion-word" style="--emotion-color: ${color};">${match}</span>`;
+                            return `<span class="lrc-emotion-word" style="--emotion-color: ${color}; --emotion-glow-scale: ${glowScale};">${match}</span>`;
                         });
                     }
                     origEl.innerHTML = html;
@@ -1473,7 +1580,7 @@ async function triggerAiAnalysisIfNeeded(opts) {
     const curLyricsText = getLyricsTextForAI();
     const withQuota = (raw) => {
         if (!raw || typeof raw !== 'object' || !Array.isArray(raw.emotion_words)) return raw;
-        return { ...raw, emotion_words: enforceEmotionWordQuota(raw.emotion_words, curLyricsText) };
+        return { ...raw, emotion_words: _modulateEmotionWords(raw.emotion_words, curLyricsText) };
     };
 
     /* 1. 优先校验内存缓存 */
@@ -1571,8 +1678,21 @@ async function detectChorus(audioUrl) {
     chorusDetectionAbort = myAbort;
 
     /* 清除旧标记 */
-    _setChorusState([], [], null);
+    _setChorusState([], [], null, []);
     renderChorusMarkers();
+
+    /* 频谱与高潮更新后，联动重新调制当前情感词使其贴合真实节奏与声学峰值 */
+    const refreshEmotionWithSpectrum = () => {
+        const rawSource = (state.currentAiTheme && Array.isArray(state.currentAiTheme.emotion_words) && state.currentAiTheme.emotion_words.length)
+            ? state.currentAiTheme.emotion_words
+            : (Array.isArray(state.aiEmotionWords) ? state.aiEmotionWords : []);
+        if (!rawSource.length) return;
+        const modulated = _modulateEmotionWords(rawSource);
+        state.aiEmotionWords = modulated;
+        applyEmotionWordColors.__t = 0;
+        applyEmotionWordColors();
+        logInfo('settingsPanel', `[EmotionWord] 频谱节奏联动刷新完成 (${modulated.length} 词)`);
+    };
 
     /* 使用歌曲信息作为缓存 key（audio URL 可能变化） */
     const songData = state.currentSongData || null;
@@ -1584,20 +1704,26 @@ async function detectChorus(audioUrl) {
         ? audioElNow.duration
         : (songData && songData.duration ? (songData.duration > 600 ? songData.duration / 1000 : songData.duration) : 0);
 
-    /* 先查缓存（★ 修复旧版 cached._getFullChorus() TypeError 导致缓存命中静默失败的 bug） */
+    /* 先查缓存（v6：包含酷狗优先 + FFT 频谱边界精校 + 0.5s spectralProfile） */
     try {
         const cached = await chorusCacheGet(cacheKey);
-        if (cached && Array.isArray(cached.chorusSegments) && cached.chorusSegments.length > 0 && cached.engineVersion >= 5) {
+        if (cached && Array.isArray(cached.chorusSegments) && cached.chorusSegments.length > 0 && cached.engineVersion >= 6) {
             if (myAbort.aborted) return;
-            _setChorusState(cached.chorusSegments, cached.fullChorusSegments || [], cached.rhythm || null);
+            _setChorusState(
+                cached.chorusSegments,
+                cached.fullChorusSegments || [],
+                cached.rhythm || null,
+                Array.isArray(cached.spectralProfile) ? cached.spectralProfile : []
+            );
             renderChorusMarkers();
-            logInfo('settingsPanel', '[Chorus] 命中 v5 缓存，跳过检测:', _getCurrentChorus().length, '个高潮段落',
+            refreshEmotionWithSpectrum();
+            logInfo('settingsPanel', '[Chorus] 命中 v6 缓存，跳过检测:', _getCurrentChorus().length, '个高潮段落',
                 _getAudioRhythm() ? `BPM=${_getAudioRhythm().bpm}` : '');
             return;
         }
     } catch (e) { logCatch('settingsPanel', e); }
 
-    /* ★ 阶段 1（秒级出标）：并行拉取本机自建官方副歌/高潮接口（网易云 /song/chorus、酷狗 /song/climax）
+    /* ★ 阶段 1（秒级出标）：并行拉取本机自建官方副歌/高潮接口（酷狗 /song/climax 优先、网易云 /song/chorus 兜底）
        与歌词重复副歌分析，不必等整首歌音频解码完毕即可先标出高精度高潮段！ */
     const liveLyrics = Array.isArray(state.lyrics) ? state.lyrics : [];
     const lyricSegs = detectChorusFromLyrics(liveLyrics, knownDurSec);
@@ -1620,7 +1746,7 @@ async function detectChorus(audioUrl) {
             `${formatTime(s.start * 1000)}-${formatTime(s.end * 1000)}`).join(', '));
     }
 
-    /* 尝试获取低音质 URL 进行声学验证与 BPM 提取 */
+    /* 尝试获取低音质 URL 进行声学验证、FFT 频谱边界精校与 BPM 提取 */
     let analysisUrl = audioUrl;
     try {
         const lowQUrl = await getLowQualityAudioUrl();
@@ -1641,12 +1767,14 @@ async function detectChorus(audioUrl) {
         const finalLyricSegs = latestLyrics.length !== liveLyrics.length
             ? detectChorusFromLyrics(latestLyrics, finalDur)
             : lyricSegs;
+        const spectralProfile = Array.isArray(result && result.spectralProfile) ? result.spectralProfile : [];
 
         const isAcousticFallback = Boolean(result && result.isFallback);
         const fused = fuseChorusSources({
             selfhostSegments: selfhostSegs,
             lyricSegments: finalLyricSegs,
             acousticSegments: isAcousticFallback ? [] : (result.chorusSegments || []),
+            spectralProfile,
             lyrics: latestLyrics,
             durationSec: finalDur,
         });
@@ -1663,21 +1791,24 @@ async function detectChorus(audioUrl) {
             /* 存储完整高潮数据（所有中高能量段，未限制覆盖率，用于 AI 分析） */
             (result.allSegments || []).filter(s => s.label >= 1),
             /* ★ BPM/节拍特征（folia 方案：FFT 节奏信息），供程序化排版调制能量 */
-            result.rhythm || null
+            result.rhythm || null,
+            spectralProfile
         );
         renderChorusMarkers();
+        refreshEmotionWithSpectrum();
 
-        /* 写入 v5 缓存（绝不缓存 timeline-fallback 估算结果，确保下次有机会命中自建/歌词/真实声学） */
+        /* 写入 v6 缓存（绝不缓存 timeline-fallback 估算结果，确保下次有机会命中自建/歌词/真实声学） */
         if ((finalSegs.length > 0 && finalSource !== 'timeline-fallback') || _getAudioRhythm()) {
             chorusCacheSet(cacheKey, {
-                engineVersion: 5,
+                engineVersion: 6,
                 source: finalSource,
                 chorusSegments: _getCurrentChorus(),
                 fullChorusSegments: _getFullChorus(),
                 duration: finalDur,
                 rhythm: _getAudioRhythm(),
+                spectralProfile,
             });
-            logInfo('settingsPanel', `[Chorus] 已缓存高潮数据(${finalSource}):`, cacheKey);
+            logInfo('settingsPanel', `[Chorus] 已缓存 v6 高潮+频谱数据(${finalSource}):`, cacheKey);
         }
 
         if (_getAudioRhythm() && _getAudioRhythm().bpm) {
@@ -1734,9 +1865,10 @@ function renderChorusMarkers() {
     for (const seg of _getCurrentChorus()) {
         const left = Math.max(0, Math.min(100, (seg.start / duration) * 100));
         const width = Math.max(0.8, Math.min(100 - left, ((seg.end - seg.start) / duration) * 100));
-        const srcTag = seg.source === 'selfhost-netease' ? ' · 网易云官方'
-            : seg.source === 'selfhost-kugou' ? ' · 酷狗官方'
-            : seg.source === 'lyrics+acoustic' ? ' · 歌词+声学融合'
+        const hasFftRefined = typeof seg.reason === 'string' && seg.reason.includes('FFT');
+        const srcTag = seg.source === 'selfhost-kugou' ? (hasFftRefined ? ' · 酷狗官方+FFT精校' : ' · 酷狗官方')
+            : seg.source === 'selfhost-netease' ? (hasFftRefined ? ' · 网易云官方+FFT精校' : ' · 网易云官方')
+            : seg.source === 'lyrics+acoustic' ? ' · 歌词+FFT融合'
             : seg.source === 'lyrics-repetition' ? ' · 歌词复现'
             : seg.source === 'timeline-fallback' ? ' · 结构估算'
             : '';

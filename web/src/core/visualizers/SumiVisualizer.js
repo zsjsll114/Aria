@@ -714,6 +714,7 @@ export class SumiVisualizer extends VisualizerBase {
     }
 
     onUpdate(timeMs, _timeSec, activeIdx) {
+        if (this._posterLocked) return;
         if (activeIdx >= 0 && activeIdx !== this._activeRenderedIdx) {
             this._linePanOffset = Math.max(0, activeIdx) * 0.11;
             this._renderActiveLine(activeIdx, true);
@@ -787,6 +788,118 @@ export class SumiVisualizer extends VisualizerBase {
         }
         this._audioSmooth += (energy - this._audioSmooth) * 0.14;
         return this._audioSmooth;
+    }
+
+    _renderCurrentFrame() {
+        if (!this._renderer) return;
+        this._renderer.render({
+            time: this._elapsed || 1.2,
+            dt: 0.016,
+            audio: this._audioSmooth || 0.18,
+            bleed: this.opts.sumiBleed,
+            gold: this.opts.sumiGold,
+            landscape: this.opts.sumiLandscape,
+            palette: this._palette,
+            pointerX: this._ptrSmoothX || 0.5,
+            pointerY: this._ptrSmoothY || 0.5,
+            scrollPan: this._scrollPan || 0,
+        });
+    }
+
+    /** 海报抓帧前将浮墨锁定到目标句并拉满实色墨迹（规避 background-clip:text 与入场动画导致缺字/串行） */
+    stageForPoster(targetLineIndex) {
+        if (!this.viewContainer || !this._scrollEl) return null;
+        this._posterLocked = true;
+        const prevIdx = this._activeRenderedIdx;
+        const idx = (Number.isInteger(targetLineIndex) && targetLineIndex >= 0 && targetLineIndex < this.lines.length)
+            ? targetLineIndex
+            : Math.max(0, Math.min(this.lines.length - 1, Number(this.activeLineIndex) || 0));
+
+        this._linePanOffset = Math.max(0, idx) * 0.11;
+        this._scrollPan = this._linePanOffset;
+        this._activeRenderedIdx = -1;
+        this._renderActiveLine(idx, false);
+
+        const cs = typeof getComputedStyle === 'function' ? getComputedStyle(this.viewContainer) : null;
+        const litColor = (cs && cs.getPropertyValue('--sumi-lit').trim()) || '#1c1917';
+        const emoColor = (cs && cs.getPropertyValue('--sumi-emotion').trim()) || litColor;
+
+        const savedUnits = [];
+        for (const u of this._scrollEl.querySelectorAll('.sumi-unit')) {
+            const isEmo = u.classList.contains('is-emotion');
+            const inkCol = isEmo ? emoColor : litColor;
+            savedUnits.push([
+                u,
+                u.style.color,
+                u.style.webkitTextFillColor,
+                u.style.backgroundImage,
+                u.style.webkitBackgroundClip,
+                u.style.backgroundClip,
+                u.style.animation,
+                u.style.opacity,
+                u.style.transform,
+            ]);
+            u.classList.add('is-lit');
+            u.classList.remove('is-inking');
+            u.style.setProperty('--ink-p', '116%');
+            u.style.animation = 'none';
+            u.style.opacity = '1';
+            u.style.transform = 'none';
+            u.style.backgroundImage = 'none';
+            u.style.webkitBackgroundClip = 'border-box';
+            u.style.backgroundClip = 'border-box';
+            u.style.color = inkCol;
+            u.style.webkitTextFillColor = inkCol;
+        }
+        const savedMisc = [];
+        for (const m of this._scrollEl.querySelectorAll('.sumi-poem-sub, .sumi-foot-rule, .sumi-seal-stamp')) {
+            savedMisc.push([m, m.style.animation, m.style.opacity]);
+            m.style.animation = 'none';
+            m.style.opacity = '1';
+        }
+        /* SVG 内联在 foreignObject 中容易丢失 var(--sumi-seal) 继承，临时将朱砂印章解析为实色 hex */
+        const sealCol = (cs && cs.getPropertyValue('--sumi-seal').trim()) || '#b93b2e';
+        const sealInk = (cs && cs.getPropertyValue('--sumi-seal-ink').trim()) || '#f7f3ea';
+        const savedSvgAttrs = [];
+        for (const rect of this._scrollEl.querySelectorAll('.sumi-seal-svg rect')) {
+            const fill = rect.getAttribute('fill');
+            const stroke = rect.getAttribute('stroke');
+            savedSvgAttrs.push([rect, fill, stroke]);
+            if (fill && fill.includes('var(--sumi-seal)')) rect.setAttribute('fill', sealCol);
+            if (stroke && stroke.includes('var(--sumi-seal-ink)')) rect.setAttribute('stroke', sealInk);
+        }
+        for (const t of this._scrollEl.querySelectorAll('.sumi-seal-char')) {
+            savedSvgAttrs.push([t, t.getAttribute('fill'), null]);
+            t.setAttribute('fill', sealInk);
+        }
+        this._renderCurrentFrame();
+
+        return () => {
+            this._posterLocked = false;
+            for (const [node, prevFill, prevStroke] of savedSvgAttrs) {
+                if (prevFill != null) node.setAttribute('fill', prevFill);
+                else node.removeAttribute('fill');
+                if (prevStroke != null) node.setAttribute('stroke', prevStroke);
+            }
+            for (const [u, col, fill, bg, wkClip, stdClip, anim, op, tf] of savedUnits) {
+                u.style.color = col;
+                u.style.webkitTextFillColor = fill;
+                u.style.backgroundImage = bg;
+                u.style.webkitBackgroundClip = wkClip;
+                u.style.backgroundClip = stdClip;
+                u.style.animation = anim;
+                u.style.opacity = op;
+                u.style.transform = tf;
+            }
+            for (const [m, anim, op] of savedMisc) {
+                m.style.animation = anim;
+                m.style.opacity = op;
+            }
+            this._activeRenderedIdx = -1;
+            const restoreIdx = (Number.isInteger(prevIdx) && prevIdx >= 0 && prevIdx < this.lines.length)
+                ? prevIdx : this.activeLineIndex;
+            if (restoreIdx >= 0) this._renderActiveLine(restoreIdx, false);
+        };
     }
 
     start() {

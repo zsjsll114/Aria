@@ -64,7 +64,7 @@ export const SETTINGS_NAV = [
     },
     {
       tab: 'performance', label: '性能与存储', labelEn: 'Performance & Storage',
-      keywords: '性能 降级 帧率 特效 动效强度 渲染缩放 调试 fps gpu 硬件 数据 备份 恢复 迁移 自动备份 存储空间 缓存清理 backup cache storage',
+      keywords: '性能 降级 帧率 特效 动效强度 渲染缩放 调试 fps gpu 硬件 游戏 掉帧 休眠 省电 遮挡 桌面歌词 数据 备份 恢复 迁移 自动备份 存储空间 缓存清理 backup cache storage game hibernate',
     },
     {
       tab: 'about', label: '快捷键与关于', labelEn: 'Shortcuts & About',

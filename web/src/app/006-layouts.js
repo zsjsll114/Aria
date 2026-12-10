@@ -25,7 +25,7 @@ Aria.__setSongView = function (mode) {
 
 Aria.__applySongViewTo = function (el, enabled) {
     if (!el) return;
-    if (enabled === false || Aria.__songView !== 'grid') {
+    if (enabled === false || Aria.__songView !== 'grid' || el.classList.contains('pl-detail-enhanced')) {
         el.classList.remove('song-grid-view');
         return;
     }
@@ -37,7 +37,7 @@ Aria.__applySongViewTo = function (el, enabled) {
 
 Aria.__clearSongView = function (el, resetScroll = true) {
     if (!el) return;
-    el.classList.remove('song-grid-view');
+    el.classList.remove('song-grid-view', 'is-song-gallery-active');
     if (resetScroll) el.scrollTop = 0;
 };
 

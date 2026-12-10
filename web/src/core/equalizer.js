@@ -953,8 +953,8 @@ export async function initEqAudioGraph() {
         node.connect(state.audioCtx.destination);
         try {
             window.playerAudioAnalyser = state.audioCtx.createAnalyser();
-            window.playerAudioAnalyser.fftSize = 128;
-            window.playerAudioAnalyser.smoothingTimeConstant = 0.8;
+            window.playerAudioAnalyser.fftSize = 256;
+            window.playerAudioAnalyser.smoothingTimeConstant = 0.62;
             node.connect(window.playerAudioAnalyser);
         } catch (ae) { logCatch('eq', ae); }
         state.eqInited = true;

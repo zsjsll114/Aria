@@ -10,6 +10,8 @@ import { logCatch } from '../services/log.js';
 import { registerSettingsHook } from '../core/settingsRegistry.js';
 
 (function () {
+  /* 动态壁纸镜像窗绝不向桌面歌词写状态或争夺窗口控制权 */
+  if (typeof window !== 'undefined' && /[?&]wallpaper=1(?:&|$)/.test(window.location.search || '')) return;
   const btn = document.getElementById('desktopLyricsBtn');
   if (!btn) return;
 

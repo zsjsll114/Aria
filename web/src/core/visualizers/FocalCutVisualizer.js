@@ -395,6 +395,7 @@ export class FocalCutVisualizer extends VisualizerBase {
   }
 
   onUpdate(timeMs, _timeSec, activeIdx) {
+    if (this._posterLocked) return;
     if (!this.walls.length || !this.viewContainer) return;
 
     const lineIdx = activeIdx >= 0 ? activeIdx : 0;
@@ -605,33 +606,65 @@ export class FocalCutVisualizer extends VisualizerBase {
   /** 海报抓帧前将当前墙/目标行定格到电影级清晰构图 */
   stageForPoster(targetLineIndex) {
     if (!this.viewContainer || !this.walls.length) return null;
+    this._posterLocked = true;
     const prevIdx = this.activeLineIndex;
     const idx = (Number.isInteger(targetLineIndex) && targetLineIndex >= 0 && targetLineIndex < this.lines.length)
       ? targetLineIndex
       : Math.max(0, prevIdx);
     const wallIdx = this.lineToWall.has(idx) ? this.lineToWall.get(idx) : 0;
     const wall = this.walls[wallIdx] || this.walls[0];
-    if (!wall) return null;
+    if (!wall) {
+      this._posterLocked = false;
+      return null;
+    }
 
     this._mountWall(wall, false);
     const savedSplit = this.viewContainer.classList.contains('is-split');
     this.viewContainer.classList.remove('is-split');
 
+    const cs = typeof getComputedStyle === 'function' ? getComputedStyle(this.viewContainer) : null;
+    const litColor = (cs && cs.getPropertyValue('--fc-lit').trim()) || '#ffffff';
+    const accentColor = (cs && cs.getPropertyValue('--fc-accent').trim()) || litColor;
+
+    const savedLines = [];
     const activeLine = wall.lines.find(l => l.lineIndex === idx) || wall.lines[0];
     for (const lr of this._lineRefs) {
       const isCur = lr.lineIndex === idx;
       if (lr.mLine) {
+        savedLines.push([lr.mLine, lr.mLine.style.opacity, lr.mLine.style.filter]);
         lr.mLine.classList.toggle('is-current', isCur);
         lr.mLine.classList.toggle('is-past-line', false);
+        if (isCur) {
+          lr.mLine.style.opacity = '1';
+          lr.mLine.style.filter = 'none';
+        }
       }
     }
+    const savedUnits = [];
     for (const ref of this._unitRefs) {
       if (!ref.mEl) continue;
       const onCur = ref.lineIndex === idx;
+      savedUnits.push([
+        ref.mEl,
+        ref.mEl.style.color,
+        ref.mEl.style.textShadow,
+        ref.mEl.style.getPropertyValue('--fc-r'),
+      ]);
       ref.mEl.classList.toggle('is-unlit', !onCur);
-      ref.mEl.classList.toggle('is-active', false);
+      ref.mEl.classList.toggle('is-active', onCur);
       ref.mEl.classList.toggle('is-past', onCur);
       ref.mEl.style.setProperty('--fc-p', onCur ? '100%' : '0%');
+      if (onCur) {
+        const isEmo = Boolean(ref.isEmotion || ref.mEl.classList.contains('is-emotion'));
+        ref.mEl.style.setProperty('--fc-r', '-0.26em');
+        /* domSnapshot 不序列化 ::after 伪元素上的 var(--fc-p)，直接将高亮色写到宿主字符元素，确保海报当前句100%锐利高亮 */
+        ref.mEl.style.color = isEmo ? accentColor : litColor;
+        ref.mEl.style.textShadow = isEmo ? `0 0 14px ${accentColor}` : 'none';
+      } else {
+        ref.mEl.style.removeProperty('--fc-r');
+        ref.mEl.style.color = '';
+        ref.mEl.style.textShadow = '';
+      }
     }
 
     const vw = this.viewContainer.clientWidth || 1280;
@@ -650,6 +683,17 @@ export class FocalCutVisualizer extends VisualizerBase {
     }
 
     return () => {
+      this._posterLocked = false;
+      for (const [el, op, flt] of savedLines) {
+        el.style.opacity = op;
+        el.style.filter = flt;
+      }
+      for (const [el, col, sh, fcR] of savedUnits) {
+        el.style.color = col;
+        el.style.textShadow = sh;
+        if (fcR) el.style.setProperty('--fc-r', fcR);
+        else el.style.removeProperty('--fc-r');
+      }
       if (savedSplit) this.viewContainer.classList.add('is-split');
       try {
         const audioEl = typeof document !== 'undefined' ? document.getElementById('audioPlayer') : null;

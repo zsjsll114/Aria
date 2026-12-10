@@ -250,6 +250,102 @@ function _estimateTempo(frames, hopSize, sampleRate) {
     };
 }
 
+/**
+ * ★ 0.5 秒粒度频谱画像（复用 16-band STFT 帧，零额外 FFT 开销）：
+ * 输出 { time, energy, vocalEnergy, flux, brightness }（均归一至 [0, 1]），
+ * 供高潮边界 FFT 精校与「频谱-节奏联动情感词」使用。
+ * @param {Array<any>} frames
+ * @param {number} hopSize
+ * @param {number} sampleRate
+ * @param {number} duration
+ * @returns {Array<{time:number,energy:number,vocalEnergy:number,flux:number,brightness:number}>}
+ */
+function _buildSpectralProfile(frames, hopSize, sampleRate, duration) {
+    var n = frames ? frames.length : 0;
+    if (n < 4 || !sampleRate || sampleRate <= 0) return [];
+    var STEP_SEC = 0.5;
+    var stepFrames = Math.max(1, Math.round(STEP_SEC * sampleRate / hopSize));
+    var totalDur = (duration && isFinite(duration) && duration > 0) ? duration : (n * hopSize / sampleRate);
+    var numBuckets = Math.max(1, Math.min(960, Math.ceil(n / stepFrames)));
+
+    var rawEnergy = new Float32Array(numBuckets);
+    var rawVocal = new Float32Array(numBuckets);
+    var rawFlux = new Float32Array(numBuckets);
+    var rawBright = new Float32Array(numBuckets);
+    var times = new Float32Array(numBuckets);
+
+    for (var bi = 0; bi < numBuckets; bi++) {
+        var fStart = bi * stepFrames;
+        var fEnd = Math.min(n, fStart + stepFrames);
+        var eSum = 0, vSum = 0, flSum = 0, brSum = 0, cnt = 0;
+        for (var f = fStart; f < fEnd; f++) {
+            var fr = frames[f];
+            if (!fr || !fr.bands) continue;
+            var bands = fr.bands;
+            var bLen = bands.length;
+            eSum += Number(fr.energy) || 0;
+
+            /* 16kHz 降采样下 Nyquist=8kHz，16 bands 每段约 500Hz：band 1..6 ≈ 500Hz~3.5kHz 主人声临场频段 */
+            var vocal = 0, bandTotal = 0, weightedIdx = 0;
+            for (var b = 0; b < bLen; b++) {
+                var mv = Number(bands[b]) || 0;
+                bandTotal += mv;
+                weightedIdx += b * mv;
+                if (b >= 1 && b <= 6) vocal += mv;
+            }
+            vSum += vocal;
+            brSum += bandTotal > 1e-6 ? (weightedIdx / ((bLen - 1) * bandTotal)) : 0;
+
+            if (f > 0 && frames[f - 1] && frames[f - 1].bands) {
+                var prevBands = frames[f - 1].bands;
+                var posFlux = 0;
+                for (var fb = 0; fb < bLen; fb++) {
+                    var diff = (Number(bands[fb]) || 0) - (Number(prevBands[fb]) || 0);
+                    if (diff > 0) posFlux += diff;
+                }
+                flSum += posFlux;
+            }
+            cnt++;
+        }
+        var denom = cnt > 0 ? cnt : 1;
+        rawEnergy[bi] = eSum / denom;
+        rawVocal[bi] = vSum / denom;
+        rawFlux[bi] = flSum / denom;
+        rawBright[bi] = brSum / denom;
+        times[bi] = Math.min(totalDur, Math.round(((fStart + fEnd) * 0.5 * hopSize / sampleRate) * 100) / 100);
+    }
+
+    /** 95 分位归一，抑制偶发爆音尖峰拉低整体对比度 @param {Float32Array} arr @returns {{min:number,span:number}} */
+    function normBounds(arr) {
+        var copy = Array.from(arr).sort(function(a, b) { return a - b; });
+        var lo = copy[Math.floor(copy.length * 0.05)] || 0;
+        var hi = copy[Math.min(copy.length - 1, Math.floor(copy.length * 0.96))] || 1;
+        var span = hi - lo;
+        return { min: lo, span: span > 1e-6 ? span : 1 };
+    }
+
+    var eB = normBounds(rawEnergy);
+    var vB = normBounds(rawVocal);
+    var fB = normBounds(rawFlux);
+    var bB = normBounds(rawBright);
+
+    var profile = [];
+    for (var pi = 0; pi < numBuckets; pi++) {
+        var eVal = Math.max(0, Math.min(1, ((rawEnergy[pi] || 0) - eB.min) / eB.span));
+        var vVal = Math.max(0, Math.min(1, ((rawVocal[pi] || 0) - vB.min) / vB.span));
+        var fVal = Math.max(0, Math.min(1, ((rawFlux[pi] || 0) - fB.min) / fB.span));
+        var bVal = Math.max(0, Math.min(1, ((rawBright[pi] || 0) - bB.min) / bB.span));
+        profile.push({
+            time: Math.round((times[pi] || 0) * 100) / 100,
+            energy: Math.round(eVal * 1000) / 1000,
+            vocalEnergy: Math.round(vVal * 1000) / 1000,
+            flux: Math.round(fVal * 1000) / 1000,
+            brightness: Math.round(bVal * 1000) / 1000
+        });
+    }
+    return profile;
+}
+
 /* 构建段对象 */
 /**
  * @param {any} normEnergy
@@ -630,19 +726,38 @@ function _identifyChorus(frames, hopSize, sampleRate, duration, onProgress) {
         }
     }
 
-    /* ─── 第10步：合并相邻高潮段 + 覆盖率限制 ─── */
+    /* ─── 第10步：合并相邻高潮段（8s 内空隙视作同段副歌换气）+ 去短碎片 ─── */
     chorusSegments.sort(function(a, b) { return a.start - b.start; });
     /** @type {ChorusSegment[]} */
     var finalChorus = [];
     for (var fi = 0; fi < chorusSegments.length; fi++) {
         var cseg = /** @type {ChorusSegment} */ (chorusSegments[fi]);
         var lastFc = finalChorus.length > 0 ? finalChorus[finalChorus.length - 1] : null;
-        if (lastFc && cseg.start - lastFc.end < 5) {
-            lastFc.end = cseg.end;
+        if (lastFc && cseg.start - lastFc.end <= 8) {
+            lastFc.end = Math.max(lastFc.end, cseg.end);
             lastFc.energy = Math.max(lastFc.energy, cseg.energy);
         } else {
             finalChorus.push({ start: cseg.start, end: cseg.end, energy: cseg.energy, label: cseg.label, reason: cseg.reason });
         }
+    }
+
+    /* 去除短碎段：若有 >= 12s 的完整副歌，过滤掉 < 11s 的零碎脉冲，最多保留 2 段核心连续高潮 */
+    if (finalChorus.length > 1) {
+        var substantial = finalChorus.filter(function(s) { return (s.end - s.start) >= 11; });
+        if (substantial.length > 0) {
+            finalChorus = substantial;
+        }
+    }
+    if (finalChorus.length > 2) {
+        finalChorus = finalChorus
+            .slice()
+            .sort(function(a, b) {
+                var sa = a.energy * Math.min(1.25, Math.sqrt(Math.max(4, a.end - a.start) / 22));
+                var sb = b.energy * Math.min(1.25, Math.sqrt(Math.max(4, b.end - b.start) / 22));
+                return sb - sa;
+            })
+            .slice(0, 2)
+            .sort(function(a, b) { return a.start - b.start; });
     }
 
     /* ─── 第11步：覆盖率限制（高潮段总长不应超过歌曲的 50%）─── */
@@ -725,15 +840,17 @@ if (typeof self !== 'undefined' && typeof window === 'undefined') {
 
             /* BPM/节拍估计（folia 方案：FFT 帧复用，零额外下载/解码） */
             var tempo = _estimateTempo(frames, HOP_SIZE, dsRate);
+            var spectralProfile = _buildSpectralProfile(frames, HOP_SIZE, dsRate, duration);
             if (tempo && tempo.bpm) log('  BPM: ' + tempo.bpm + ' (置信度 ' + tempo.confidence + ', 拍相位 ' + tempo.beatOffsetSec + 's)');
 
-            log('完成！检测到 ' + result.chorusSegments.length + ' 个高潮段落');
+            log('完成！检测到 ' + result.chorusSegments.length + ' 个高潮段落，频谱点 ' + spectralProfile.length + ' 个');
 
             self.postMessage({
                 type: 'result',
                 result: {
                     duration: duration,
                     rhythm: tempo,
+                    spectralProfile: spectralProfile,
                     chorusSegments: result.chorusSegments.map(function(s) {
                         return {
                             start: Math.round(s.start * 10) / 10,
@@ -888,6 +1005,7 @@ const ChorusDetector = {
                         ${_computeBandEnergy.toString()}
                         ${_identifyChorus.toString()}
                         ${_estimateTempo.toString()}
+                        ${_buildSpectralProfile.toString()}
                         ${_makeSegment.toString()}
                         ${_cosineSim.toString()}
                         self.onmessage = function(e) {
@@ -918,11 +1036,13 @@ const ChorusDetector = {
                                 var frames = _computeBandEnergy(ds, FFT_SIZE, HOP_SIZE, NUM_BANDS);
                                 var result = _identifyChorus(frames, HOP_SIZE, dsRate, duration, log);
                                 var tempo = _estimateTempo(frames, HOP_SIZE, dsRate);
+                                var spectralProfile = _buildSpectralProfile(frames, HOP_SIZE, dsRate, duration);
                                 self.postMessage({
                                     type: 'result',
                                     result: {
                                         duration: duration,
                                         rhythm: tempo,
+                                        spectralProfile: spectralProfile,
                                         chorusSegments: result.chorusSegments.map(function(s) {
                                             return { start: Math.round(s.start * 10) / 10, end: Math.round(s.end * 10) / 10, duration: Math.round((s.end - s.start) * 10) / 10, energy: Math.round(s.energy * 100) / 100 };
                                         }),
@@ -1023,6 +1143,7 @@ const ChorusDetector = {
             log('正在识别高潮段落...');
             var result = _identifyChorus(frames, 512, dsRate, duration, log);
             var tempo = _estimateTempo(frames, 512, dsRate);
+            var spectralProfile = _buildSpectralProfile(frames, 512, dsRate, duration);
             if (tempo && tempo.bpm) log('  BPM: ' + tempo.bpm + ' (置信度 ' + tempo.confidence + ')');
 
             log('完成！检测到 ' + result.chorusSegments.length + ' 个高潮段落');
@@ -1030,6 +1151,7 @@ const ChorusDetector = {
             return {
                 duration: duration,
                 rhythm: tempo,
+                spectralProfile: spectralProfile,
                 chorusSegments: result.chorusSegments.map(function(s) {
                     return {
                         start: Math.round(s.start * 10) / 10,
@@ -1238,6 +1360,7 @@ const ChorusDetector = {
        Worker 那条路（Worker 以 type:'module' 加载）。 */
     export {
         _estimateTempo as estimateTempo,
+        _buildSpectralProfile as buildSpectralProfile,
         _computeBandEnergy as computeBandEnergyFrames,
         _fft as fft,
         _hannWindow as hannWindow,

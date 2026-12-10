@@ -21,12 +21,18 @@ import {
   collectItemCovers,
   computeCardTilt,
   computeVinylStageSlots,
+  createStageCrownController,
   loadGalleryPrefs,
+  loadSongViewPrefs,
+  normalizeCrownWheelDelta,
+  normalizeSongViewStyle,
   pickDeterministicRgb,
   resolveCoverAuraRgb,
   rgbTupleToCssVar,
   saveGalleryPrefs,
-  stepStageIndex,
+  saveSongViewPrefs,
+  syncSegmentedThumb,
+  syncStageRailScroll,
   transitionAuraRgb,
 } from '../core/playlistGallery.js';
 import { logCatch } from '../services/log.js';
@@ -36,9 +42,16 @@ const SVG_SEARCH = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" 
 const SVG_CLEAR = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
 const SVG_PLAY_SM = '<svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true"><path d="M8 6.82v10.36c0 .79.87 1.27 1.54.84l8.14-5.18a1 1 0 0 0 0-1.69L9.54 5.98A.998.998 0 0 0 8 6.82z"/></svg>';
 const SVG_PLAY_MD = '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 6.82v10.36c0 .79.87 1.27 1.54.84l8.14-5.18a1 1 0 0 0 0-1.69L9.54 5.98A.998.998 0 0 0 8 6.82z"/></svg>';
+const SVG_VIEW_LIST = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" aria-hidden="true"><line x1="8" y1="6" x2="20" y2="6"/><line x1="8" y1="12" x2="20" y2="12"/><line x1="8" y1="18" x2="20" y2="18"/><circle cx="4" cy="6" r="1.15" fill="currentColor" stroke="none"/><circle cx="4" cy="12" r="1.15" fill="currentColor" stroke="none"/><circle cx="4" cy="18" r="1.15" fill="currentColor" stroke="none"/></svg>';
 const SVG_VIEW_LATTICE = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7.5" height="9" rx="2"/><rect x="13.5" y="3" width="7.5" height="6" rx="2"/><rect x="13.5" y="12" width="7.5" height="9" rx="2"/><rect x="3" y="15" width="7.5" height="6" rx="2"/></svg>';
 const SVG_VIEW_STAGE = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="4" width="10" height="16" rx="2.2"/><path d="M3.5 7.5v9"/><path d="M20.5 7.5v9"/></svg>';
 const SVG_VIEW_CLASSIC = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.6"/><rect x="14" y="3" width="7" height="7" rx="1.6"/><rect x="3" y="14" width="7" height="7" rx="1.6"/><rect x="14" y="14" width="7" height="7" rx="1.6"/></svg>';
+const SVG_PLAY_NEXT = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4l8 5-8 5V4z"/><line x1="15" y1="6" x2="21" y2="6"/><line x1="15" y1="12" x2="21" y2="12"/><line x1="15" y1="18" x2="21" y2="18"/></svg>';
+const SVG_HEART = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>';
+
+/** 容器级歌曲视图清理表（防重复挂载泄露表冠动画或事件） */
+/** @type {WeakMap<HTMLElement, () => void>} */
+const _songViewCleanupMap = new WeakMap();
 const SVG_CHEVRON_LEFT = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>';
 const SVG_CHEVRON_RIGHT = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>';
 const SVG_OPEN_ARROW = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17L17 7"/><polyline points="8 7 17 7 17 16"/></svg>';
@@ -197,63 +210,21 @@ export function enhanceDetailContainer(container, opts) {
   const shouldAnimateHero = opts.animateHero !== undefined ? (opts.animateHero && !isDetailMotionDegraded()) : shouldAnimate;
 
   container.classList.add('pl-detail-enhanced');
+  container.classList.remove('song-grid-view');
   container.style.setProperty('--detail-aura-rgb', rgbTupleToCssVar(fallbackRgb));
 
-  /* 注入顶层无边界氛围光场（防重复） */
-  container.querySelectorAll(':scope > .pl-detail-aura, :scope > .pl-detail-hero-wrap, :scope > .pl-detail-filter-bar').forEach((n) => n.remove());
+  /* 清理旧的歌曲视图挂载与顶层光场（防重复与动画泄露） */
+  _songViewCleanupMap.get(container)?.();
+  _songViewCleanupMap.delete(container);
+  container.querySelectorAll(':scope > .pl-detail-aura, :scope > .pl-detail-hero-wrap, :scope > .pl-detail-filter-bar, :scope > .pl-song-gallery-host').forEach((n) => n.remove());
+  container.classList.remove('is-song-gallery-active');
 
   const auraEl = document.createElement('div');
   auraEl.className = 'pl-detail-aura';
   auraEl.setAttribute('aria-hidden', 'true');
 
-  const attachFilterBar = (/** @type {Element | null} */ beforeNode) => {
-    if (opts.skipFilterBar) return;
-    const rows = Array.from(container.querySelectorAll(rowSelector));
-    if (rows.length < 4) return;
-    const filterBar = document.createElement('div');
-    filterBar.className = 'pl-detail-filter-bar';
-    filterBar.innerHTML = `
-      <div class="pl-detail-filter-box">
-        <span class="pl-detail-filter-ico">${SVG_SEARCH}</span>
-        <input type="text" class="pl-detail-filter-input" placeholder="筛选歌单内歌曲或歌手..." aria-label="筛选歌单内歌曲或歌手">
-        <button type="button" class="pl-detail-filter-clear" title="清空筛选" aria-label="清空筛选" hidden>${SVG_CLEAR}</button>
-      </div>
-      <span class="pl-detail-filter-stat" aria-live="polite"></span>`;
-
-    const input = /** @type {HTMLInputElement | null} */ (filterBar.querySelector('.pl-detail-filter-input'));
-    const clearBtn = /** @type {HTMLButtonElement | null} */ (filterBar.querySelector('.pl-detail-filter-clear'));
-    const statEl = /** @type {HTMLElement | null} */ (filterBar.querySelector('.pl-detail-filter-stat'));
-
-    const applyFilter = () => {
-      const q = normalizeTrackQuery(input?.value || '');
-      if (clearBtn) clearBtn.hidden = !q;
-      let matched = 0;
-      const liveRows = container.querySelectorAll(rowSelector);
-      liveRows.forEach((row) => {
-        const el = /** @type {HTMLElement} */ (row);
-        const t = el.querySelector('.result-title, .hp-track-title')?.textContent || '';
-        const a = el.querySelector('.result-artist, .hp-track-artist')?.textContent || '';
-        const ok = matchesTrackFilter(t, a, q);
-        el.classList.toggle('is-filter-hidden', !ok);
-        if (ok) matched += 1;
-      });
-      if (statEl) {
-        statEl.textContent = q ? `匹配 ${matched} / ${liveRows.length} 首` : '';
-      }
-    };
-
-    input?.addEventListener('input', applyFilter);
-    clearBtn?.addEventListener('click', () => {
-      if (input) { input.value = ''; input.focus(); }
-      applyFilter();
-    });
-
-    if (beforeNode && beforeNode.parentNode === container) {
-      container.insertBefore(filterBar, beforeNode);
-    } else {
-      container.appendChild(filterBar);
-    }
-  };
+  /** @type {Element | null} */
+  let toolbarInsertBefore;
 
   if (!opts.preserveExistingHero) {
     const heroWrap = document.createElement('div');
@@ -300,7 +271,7 @@ export function enhanceDetailContainer(container, opts) {
     } else {
       container.appendChild(heroWrap);
     }
-    attachFilterBar(insertRef);
+    toolbarInsertBefore = insertRef;
 
     const heroArtEl = /** @type {HTMLElement | null} */ (heroWrap.querySelector('.pl-detail-hero-art'));
     const heroImg = /** @type {HTMLImageElement | null} */ (heroArtEl?.querySelector('img') || null);
@@ -312,8 +283,7 @@ export function enhanceDetailContainer(container, opts) {
     }
   } else {
     container.insertBefore(auraEl, container.firstElementChild);
-    const tracksWrap = container.querySelector('#hpTrackList, .hp-tracks');
-    if (tracksWrap) attachFilterBar(tracksWrap);
+    toolbarInsertBefore = container.querySelector('#hpTrackList, .hp-tracks');
     const existingArt = /** @type {HTMLElement | null} */ (container.querySelector('.hp-detail-cover, .pl-detail-hero-art'));
     if (cover) {
       const img = /** @type {HTMLImageElement | null} */ (existingArt?.tagName === 'IMG' ? existingArt : (existingArt?.querySelector('img') || null));
@@ -325,7 +295,7 @@ export function enhanceDetailContainer(container, opts) {
   }
 
   /* 升级曲目行：序曲索引 / 悬浮播控三角 / 正在播放声波律动 / 轻量阶梯入场 */
-  const allRows = container.querySelectorAll(rowSelector);
+  const allRows = Array.from(container.querySelectorAll(rowSelector));
   allRows.forEach((row, idx) => {
     const el = /** @type {HTMLElement} */ (row);
     el.classList.add('pl-track-row');
@@ -352,6 +322,17 @@ export function enhanceDetailContainer(container, opts) {
       }
     }
   });
+
+  if (allRows.length > 0) {
+    mountSongGalleryViews(container, {
+      songs,
+      rows: /** @type {HTMLElement[]} */ (allRows),
+      insertBeforeNode: toolbarInsertBefore,
+      showFilter: !opts.skipFilterBar && allRows.length >= 4,
+      filterPlaceholder: '筛选歌单内歌曲或歌手...',
+      fallbackRgb,
+    });
+  }
 }
 
 /**
@@ -371,6 +352,7 @@ export function bindUniversalSleeveEffects(rootEl, opts) {
   const cardSel = opts.cardSelector;
   const coverSel = opts.coverSelector || 'img';
   const auraHost = opts.auraHost || rootEl;
+  const auraVar = opts.auraVar || '--gal-aura-rgb';
 
   /** @type {HTMLElement | null} */
   let activeCard = null;
@@ -378,6 +360,8 @@ export function bindUniversalSleeveEffects(rootEl, opts) {
   let pendingX = 0;
   let pendingY = 0;
   let auraSeq = 0;
+  /** @type {ReturnType<typeof setTimeout> | null} */
+  let auraDebounce = null;
 
   const resetCard = (/** @type {HTMLElement | null} */ card) => {
     if (!card) return;
@@ -408,12 +392,12 @@ export function bindUniversalSleeveEffects(rootEl, opts) {
     const fb = pickDeterministicRgb(seed);
     const degraded = isDetailMotionDegraded();
     if (!cover) {
-      transitionAuraRgb(auraHost, '--gal-aura-rgb', fb, { durationMs: 460, instant: degraded });
+      transitionAuraRgb(auraHost, auraVar, fb, { durationMs: 420, instant: degraded });
       return;
     }
     resolveCoverAuraRgb(cover, fb, img).then((rgb) => {
       if (seq !== auraSeq || !auraHost.isConnected) return;
-      transitionAuraRgb(auraHost, '--gal-aura-rgb', rgb, { durationMs: 480, instant: degraded });
+      transitionAuraRgb(auraHost, auraVar, rgb, { durationMs: 440, instant: degraded });
       card.style.setProperty('--card-aura-rgb', rgbTupleToCssVar(rgb));
     }).catch((e) => logCatch('playlistDetail', e));
   };
@@ -425,8 +409,12 @@ export function bindUniversalSleeveEffects(rootEl, opts) {
     if (card !== activeCard) {
       resetCard(activeCard);
       activeCard = card;
+      if (auraDebounce) { clearTimeout(auraDebounce); auraDebounce = null; }
       if (card) {
-        updateAuraForCard(card);
+        auraDebounce = setTimeout(() => {
+          auraDebounce = null;
+          if (activeCard === card && card.isConnected) updateAuraForCard(card);
+        }, 55);
         if (!isClassic && !isDetailMotionDegraded()) card.classList.add('is-tilting');
       }
     }
@@ -477,59 +465,22 @@ export function enhanceTracklistOnly(container, opts = {}) {
   const rowSelector = opts.rowSelector || '.result-item';
   const shouldAnimate = opts.animate !== false && !isDetailMotionDegraded();
 
-  container.classList.remove('pl-uni-aura-host');
+  container.classList.remove('pl-uni-aura-host', 'song-grid-view', 'is-song-gallery-active');
   container.classList.add('pl-detail-enhanced');
   container.style.setProperty('--detail-aura-rgb', rgbTupleToCssVar(fallbackRgb));
-  container.querySelectorAll(':scope > .pl-detail-aura, :scope > .pl-detail-filter-bar').forEach((n) => n.remove());
+  _songViewCleanupMap.get(container)?.();
+  _songViewCleanupMap.delete(container);
+  container.querySelectorAll(':scope > .pl-detail-aura, :scope > .pl-detail-filter-bar, :scope > .pl-song-gallery-host').forEach((n) => n.remove());
 
   const auraEl = document.createElement('div');
   auraEl.className = 'pl-detail-aura';
   auraEl.setAttribute('aria-hidden', 'true');
   container.insertBefore(auraEl, container.firstElementChild);
 
-  const allRows = container.querySelectorAll(rowSelector);
-  if (!opts.skipFilterBar && allRows.length >= 6) {
-    const filterBar = document.createElement('div');
-    filterBar.className = 'pl-detail-filter-bar';
-    filterBar.innerHTML = `
-      <div class="pl-detail-filter-box">
-        <span class="pl-detail-filter-ico">${SVG_SEARCH}</span>
-        <input type="text" class="pl-detail-filter-input" placeholder="筛选列表内歌曲或歌手..." aria-label="筛选列表内歌曲或歌手">
-        <button type="button" class="pl-detail-filter-clear" title="清空筛选" aria-label="清空筛选" hidden>${SVG_CLEAR}</button>
-      </div>
-      <span class="pl-detail-filter-stat" aria-live="polite"></span>`;
-    const input = /** @type {HTMLInputElement | null} */ (filterBar.querySelector('.pl-detail-filter-input'));
-    const clearBtn = /** @type {HTMLButtonElement | null} */ (filterBar.querySelector('.pl-detail-filter-clear'));
-    const statEl = /** @type {HTMLElement | null} */ (filterBar.querySelector('.pl-detail-filter-stat'));
-    const applyFilter = () => {
-      const q = normalizeTrackQuery(input?.value || '');
-      if (clearBtn) clearBtn.hidden = !q;
-      let matched = 0;
-      const liveRows = container.querySelectorAll(rowSelector);
-      liveRows.forEach((row) => {
-        const el = /** @type {HTMLElement} */ (row);
-        const t = el.querySelector('.result-title')?.textContent || '';
-        const a = el.querySelector('.result-artist')?.textContent || '';
-        const ok = matchesTrackFilter(t, a, q);
-        el.classList.toggle('is-filter-hidden', !ok);
-        if (ok) matched += 1;
-      });
-      if (statEl) statEl.textContent = q ? `匹配 ${matched} / ${liveRows.length} 首` : '';
-    };
-    input?.addEventListener('input', applyFilter);
-    clearBtn?.addEventListener('click', () => {
-      if (input) { input.value = ''; input.focus(); }
-      applyFilter();
-    });
-    const beforeNode = opts.filterBeforeSelector
-      ? container.querySelector(opts.filterBeforeSelector)
-      : container.querySelector(rowSelector);
-    if (beforeNode && beforeNode.parentNode === container) {
-      container.insertBefore(filterBar, beforeNode);
-    } else {
-      container.appendChild(filterBar);
-    }
-  }
+  const allRows = Array.from(container.querySelectorAll(rowSelector));
+  const beforeNode = opts.filterBeforeSelector
+    ? container.querySelector(opts.filterBeforeSelector)
+    : container.querySelector(rowSelector);
 
   allRows.forEach((row, idx) => {
     const el = /** @type {HTMLElement} */ (row);
@@ -549,6 +500,17 @@ export function enhanceTracklistOnly(container, opts = {}) {
       el.insertBefore(lead, el.firstChild);
     }
   });
+
+  if (allRows.length > 0) {
+    mountSongGalleryViews(container, {
+      songs,
+      rows: /** @type {HTMLElement[]} */ (allRows),
+      insertBeforeNode: beforeNode,
+      showFilter: !opts.skipFilterBar && allRows.length >= 6,
+      filterPlaceholder: '筛选列表内歌曲或歌手...',
+      fallbackRgb,
+    });
+  }
 
   if (cover) {
     const firstImg = /** @type {HTMLImageElement | null} */ (container.querySelector(`${rowSelector} img`));
@@ -639,7 +601,20 @@ export function mountUniversalGalleryControls(hostEl, gridEl, opts) {
       ${it.description ? `<div class="pl-spot-right"><div class="pl-spot-peek-head"><span>简介</span></div><div class="pl-uni-spot-desc">${escapeHtml(it.description)}</div></div>` : ''}`;
   };
 
+  /** @type {ReturnType<typeof createStageCrownController>|null} */
+  let stageCrown = null;
+  /** @type {ReturnType<typeof setTimeout>|null} */
+  let stageAuraTimer = null;
+  let suppressStageClickUntil = 0;
+
+  const cleanupStageCrown = () => {
+    stageCrown?.destroy();
+    stageCrown = null;
+    if (stageAuraTimer) { clearTimeout(stageAuraTimer); stageAuraTimer = null; }
+  };
+
   const renderStage = () => {
+    cleanupStageCrown();
     stageIdx = clampStageIndex(stageIdx, items.length);
     const slots = computeVinylStageSlots(items.length, stageIdx, 3);
     stageWrap.innerHTML = `
@@ -684,7 +659,7 @@ export function mountUniversalGalleryControls(hostEl, gridEl, opts) {
         </div>
         <div class="pl-stage-spotlight${items[stageIdx]?.description ? '' : ' is-single-col'}">${renderSpotlight(stageIdx)}</div>
         <div class="pl-stage-rail" role="tablist" aria-label="歌单快速定位">
-          ${items.slice(0, 24).map((it, i) => {
+          ${items.map((it, i) => {
             const fbStr = rgbTupleToCssVar(pickDeterministicRgb(it.title || String(i)));
             return `
               <button type="button" class="pl-stage-dot${i === stageIdx ? ' is-active' : ''}" data-stage-jump="${i}" title="${escapeHtml(it.title)}" aria-label="${escapeHtml(it.title)}" aria-selected="${i === stageIdx ? 'true' : 'false'}">
@@ -695,58 +670,128 @@ export function mountUniversalGalleryControls(hostEl, gridEl, opts) {
           }).join('')}
         </div>
       </div>`;
-    applyStageAura(stageIdx);
-  };
 
-  const setStageIdx = (/** @type {number} */ nextIdx) => {
-    const clamped = clampStageIndex(nextIdx, items.length);
-    if (clamped === stageIdx) return;
-    stageIdx = clamped;
-    const slots = computeVinylStageSlots(items.length, stageIdx, 3);
-    stageWrap.querySelectorAll('.pl-stage-card').forEach((cardEl) => {
-      const idx = Number(cardEl.getAttribute('data-stage-idx'));
-      const slot = slots[idx];
-      if (!slot) return;
-      const el = /** @type {HTMLElement} */ (cardEl);
-      el.classList.toggle('is-center', slot.isCenter);
-      el.classList.toggle('is-hidden', !slot.visible);
-      el.style.setProperty('--st-tx', `${slot.tx}px`);
-      el.style.setProperty('--st-tz', `${slot.tz}px`);
-      el.style.setProperty('--st-ry', `${slot.ry}deg`);
-      el.style.setProperty('--st-s', String(slot.scale));
-      el.style.setProperty('--st-op', String(slot.opacity));
-      el.style.setProperty('--st-z', String(slot.zIndex));
-    });
+    const shellEl = /** @type {HTMLElement | null} */ (stageWrap.querySelector('.pl-stage-shell'));
+    const viewportEl = /** @type {HTMLElement | null} */ (stageWrap.querySelector('.pl-stage-viewport'));
+    const railEl = /** @type {HTMLElement | null} */ (stageWrap.querySelector('.pl-stage-rail'));
+    const spotEl = /** @type {HTMLElement | null} */ (stageWrap.querySelector('.pl-stage-spotlight'));
     const prevBtn = /** @type {HTMLButtonElement | null} */ (stageWrap.querySelector('.pl-stage-nav.is-prev'));
     const nextBtn = /** @type {HTMLButtonElement | null} */ (stageWrap.querySelector('.pl-stage-nav.is-next'));
-    if (prevBtn) prevBtn.disabled = stageIdx <= 0;
-    if (nextBtn) nextBtn.disabled = stageIdx >= items.length - 1;
-    stageWrap.querySelectorAll('.pl-stage-dot').forEach((dotEl) => {
-      const isAct = Number(dotEl.getAttribute('data-stage-jump')) === stageIdx;
-      dotEl.classList.toggle('is-active', isAct);
-      dotEl.setAttribute('aria-selected', isAct ? 'true' : 'false');
+    const cardEls = /** @type {HTMLElement[]} */ (Array.from(stageWrap.querySelectorAll('.pl-stage-card')));
+    const dotEls = /** @type {HTMLElement[]} */ (Array.from(stageWrap.querySelectorAll('.pl-stage-dot')));
+    const prevVisible = cardEls.map((el) => !el.classList.contains('is-hidden'));
+
+    const commitIdxUi = (/** @type {number} */ idx, /** @type {boolean} */ immediateAura) => {
+      stageIdx = clampStageIndex(idx, items.length);
+      if (shellEl) shellEl.setAttribute('data-stage-index', String(stageIdx));
+      if (prevBtn) prevBtn.disabled = stageIdx <= 0;
+      if (nextBtn) nextBtn.disabled = stageIdx >= items.length - 1;
+      syncStageRailScroll(railEl, stageCrown ? stageCrown.getPosition() : stageIdx, stageIdx, dotEls, true);
+      if (spotEl) {
+        spotEl.classList.toggle('is-single-col', !items[stageIdx]?.description);
+        spotEl.innerHTML = renderSpotlight(stageIdx);
+      }
+      if (stageAuraTimer) { clearTimeout(stageAuraTimer); stageAuraTimer = null; }
+      if (immediateAura) {
+        applyStageAura(stageIdx);
+      } else {
+        stageAuraTimer = setTimeout(() => {
+          stageAuraTimer = null;
+          if (stageWrap.isConnected) applyStageAura(stageIdx);
+        }, 95);
+      }
+    };
+
+    stageCrown = createStageCrownController({
+      count: items.length,
+      initialIndex: stageIdx,
+      reducedMotion: () => Boolean(
+        document.documentElement.classList.contains('aria-reduced-motion')
+        || document.body?.classList.contains('perf-minimal')
+      ),
+      onFrame: (floatPos, nearestIdx, rolling) => {
+        if (viewportEl) viewportEl.classList.toggle('is-crown-rolling', rolling);
+        const curSlots = computeVinylStageSlots(items.length, floatPos, 3);
+        for (let i = 0; i < cardEls.length; i++) {
+          const slot = curSlots[i];
+          if (!slot) continue;
+          if (!slot.visible && !prevVisible[i]) continue;
+          prevVisible[i] = slot.visible;
+          const el = cardEls[i];
+          el.classList.toggle('is-center', slot.isCenter);
+          el.classList.toggle('is-hidden', !slot.visible);
+          el.style.setProperty('--st-tx', `${slot.tx}px`);
+          el.style.setProperty('--st-tz', `${slot.tz}px`);
+          el.style.setProperty('--st-ry', `${slot.ry}deg`);
+          el.style.setProperty('--st-s', String(slot.scale));
+          el.style.setProperty('--st-op', String(slot.opacity));
+          el.style.setProperty('--st-z', String(slot.zIndex));
+        }
+        syncStageRailScroll(railEl, floatPos, nearestIdx, dotEls, false);
+      },
+      onIndexChange: (nextIdx) => commitIdxUi(nextIdx, false),
+      onSettle: (finalIdx) => commitIdxUi(finalIdx, true),
     });
-    const spot = stageWrap.querySelector('.pl-stage-spotlight');
-    if (spot) {
-      spot.classList.toggle('is-single-col', !items[stageIdx]?.description);
-      spot.innerHTML = renderSpotlight(stageIdx);
-    }
+
+    requestAnimationFrame(() => {
+      if (stageWrap.isConnected) syncStageRailScroll(railEl, stageIdx, stageIdx, dotEls, true);
+    });
     applyStageAura(stageIdx);
   };
 
-  let wheelLockUntil = 0;
+  /* 表冠式连续滚轮（主展台与底部缩略胶片条均支持无停顿连续滚动） */
   stageWrap.addEventListener('wheel', (e) => {
-    if (uniView !== 'stage' || items.length <= 1) return;
+    if (uniView !== 'stage' || items.length <= 1 || !stageCrown) return;
     const target = /** @type {Element | null} */ (e.target instanceof Element ? e.target : null);
-    if (!target?.closest('.pl-stage-viewport')) return;
-    const primary = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
-    if (Math.abs(primary) < 8) return;
+    if (!target?.closest('.pl-stage-viewport, .pl-stage-rail')) return;
+    const deltaPx = normalizeCrownWheelDelta(e);
+    if (Math.abs(deltaPx) < 0.5) return;
     e.preventDefault();
-    const now = Date.now();
-    if (now < wheelLockUntil) return;
-    wheelLockUntil = now + 150;
-    setStageIdx(stepStageIndex(stageIdx, primary > 0 ? 1 : -1, items.length));
+    stageCrown.feedWheel(deltaPx);
   }, { passive: false });
+
+  /* 展台鼠标/触控横向连续拖滑 + 甩手惯性 */
+  let dragPid = -1;
+  let dragDownX = 0;
+  let dragDownY = 0;
+  let dragActive = false;
+
+  stageWrap.addEventListener('pointerdown', (e) => {
+    if (uniView !== 'stage' || items.length <= 1 || !stageCrown) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const target = /** @type {Element | null} */ (e.target instanceof Element ? e.target : null);
+    if (!target?.closest('.pl-stage-viewport') || target.closest('button')) return;
+    dragPid = e.pointerId;
+    dragDownX = e.clientX;
+    dragDownY = e.clientY;
+    dragActive = false;
+  }, { passive: true });
+
+  stageWrap.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== dragPid || !stageCrown) return;
+    const dx = e.clientX - dragDownX;
+    const dy = e.clientY - dragDownY;
+    if (!dragActive) {
+      if (Math.abs(dx) < 8 || Math.abs(dx) <= Math.abs(dy)) return;
+      dragActive = true;
+      stageWrap.querySelector('.pl-stage-viewport')?.classList.add('is-crown-dragging');
+      stageCrown.beginDrag(e.clientX);
+    }
+    stageCrown.moveDrag(e.clientX);
+  }, { passive: true });
+
+  const endUniDrag = (/** @type {PointerEvent} */ e) => {
+    if (e.pointerId !== dragPid) return;
+    dragPid = -1;
+    if (dragActive) {
+      dragActive = false;
+      stageWrap.querySelector('.pl-stage-viewport')?.classList.remove('is-crown-dragging');
+      suppressStageClickUntil = Date.now() + 120;
+      stageCrown?.endDrag();
+    }
+  };
+  stageWrap.addEventListener('pointerup', endUniDrag, { passive: true });
+  stageWrap.addEventListener('pointercancel', endUniDrag, { passive: true });
 
   stageWrap.addEventListener('click', (e) => {
     const target = /** @type {Element | null} */ (e.target instanceof Element ? e.target : null);
@@ -766,66 +811,97 @@ export function mountUniversalGalleryControls(hostEl, gridEl, opts) {
     const stepBtn = target.closest('[data-stage-step]');
     if (stepBtn) {
       e.stopPropagation();
-      setStageIdx(stepStageIndex(stageIdx, Number(stepBtn.getAttribute('data-stage-step') || 0), items.length));
+      stageCrown?.stepBy(Number(stepBtn.getAttribute('data-stage-step') || 0));
       return;
     }
     const jumpBtn = target.closest('[data-stage-jump]');
     if (jumpBtn) {
       e.stopPropagation();
-      setStageIdx(Number(jumpBtn.getAttribute('data-stage-jump') || 0));
+      stageCrown?.goTo(Number(jumpBtn.getAttribute('data-stage-jump') || 0));
       return;
     }
     const card = target.closest('.pl-stage-card[data-stage-idx]');
     if (card) {
       e.stopPropagation();
+      if (Date.now() < suppressStageClickUntil) return;
       const idx = Number(card.getAttribute('data-stage-idx'));
-      if (idx !== stageIdx) setStageIdx(idx);
+      if (idx !== stageIdx) stageCrown?.goTo(idx);
       else opts.onOpen(idx);
     }
   });
 
   stageWrap.addEventListener('keydown', (e) => {
-    if (uniView !== 'stage' || items.length <= 1) return;
+    if (uniView !== 'stage' || items.length <= 1 || !stageCrown) return;
     if (e.key === 'ArrowLeft') {
       e.preventDefault();
-      setStageIdx(stepStageIndex(stageIdx, -1, items.length));
+      stageCrown.stepBy(-1);
     } else if (e.key === 'ArrowRight') {
       e.preventDefault();
-      setStageIdx(stepStageIndex(stageIdx, 1, items.length));
+      stageCrown.stepBy(1);
     }
   });
 
-  const renderBar = () => {
-    const denBtns = [
-      { key: 'compact', label: '紧凑' },
-      { key: 'cozy', label: '舒适' },
-      { key: 'poster', label: '大海报' },
-    ];
-    const showDensity = uniView !== 'stage';
-    bar.innerHTML = `
-      <span class="pl-uni-bar-count">${items.length} 项精选</span>
-      <div class="pl-gal-controls">
-        <div class="pl-gal-seg" role="group" aria-label="歌单视图切换">
-          <button type="button" class="pl-gal-seg-btn${uniView === 'lattice' ? ' is-active' : ''}" data-uni-view="lattice" aria-pressed="${uniView === 'lattice' ? 'true' : 'false'}">${SVG_VIEW_LATTICE}<span>光影晶格</span></button>
-          <button type="button" class="pl-gal-seg-btn${uniView === 'stage' ? ' is-active' : ''}" data-uni-view="stage" aria-pressed="${uniView === 'stage' ? 'true' : 'false'}">${SVG_VIEW_STAGE}<span>封面展台</span></button>
-          <button type="button" class="pl-gal-seg-btn${uniView === 'classic' ? ' is-active' : ''}" data-uni-view="classic" aria-pressed="${uniView === 'classic' ? 'true' : 'false'}">${SVG_VIEW_CLASSIC}<span>经典宫格</span></button>
-        </div>
-        ${showDensity ? `
+  const denBtns = [
+    { key: 'compact', label: '紧凑' },
+    { key: 'cozy', label: '舒适' },
+    { key: 'poster', label: '大海报' },
+  ];
+  bar.innerHTML = `
+    <span class="pl-uni-bar-count">${items.length} 项精选</span>
+    <div class="pl-gal-controls">
+      <div class="pl-gal-seg" role="group" aria-label="歌单视图切换">
+        <button type="button" class="pl-gal-seg-btn${uniView === 'lattice' ? ' is-active' : ''}" data-uni-view="lattice" aria-pressed="${uniView === 'lattice' ? 'true' : 'false'}">${SVG_VIEW_LATTICE}<span>光影晶格</span></button>
+        <button type="button" class="pl-gal-seg-btn${uniView === 'stage' ? ' is-active' : ''}" data-uni-view="stage" aria-pressed="${uniView === 'stage' ? 'true' : 'false'}">${SVG_VIEW_STAGE}<span>封面展台</span></button>
+        <button type="button" class="pl-gal-seg-btn${uniView === 'classic' ? ' is-active' : ''}" data-uni-view="classic" aria-pressed="${uniView === 'classic' ? 'true' : 'false'}">${SVG_VIEW_CLASSIC}<span>经典宫格</span></button>
+      </div>
+      <div class="pl-gal-density-wrap${uniView === 'stage' ? ' is-collapsed' : ''}" aria-hidden="${uniView === 'stage' ? 'true' : 'false'}">
         <div class="pl-gal-density" role="group" aria-label="海报密度">
-          ${denBtns.map((d) => `<button type="button" class="pl-gal-den-btn${density === d.key ? ' is-active' : ''}" data-uni-den="${escapeHtml(d.key)}" aria-pressed="${density === d.key ? 'true' : 'false'}">${escapeHtml(d.label)}</button>`).join('')}
-        </div>` : ''}
-      </div>`;
+          ${denBtns.map((d) => `<button type="button" class="pl-gal-den-btn${density === d.key ? ' is-active' : ''}" data-uni-den="${escapeHtml(d.key)}" aria-pressed="${density === d.key ? 'true' : 'false'}"${uniView === 'stage' ? ' tabindex="-1"' : ''}>${escapeHtml(d.label)}</button>`).join('')}
+        </div>
+      </div>
+    </div>`;
+  const uniSegGroup = /** @type {HTMLElement | null} */ (bar.querySelector('.pl-gal-seg'));
+  const uniDenWrap = /** @type {HTMLElement | null} */ (bar.querySelector('.pl-gal-density-wrap'));
+  const uniDenGroup = /** @type {HTMLElement | null} */ (bar.querySelector('.pl-gal-density'));
+
+  const syncBar = (/** @type {boolean} */ animate) => {
+    const showDensity = uniView !== 'stage';
+    if (uniSegGroup) {
+      uniSegGroup.querySelectorAll('[data-uni-view]').forEach((el) => {
+        const on = el.getAttribute('data-uni-view') === uniView;
+        el.classList.toggle('is-active', on);
+        el.setAttribute('aria-pressed', on ? 'true' : 'false');
+      });
+      syncSegmentedThumb(uniSegGroup, { animate });
+    }
+    if (uniDenWrap) {
+      uniDenWrap.classList.toggle('is-collapsed', !showDensity);
+      uniDenWrap.setAttribute('aria-hidden', showDensity ? 'false' : 'true');
+    }
+    if (uniDenGroup) {
+      uniDenGroup.querySelectorAll('[data-uni-den]').forEach((el) => {
+        const on = el.getAttribute('data-uni-den') === density;
+        el.classList.toggle('is-active', on);
+        el.setAttribute('aria-pressed', on ? 'true' : 'false');
+        if (showDensity) el.removeAttribute('tabindex');
+        else el.setAttribute('tabindex', '-1');
+      });
+      syncSegmentedThumb(uniDenGroup, { animate: animate && showDensity });
+    }
   };
 
+  let uniInitialized = false;
   const syncMode = () => {
     gridEl.setAttribute('data-density', density);
     gridEl.setAttribute('data-view-mode', uniView);
-    renderBar();
+    syncBar(uniInitialized);
+    uniInitialized = true;
     if (uniView === 'stage') {
       gridEl.hidden = true;
       stageWrap.hidden = false;
       renderStage();
     } else {
+      cleanupStageCrown();
       stageWrap.hidden = true;
       gridEl.hidden = false;
     }
@@ -857,4 +933,772 @@ export function mountUniversalGalleryControls(hostEl, gridEl, opts) {
   });
 
   syncMode();
+}
+
+/**
+ * 从已渲染的歌曲行 DOM 与可选歌曲数组提取统一的单曲画廊项（零重复数据解析）
+ * @param {HTMLElement[]} rows
+ * @param {any[]} [songs]
+ * @returns {Array<{
+ *   idx: number,
+ *   title: string,
+ *   artist: string,
+ *   cover: string,
+ *   meta: string,
+ *   playing: boolean,
+ *   hasNextBtn: boolean,
+ *   hasFavBtn: boolean,
+ *   isFavActive: boolean,
+ *   rowEl: HTMLElement,
+ *   fallbackRgb: [number, number, number],
+ * }>}
+ */
+export function extractSongViewItems(rows, songs = []) {
+  const sameLen = Array.isArray(songs) && songs.length === rows.length;
+  return rows.map((rowEl, idx) => {
+    const raw = sameLen ? songs[idx] : null;
+    const title = (
+      rowEl.querySelector('.result-title, .hp-track-title')?.textContent
+      || raw?.title || raw?.song || raw?.name || '未知歌曲'
+    ).trim();
+    const artist = (
+      rowEl.querySelector('.result-artist-txt')?.textContent
+      || rowEl.querySelector('.result-artist, .hp-track-artist')?.textContent
+      || raw?.artist || raw?.singer || raw?.author || '未知歌手'
+    ).trim();
+    const imgEl = /** @type {HTMLImageElement | null} */ (rowEl.querySelector('img.result-cover, .result-cover img, img'));
+    const cover = String(imgEl?.getAttribute('src') || raw?.cover || raw?.pic || '').trim();
+    const meta = (rowEl.querySelector('.result-meta-col')?.textContent || '').trim();
+    const playing = rowEl.classList.contains('now-playing-active') || rowEl.classList.contains('is-playing');
+    const nextBtn = rowEl.querySelector('[data-action="playnext"], [data-hpact="next"], [title*="下一首"]');
+    const favBtn = rowEl.querySelector('[data-hpact="fav"], [data-action="fav"], [title*="收藏"]');
+    const isFavActive = Boolean(favBtn && (favBtn.classList.contains('active-fav') || favBtn.classList.contains('is-fav')));
+    return {
+      idx,
+      title,
+      artist,
+      cover,
+      meta,
+      playing,
+      hasNextBtn: Boolean(nextBtn),
+      hasFavBtn: Boolean(favBtn),
+      isFavActive,
+      rowEl,
+      fallbackRgb: pickDeterministicRgb(`${title}|${artist}|${idx}`),
+    };
+  });
+}
+
+/**
+ * 为全站所有歌曲列表页（歌单详情 / 收藏 / 榜单 / 日推 / 最近 / 本地 / 热门歌单 / 搜索 / 歌手页）
+ * 挂载与歌单画廊 100% 一致的视图切换：列表 / 光影晶格 / 封面展台 / 经典宫格 + 三档海报密度。
+ *
+ * @param {HTMLElement} container
+ * @param {{
+ *   songs?: any[],
+ *   rows: HTMLElement[],
+ *   insertBeforeNode?: Element | null,
+ *   showFilter?: boolean,
+ *   filterPlaceholder?: string,
+ *   fallbackRgb?: [number, number, number],
+ * }} opts
+ */
+function mountSongGalleryViews(container, opts) {
+  const rows = Array.isArray(opts.rows) ? opts.rows : [];
+  if (!rows.length || typeof document === 'undefined') return;
+
+  const items = extractSongViewItems(rows, opts.songs);
+  const prefs = loadSongViewPrefs();
+  /** @type {'list'|'lattice'|'stage'|'classic'} */
+  let viewStyle = normalizeSongViewStyle(prefs.viewStyle);
+  let density = prefs.density || 'cozy';
+  let filterQuery = '';
+
+  /* 若当前列表含正在播放曲目，封面展台默认直接聚焦在该曲 */
+  const playingPos = items.findIndex((it) => it.playing);
+  let stageIdx = playingPos >= 0 ? playingPos : 0;
+
+  const toolbar = document.createElement('div');
+  toolbar.className = 'pl-detail-filter-bar pl-song-view-bar';
+  const placeholder = opts.filterPlaceholder || '筛选列表内歌曲或歌手...';
+  const leftHtml = opts.showFilter
+    ? `
+      <div class="pl-song-bar-left">
+        <div class="pl-detail-filter-box">
+          <span class="pl-detail-filter-ico">${SVG_SEARCH}</span>
+          <input type="text" class="pl-detail-filter-input" placeholder="${escapeHtml(placeholder)}" aria-label="${escapeHtml(placeholder)}">
+          <button type="button" class="pl-detail-filter-clear" title="清空筛选" aria-label="清空筛选" hidden>${SVG_CLEAR}</button>
+        </div>
+        <span class="pl-detail-filter-stat" aria-live="polite"></span>
+      </div>`
+    : `<div class="pl-song-bar-left"><span class="pl-uni-bar-count">${items.length} 首歌曲</span></div>`;
+
+  toolbar.innerHTML = `${leftHtml}<div class="pl-gal-controls pl-song-view-controls"></div>`;
+
+  const host = document.createElement('div');
+  host.className = 'pl-song-gallery-host';
+  host.hidden = true;
+  const gridWrap = document.createElement('div');
+  gridWrap.className = 'pl-song-lattice-grid is-sleeve-grid';
+  const stageWrap = document.createElement('div');
+  stageWrap.className = 'pl-song-stage-wrap';
+  stageWrap.hidden = true;
+  host.appendChild(gridWrap);
+  host.appendChild(stageWrap);
+
+  const insertRef = opts.insertBeforeNode && opts.insertBeforeNode.parentNode === container
+    ? opts.insertBeforeNode
+    : (rows[0]?.parentNode === container ? rows[0] : container.querySelector('.hp-tracks, #hpTrackList'));
+
+  if (insertRef && insertRef.parentNode === container) {
+    container.insertBefore(toolbar, insertRef);
+    container.insertBefore(host, insertRef);
+  } else {
+    container.appendChild(toolbar);
+    container.appendChild(host);
+  }
+
+  const controlsSlot = /** @type {HTMLElement} */ (toolbar.querySelector('.pl-song-view-controls'));
+  const inputEl = /** @type {HTMLInputElement | null} */ (toolbar.querySelector('.pl-detail-filter-input'));
+  const clearBtn = /** @type {HTMLButtonElement | null} */ (toolbar.querySelector('.pl-detail-filter-clear'));
+  const statEl = /** @type {HTMLElement | null} */ (toolbar.querySelector('.pl-detail-filter-stat'));
+
+  /** @type {ReturnType<typeof createStageCrownController>|null} */
+  let stageCrown = null;
+  /** @type {ReturnType<typeof setTimeout>|null} */
+  let stageAuraTimer = null;
+  let suppressStageClickUntil = 0;
+  let auraSeq = 0;
+  let visibleItems = items.slice();
+
+  const cleanupStageCrown = () => {
+    stageCrown?.destroy();
+    stageCrown = null;
+    if (stageAuraTimer) { clearTimeout(stageAuraTimer); stageAuraTimer = null; }
+  };
+
+  const auraLeafEl = /** @type {HTMLElement | null} */ (container.querySelector(':scope > .pl-detail-aura'));
+
+  const applySongAura = (/** @type {typeof items[number] | undefined} */ item, /** @type {HTMLImageElement | null} */ imgEl) => {
+    if (!item) return;
+    const seq = ++auraSeq;
+    const degraded = isDetailMotionDegraded();
+    /* 仅把动态氛围色写到零子节点的 .pl-detail-aura 与 .pl-stage-floor-glow 叶节点，
+       避免 60fps 改容器自定义属性触发数百张子卡片全量样式重算 */
+    const targetAura = auraLeafEl || container;
+    const floorGlowEl = /** @type {HTMLElement | null} */ (stageWrap.querySelector('.pl-stage-floor-glow'));
+    const applyRgb = (/** @type {[number, number, number]} */ rgb) => {
+      transitionAuraRgb(targetAura, '--detail-aura-rgb', rgb, { durationMs: 420, instant: degraded });
+      if (floorGlowEl) {
+        transitionAuraRgb(floorGlowEl, '--detail-aura-rgb', rgb, { durationMs: 420, instant: degraded });
+      }
+    };
+    if (!item.cover) {
+      applyRgb(item.fallbackRgb);
+      return;
+    }
+    resolveCoverAuraRgb(item.cover, item.fallbackRgb, imgEl).then((rgb) => {
+      if (seq !== auraSeq || !container.isConnected) return;
+      applyRgb(rgb);
+    }).catch((e) => logCatch('playlistDetail', e));
+  };
+
+  const triggerPlayItem = (/** @type {typeof items[number] | undefined} */ item) => {
+    if (!item || !item.rowEl || !item.rowEl.isConnected) return;
+    items.forEach((it) => { it.playing = (it === item); });
+    item.rowEl.click();
+    applySongAura(item, null);
+    if (viewStyle === 'lattice' || viewStyle === 'classic') {
+      gridWrap.querySelectorAll('.pl-song-sleeve-card').forEach((card) => {
+        const isMe = Number(card.getAttribute('data-song-idx')) === item.idx;
+        card.classList.toggle('is-playing-song', isMe);
+        const existingPill = card.querySelector('.pl-song-playing-pill');
+        if (isMe && !existingPill) {
+          const art = card.querySelector('.pl-sleeve-art');
+          if (art) {
+            const pill = document.createElement('span');
+            pill.className = 'pl-song-playing-pill';
+            pill.setAttribute('aria-hidden', 'true');
+            pill.innerHTML = '<span class="pl-eq-wave"><i></i><i></i><i></i></span>';
+            art.appendChild(pill);
+          }
+        } else if (!isMe && existingPill) {
+          existingPill.remove();
+        }
+      });
+    } else if (viewStyle === 'stage') {
+      const spotEl = stageWrap.querySelector('.pl-stage-spotlight');
+      if (spotEl) spotEl.innerHTML = renderStageSpotlight(stageIdx);
+    }
+  };
+
+  const triggerRowSubAction = (/** @type {typeof items[number] | undefined} */ item, /** @type {'next'|'fav'} */ kind) => {
+    if (!item || !item.rowEl || !item.rowEl.isConnected) return;
+    const sel = kind === 'next'
+      ? '[data-action="playnext"], [data-hpact="next"], [title*="下一首"]'
+      : '[data-hpact="fav"], [data-action="fav"], [title*="收藏"]';
+    const btn = /** @type {HTMLElement | null} */ (item.rowEl.querySelector(sel));
+    if (btn) {
+      btn.click();
+      if (kind === 'fav') {
+        item.isFavActive = !item.isFavActive;
+      }
+    }
+  };
+
+  const viewDefs = [
+    { key: 'list', label: '列表', icon: SVG_VIEW_LIST },
+    { key: 'lattice', label: '光影晶格', icon: SVG_VIEW_LATTICE },
+    { key: 'stage', label: '封面展台', icon: SVG_VIEW_STAGE },
+    { key: 'classic', label: '经典宫格', icon: SVG_VIEW_CLASSIC },
+  ];
+  const denDefs = [
+    { key: 'compact', label: '紧凑' },
+    { key: 'cozy', label: '舒适' },
+    { key: 'poster', label: '大海报' },
+  ];
+  const initShowDensity = viewStyle === 'lattice' || viewStyle === 'classic';
+  controlsSlot.innerHTML = `
+    <div class="pl-gal-seg" role="group" aria-label="歌曲视图切换">
+      ${viewDefs.map((v) => `
+        <button type="button" class="pl-gal-seg-btn${viewStyle === v.key ? ' is-active' : ''}" data-song-view="${escapeHtml(v.key)}" aria-pressed="${viewStyle === v.key ? 'true' : 'false'}">
+          ${v.icon}<span>${escapeHtml(v.label)}</span>
+        </button>`).join('')}
+    </div>
+    <div class="pl-gal-density-wrap${initShowDensity ? '' : ' is-collapsed'}" aria-hidden="${initShowDensity ? 'false' : 'true'}">
+      <div class="pl-gal-density" role="group" aria-label="海报密度">
+        ${denDefs.map((d) => `
+          <button type="button" class="pl-gal-den-btn${density === d.key ? ' is-active' : ''}" data-song-den="${escapeHtml(d.key)}" aria-pressed="${density === d.key ? 'true' : 'false'}"${initShowDensity ? '' : ' tabindex="-1"'}>${escapeHtml(d.label)}</button>`).join('')}
+      </div>
+    </div>`;
+  const songSegGroup = /** @type {HTMLElement | null} */ (controlsSlot.querySelector('.pl-gal-seg'));
+  const songDenWrap = /** @type {HTMLElement | null} */ (controlsSlot.querySelector('.pl-gal-density-wrap'));
+  const songDenGroup = /** @type {HTMLElement | null} */ (controlsSlot.querySelector('.pl-gal-density'));
+  let songControlsInitialized = false;
+
+  const renderControls = () => {
+    const animate = songControlsInitialized;
+    songControlsInitialized = true;
+    const showDensity = viewStyle === 'lattice' || viewStyle === 'classic';
+    if (songSegGroup) {
+      songSegGroup.querySelectorAll('[data-song-view]').forEach((el) => {
+        const on = el.getAttribute('data-song-view') === viewStyle;
+        el.classList.toggle('is-active', on);
+        el.setAttribute('aria-pressed', on ? 'true' : 'false');
+      });
+      syncSegmentedThumb(songSegGroup, { animate });
+    }
+    if (songDenWrap) {
+      songDenWrap.classList.toggle('is-collapsed', !showDensity);
+      songDenWrap.setAttribute('aria-hidden', showDensity ? 'false' : 'true');
+    }
+    if (songDenGroup) {
+      songDenGroup.querySelectorAll('[data-song-den]').forEach((el) => {
+        const on = el.getAttribute('data-song-den') === density;
+        el.classList.toggle('is-active', on);
+        el.setAttribute('aria-pressed', on ? 'true' : 'false');
+        if (showDensity) el.removeAttribute('tabindex');
+        else el.setAttribute('tabindex', '-1');
+      });
+      syncSegmentedThumb(songDenGroup, { animate: animate && showDensity });
+    }
+  };
+
+  const renderGridCards = () => {
+    gridWrap.setAttribute('data-density', density);
+    gridWrap.setAttribute('data-view-mode', viewStyle === 'classic' ? 'classic' : 'lattice');
+    if (!visibleItems.length) {
+      gridWrap.innerHTML = `
+        <div class="pl-gal-empty pl-song-gal-empty">
+          <div class="pl-gal-empty-icon">${SVG_MUSIC_NOTE}</div>
+          <div class="pl-gal-empty-title">暂无匹配歌曲</div>
+        </div>`;
+      return;
+    }
+    gridWrap.innerHTML = visibleItems.map((it, pos) => {
+      const fbStr = rgbTupleToCssVar(it.fallbackRgb);
+      const num = String(it.idx + 1).padStart(2, '0');
+      const loadAttr = pos < 16 ? 'eager' : 'lazy';
+      const artHtml = it.cover
+        ? `<div class="pl-art-fallback" style="--pl-fb-rgb:${fbStr};">${SVG_MUSIC_NOTE}</div><img class="pl-art-img is-overlay" src="${escapeHtml(it.cover)}" alt="" loading="${loadAttr}" decoding="async" onerror="this.style.display='none'">`
+        : `<div class="pl-art-fallback" style="--pl-fb-rgb:${fbStr};">${SVG_MUSIC_NOTE}</div>`;
+      const metaSub = it.meta ? `${it.artist} · ${it.meta}` : it.artist;
+      const quickBtns = (it.hasNextBtn || it.hasFavBtn) ? `
+        <div class="pl-song-card-acts">
+          ${it.hasNextBtn ? `<button type="button" class="pl-song-card-act" data-song-act="next" data-song-idx="${it.idx}" title="下一首播放" aria-label="下一首播放">${SVG_PLAY_NEXT}</button>` : ''}
+          ${it.hasFavBtn ? `<button type="button" class="pl-song-card-act${it.isFavActive ? ' is-fav' : ''}" data-song-act="fav" data-song-idx="${it.idx}" title="收藏" aria-label="收藏">${SVG_HEART}</button>` : ''}
+        </div>` : '';
+      return `
+        <div class="pl-sleeve-card pl-song-sleeve-card${it.playing ? ' is-playing-song' : ''}" data-song-idx="${it.idx}" style="--card-aura-rgb:${fbStr};" tabindex="0" aria-label="${escapeHtml(`${it.title} - ${it.artist}`)}">
+          <div class="pl-sleeve-inner">
+            <div class="pl-sleeve-glint" aria-hidden="true"></div>
+            <div class="pl-sleeve-art">
+              ${artHtml}
+              <span class="pl-sleeve-badge">${num}</span>
+              ${it.playing ? '<span class="pl-song-playing-pill" aria-hidden="true"><span class="pl-eq-wave"><i></i><i></i><i></i></span></span>' : ''}
+              ${quickBtns}
+              <button type="button" class="pl-sleeve-play" data-song-play="${it.idx}" title="播放此曲" aria-label="播放此曲">${SVG_PLAY_MD}</button>
+            </div>
+            <div class="pl-sleeve-body pl-song-sleeve-body">
+              <div class="pl-sleeve-head">
+                <div class="pl-sleeve-title" title="${escapeHtml(it.title)}">${escapeHtml(it.title)}</div>
+                <div class="pl-sleeve-meta" title="${escapeHtml(metaSub)}">${escapeHtml(metaSub)}</div>
+              </div>
+            </div>
+          </div>
+        </div>`;
+    }).join('');
+  };
+
+  const renderStageSpotlight = (/** @type {number} */ pos) => {
+    const it = visibleItems[pos];
+    if (!it) return '';
+    return `
+      <div class="pl-spot-left">
+        <div class="pl-spot-kicker">
+          ${it.meta ? `<span class="pl-spot-badge">${escapeHtml(it.meta)}</span>` : '<span class="pl-spot-badge">单曲</span>'}
+          <span class="pl-spot-counter">${pos + 1} / ${visibleItems.length}</span>
+          ${it.playing ? '<span class="pl-eq-wave" aria-hidden="true"><i></i><i></i><i></i></span>' : ''}
+        </div>
+        <h3 class="pl-spot-title">${escapeHtml(it.title)}</h3>
+        <div class="pl-spot-sub">${escapeHtml(it.artist)}</div>
+        <div class="pl-spot-actions">
+          <button type="button" class="pl-spot-btn is-primary" data-song-play="${it.idx}">
+            ${SVG_PLAY_MD}<span>播放此曲</span>
+          </button>
+          ${it.hasNextBtn ? `
+            <button type="button" class="pl-spot-btn" data-song-act="next" data-song-idx="${it.idx}">
+              ${SVG_PLAY_NEXT}<span>下一首播放</span>
+            </button>` : ''}
+          ${it.hasFavBtn ? `
+            <button type="button" class="pl-spot-btn${it.isFavActive ? ' is-fav' : ''}" data-song-act="fav" data-song-idx="${it.idx}">
+              ${SVG_HEART}<span>${it.isFavActive ? '已收藏' : '收藏'}</span>
+            </button>` : ''}
+        </div>
+      </div>`;
+  };
+
+  const renderSongStage = () => {
+    cleanupStageCrown();
+    if (!visibleItems.length) {
+      stageWrap.innerHTML = `
+        <div class="pl-gal-empty pl-song-gal-empty">
+          <div class="pl-gal-empty-icon">${SVG_MUSIC_NOTE}</div>
+          <div class="pl-gal-empty-title">暂无匹配歌曲</div>
+        </div>`;
+      return;
+    }
+    stageIdx = clampStageIndex(stageIdx, visibleItems.length);
+    const slots = computeVinylStageSlots(visibleItems.length, stageIdx, 3);
+    stageWrap.innerHTML = `
+      <div class="pl-stage-shell" data-stage-index="${stageIdx}" data-stage-total="${visibleItems.length}">
+        <div class="pl-stage-viewport" tabindex="0" aria-label="3D 歌曲封面展台，使用左右方向键或滚轮切换歌曲">
+          <button type="button" class="pl-stage-nav is-prev" data-stage-step="-1" title="上一个曲目" aria-label="上一个曲目"${stageIdx <= 0 ? ' disabled' : ''}>${SVG_CHEVRON_LEFT}</button>
+          <div class="pl-stage-track">
+            ${visibleItems.map((it, i) => {
+              const slot = slots[i];
+              if (!slot) return '';
+              const fbStr = rgbTupleToCssVar(it.fallbackRgb);
+              const styleStr = [
+                `--st-tx:${slot.tx}px`,
+                `--st-tz:${slot.tz}px`,
+                `--st-ry:${slot.ry}deg`,
+                `--st-s:${slot.scale}`,
+                `--st-op:${slot.opacity}`,
+                `--st-z:${slot.zIndex}`,
+                `--card-aura-rgb:${fbStr}`,
+              ].join(';');
+              const artHtml = it.cover
+                ? `<div class="pl-art-fallback" style="--pl-fb-rgb:${fbStr};">${SVG_MUSIC_NOTE}</div><img class="pl-art-img is-overlay" src="${escapeHtml(it.cover)}" alt="" loading="${Math.abs(i - stageIdx) <= 2 ? 'eager' : 'lazy'}" decoding="async" onerror="this.style.display='none'">`
+                : `<div class="pl-art-fallback" style="--pl-fb-rgb:${fbStr};">${SVG_MUSIC_NOTE}</div>`;
+              return `
+                <div class="pl-stage-card${slot.isCenter ? ' is-center' : ''}${slot.visible ? '' : ' is-hidden'}" data-stage-idx="${i}" data-song-idx="${it.idx}" style="${styleStr}">
+                  <div class="pl-stage-sleeve">
+                    ${artHtml}
+                    <span class="pl-sleeve-badge">${String(it.idx + 1).padStart(2, '0')}</span>
+                    <button type="button" class="pl-sleeve-play" data-song-play="${it.idx}" title="播放此曲" aria-label="播放此曲">${SVG_PLAY_MD}</button>
+                  </div>
+                  <div class="pl-stage-caption">
+                    <div class="pl-stage-cap-title">${escapeHtml(it.title)}</div>
+                    <div class="pl-stage-cap-sub">${escapeHtml(it.artist)}</div>
+                  </div>
+                </div>`;
+            }).join('')}
+          </div>
+          <button type="button" class="pl-stage-nav is-next" data-stage-step="1" title="下一个曲目" aria-label="下一个曲目"${stageIdx >= visibleItems.length - 1 ? ' disabled' : ''}>${SVG_CHEVRON_RIGHT}</button>
+          <div class="pl-stage-floor-glow" aria-hidden="true"></div>
+        </div>
+        <div class="pl-stage-spotlight is-single-col">${renderStageSpotlight(stageIdx)}</div>
+        <div class="pl-stage-rail" role="tablist" aria-label="曲目快速定位">
+          ${visibleItems.map((it, i) => {
+            const fbStr = rgbTupleToCssVar(it.fallbackRgb);
+            return `
+              <button type="button" class="pl-stage-dot${i === stageIdx ? ' is-active' : ''}" data-stage-jump="${i}" title="${escapeHtml(`${it.title} - ${it.artist}`)}" aria-label="${escapeHtml(it.title)}" aria-selected="${i === stageIdx ? 'true' : 'false'}">
+                ${it.cover
+                  ? `<img src="${escapeHtml(it.cover)}" alt="" loading="lazy" decoding="async">`
+                  : `<span class="pl-stage-dot-fb" style="--pl-fb-rgb:${fbStr};">${escapeHtml(it.title.slice(0, 1))}</span>`}
+              </button>`;
+          }).join('')}
+        </div>
+      </div>`;
+
+    const shellEl = /** @type {HTMLElement | null} */ (stageWrap.querySelector('.pl-stage-shell'));
+    const viewportEl = /** @type {HTMLElement | null} */ (stageWrap.querySelector('.pl-stage-viewport'));
+    const railEl = /** @type {HTMLElement | null} */ (stageWrap.querySelector('.pl-stage-rail'));
+    const spotEl = /** @type {HTMLElement | null} */ (stageWrap.querySelector('.pl-stage-spotlight'));
+    const prevBtn = /** @type {HTMLButtonElement | null} */ (stageWrap.querySelector('.pl-stage-nav.is-prev'));
+    const nextBtn = /** @type {HTMLButtonElement | null} */ (stageWrap.querySelector('.pl-stage-nav.is-next'));
+    const cardEls = /** @type {HTMLElement[]} */ (Array.from(stageWrap.querySelectorAll('.pl-stage-card')));
+    const dotEls = /** @type {HTMLElement[]} */ (Array.from(stageWrap.querySelectorAll('.pl-stage-dot')));
+    const prevVisible = cardEls.map((el) => !el.classList.contains('is-hidden'));
+    /** 追踪当前可见窗口卡片下标，onFrame 仅更新窗口内外差集（O(1) 而非 O(N)） */
+    /** @type {Set<number>} */
+    const activeCardSet = new Set();
+    for (let i = 0; i < prevVisible.length; i++) {
+      if (prevVisible[i]) activeCardSet.add(i);
+    }
+
+    const commitIdxUi = (/** @type {number} */ pos, /** @type {boolean} */ immediateAura) => {
+      stageIdx = clampStageIndex(pos, visibleItems.length);
+      if (shellEl) shellEl.setAttribute('data-stage-index', String(stageIdx));
+      if (prevBtn) prevBtn.disabled = stageIdx <= 0;
+      if (nextBtn) nextBtn.disabled = stageIdx >= visibleItems.length - 1;
+      syncStageRailScroll(railEl, stageCrown ? stageCrown.getPosition() : stageIdx, stageIdx, dotEls, true);
+      if (spotEl) spotEl.innerHTML = renderStageSpotlight(stageIdx);
+      if (stageAuraTimer) { clearTimeout(stageAuraTimer); stageAuraTimer = null; }
+      const focused = visibleItems[stageIdx];
+      const img = /** @type {HTMLImageElement | null} */ (stageWrap.querySelector(`.pl-stage-card[data-stage-idx="${stageIdx}"] img`));
+      if (immediateAura) {
+        applySongAura(focused, img);
+      } else {
+        stageAuraTimer = setTimeout(() => {
+          stageAuraTimer = null;
+          if (stageWrap.isConnected) applySongAura(focused, img);
+        }, 95);
+      }
+    };
+
+    stageCrown = createStageCrownController({
+      count: visibleItems.length,
+      initialIndex: stageIdx,
+      reducedMotion: () => Boolean(
+        document.documentElement.classList.contains('aria-reduced-motion')
+        || document.body?.classList.contains('perf-minimal')
+      ),
+      onFrame: (floatPos, nearestIdx, rolling) => {
+        if (viewportEl) viewportEl.classList.toggle('is-crown-rolling', rolling);
+        const curSlots = computeVinylStageSlots(visibleItems.length, floatPos, 3);
+        const winLo = Math.max(0, Math.floor(floatPos) - 4);
+        const winHi = Math.min(cardEls.length - 1, Math.ceil(floatPos) + 4);
+        /* 仅隐藏离开窗口的旧卡片 */
+        for (const oldIdx of activeCardSet) {
+          if (oldIdx < winLo || oldIdx > winHi) {
+            const el = cardEls[oldIdx];
+            if (el) {
+              el.classList.remove('is-center');
+              el.classList.add('is-hidden');
+            }
+            prevVisible[oldIdx] = false;
+            activeCardSet.delete(oldIdx);
+          }
+        }
+        /* 仅更新当前可见窗口内 ≤9 张卡片 */
+        for (let i = winLo; i <= winHi; i++) {
+          const slot = curSlots[i];
+          if (!slot) continue;
+          if (!slot.visible && !prevVisible[i]) continue;
+          prevVisible[i] = slot.visible;
+          const el = cardEls[i];
+          el.classList.toggle('is-center', slot.isCenter);
+          el.classList.toggle('is-hidden', !slot.visible);
+          if (slot.visible) {
+            activeCardSet.add(i);
+            el.style.setProperty('--st-tx', `${slot.tx}px`);
+            el.style.setProperty('--st-tz', `${slot.tz}px`);
+            el.style.setProperty('--st-ry', `${slot.ry}deg`);
+            el.style.setProperty('--st-s', String(slot.scale));
+            el.style.setProperty('--st-op', String(slot.opacity));
+            el.style.setProperty('--st-z', String(slot.zIndex));
+          } else {
+            activeCardSet.delete(i);
+          }
+        }
+        syncStageRailScroll(railEl, floatPos, nearestIdx, dotEls, false);
+      },
+      onIndexChange: (nextPos) => commitIdxUi(nextPos, false),
+      onSettle: (finalPos) => commitIdxUi(finalPos, true),
+    });
+
+    requestAnimationFrame(() => {
+      if (stageWrap.isConnected) syncStageRailScroll(railEl, stageIdx, stageIdx, dotEls, true);
+    });
+    const firstImg = /** @type {HTMLImageElement | null} */ (stageWrap.querySelector(`.pl-stage-card[data-stage-idx="${stageIdx}"] img`));
+    applySongAura(visibleItems[stageIdx], firstImg);
+  };
+
+  const applyView = () => {
+    container.classList.remove('song-grid-view');
+    renderControls();
+    if (viewStyle === 'list') {
+      cleanupStageCrown();
+      container.classList.remove('is-song-gallery-active');
+      container.setAttribute('data-song-view-mode', 'list');
+      host.hidden = true;
+      gridWrap.hidden = true;
+      stageWrap.hidden = true;
+    } else if (viewStyle === 'stage') {
+      container.classList.add('is-song-gallery-active');
+      container.setAttribute('data-song-view-mode', 'stage');
+      host.hidden = false;
+      gridWrap.hidden = true;
+      stageWrap.hidden = false;
+      renderSongStage();
+    } else {
+      cleanupStageCrown();
+      container.classList.add('is-song-gallery-active');
+      container.setAttribute('data-song-view-mode', viewStyle);
+      host.hidden = false;
+      stageWrap.hidden = true;
+      gridWrap.hidden = false;
+      renderGridCards();
+    }
+  };
+
+  /* 实时筛选同步至全部 4 种歌曲视图 */
+  const applyFilter = () => {
+    filterQuery = normalizeTrackQuery(inputEl?.value || '');
+    if (clearBtn) clearBtn.hidden = !filterQuery;
+    visibleItems = [];
+    items.forEach((it) => {
+      const ok = matchesTrackFilter(it.title, it.artist, filterQuery);
+      it.rowEl.classList.toggle('is-filter-hidden', !ok);
+      if (ok) visibleItems.push(it);
+    });
+    if (statEl) {
+      statEl.textContent = filterQuery ? `匹配 ${visibleItems.length} / ${items.length} 首` : '';
+    }
+    if (viewStyle === 'lattice' || viewStyle === 'classic') renderGridCards();
+    else if (viewStyle === 'stage') {
+      stageIdx = 0;
+      renderSongStage();
+    }
+  };
+
+  inputEl?.addEventListener('input', applyFilter);
+  clearBtn?.addEventListener('click', () => {
+    if (inputEl) { inputEl.value = ''; inputEl.focus(); }
+    applyFilter();
+  });
+
+  /* 绑定 3D 指针微倾 + 镜面高光 + 悬停氛围色（氛围色仅作用于零子节点叶元素 .pl-detail-aura，零全表样式重算） */
+  bindUniversalSleeveEffects(gridWrap, {
+    cardSelector: '.pl-song-sleeve-card',
+    coverSelector: 'img.pl-art-img',
+    auraHost: auraLeafEl || gridWrap,
+    auraVar: '--detail-aura-rgb',
+  });
+
+  /* 卡片墙点击 / 键盘播放 */
+  gridWrap.addEventListener('click', (e) => {
+    const target = /** @type {Element | null} */ (e.target instanceof Element ? e.target : null);
+    if (!target) return;
+    const actBtn = target.closest('[data-song-act]');
+    if (actBtn) {
+      e.stopPropagation();
+      const idx = Number(actBtn.getAttribute('data-song-idx') || -1);
+      const act = actBtn.getAttribute('data-song-act') === 'fav' ? 'fav' : 'next';
+      const item = items[idx];
+      triggerRowSubAction(item, act);
+      if (act === 'fav' && item) actBtn.classList.toggle('is-fav', item.isFavActive);
+      return;
+    }
+    const playBtn = target.closest('[data-song-play]');
+    if (playBtn) {
+      e.stopPropagation();
+      triggerPlayItem(items[Number(playBtn.getAttribute('data-song-play') || -1)]);
+      return;
+    }
+    const card = target.closest('.pl-song-sleeve-card[data-song-idx]');
+    if (card) {
+      e.stopPropagation();
+      triggerPlayItem(items[Number(card.getAttribute('data-song-idx') || -1)]);
+    }
+  });
+
+  gridWrap.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const target = /** @type {Element | null} */ (e.target instanceof Element ? e.target : null);
+    const card = target?.closest('.pl-song-sleeve-card[data-song-idx]');
+    if (!card) return;
+    e.preventDefault();
+    triggerPlayItem(items[Number(card.getAttribute('data-song-idx') || -1)]);
+  });
+
+  /* 歌曲封面展台：表冠连续滚轮 + 拖拽甩手惯性 + 键盘方向键 */
+  stageWrap.addEventListener('wheel', (e) => {
+    if (viewStyle !== 'stage' || visibleItems.length <= 1 || !stageCrown) return;
+    const target = /** @type {Element | null} */ (e.target instanceof Element ? e.target : null);
+    if (!target?.closest('.pl-stage-viewport, .pl-stage-rail')) return;
+    const deltaPx = normalizeCrownWheelDelta(e);
+    if (Math.abs(deltaPx) < 0.5) return;
+    e.preventDefault();
+    stageCrown.feedWheel(deltaPx);
+  }, { passive: false });
+
+  let dragPid = -1;
+  let dragDownX = 0;
+  let dragDownY = 0;
+  let dragActive = false;
+
+  stageWrap.addEventListener('pointerdown', (e) => {
+    if (viewStyle !== 'stage' || visibleItems.length <= 1 || !stageCrown) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const target = /** @type {Element | null} */ (e.target instanceof Element ? e.target : null);
+    if (!target?.closest('.pl-stage-viewport') || target.closest('button')) return;
+    dragPid = e.pointerId;
+    dragDownX = e.clientX;
+    dragDownY = e.clientY;
+    dragActive = false;
+  }, { passive: true });
+
+  stageWrap.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== dragPid || !stageCrown) return;
+    const dx = e.clientX - dragDownX;
+    const dy = e.clientY - dragDownY;
+    if (!dragActive) {
+      if (Math.abs(dx) < 8 || Math.abs(dx) <= Math.abs(dy)) return;
+      dragActive = true;
+      stageWrap.querySelector('.pl-stage-viewport')?.classList.add('is-crown-dragging');
+      stageCrown.beginDrag(e.clientX);
+    }
+    stageCrown.moveDrag(e.clientX);
+  }, { passive: true });
+
+  const endSongStageDrag = (/** @type {PointerEvent} */ e) => {
+    if (e.pointerId !== dragPid) return;
+    dragPid = -1;
+    if (dragActive) {
+      dragActive = false;
+      stageWrap.querySelector('.pl-stage-viewport')?.classList.remove('is-crown-dragging');
+      suppressStageClickUntil = Date.now() + 120;
+      stageCrown?.endDrag();
+    }
+  };
+  stageWrap.addEventListener('pointerup', endSongStageDrag, { passive: true });
+  stageWrap.addEventListener('pointercancel', endSongStageDrag, { passive: true });
+
+  stageWrap.addEventListener('click', (e) => {
+    const target = /** @type {Element | null} */ (e.target instanceof Element ? e.target : null);
+    if (!target) return;
+    const actBtn = target.closest('[data-song-act]');
+    if (actBtn) {
+      e.stopPropagation();
+      const idx = Number(actBtn.getAttribute('data-song-idx') || -1);
+      const act = actBtn.getAttribute('data-song-act') === 'fav' ? 'fav' : 'next';
+      const item = items[idx];
+      triggerRowSubAction(item, act);
+      if (act === 'fav') {
+        const spotEl = stageWrap.querySelector('.pl-stage-spotlight');
+        if (spotEl) spotEl.innerHTML = renderStageSpotlight(stageIdx);
+      }
+      return;
+    }
+    const playBtn = target.closest('[data-song-play]');
+    if (playBtn) {
+      e.stopPropagation();
+      triggerPlayItem(items[Number(playBtn.getAttribute('data-song-play') || -1)]);
+      return;
+    }
+    const stepBtn = target.closest('[data-stage-step]');
+    if (stepBtn) {
+      e.stopPropagation();
+      stageCrown?.stepBy(Number(stepBtn.getAttribute('data-stage-step') || 0));
+      return;
+    }
+    const jumpBtn = target.closest('[data-stage-jump]');
+    if (jumpBtn) {
+      e.stopPropagation();
+      stageCrown?.goTo(Number(jumpBtn.getAttribute('data-stage-jump') || 0));
+      return;
+    }
+    const card = target.closest('.pl-stage-card[data-stage-idx]');
+    if (card) {
+      e.stopPropagation();
+      if (Date.now() < suppressStageClickUntil) return;
+      const pos = Number(card.getAttribute('data-stage-idx'));
+      if (pos !== stageIdx) stageCrown?.goTo(pos);
+      else triggerPlayItem(visibleItems[pos]);
+    }
+  });
+
+  stageWrap.addEventListener('keydown', (e) => {
+    if (viewStyle !== 'stage' || visibleItems.length <= 1 || !stageCrown) return;
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      stageCrown.stepBy(-1);
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      stageCrown.stepBy(1);
+    } else if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      triggerPlayItem(visibleItems[stageIdx]);
+    }
+  });
+
+  /* 顶部视图与密度胶囊点击 */
+  controlsSlot.addEventListener('click', (e) => {
+    const target = /** @type {Element | null} */ (e.target instanceof Element ? e.target : null);
+    if (!target) return;
+    const vBtn = target.closest('[data-song-view]');
+    if (vBtn) {
+      const next = normalizeSongViewStyle(vBtn.getAttribute('data-song-view'));
+      if (next !== viewStyle) {
+        viewStyle = next;
+        saveSongViewPrefs({ viewStyle: next });
+        applyView();
+        document.dispatchEvent(new CustomEvent('aria:song-view-changed', {
+          detail: { viewStyle, density, source: container },
+        }));
+      }
+      return;
+    }
+    const dBtn = target.closest('[data-song-den]');
+    if (dBtn) {
+      const next = /** @type {'compact'|'cozy'|'poster'} */ (dBtn.getAttribute('data-song-den') || 'cozy');
+      if (next !== density) {
+        density = next;
+        saveSongViewPrefs({ density });
+        applyView();
+        document.dispatchEvent(new CustomEvent('aria:song-view-changed', {
+          detail: { viewStyle, density, source: container },
+        }));
+      }
+    }
+  });
+
+  /* 跨页面同步视图偏好（如从收藏页切到封面展台后，歌单详情页同步生效） */
+  const onExternalViewChange = (/** @type {Event} */ ev) => {
+    if (!container.isConnected) {
+      cleanupAll();
+      return;
+    }
+    const detail = /** @type {CustomEvent} */ (ev).detail;
+    if (!detail || detail.source === container) return;
+    const nextStyle = normalizeSongViewStyle(detail.viewStyle);
+    const nextDen = detail.density || density;
+    if (nextStyle !== viewStyle || nextDen !== density) {
+      viewStyle = nextStyle;
+      density = nextDen;
+      applyView();
+    }
+  };
+  document.addEventListener('aria:song-view-changed', onExternalViewChange);
+
+  const cleanupAll = () => {
+    cleanupStageCrown();
+    document.removeEventListener('aria:song-view-changed', onExternalViewChange);
+  };
+  _songViewCleanupMap.set(container, cleanupAll);
+
+  applyView();
 }

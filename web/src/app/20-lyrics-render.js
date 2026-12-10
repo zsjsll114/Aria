@@ -16,6 +16,7 @@ import { logInfo, logWarn, logError, logCatch } from '../services/log.js';
 import { ensureWordTiming } from '../parsers/wordTiming.js'; // 行级歌词 → 逐字时间补全
 import { alignLyrics, needsAlign, wordAlignKey } from '../services/wordAlign.js'; // 频谱逐字对齐
 import { perCharSynthesisWanted } from '../config/wordPerChar.js'; // 开关1：要不要摊平（纯函数判定）
+import { isInstrumentalTrack } from '../core/spectralEmotion.js'; // 纯音乐守卫
 import { maybeUpgradeToWordLyrics } from './293-word-upgrade.js'; // 开关2：去别的音源换真逐字
 
 /* 全景视觉模式调度器 */
@@ -257,6 +258,10 @@ function maybeAlignLyrics(lines) {
                 const iface = (globalThis.appSettings && globalThis.appSettings.interface) || {};
                 if (iface.wordAlign !== true) return;
                 const song = globalThis.currentSongData;
+                if (isInstrumentalTrack({ songData: song, lyrics: lines }).isInstrumental) {
+                    logInfo('lyricsRender', '[逐字对齐] 跳过纯音乐/伴奏曲目');
+                    return;
+                }
                 const key = wordAlignKey(song, lines);
                 if (_alignTried.has(key)) return;
                 if (_alignTried.size > _ALIGN_TRIED_MAX) _alignTried.clear();

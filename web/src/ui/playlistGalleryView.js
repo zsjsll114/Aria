@@ -18,13 +18,19 @@ import {
   clampStageIndex,
   computeCardTilt,
   computeVinylStageSlots,
+  consumeDensityTransition,
   countGalleryCategories,
+  createStageCrownController,
   filterGalleryItems,
   loadGalleryPrefs,
+  normalizeCrownWheelDelta,
   resolveCoverAuraRgb,
   rgbTupleToCssVar,
   saveGalleryPrefs,
-  stepStageIndex,
+  snapshotDensityVisible,
+  snapshotSegmentedThumb,
+  syncSegmentedThumb,
+  syncStageRailScroll,
   transitionAuraRgb,
 } from '../core/playlistGallery.js';
 import { logCatch } from '../services/log.js';
@@ -177,15 +183,16 @@ function buildToolbarHtml({ prefs, counts, platforms }) {
         <div class="pl-gal-controls">
           <div class="pl-gal-seg" role="group" aria-label="歌单视图切换">
             ${viewDefs.map((v) => `
-              <button type="button" class="pl-gal-seg-btn${prefs.viewStyle === v.key ? ' is-active' : ''}" data-gal-view="${escapeHtml(v.key)}" aria-pressed="${prefs.viewStyle === v.key ? 'true' : 'false'}" title="${escapeHtml(v.label)}">
+              <button type="button" class="pl-gal-seg-btn${prefs.viewStyle === v.key ? ' is-active' : ''}" data-gal-view="${escapeHtml(v.key)}" aria-pressed="${prefs.viewStyle === v.key ? 'true' : 'false'}">
                 ${v.icon}<span>${escapeHtml(v.label)}</span>
               </button>`).join('')}
           </div>
-          ${showDensity ? `
-          <div class="pl-gal-density" role="group" aria-label="海报密度">
-            ${densityDefs.map((d) => `
-              <button type="button" class="pl-gal-den-btn${prefs.density === d.key ? ' is-active' : ''}" data-gal-density="${escapeHtml(d.key)}" aria-pressed="${prefs.density === d.key ? 'true' : 'false'}">${escapeHtml(d.label)}</button>`).join('')}
-          </div>` : ''}
+          <div class="pl-gal-density-wrap${showDensity ? '' : ' is-collapsed'}" aria-hidden="${showDensity ? 'false' : 'true'}">
+            <div class="pl-gal-density" role="group" aria-label="海报密度">
+              ${densityDefs.map((d) => `
+                <button type="button" class="pl-gal-den-btn${prefs.density === d.key ? ' is-active' : ''}" data-gal-density="${escapeHtml(d.key)}" aria-pressed="${prefs.density === d.key ? 'true' : 'false'}"${showDensity ? '' : ' tabindex="-1"'}>${escapeHtml(d.label)}</button>`).join('')}
+            </div>
+          </div>
           <div class="pl-gal-actions">
             <button type="button" class="pl-head-pill" id="plHubImportAction">${SVG_LINK}<span>从链接导入</span></button>
             <button type="button" class="pl-head-pill is-accent" id="plHubCreateAction">${SVG_PLUS}<span>新建歌单</span></button>
@@ -457,6 +464,23 @@ export function mountPlaylistGallery(opts) {
     applyItemAura(initialAuraItem, firstImg, false);
   }
 
+  /* 挂载视图/密度分段胶囊弹簧滑块（跨重渲染无缝续接滑动与右侧密度条平滑折叠/展开动画） */
+  const showDensityNow = prefs.viewStyle === 'lattice' || prefs.viewStyle === 'classic';
+  const denWrapEl = /** @type {HTMLElement|null} */ (root.querySelector('.pl-gal-density-wrap'));
+  const prevDenVis = consumeDensityTransition('pl-hub-density-vis', showDensityNow);
+  if (denWrapEl && prevDenVis !== null) {
+    denWrapEl.style.transition = 'none';
+    denWrapEl.classList.toggle('is-collapsed', !prevDenVis);
+    void denWrapEl.offsetWidth;
+    requestAnimationFrame(() => {
+      if (!denWrapEl.isConnected) return;
+      denWrapEl.style.transition = '';
+      denWrapEl.classList.toggle('is-collapsed', !showDensityNow);
+    });
+  }
+  syncSegmentedThumb(/** @type {HTMLElement|null} */ (root.querySelector('.pl-gal-seg')), { persistKey: 'pl-hub-view' });
+  syncSegmentedThumb(/** @type {HTMLElement|null} */ (root.querySelector('.pl-gal-density')), { persistKey: 'pl-hub-density' });
+
   /* ---------- 云端歌单曲目速览按需懒加载（唱片展台焦点停留 240ms 后） ---------- */
   /** @type {ReturnType<typeof setTimeout>|null} */
   let cloudPreviewTimer = null;
@@ -477,59 +501,86 @@ export function mountPlaylistGallery(opts) {
     }, 240);
   };
 
-  /* ---------- 唱片展台实时切换逻辑（零整页重建，纯 GPU 槽位滑动） ---------- */
-  const setStageIndex = (/** @type {number} */ nextIdx) => {
-    if (prefs.viewStyle !== 'stage' || !filtered.length) return;
-    const clamped = clampStageIndex(nextIdx, filtered.length);
-    if (clamped === activeStageIdx) return;
-    activeStageIdx = clamped;
-    const activeItem = filtered[activeStageIdx];
-    _activeStageItemId = activeItem ? activeItem.id : '';
+  /* ---------- 唱片展台实时切换逻辑（Apple Watch 表冠式连续旋转 + 底部胶片条自动居中） ---------- */
+  /** @type {ReturnType<typeof createStageCrownController>|null} */
+  let stageCrown = null;
+  /** @type {ReturnType<typeof setTimeout>|null} */
+  let stageAuraTimer = null;
+  let suppressStageClickUntil = 0;
 
-    const slots = computeVinylStageSlots(filtered.length, activeStageIdx, 3);
-    const stageShell = root.querySelector('.pl-stage-shell');
-    if (stageShell) stageShell.setAttribute('data-stage-index', String(activeStageIdx));
-
-    root.querySelectorAll('.pl-stage-card').forEach((cardEl) => {
-      const idx = Number(cardEl.getAttribute('data-stage-idx'));
-      const slot = slots[idx];
-      if (!slot) return;
-      const el = /** @type {HTMLElement} */ (cardEl);
-      el.classList.toggle('is-center', slot.isCenter);
-      el.classList.toggle('is-hidden', !slot.visible);
-      el.style.setProperty('--st-tx', `${slot.tx}px`);
-      el.style.setProperty('--st-tz', `${slot.tz}px`);
-      el.style.setProperty('--st-ry', `${slot.ry}deg`);
-      el.style.setProperty('--st-s', String(slot.scale));
-      el.style.setProperty('--st-op', String(slot.opacity));
-      el.style.setProperty('--st-z', String(slot.zIndex));
-    });
-
+  if (prefs.viewStyle === 'stage' && filtered.length) {
+    const stageShell = /** @type {HTMLElement|null} */ (root.querySelector('.pl-stage-shell'));
+    const viewport = /** @type {HTMLElement|null} */ (root.querySelector('.pl-stage-viewport'));
+    const railEl = /** @type {HTMLElement|null} */ (root.querySelector('.pl-stage-rail'));
+    const spotlightEl = /** @type {HTMLElement|null} */ (root.querySelector('#plStageSpotlight'));
     const prevBtn = /** @type {HTMLButtonElement|null} */ (root.querySelector('.pl-stage-nav.is-prev'));
     const nextBtn = /** @type {HTMLButtonElement|null} */ (root.querySelector('.pl-stage-nav.is-next'));
-    if (prevBtn) prevBtn.disabled = activeStageIdx <= 0;
-    if (nextBtn) nextBtn.disabled = activeStageIdx >= filtered.length - 1;
+    const cardEls = /** @type {HTMLElement[]} */ (Array.from(root.querySelectorAll('.pl-stage-card')));
+    const dotEls = /** @type {HTMLElement[]} */ (Array.from(root.querySelectorAll('.pl-stage-dot')));
+    const prevVisible = cardEls.map((el) => !el.classList.contains('is-hidden'));
 
-    root.querySelectorAll('.pl-stage-dot').forEach((dotEl) => {
-      const isAct = Number(dotEl.getAttribute('data-stage-jump')) === activeStageIdx;
-      dotEl.classList.toggle('is-active', isAct);
-      dotEl.setAttribute('aria-selected', isAct ? 'true' : 'false');
+    const applyStageSlotsFrame = (/** @type {number} */ floatPos, /** @type {number} */ nearestIdx, /** @type {boolean} */ rolling) => {
+      if (viewport) viewport.classList.toggle('is-crown-rolling', rolling);
+      const slots = computeVinylStageSlots(filtered.length, floatPos, 3);
+      for (let i = 0; i < cardEls.length; i++) {
+        const slot = slots[i];
+        if (!slot) continue;
+        if (!slot.visible && !prevVisible[i]) continue;
+        prevVisible[i] = slot.visible;
+        const el = cardEls[i];
+        el.classList.toggle('is-center', slot.isCenter);
+        el.classList.toggle('is-hidden', !slot.visible);
+        el.style.setProperty('--st-tx', `${slot.tx}px`);
+        el.style.setProperty('--st-tz', `${slot.tz}px`);
+        el.style.setProperty('--st-ry', `${slot.ry}deg`);
+        el.style.setProperty('--st-s', String(slot.scale));
+        el.style.setProperty('--st-op', String(slot.opacity));
+        el.style.setProperty('--st-z', String(slot.zIndex));
+      }
+      syncStageRailScroll(railEl, floatPos, nearestIdx, dotEls, false);
+    };
+
+    const commitStageIndexUi = (/** @type {number} */ idx, /** @type {boolean} */ immediateAura) => {
+      activeStageIdx = clampStageIndex(idx, filtered.length);
+      const activeItem = filtered[activeStageIdx];
+      _activeStageItemId = activeItem ? activeItem.id : '';
+      if (stageShell) stageShell.setAttribute('data-stage-index', String(activeStageIdx));
+      if (prevBtn) prevBtn.disabled = activeStageIdx <= 0;
+      if (nextBtn) nextBtn.disabled = activeStageIdx >= filtered.length - 1;
+      syncStageRailScroll(railEl, stageCrown ? stageCrown.getPosition() : activeStageIdx, activeStageIdx, dotEls, true);
+      if (spotlightEl && activeItem) {
+        spotlightEl.innerHTML = buildStageSpotlightHtml(activeItem, activeStageIdx, filtered.length);
+      }
+      if (stageAuraTimer) { clearTimeout(stageAuraTimer); stageAuraTimer = null; }
+      const fireHeavy = () => {
+        stageAuraTimer = null;
+        if (!root.isConnected || !activeItem) return;
+        const centerImg = /** @type {HTMLImageElement|null} */ (cardEls[activeStageIdx]?.querySelector('img') || null);
+        applyItemAura(activeItem, centerImg);
+        scheduleCloudSpotlightPreview(activeItem);
+      };
+      if (immediateAura) fireHeavy();
+      else stageAuraTimer = setTimeout(fireHeavy, 95);
+    };
+
+    stageCrown = createStageCrownController({
+      count: filtered.length,
+      initialIndex: activeStageIdx,
+      reducedMotion: () => Boolean(
+        document.documentElement.classList.contains('aria-reduced-motion')
+        || document.body?.classList.contains('perf-minimal')
+      ),
+      onFrame: applyStageSlotsFrame,
+      onIndexChange: (nextIdx) => commitStageIndexUi(nextIdx, false),
+      onSettle: (finalIdx) => commitStageIndexUi(finalIdx, true),
     });
 
-    const spotlightEl = root.querySelector('#plStageSpotlight');
-    if (spotlightEl && activeItem) {
-      spotlightEl.innerHTML = buildStageSpotlightHtml(activeItem, activeStageIdx, filtered.length);
+    requestAnimationFrame(() => {
+      if (root.isConnected) syncStageRailScroll(railEl, activeStageIdx, activeStageIdx, dotEls, true);
+    });
+    if (filtered[activeStageIdx]) {
+      scheduleCloudSpotlightPreview(filtered[activeStageIdx]);
     }
-
-    if (activeItem) {
-      const centerImg = /** @type {HTMLImageElement|null} */ (root.querySelector(`.pl-stage-card[data-stage-idx="${activeStageIdx}"] img`));
-      applyItemAura(activeItem, centerImg);
-      scheduleCloudSpotlightPreview(activeItem);
-    }
-  };
-
-  if (prefs.viewStyle === 'stage' && filtered[activeStageIdx]) {
-    scheduleCloudSpotlightPreview(filtered[activeStageIdx]);
   }
 
   /* ---------- 统一事件委托（拦截于 .pl-gal-root，确保一键播放/单曲速览不触发外层进入详情） ---------- */
@@ -542,6 +593,8 @@ export function mountPlaylistGallery(opts) {
       e.stopPropagation();
       const v = viewBtn.getAttribute('data-gal-view');
       if (v && v !== prefs.viewStyle) {
+        snapshotSegmentedThumb(/** @type {HTMLElement|null} */ (viewBtn.closest('.pl-gal-seg')), 'pl-hub-view');
+        snapshotDensityVisible('pl-hub-density-vis', prefs.viewStyle === 'lattice' || prefs.viewStyle === 'classic');
         saveGalleryPrefs({ viewStyle: /** @type {any} */ (v) });
         opts.onPrefChanged();
       }
@@ -553,6 +606,7 @@ export function mountPlaylistGallery(opts) {
       e.stopPropagation();
       const d = denBtn.getAttribute('data-gal-density');
       if (d && d !== prefs.density) {
+        snapshotSegmentedThumb(/** @type {HTMLElement|null} */ (denBtn.closest('.pl-gal-density')), 'pl-hub-density');
         saveGalleryPrefs({ density: /** @type {any} */ (d) });
         opts.onPrefChanged();
       }
@@ -625,24 +679,25 @@ export function mountPlaylistGallery(opts) {
     if (stepBtn) {
       e.stopPropagation();
       const delta = Number(stepBtn.getAttribute('data-stage-step') || 0);
-      setStageIndex(stepStageIndex(activeStageIdx, delta, filtered.length));
+      stageCrown?.stepBy(delta);
       return;
     }
 
     const jumpBtn = target.closest('[data-stage-jump]');
     if (jumpBtn) {
       e.stopPropagation();
-      setStageIndex(Number(jumpBtn.getAttribute('data-stage-jump') || 0));
+      stageCrown?.goTo(Number(jumpBtn.getAttribute('data-stage-jump') || 0));
       return;
     }
 
-    /* 展台唱片卡：点击侧边卡居中，点击居中卡进入详情 */
+    /* 展台唱片卡：点击侧边卡居中，点击居中卡进入详情（刚拖完展台时抑制误触打开） */
     const stageCard = target.closest('.pl-stage-card[data-stage-idx]');
     if (stageCard) {
       e.stopPropagation();
+      if (Date.now() < suppressStageClickUntil) return;
       const idx = Number(stageCard.getAttribute('data-stage-idx'));
       if (idx !== activeStageIdx) {
-        setStageIndex(idx);
+        stageCrown?.goTo(idx);
       } else {
         const id = stageCard.getAttribute('data-gal-id') || '';
         const item = itemById.get(id);
@@ -755,54 +810,94 @@ export function mountPlaylistGallery(opts) {
       opts.onBindCustomDrag(posterGrid);
     }
   } else if (prefs.viewStyle === 'stage') {
-    /* 唱片展台：滚轮横向翻阅 + 触摸左右滑 + 方向键翻阅 */
+    /* 唱片展台：Apple Watch 表冠式无停顿滚轮 + 连续拖滑惯性 + 底部胶片条联动 + 方向键 */
     const viewport = /** @type {HTMLElement|null} */ (root.querySelector('.pl-stage-viewport'));
-    let wheelLockUntil = 0;
-    let touchStartX = 0;
-    let touchStartY = 0;
+    const railEl = /** @type {HTMLElement|null} */ (root.querySelector('.pl-stage-rail'));
 
-    viewport?.addEventListener('wheel', (e) => {
-      if (filtered.length <= 1) return;
-      const primaryDelta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
-      if (Math.abs(primaryDelta) < 8) return;
+    const onCrownWheel = (/** @type {WheelEvent} */ e) => {
+      if (filtered.length <= 1 || !stageCrown) return;
+      const deltaPx = normalizeCrownWheelDelta(e);
+      if (Math.abs(deltaPx) < 0.5) return;
       e.preventDefault();
-      const now = Date.now();
-      if (now < wheelLockUntil) return;
-      wheelLockUntil = now + 150;
-      setStageIndex(stepStageIndex(activeStageIdx, primaryDelta > 0 ? 1 : -1, filtered.length));
-    }, { passive: false });
+      stageCrown.feedWheel(deltaPx);
+    };
+    viewport?.addEventListener('wheel', onCrownWheel, { passive: false });
+    railEl?.addEventListener('wheel', onCrownWheel, { passive: false });
+
+    let pointerId = -1;
+    let pointerDownX = 0;
+    let pointerDownY = 0;
+    let isScrubbing = false;
 
     viewport?.addEventListener('pointerdown', (e) => {
+      if (filtered.length <= 1 || !stageCrown) return;
       if (e.pointerType === 'mouse' && e.button !== 0) return;
-      touchStartX = e.clientX;
-      touchStartY = e.clientY;
+      const target = /** @type {Element|null} */ (e.target instanceof Element ? e.target : null);
+      if (target?.closest('button')) return;
+      pointerId = e.pointerId;
+      pointerDownX = e.clientX;
+      pointerDownY = e.clientY;
+      isScrubbing = false;
     }, { passive: true });
 
-    viewport?.addEventListener('pointerup', (e) => {
-      const dx = e.clientX - touchStartX;
-      const dy = e.clientY - touchStartY;
-      if (Math.abs(dx) > 42 && Math.abs(dx) > Math.abs(dy) * 1.4) {
-        setStageIndex(stepStageIndex(activeStageIdx, dx < 0 ? 1 : -1, filtered.length));
+    const onPointerMove = (/** @type {PointerEvent} */ e) => {
+      if (e.pointerId !== pointerId || !stageCrown) return;
+      const dx = e.clientX - pointerDownX;
+      const dy = e.clientY - pointerDownY;
+      if (!isScrubbing) {
+        if (Math.abs(dx) < 8 || Math.abs(dx) <= Math.abs(dy)) return;
+        isScrubbing = true;
+        viewport?.classList.add('is-crown-dragging');
+        stageCrown.beginDrag(e.clientX);
       }
-    }, { passive: true });
+      stageCrown.moveDrag(e.clientX);
+    };
+
+    const onPointerFinish = (/** @type {PointerEvent} */ e) => {
+      if (e.pointerId !== pointerId) return;
+      pointerId = -1;
+      if (isScrubbing) {
+        isScrubbing = false;
+        viewport?.classList.remove('is-crown-dragging');
+        suppressStageClickUntil = Date.now() + 120;
+        stageCrown?.endDrag();
+      }
+    };
+
+    window.addEventListener('pointermove', onPointerMove, { passive: true });
+    window.addEventListener('pointerup', onPointerFinish, { passive: true });
+    window.addEventListener('pointercancel', onPointerFinish, { passive: true });
+
+    const onStageResize = () => {
+      if (!root.isConnected || !railEl) return;
+      syncStageRailScroll(railEl, stageCrown ? stageCrown.getPosition() : activeStageIdx, activeStageIdx, undefined, false);
+    };
+    window.addEventListener('resize', onStageResize, { passive: true });
 
     const onStageKeydown = (/** @type {KeyboardEvent} */ e) => {
-      if (!root.isConnected) return;
+      if (!root.isConnected || !stageCrown) return;
       const ov = document.getElementById('playlistsOverlay');
       if (!ov || !ov.classList.contains('visible')) return;
       const activeTag = document.activeElement?.tagName;
       if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || /** @type {HTMLElement|null} */ (document.activeElement)?.isContentEditable) return;
       if (e.key === 'ArrowLeft') {
         e.preventDefault();
-        setStageIndex(stepStageIndex(activeStageIdx, -1, filtered.length));
+        stageCrown.stepBy(-1);
       } else if (e.key === 'ArrowRight') {
         e.preventDefault();
-        setStageIndex(stepStageIndex(activeStageIdx, 1, filtered.length));
+        stageCrown.stepBy(1);
       }
     };
     window.addEventListener('keydown', onStageKeydown);
     _cleanupActiveListeners = () => {
       window.removeEventListener('keydown', onStageKeydown);
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerFinish);
+      window.removeEventListener('pointercancel', onPointerFinish);
+      window.removeEventListener('resize', onStageResize);
+      stageCrown?.destroy();
+      stageCrown = null;
+      if (stageAuraTimer) { clearTimeout(stageAuraTimer); stageAuraTimer = null; }
       if (cloudPreviewTimer) { clearTimeout(cloudPreviewTimer); cloudPreviewTimer = null; }
     };
   }

@@ -252,7 +252,7 @@ test('ios26-liquid-glass v4 mounts WebGL2 optics canvas, portal/liquid listeners
     assert.equal(extras[0].id, 'ariaLgWebglCanvas');
     assert.ok(listeners.length >= 4);
     assert.equal(props.get('--lg-rail-w'), '84px');
-    assert.equal(props.get('--lg-blur'), '14px');
+    assert.equal(props.get('--lg-blur'), '6px');
     assert.equal(attrs.get('data-aria-mod-chrome'), 'liquid-glass');
     assert.equal(attrs.get('data-aria-mod-mode'), 'light');
     assert.equal(attrs.get('data-aria-mod-stage-luma'), 'light');

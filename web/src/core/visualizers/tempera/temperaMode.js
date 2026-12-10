@@ -595,27 +595,116 @@ export function stageTemperaForPoster(targetLineIndex) {
     };
 }
 
-/** 独立实例（设置页预览窗）：与主单例互不影响。返回 { setTime, setPaused, destroy } */export async function createDetachedTemperaRuntime(container, lyrics, meta = {}) {
+/** 独立实例（设置页预览窗 / 海报工坊离屏预览）：与主单例互不影响。返回 { runtime, box, setTime, setPaused, stageForPoster, destroy } */
+export async function createDetachedTemperaRuntime(container, lyrics, meta = {}) {
     const box = { value: 0, get() { return this.value; } };
     const normLines = normalizeTemperaLines(lyrics || []);
+    const prog = compileTemperaProgram(normLines, 'tempera');
+    /* 读取本模式真实设置（字号/字体/运镜/动效/调色板），确保海报工坊与主舞台版画设置 100% 一致 */
+    const modeCfg = (meta && meta.settings)
+        || (typeof globalThis !== 'undefined' && globalThis.appSettings && globalThis.appSettings.modeSettings && globalThis.appSettings.modeSettings.tempera)
+        || null;
+    const prevSettings = temperaSettings;
+    if (modeCfg) temperaSettings = modeCfg;
+    const tuning = { ...DEFAULT_TEMPERA_TUNING };
+    if (modeCfg) {
+        ['cameraIntensity', 'glyphMotion'].forEach((k) => {
+            const v = parseFloat(modeCfg[k]);
+            if (!Number.isNaN(v)) tuning[k] = v;
+        });
+    }
+    const userFontScale = (modeCfg && parseFloat(modeCfg.fontSize)) || 1;
+    const effFontScale = TEMPERA_LYRICS_FONT_SCALE * (userFontScale > 3 ? (userFontScale / 36) : userFontScale);
+    const theme = buildTheme();
+    const coverColors = Array.isArray(meta.coverColors)
+        ? meta.coverColors
+        : ((typeof globalThis !== 'undefined' && globalThis.coverPalette
+            && [globalThis.coverPalette.primary, globalThis.coverPalette.secondary, globalThis.coverPalette.accent].filter(Boolean)) || []);
+    temperaSettings = prevSettings;
     const rt = await TemperaPixiRuntime.create({
         host: container,
         songSeed: 'preview-' + String(meta.title || 'tempera'),
-        program: compileTemperaProgram(normLines, 'tempera'),
-        theme: buildTheme(),
-        tuning: { ...DEFAULT_TEMPERA_TUNING },
+        program: prog,
+        theme,
+        coverColors,
+        tuning,
         currentTime: box,
-        lyricsFontScale: TEMPERA_LYRICS_FONT_SCALE,   /* ★ 2026-10-01 预览与主画面同字号（此前恒 1.0） */
+        lyricsFontScale: effFontScale,
         staticMode: false,
-        paused: false,
+        paused: Boolean(meta.paused),
         songTitle: meta.title || null,
         songArtist: meta.artist || null,
         songAlbum: meta.album || null,
     });
+    const stageForPoster = (targetLineIndex) => {
+        const raw = Array.isArray(lyrics) ? lyrics : [];
+        const isMs = raw.some((l) => l && typeof l.start === 'number' && l.start >= 1000);
+        const div = isMs ? 1000 : 1;
+        const idx = (Number.isInteger(targetLineIndex) && targetLineIndex >= 0 && targetLineIndex < raw.length)
+            ? targetLineIndex : 0;
+        const line = raw[idx];
+        let targetSec = 1.0;
+        let lineSt = 0;
+        let lineEd = 3.0;
+        if (line) {
+            lineSt = Number(line.start ?? line.time) / div;
+            lineEd = line.end != null ? Number(line.end) / div : lineSt + 3.0;
+            const span = Math.max(0.2, lineEd - lineSt);
+            /* 取整句字形齐聚高峰点（约 74% 处，避免落到句尾单字特写/退场淡出帧） */
+            targetSec = lineSt + span * 0.74;
+        }
+        try {
+            rt.setPaused(true);
+            box.value = targetSec;
+            rt.renderOnce();
+            if (rt.sceneCache) {
+                /* 遍历全部已编译场景，收集属于目标句时间窗的镜头，绝不在 Scene 0 就提前兜底 break */
+                const matchedShots = [];
+                let fallbackHit = null;
+                for (const sc of rt.sceneCache.values()) {
+                    if (!sc || !Array.isArray(sc.shots)) continue;
+                    for (const sh of sc.shots) {
+                        if (!sh || !sh.shot) continue;
+                        if (sh.shot.endTime > lineSt + 0.05 && sh.shot.startTime < lineEd - 0.05) {
+                            matchedShots.push(sh);
+                        }
+                        if (!fallbackHit && targetSec >= sh.shot.startTime && targetSec <= sh.shot.endTime) {
+                            fallbackHit = sh;
+                        }
+                    }
+                }
+                let hit = null;
+                if (matchedShots.length) {
+                    matchedShots.sort((a, b) => ((b.glyphs?.length || 0) - (a.glyphs?.length || 0)));
+                    hit = matchedShots[0];
+                } else {
+                    hit = fallbackHit;
+                }
+                if (hit && hit.shot) {
+                    let maxStart = hit.shot.startTime;
+                    for (const g of hit.glyphs || []) {
+                        const gst = g?.motion?.startTime;
+                        if (Number.isFinite(gst) && gst > maxStart) maxStart = gst;
+                    }
+                    const maxSettle = Number.isFinite(hit.revealDoneTime)
+                        ? Math.max(maxStart, hit.revealDoneTime)
+                        : maxStart;
+                    const shotSpan = Math.max(0.12, hit.shot.endTime - hit.shot.startTime);
+                    const safeEnd = Math.max(hit.shot.startTime + shotSpan * 0.5, hit.shot.endTime - Math.min(0.18, shotSpan * 0.14));
+                    const betterSec = Math.max(hit.shot.startTime + shotSpan * 0.45, Math.min(safeEnd, Math.max(maxStart + 0.14, maxSettle + 0.03)));
+                    box.value = betterSec;
+                    rt.renderOnce();
+                }
+            }
+        } catch (e) { /* poster capture fallback */ }
+        return null;
+    };
     return {
         runtime: rt,
+        box,
         setTime(t) { box.value = t; },
         setPaused(p) { try { rt.setPaused(p); } catch (e) { /* ignore */ } },
+        stageForPoster,
         destroy() { try { rt.destroy(); } catch (e) { /* ignore */ } },
     };
 }

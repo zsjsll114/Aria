@@ -33,6 +33,9 @@ import { prewarmAdjacentRoutes, prewarmRoute, scheduleIdleHubPrewarm } from '../
 import { logCatch } from '../services/log.js';
 import { overlayDepth } from '../ui/overlay.js';
 import { esc } from '../utils/formatters.js';
+import { volumePercentToGain } from '../utils/volumeCurve.js';
+import { state } from '../infrastructure/state.js';
+import { syncSegmentedThumb } from '../core/playlistGallery.js';
 import { hydrateSourceToggleIcons } from '../utils/platformIcons.js';
 import { findLyricSnippetAtMs } from '../core/progressPreview.js';
 import { closeShortcutGuide, isShortcutGuideOpen, openShortcutGuide, toggleShortcutGuide } from '../ui/shortcutGuide.js';
@@ -293,40 +296,42 @@ function initWorkspaceHub() {
         });
     }
 
-    /* 舞台右上角「⋯」菜单统一 15px 线性 SVG 图标表（零 emoji，与左侧导轨视觉一致） */
+    /* 舞台右上角「⋯」菜单统一 15px 线性 SVG 图标表（统一 1.8 线宽，每个入口语义独立无重复图标） */
     const _mkMenuIco = (body) =>
-        `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+        `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 
     const STAGE_MENU_ICONS = {
         speed: _mkMenuIco('<path d="M12 14l4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>'),
-        eq: _mkMenuIco('<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="2" y1="14" x2="6" y2="14"/><line x1="10" y1="8" x2="14" y2="8"/><line x1="18" y1="16" x2="22" y2="16"/>'),
-        'stem-studio': _mkMenuIco('<path d="M2 10v3"/><path d="M6 6v11"/><path d="M10 3v18"/><path d="M14 8v7"/><path d="M18 5v13"/><path d="M22 10v3"/>'),
-        'pitch-coach': _mkMenuIco('<path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/>'),
-        'word-align': _mkMenuIco('<path d="M3 6h12"/><path d="M3 12h9"/><path d="M3 18h14"/><path d="m17 10 1.4 2.8L21 14l-2.6 1.2L17 18l-1.4-2.8L13 14l2.6-1.2Z"/>'),
-        'word-align-toggle': _mkMenuIco('<path d="m16 3 4 4-4 4"/><path d="M20 7H4"/><path d="m8 21-4-4 4-4"/><path d="M4 17h16"/>'),
-        'mv-export': _mkMenuIco('<rect x="2" y="4" width="20" height="16" rx="2.5"/><path d="M7 4v16"/><path d="M17 4v16"/><path d="M2 12h20"/><path d="M2 8h5"/><path d="M2 16h5"/><path d="M17 8h5"/><path d="M17 16h5"/>'),
+        eq: _mkMenuIco('<line x1="5" y1="20" x2="5" y2="14"/><line x1="5" y1="10" x2="5" y2="4"/><line x1="12" y1="20" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="4"/><line x1="19" y1="20" x2="19" y2="16"/><line x1="19" y1="12" x2="19" y2="4"/><line x1="3" y1="14" x2="7" y2="14"/><line x1="10" y1="8" x2="14" y2="8"/><line x1="17" y1="16" x2="21" y2="16"/>'),
+        'stem-studio': _mkMenuIco('<path d="M4 10v4"/><path d="M8 6v12"/><path d="M12 4v16"/><path d="M16 7v10"/><path d="M20 10v4"/>'),
+        'mv-export': _mkMenuIco('<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M7.5 4v16"/><path d="M16.5 4v16"/><path d="M3 12h18"/>'),
         'lyric-notes': _mkMenuIco('<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>'),
-        'listen-together': _mkMenuIco('<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>'),
-        'ab-line': _mkMenuIco('<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/><path d="M11 10h1v4"/>'),
-        'ab-mark': _mkMenuIco('<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>'),
-        bilingual: _mkMenuIco('<path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/>'),
-        lyricsource: _mkMenuIco('<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/>'),
-        'lyric-poster': _mkMenuIco('<rect x="3" y="3" width="18" height="18" rx="2.5"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.09-3.09a2 2 0 0 0-2.82 0L6 21"/>'),
-        'lyric-download': _mkMenuIco('<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><polyline points="14 2 14 8 20 8"/><path d="M12 12v6"/><path d="m9.5 15.5 2.5 2.5 2.5-2.5"/>'),
-        download: _mkMenuIco('<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>'),
-        'play-source': _mkMenuIco('<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>'),
-        diagnostics: _mkMenuIco('<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>'),
-        roamingEntry: _mkMenuIco('<circle cx="12" cy="12" r="9"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/>'),
-        'roaming-seed': _mkMenuIco('<path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9"/><path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5"/><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"/><path d="M19.1 4.9C23 8.8 23 15.1 19.1 19"/>'),
-        desktopWidgetsBtn: _mkMenuIco('<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/>'),
-        npQuickToggle: _mkMenuIco('<rect x="2" y="4" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="18" x2="12" y2="21"/>'),
-        sleepTimerBtn: _mkMenuIco('<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>'),
-        readabilityBtn: _mkMenuIco('<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>'),
-        zenModeBtn: _mkMenuIco('<path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/>'),
-        'customize-toolbar': _mkMenuIco('<line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/><circle cx="8" cy="6" r="2" fill="currentColor"/><circle cx="16" cy="12" r="2" fill="currentColor"/><circle cx="10" cy="18" r="2" fill="currentColor"/>'),
-        'shortcut-guide': _mkMenuIco('<rect x="2" y="5" width="20" height="14" rx="3"/><line x1="6" y1="9" x2="6.01" y2="9"/><line x1="10" y1="9" x2="10.01" y2="9"/><line x1="14" y1="9" x2="14.01" y2="9"/><line x1="18" y1="9" x2="18.01" y2="9"/><line x1="8" y1="15" x2="16" y2="15"/>'),
-        openSettingsBtn: _mkMenuIco('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09c-.66 0-1.25.4-1.51 1Z"/>'),
-        fallback: _mkMenuIco('<circle cx="12" cy="12" r="3.5"/><circle cx="12" cy="12" r="9"/>'),
+        'listen-together': _mkMenuIco('<path d="M16 19.5v-1.2a3.3 3.3 0 0 0-3.3-3.3H6.8a3.3 3.3 0 0 0-3.3 3.3v1.2"/><circle cx="9.8" cy="8.2" r="3.2"/><path d="M17 7.2a4.5 4.5 0 0 1 0 6.6"/><path d="M19.8 5a7.5 7.5 0 0 1 0 11"/>'),
+        /* 单句循环：带数字 1 的循环箭头 */
+        'ab-line': _mkMenuIco('<path d="m17 3 3 3-3 3"/><path d="M4 11V9a3 3 0 0 1 3-3h13"/><path d="m7 21-3-3 3-3"/><path d="M20 13v2a3 3 0 0 1-3 3H4"/><path d="M11 10.5l1.2-1v5"/>'),
+        /* A-B 循环：清晰的区间双端点折返符号（与单句循环完全区分） */
+        'ab-mark': _mkMenuIco('<line x1="4" y1="5" x2="4" y2="19"/><line x1="20" y1="5" x2="20" y2="19"/><path d="M8 9h8"/><path d="m13.5 6.5 2.5 2.5-2.5 2.5"/><path d="M16 15H8"/><path d="m10.5 12.5-2.5 2.5 2.5 2.5"/>'),
+        bilingual: _mkMenuIco('<path d="M3 6h9"/><path d="M7.5 3.5V6"/><path d="M9.5 6c-.5 3.2-2.6 5.6-5.5 6.8"/><path d="M5.5 8.5c1 1.8 2.6 3.3 4.5 4.2"/><path d="m13.5 20 3.5-9 3.5 9"/><path d="M14.7 17h4.6"/>'),
+        lyricsource: _mkMenuIco('<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><polyline points="14 3 14 8 19 8"/><line x1="8.5" y1="13" x2="15.5" y2="13"/><line x1="8.5" y1="16.5" x2="13" y2="16.5"/>'),
+        'lyric-poster': _mkMenuIco('<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="1.8"/><path d="m21 15.5-3.4-3.4a2 2 0 0 0-2.8 0L6.5 20.5"/>'),
+        'lyric-download': _mkMenuIco('<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><polyline points="14 3 14 8 19 8"/><path d="M12 11.5v5.5"/><path d="m9.5 14.5 2.5 2.5 2.5-2.5"/>'),
+        download: _mkMenuIco('<path d="M21 15v3.5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V15"/><polyline points="7.5 10.5 12 15 16.5 10.5"/><line x1="12" y1="15" x2="12" y2="3.5"/>'),
+        'play-source': _mkMenuIco('<path d="M10 13a4.5 4.5 0 0 0 6.8.5l2.6-2.6a4.5 4.5 0 0 0-6.4-6.4l-1.5 1.5"/><path d="M14 11a4.5 4.5 0 0 0-6.8-.5l-2.6 2.6a4.5 4.5 0 0 0 6.4 6.4l1.5-1.5"/>'),
+        diagnostics: _mkMenuIco('<polyline points="21 12 17.5 12 14.8 19.5 9.2 4.5 6.5 12 3 12"/>'),
+        'roaming-seed': _mkMenuIco('<path d="M5.5 18.5a9.2 9.2 0 0 1 0-13"/><path d="M8.5 15.5a5 5 0 0 1 0-7"/><circle cx="12" cy="12" r="1.8"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9.2 9.2 0 0 1 0 13"/>'),
+        /* 桌面小组件：非对称小组件面板（上宽下双卡），彻底区别于顶栏 4 宫格切换样式图标 */
+        desktopWidgetsBtn: _mkMenuIco('<rect x="3" y="3.5" width="18" height="7" rx="2"/><rect x="3" y="13.5" width="8" height="7" rx="2"/><rect x="13" y="13.5" width="8" height="7" rx="2"/>'),
+        npQuickToggle: _mkMenuIco('<rect x="3" y="4" width="18" height="13" rx="2.5"/><line x1="8.5" y1="20.5" x2="15.5" y2="20.5"/><line x1="12" y1="17" x2="12" y2="20.5"/>'),
+        sleepTimerBtn: _mkMenuIco('<path d="M12.5 3.5a6.2 6.2 0 0 0 8 8A8.5 8.5 0 1 1 12.5 3.5Z"/>'),
+        readabilityBtn: _mkMenuIco('<path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12s-3.5 6.5-9.5 6.5S2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="2.8"/>'),
+        zenModeBtn: _mkMenuIco('<path d="M8 3.5H5.5a2 2 0 0 0-2 2V8"/><path d="M20.5 8V5.5a2 2 0 0 0-2-2H16"/><path d="M3.5 16v2.5a2 2 0 0 0 2 2H8"/><path d="M16 20.5h2.5a2 2 0 0 0 2-2V16"/>'),
+        'customize-toolbar': _mkMenuIco('<line x1="3.5" y1="6.5" x2="20.5" y2="6.5"/><line x1="3.5" y1="12" x2="20.5" y2="12"/><line x1="3.5" y1="17.5" x2="20.5" y2="17.5"/><circle cx="8.5" cy="6.5" r="1.8" fill="currentColor"/><circle cx="15.5" cy="12" r="1.8" fill="currentColor"/><circle cx="10.5" cy="17.5" r="1.8" fill="currentColor"/>'),
+        'shortcut-guide': _mkMenuIco('<rect x="2.5" y="5.5" width="19" height="13" rx="2.5"/><line x1="6.5" y1="9.5" x2="6.51" y2="9.5"/><line x1="10" y1="9.5" x2="10.01" y2="9.5"/><line x1="14" y1="9.5" x2="14.01" y2="9.5"/><line x1="17.5" y1="9.5" x2="17.51" y2="9.5"/><line x1="8" y1="14.5" x2="16" y2="14.5"/>'),
+        'sub-create': _mkMenuIco('<path d="M12 3.5 13.7 8.3 18.5 10l-4.8 1.7L12 16.5l-1.7-4.8L5.5 10l4.8-1.7Z"/><path d="M18.5 15.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7Z"/>'),
+        'sub-tools': _mkMenuIco('<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.3-3.3a5.5 5.5 0 0 1-7.3 7.3l-6.6 6.6a2 2 0 0 1-2.8-2.8l6.6-6.6a5.5 5.5 0 0 1 7.3-7.3l-3.5 3.1Z"/>'),
+        'chev-right': _mkMenuIco('<polyline points="9.5 17.5 15 12 9.5 6.5"/>'),
+        'chev-left': _mkMenuIco('<polyline points="14.5 17.5 9 12 14.5 6.5"/>'),
+        fallback: _mkMenuIco('<circle cx="12" cy="12" r="3.5"/><circle cx="12" cy="12" r="8.5"/>'),
     };
 
     function getStageMenuIcon(idOrKey) {
@@ -345,352 +350,412 @@ function initWorkspaceHub() {
         return STAGE_MENU_ICONS.fallback;
     }
 
-    const STAGE_OVERFLOW_ITEMS = [
-        {
-            key: 'eq',
-            label: '均衡器',
-            badge: () => {
-                const st = window.Aria && Aria.stageTools;
-                const p = st && typeof st.getEqPreset === 'function' ? st.getEqPreset() : '';
-                return p && p !== '默认' ? p : '';
+    /* ==================== 统一三分页「⋯」菜单（常用 / 创作 / 工具 — 单一规范行样式） ==================== */
+    const _btnHasAnyClass = (id, clsList) => {
+        const el = byId(id);
+        return Boolean(el && Array.isArray(clsList) && clsList.some((c) => el.classList.contains(c)));
+    };
+
+    const _getLoopMode = () => {
+        try {
+            return (window.Aria && Aria.abLoop && typeof Aria.abLoop.state === 'function')
+                ? Aria.abLoop.state().mode
+                : '';
+        } catch (e) { logCatch(TAG, e); return ''; }
+    };
+
+    const STAGE_TAB_ITEMS = {
+        quick: [
+            {
+                key: 'eq',
+                label: '均衡器',
+                badge: () => {
+                    const st = window.Aria && Aria.stageTools;
+                    const p = st && typeof st.getEqPreset === 'function' ? st.getEqPreset() : '默认';
+                    return (p && p !== '默认') ? p : '';
+                },
+                isActive: () => {
+                    const st = window.Aria && Aria.stageTools;
+                    const p = st && typeof st.getEqPreset === 'function' ? st.getEqPreset() : '默认';
+                    return Boolean(p && p !== '默认');
+                },
+                onClick: () => {
+                    const st = window.Aria && Aria.stageTools;
+                    if (st && typeof st.openEqPanel === 'function') st.openEqPanel();
+                },
             },
-            isActive: () => {
-                const st = window.Aria && Aria.stageTools;
-                const p = st && typeof st.getEqPreset === 'function' ? st.getEqPreset() : '默认';
-                return Boolean(p && p !== '默认');
+            { id: 'sleepTimerBtn', key: 'sleepTimerBtn', label: '睡眠定时', activeCls: ['active', 'has-timer'] },
+            { id: 'zenModeBtn', key: 'zenModeBtn', label: '专注模式', activeCls: ['active', 'on'] },
+            {
+                key: 'ab-line',
+                label: '单句循环',
+                keepOpen: true,
+                isAvailable: () => Boolean(window.Aria && Aria.abLoop && typeof Aria.abLoop.toggleLineLoop === 'function'),
+                isActive: () => _getLoopMode() === 'line',
+                onClick: () => {
+                    try { Aria.abLoop && Aria.abLoop.toggleLineLoop(); } catch (e) { logCatch(TAG, e); }
+                },
             },
-            onClick: () => {
-                const st = window.Aria && Aria.stageTools;
-                if (st && typeof st.openEqPanel === 'function') st.openEqPanel();
+            {
+                key: 'ab-mark',
+                label: 'A-B 循环',
+                keepOpen: true,
+                isAvailable: () => Boolean(window.Aria && Aria.abLoop && typeof Aria.abLoop.markBoundary === 'function'),
+                isActive: () => _getLoopMode() === 'ab',
+                onClick: () => {
+                    try { Aria.abLoop && Aria.abLoop.markBoundary(); } catch (e) { logCatch(TAG, e); }
+                },
             },
-        },
-        {
-            key: 'stem-studio',
-            label: '音轨混音与 3D 舞台',
-            isAvailable: () => Boolean(window.Aria && typeof Aria.openStemMixer === 'function'),
-            isActive: () => {
-                try { return Boolean(Aria.getStemMixerState && Aria.getStemMixerState().active); }
-                catch (e) { logCatch(TAG, e); return false; }
+            {
+                key: 'lyricsource',
+                label: '切换歌词来源',
+                badge: () => {
+                    try {
+                        const st = window.Aria && Aria.getOfflineWordAlignState && Aria.getOfflineWordAlignState();
+                        if (!st) return '';
+                        if (st.busy) return `逐字 ${Math.round((st.progress || 0) * 100)}%`;
+                        if (st.hasAligned && st.activeMode === 'aligned') return '本地逐字';
+                        return '';
+                    } catch (e) { logCatch(TAG, e); return ''; }
+                },
+                isActive: () => {
+                    try {
+                        const st = window.Aria && Aria.getOfflineWordAlignState && Aria.getOfflineWordAlignState();
+                        return Boolean(st && (st.busy || (st.hasAligned && st.activeMode === 'aligned')));
+                    } catch (e) { logCatch(TAG, e); return false; }
+                },
+                onClick: () => {
+                    const st = window.Aria && Aria.stageTools;
+                    if (st && typeof st.switchLyricSource === 'function') st.switchLyricSource();
+                    else if (typeof window.switchLyricSource === 'function') window.switchLyricSource();
+                },
             },
-            onClick: () => {
-                try { if (Aria.openStemMixer) Aria.openStemMixer(); } catch (e) { logCatch(TAG, e); }
+            {
+                key: 'bilingual',
+                label: '双语排版',
+                isAvailable: () => Boolean(window.Aria && Aria.__bilingualCycle && typeof Aria.__bilingualCycle.cycle === 'function'),
+                onClick: () => {
+                    try { Aria.__bilingualCycle && Aria.__bilingualCycle.cycle(); } catch (e) { logCatch(TAG, e); }
+                },
             },
-        },
-        {
-            key: 'pitch-coach',
-            label: 'AI 实时练歌打分',
-            isAvailable: () => Boolean(window.Aria && typeof Aria.openStemMixer === 'function'),
-            onClick: () => {
-                try { if (Aria.openStemMixer) Aria.openStemMixer('pitch'); } catch (e) { logCatch(TAG, e); }
+        ],
+        create: [
+            {
+                key: 'stem-studio',
+                label: '音轨混音与练歌',
+                isAvailable: () => Boolean(window.Aria && typeof Aria.openStemMixer === 'function'),
+                isActive: () => {
+                    try { return Boolean(Aria.getStemMixerState && Aria.getStemMixerState().active); }
+                    catch (e) { logCatch(TAG, e); return false; }
+                },
+                onClick: () => {
+                    try { if (Aria.openStemMixer) Aria.openStemMixer(); } catch (e) { logCatch(TAG, e); }
+                },
             },
-        },
-        {
-            key: 'mv-export',
-            label: '高潮 30 秒 MV 导出',
-            isAvailable: () => Boolean(window.Aria && typeof Aria.openMvExporter === 'function'),
-            onClick: () => {
-                try { if (Aria.openMvExporter) Aria.openMvExporter(); } catch (e) { logCatch(TAG, e); }
+            {
+                key: 'roaming-seed',
+                label: '从这首歌漫游',
+                isAvailable: () => {
+                    const song = window.currentSongData;
+                    return Boolean(Aria.roaming && typeof Aria.roaming.startFromCurrent === 'function' && song && (song.title || song.id));
+                },
+                onClick: () => {
+                    try { Aria.roaming && Aria.roaming.startFromCurrent(); } catch (e) { logCatch(TAG, e); }
+                },
             },
-        },
-        {
-            key: 'lyric-notes',
-            label: '歌词批注手账',
-            isAvailable: () => Boolean(window.Aria && typeof Aria.openLyricNotes === 'function'),
-            onClick: () => {
-                try { if (Aria.openLyricNotes) Aria.openLyricNotes(); } catch (e) { logCatch(TAG, e); }
+            {
+                key: 'listen-together',
+                label: '一起听 · 共振空间',
+                isAvailable: () => Boolean(window.Aria && typeof Aria.openListenTogether === 'function'),
+                isActive: () => Boolean(window.Aria && typeof Aria.isInListenTogetherRoom === 'function' && Aria.isInListenTogetherRoom()),
+                onClick: () => {
+                    try { if (Aria.openListenTogether) Aria.openListenTogether(); } catch (e) { logCatch(TAG, e); }
+                },
             },
-        },
-        {
-            key: 'listen-together',
-            label: '一起听 · 共振空间',
-            isAvailable: () => Boolean(window.Aria && typeof Aria.openListenTogether === 'function'),
-            isActive: () => Boolean(window.Aria && typeof Aria.isInListenTogetherRoom === 'function' && Aria.isInListenTogetherRoom()),
-            onClick: () => {
-                try { if (Aria.openListenTogether) Aria.openListenTogether(); } catch (e) { logCatch(TAG, e); }
+            {
+                key: 'lyric-poster',
+                label: '歌词海报',
+                isAvailable: () => Boolean(window.Aria && Aria.poster && typeof Aria.poster.openStudio === 'function'),
+                onClick: () => {
+                    try {
+                        const p = Aria.poster && Aria.poster.openStudio();
+                        if (p && typeof p.catch === 'function') p.catch((e) => logCatch(TAG, e));
+                    } catch (e) { logCatch(TAG, e); }
+                },
             },
-        },
-        {
-            key: 'ab-line',
-            label: '单句循环',
-            isAvailable: () => Boolean(window.Aria && Aria.abLoop && typeof Aria.abLoop.toggleLineLoop === 'function'),
-            isActive: () => {
-                try { return Boolean(Aria.abLoop && Aria.abLoop.state().mode === 'line'); }
-                catch (e) { logCatch(TAG, e); return false; }
+            {
+                key: 'lyric-notes',
+                label: '歌词批注手账',
+                isAvailable: () => Boolean(window.Aria && typeof Aria.openLyricNotes === 'function'),
+                onClick: () => {
+                    try { if (Aria.openLyricNotes) Aria.openLyricNotes(); } catch (e) { logCatch(TAG, e); }
+                },
             },
-            onClick: () => {
-                try { Aria.abLoop && Aria.abLoop.toggleLineLoop(); } catch (e) { logCatch(TAG, e); }
+            {
+                key: 'mv-export',
+                label: '高潮 30 秒 MV 导出',
+                isAvailable: () => Boolean(window.Aria && typeof Aria.openMvExporter === 'function'),
+                onClick: () => {
+                    try { if (Aria.openMvExporter) Aria.openMvExporter(); } catch (e) { logCatch(TAG, e); }
+                },
             },
-        },
-        {
-            key: 'ab-mark',
-            label: 'A-B 循环',
-            isAvailable: () => Boolean(window.Aria && Aria.abLoop && typeof Aria.abLoop.markBoundary === 'function'),
-            isActive: () => {
-                try { return Boolean(Aria.abLoop && Aria.abLoop.state().mode === 'ab'); }
-                catch (e) { logCatch(TAG, e); return false; }
+            {
+                key: 'download',
+                label: '下载歌曲',
+                onClick: () => {
+                    const st = window.Aria && Aria.stageTools;
+                    if (st && typeof st.downloadCurrentSong === 'function') st.downloadCurrentSong();
+                },
             },
-            onClick: () => {
-                try { Aria.abLoop && Aria.abLoop.markBoundary(); } catch (e) { logCatch(TAG, e); }
+            {
+                key: 'lyric-download',
+                label: '下载歌词',
+                onClick: () => {
+                    const st = window.Aria && Aria.stageTools;
+                    if (st && typeof st.openLyricDownloadModal === 'function') st.openLyricDownloadModal();
+                },
             },
-        },
-        {
-            key: 'bilingual',
-            label: '双语排版',
-            isAvailable: () => Boolean(window.Aria && Aria.__bilingualCycle && typeof Aria.__bilingualCycle.cycle === 'function'),
-            onClick: () => {
-                try { Aria.__bilingualCycle && Aria.__bilingualCycle.cycle(); } catch (e) { logCatch(TAG, e); }
+        ],
+        tools: [
+            { id: 'desktopWidgetsBtn', key: 'desktopWidgetsBtn', label: '桌面小组件', activeCls: ['active-dl'] },
+            { id: 'readabilityBtn', key: 'readabilityBtn', label: '护眼高可读', activeCls: ['active', 'on'] },
+            { id: 'npQuickToggle', key: 'npQuickToggle', label: '本机 Now Playing 接管', activeCls: ['on', 'active'] },
+            {
+                key: 'play-source',
+                label: '取链详情',
+                isAvailable: () => Boolean(window.Aria && Aria.playSource && typeof Aria.playSource.show === 'function'),
+                onClick: () => {
+                    try { Aria.playSource && Aria.playSource.show(); } catch (e) { logCatch(TAG, e); }
+                },
             },
-        },
-        {
-            key: 'lyricsource',
-            label: '切换歌词来源',
-            badge: () => {
-                try {
-                    const st = window.Aria && Aria.getOfflineWordAlignState && Aria.getOfflineWordAlignState();
-                    if (!st) return '';
-                    if (st.busy) return `逐字 ${Math.round((st.progress || 0) * 100)}%`;
-                    if (st.hasAligned && st.activeMode === 'aligned') return '本地逐字';
-                    return '';
-                } catch (e) { logCatch(TAG, e); return ''; }
+            {
+                key: 'diagnostics',
+                label: '应用诊断',
+                isAvailable: () => Boolean(window.Aria && Aria.diagnostics && typeof Aria.diagnostics.show === 'function'),
+                onClick: () => {
+                    try { Aria.diagnostics && Aria.diagnostics.show(); } catch (e) { logCatch(TAG, e); }
+                },
             },
-            isActive: () => {
-                try {
-                    const st = window.Aria && Aria.getOfflineWordAlignState && Aria.getOfflineWordAlignState();
-                    return Boolean(st && (st.busy || (st.hasAligned && st.activeMode === 'aligned')));
-                } catch (e) { logCatch(TAG, e); return false; }
+            {
+                key: 'customize-toolbar',
+                label: '自定义右上角栏',
+                onClick: () => {
+                    if (window.Aria && Aria.__toolbar && typeof Aria.__toolbar.openSettings === 'function') {
+                        Aria.__toolbar.openSettings();
+                    }
+                },
             },
-            onClick: () => {
-                const st = window.Aria && Aria.stageTools;
-                if (st && typeof st.switchLyricSource === 'function') st.switchLyricSource();
-                else if (typeof window.switchLyricSource === 'function') window.switchLyricSource();
+            {
+                key: 'shortcut-guide',
+                label: '快捷键指南',
+                badge: () => '?',
+                onClick: () => openShortcutGuide(),
             },
-        },
-        {
-            key: 'lyric-poster',
-            label: '歌词海报',
-            isAvailable: () => Boolean(window.Aria && Aria.poster && typeof Aria.poster.openStudio === 'function'),
-            onClick: () => {
-                try {
-                    const p = Aria.poster && Aria.poster.openStudio();
-                    if (p && typeof p.catch === 'function') p.catch((e) => logCatch(TAG, e));
-                } catch (e) { logCatch(TAG, e); }
-            },
-        },
-        {
-            key: 'lyric-download',
-            label: '下载歌词',
-            onClick: () => {
-                const st = window.Aria && Aria.stageTools;
-                if (st && typeof st.openLyricDownloadModal === 'function') st.openLyricDownloadModal();
-            },
-        },
-        {
-            key: 'download',
-            label: '下载',
-            onClick: () => {
-                const st = window.Aria && Aria.stageTools;
-                if (st && typeof st.downloadCurrentSong === 'function') st.downloadCurrentSong();
-            },
-        },
-        {
-            key: 'play-source',
-            label: '取链详情',
-            isAvailable: () => Boolean(window.Aria && Aria.playSource && typeof Aria.playSource.show === 'function'),
-            onClick: () => {
-                try { Aria.playSource && Aria.playSource.show(); } catch (e) { logCatch(TAG, e); }
-            },
-        },
-        {
-            key: 'diagnostics',
-            label: '应用诊断',
-            isAvailable: () => Boolean(window.Aria && Aria.diagnostics && typeof Aria.diagnostics.show === 'function'),
-            onClick: () => {
-                try { Aria.diagnostics && Aria.diagnostics.show(); } catch (e) { logCatch(TAG, e); }
-            },
-        },
-        { divider: true },
-        {
-            key: 'roamingEntry',
-            label: '听歌漫游',
-            isActive: () => Boolean(Aria.roaming && typeof Aria.roaming.isActive === 'function' && Aria.roaming.isActive()),
-            onClick: () => {
-                if (Aria.roaming && typeof Aria.roaming.openHub === 'function') Aria.roaming.openHub();
-            },
-        },
-        {
-            key: 'roaming-seed',
-            label: '从这首歌漫游',
-            isAvailable: () => {
-                const song = window.currentSongData;
-                return Boolean(Aria.roaming && typeof Aria.roaming.startFromCurrent === 'function' && song && (song.title || song.id));
-            },
-            onClick: () => {
-                try { Aria.roaming && Aria.roaming.startFromCurrent(); } catch (e) { logCatch(TAG, e); }
-            },
-        },
-        { id: 'desktopWidgetsBtn', label: '桌面小组件', activeCls: ['active-dl'] },
-        { id: 'npQuickToggle', label: '本机 Now Playing 接管', activeCls: ['on', 'active'] },
-        { id: 'sleepTimerBtn', label: '睡眠定时器', activeCls: ['active', 'has-timer'] },
-        { id: 'readabilityBtn', label: '护眼高可读', activeCls: ['active', 'on'] },
-        { id: 'zenModeBtn', label: '专注模式', activeCls: ['active', 'on'] },
-        { divider: true },
-        {
-            key: 'customize-toolbar',
-            label: '自定义右上角栏',
-            onClick: () => {
-                if (window.Aria && Aria.__toolbar && typeof Aria.__toolbar.openSettings === 'function') {
-                    Aria.__toolbar.openSettings();
-                }
-            },
-        },
-        {
-            key: 'shortcut-guide',
-            label: '快捷键指南',
-            badge: () => '?',
-            onClick: () => openShortcutGuide(),
-        },
-        { id: 'openSettingsBtn', label: '设置', activeCls: [] },
+        ],
+    };
+
+    const ALL_STAGE_KEY_ITEMS = [
+        ...STAGE_TAB_ITEMS.quick,
+        ...STAGE_TAB_ITEMS.create,
+        ...STAGE_TAB_ITEMS.tools,
     ];
 
-    /* 左侧常驻导轨或「⋯」内置项已有一级入口的按钮，收进「⋯」时不再重复刷屏 */
+    const STAGE_TAB_DEFS = [
+        { key: 'quick', label: '常用' },
+        { key: 'create', label: '创作' },
+        { key: 'tools', label: '工具' },
+    ];
+
+    /* 左侧常驻导轨或三分页已承载的按钮，不再在自定义溢出区重复刷屏 */
     const RAIL_COVERED_TB_IDS = new Set([
         'openSearchBtn', 'lyricSearchBtn', 'openDailyBtn', 'openRankingsBtn',
         'openStatsBtn', 'openFavoritesBtn', 'openPlaylistsBtn', 'bilingualCycleBtn',
+        'openSettingsBtn', 'desktopWidgetsBtn', 'sleepTimerBtn', 'zenModeBtn',
+        'readabilityBtn', 'npQuickToggle',
     ]);
 
-    function renderStageMenu() {
-        const tbApi = window.Aria && Aria.__toolbar;
-        const tbOverflow = tbApi && typeof tbApi.overflow === 'function' ? tbApi.overflow() : [];
-        const tbOverflowMap = new Map(tbOverflow.map((it) => [it.id, it]));
-        const st = window.Aria && Aria.stageTools;
-        const curRate = st && typeof st.getPlaybackRate === 'function' ? st.getPlaybackRate() : 1;
-        const rateList = (st && typeof st.getRateOptions === 'function' ? st.getRateOptions() : [0.5, 0.75, 1, 1.25, 1.5, 2]) || [];
-        const pitchOn = st && typeof st.getPreservesPitch === 'function' ? st.getPreservesPitch() : true;
+    let _stageMenuTab = 'quick'; /* 'quick' | 'create' | 'tools' */
 
-        const speedHtml = st ? `
-            <div class="aria-stage-menu-speed-block" role="group" aria-label="${esc(tx('播放倍速'))}">
-                <div class="aria-stage-menu-speed-head">
-                    <span class="aria-stage-menu-speed-title"><span class="aria-stage-menu-ico">${STAGE_MENU_ICONS.speed}</span><span>${esc(tx('播放倍速'))}</span></span>
-                    <button type="button" class="aria-stage-speed-pill${pitchOn ? ' is-on' : ''}" data-stage-pitch="1">${esc(tx('不变调'))}</button>
-                </div>
-                <div class="aria-stage-menu-speed-pills">
-                    ${rateList.map((r) => `
-                        <button type="button" class="aria-stage-speed-pill${Math.abs(curRate - r) < 0.001 ? ' is-on' : ''}" data-stage-rate="${r}">${r}x</button>
-                    `).join('')}
-                </div>
-            </div>
-        ` : '';
+    function hasAnyActiveStageFx() {
+        try {
+            const st = window.Aria && Aria.stageTools;
+            const eqP = st && typeof st.getEqPreset === 'function' ? st.getEqPreset() : '默认';
+            if (eqP && eqP !== '默认') return true;
+            const m = _getLoopMode();
+            if (m === 'line' || m === 'ab') return true;
+            if (window.Aria && Aria.getStemMixerState && Aria.getStemMixerState().active) return true;
+            if (window.Aria && typeof Aria.isInListenTogetherRoom === 'function' && Aria.isInListenTogetherRoom()) return true;
+            if (_btnHasAnyClass('sleepTimerBtn', ['active', 'has-timer'])) return true;
+            if (_btnHasAnyClass('readabilityBtn', ['active', 'on'])) return true;
+            if (_btnHasAnyClass('zenModeBtn', ['active', 'on'])) return true;
+            if (_btnHasAnyClass('desktopWidgetsBtn', ['active-dl'])) return true;
+            if (_btnHasAnyClass('npQuickToggle', ['on', 'active'])) return true;
+        } catch (e) { logCatch(TAG, e); }
+        return false;
+    }
 
-        const isSlimBar = Boolean(document.body && document.body.classList.contains('aria-ws-slim-tb'));
-        const emittedIds = new Set();
-        const itemsHtml = STAGE_OVERFLOW_ITEMS.map((item) => {
-            if (item.divider) return '<div class="aria-stage-menu-sep" role="separator"></div>';
-            if (typeof item.isAvailable === 'function' && !item.isAvailable()) return '';
-            if (typeof item.onClick === 'function') {
-                const isOn = Boolean(typeof item.isActive === 'function' && item.isActive());
-                const badgeText = typeof item.badge === 'function' ? item.badge() : '';
-                const icoHtml = getStageMenuIcon(item.key || '');
-                return `
-                    <button type="button" class="aria-stage-menu-item${isOn ? ' is-on' : ''}" data-stage-key="${esc(item.key || '')}" role="menuitem">
-                        <span class="aria-stage-menu-ico" aria-hidden="true">${icoHtml}</span>
-                        <span class="aria-stage-menu-lbl">${esc(tx(item.label || ''))}</span>
-                        ${badgeText ? `<span class="aria-stage-menu-badge">${esc(tx(badgeText))}</span>` : ''}
-                        <span class="aria-stage-menu-dot" aria-hidden="true"></span>
-                    </button>
-                `;
-            }
-            const btn = item.id ? byId(item.id) : null;
-            if (!btn) return '';
-            /* 非精简（完整工具栏）模式下，用户显式隐藏的按钮统一由下方 extraOverflow 以 .tb-overflow-item
-               完整形态（含短名、悬停长说明、勾选图标与 data-toolbar-id）承载，避免两份分叉 */
-            if (!isSlimBar && item.id && tbOverflowMap.has(item.id)) return '';
-            if (item.id) emittedIds.add(item.id);
-            /* 用户已经把该按钮显式摆在右上角工具栏时，不再在「⋯」里重复显示 */
-            const isHiddenOnBar = btn.classList.contains('tb-ctl-hidden') || tbOverflowMap.has(item.id);
-            if (!isHiddenOnBar) return '';
-            const isOn = Boolean(item.activeCls && item.activeCls.some((c) => btn.classList.contains(c)));
-            const icoHtml = getStageMenuIcon(item.id || '');
+    function syncStageMoreDot() {
+        const trigger = byId('ariaStageMoreBtn');
+        if (!trigger) return;
+        trigger.classList.toggle('has-active-fx', hasAnyActiveStageFx());
+    }
+
+    function renderMenuRow(item) {
+        if (typeof item.isAvailable === 'function' && !item.isAvailable()) return '';
+        if (typeof item.onClick === 'function') {
+            const isOn = Boolean(typeof item.isActive === 'function' && item.isActive());
+            const badgeText = typeof item.badge === 'function' ? item.badge(isOn) : '';
+            const icoHtml = getStageMenuIcon(item.key || '');
+            const trailText = badgeText || (isOn ? '已开启' : '');
             return `
-                <button type="button" class="aria-stage-menu-item${isOn ? ' is-on' : ''}" data-stage-target="${esc(item.id || '')}" role="menuitem">
+                <button type="button" class="aria-stage-menu-item${isOn ? ' is-on' : ''}" data-stage-key="${esc(item.key || '')}" role="menuitem">
                     <span class="aria-stage-menu-ico" aria-hidden="true">${icoHtml}</span>
                     <span class="aria-stage-menu-lbl">${esc(tx(item.label || ''))}</span>
-                    <span class="aria-stage-menu-dot" aria-hidden="true"></span>
+                    ${trailText ? `<span class="aria-stage-menu-badge">${esc(tx(trailText))}</span>` : ''}
                 </button>
             `;
-        }).join('');
+        }
+        const btn = item.id ? byId(item.id) : null;
+        if (!btn) return '';
+        const isOn = _btnHasAnyClass(item.id, item.activeCls);
+        const icoHtml = getStageMenuIcon(item.id || '');
+        return `
+            <button type="button" class="aria-stage-menu-item${isOn ? ' is-on' : ''}" data-stage-target="${esc(item.id || '')}" role="menuitem">
+                <span class="aria-stage-menu-ico" aria-hidden="true">${icoHtml}</span>
+                <span class="aria-stage-menu-lbl">${esc(tx(item.label || ''))}</span>
+                ${isOn ? `<span class="aria-stage-menu-badge">${esc(tx('已开启'))}</span>` : ''}
+            </button>
+        `;
+    }
 
-        const extraOverflow = tbOverflow.filter((it) => !emittedIds.has(it.id) && (!isSlimBar || !RAIL_COVERED_TB_IDS.has(it.id)));
-        const extraHtml = extraOverflow.length
-            ? `<div class="aria-stage-menu-sep tb-overflow-sep" role="separator"></div>` + extraOverflow.map((ctrl) => `
-                <button type="button" class="aria-stage-menu-item tb-overflow-item${ctrl.on ? ' is-on' : ''}" data-toolbar-id="${esc(ctrl.id)}" data-on="${ctrl.on ? '1' : '0'}"${ctrl.tip && ctrl.tip !== ctrl.label ? ` data-tooltip="${esc(ctrl.tip)}"` : ''} role="menuitem">
-                    <span class="aria-stage-menu-ico" aria-hidden="true">${getStageMenuIcon(ctrl.id)}</span>
-                    <span class="aria-stage-menu-lbl tb-overflow-label">${esc(ctrl.label)}</span>
-                    ${ctrl.on ? '<span class="tb-overflow-check" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span>' : '<span class="aria-stage-menu-dot" aria-hidden="true"></span>'}
-                </button>
-            `).join('')
-            : '';
+    /** @type {HTMLElement|null} */
+    let _stageTabsEl = null;
+    /** @type {HTMLElement|null} */
+    let _stageListEl = null;
+    /** @type {Map<string, any>} */
+    let _stageOverflowMap = new Map();
 
-        stageMenu.innerHTML = speedHtml + itemsHtml + extraHtml;
-        const itemCount = stageMenu.querySelectorAll('.aria-stage-menu-item').length;
-        stageMenu.classList.toggle('is-multi', itemCount >= 7);
+    function ensureStageMenuShell() {
+        if (_stageTabsEl && _stageListEl && stageMenu.contains(_stageTabsEl)) return;
+        stageMenu.innerHTML = `
+            <div class="aria-stage-tabs" role="tablist" aria-label="${esc(tx('更多舞台控制'))}">
+                ${STAGE_TAB_DEFS.map((t) => `
+                    <button type="button" class="aria-stage-tab${t.key === _stageMenuTab ? ' is-active' : ''}" data-stage-tab="${esc(t.key)}" role="tab" aria-selected="${t.key === _stageMenuTab ? 'true' : 'false'}">${esc(tx(t.label))}</button>
+                `).join('')}
+            </div>
+            <div class="aria-stage-list" role="none"></div>
+        `;
+        _stageTabsEl = /** @type {HTMLElement|null} */ (stageMenu.querySelector('.aria-stage-tabs'));
+        _stageListEl = /** @type {HTMLElement|null} */ (stageMenu.querySelector('.aria-stage-list'));
 
-        stageMenu.querySelectorAll('[data-stage-rate]').forEach((el) => {
-            el.addEventListener('click', (e) => {
-                e.stopPropagation();
-                const rate = parseFloat(el.getAttribute('data-stage-rate') || '1');
-                if (st && typeof st.applyPlaybackRate === 'function' && Number.isFinite(rate)) {
-                    st.applyPlaybackRate(rate);
-                    renderStageMenu();
-                }
-            });
+        _stageTabsEl?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const t = e.target instanceof Element ? e.target.closest('[data-stage-tab]') : null;
+            if (!t) return;
+            const nextTab = t.getAttribute('data-stage-tab') || 'quick';
+            if (nextTab === _stageMenuTab) return;
+            _stageMenuTab = nextTab;
+            renderStageMenu({ animateTab: true });
+            repositionStageMenu();
         });
-        stageMenu.querySelectorAll('[data-stage-pitch]').forEach((el) => {
-            el.addEventListener('click', (e) => {
-                e.stopPropagation();
-                if (st && typeof st.applyPreservesPitch === 'function') {
-                    st.applyPreservesPitch(!st.getPreservesPitch());
-                    renderStageMenu();
-                }
-            });
+
+        _stageListEl?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const el = e.target instanceof Element ? e.target.closest('.aria-stage-menu-item') : null;
+            if (!el) return;
+            const tid = el.getAttribute('data-stage-target');
+            const key = el.getAttribute('data-stage-key');
+            const tbId = el.getAttribute('data-toolbar-id');
+            const hitKey = key ? ALL_STAGE_KEY_ITEMS.find((it) => it.key === key) : null;
+            const keepOpen = Boolean(hitKey && hitKey.keepOpen);
+            if (!keepOpen) closeStageMenu();
+            if (tbId) {
+                const hit = _stageOverflowMap.get(tbId);
+                if (hit && typeof hit.activate === 'function') hit.activate();
+                setTimeout(syncStageMoreDot, 60);
+                return;
+            }
+            if (hitKey && typeof hitKey.onClick === 'function') {
+                hitKey.onClick();
+                if (keepOpen) renderStageMenu({ animateTab: false });
+                setTimeout(syncStageMoreDot, 60);
+                return;
+            }
+            if (tid) {
+                byId(tid)?.click();
+                setTimeout(syncStageMoreDot, 60);
+            }
         });
-        stageMenu.querySelectorAll('.aria-stage-menu-item').forEach((el) => {
-            el.addEventListener('click', (e) => {
-                e.stopPropagation();
-                const tid = el.getAttribute('data-stage-target');
-                const key = el.getAttribute('data-stage-key');
-                const tbId = el.getAttribute('data-toolbar-id');
-                closeStageMenu();
-                if (tbId) {
-                    const hit = tbOverflowMap.get(tbId);
-                    if (hit && typeof hit.activate === 'function') hit.activate();
-                    return;
-                }
-                if (key) {
-                    const hit = STAGE_OVERFLOW_ITEMS.find((it) => it.key === key);
-                    if (hit && typeof hit.onClick === 'function') hit.onClick();
-                    return;
-                }
-                if (tid) byId(tid)?.click();
+    }
+
+    function renderStageMenu(opts = {}) {
+        const tbApi = window.Aria && Aria.__toolbar;
+        const tbOverflow = tbApi && typeof tbApi.overflow === 'function' ? tbApi.overflow() : [];
+        _stageOverflowMap = new Map(tbOverflow.map((it) => [it.id, it]));
+        stageMenu.classList.remove('is-multi');
+        ensureStageMenuShell();
+
+        if (_stageTabsEl) {
+            _stageTabsEl.querySelectorAll('[data-stage-tab]').forEach((btn) => {
+                const on = btn.getAttribute('data-stage-tab') === _stageMenuTab;
+                btn.classList.toggle('is-active', on);
+                btn.setAttribute('aria-selected', on ? 'true' : 'false');
             });
-        });
+            syncSegmentedThumb(_stageTabsEl, { animate: Boolean(opts.animateTab) });
+        }
+
+        if (_stageListEl) {
+            const list = STAGE_TAB_ITEMS[_stageMenuTab] || STAGE_TAB_ITEMS.quick;
+            const rowsHtml = list.map((it) => renderMenuRow(it)).join('');
+            const extraOverflow = _stageMenuTab === 'tools'
+                ? tbOverflow.filter((it) => !RAIL_COVERED_TB_IDS.has(it.id))
+                : [];
+            const extraHtml = extraOverflow.length
+                ? `<div class="aria-stage-menu-sep" role="separator"></div>` + extraOverflow.map((ctrl) => `
+                    <button type="button" class="aria-stage-menu-item tb-overflow-item${ctrl.on ? ' is-on' : ''}" data-toolbar-id="${esc(ctrl.id)}" data-on="${ctrl.on ? '1' : '0'}"${ctrl.tip && ctrl.tip !== ctrl.label ? ` data-tooltip="${esc(ctrl.tip)}"` : ''} role="menuitem">
+                        <span class="aria-stage-menu-ico" aria-hidden="true">${getStageMenuIcon(ctrl.id)}</span>
+                        <span class="aria-stage-menu-lbl tb-overflow-label">${esc(ctrl.label)}</span>
+                        ${ctrl.on ? `<span class="aria-stage-menu-badge">${esc(tx('已开启'))}</span>` : ''}
+                    </button>
+                `).join('')
+                : '';
+            _stageListEl.innerHTML = rowsHtml + extraHtml;
+            if (opts.animateTab) {
+                _stageListEl.classList.remove('is-list-swap');
+                void _stageListEl.offsetWidth;
+                _stageListEl.classList.add('is-list-swap');
+            }
+        }
+        syncStageMoreDot();
+    }
+
+    function repositionStageMenu() {
+        const trigger = byId('ariaStageMoreBtn');
+        if (!trigger) return;
+        /* 与右上角 .top-action-buttons 药丸右缘严格齐平、下方留 10px 悬浮间距 */
+        const anchor = trigger.closest('.top-action-buttons') || trigger;
+        const r = anchor.getBoundingClientRect();
+        const mh = stageMenu.offsetHeight;
+        const winH = window.innerHeight;
+        const topMin = document.body.classList.contains('aria-ws-ready') ? 54 : 8;
+        let topPx = Math.round(r.bottom + 10);
+        if (topPx + mh > winH - 14) topPx = Math.max(topMin, winH - mh - 14);
+        stageMenu.style.top = `${Math.max(topMin, topPx)}px`;
+        stageMenu.style.right = `${Math.max(12, Math.round(window.innerWidth - r.right))}px`;
     }
 
     function openStageMenu() {
         const trigger = byId('ariaStageMoreBtn');
-        renderStageMenu();
-        stageMenu.style.right = '12px';
-        stageMenu.style.top = '60px';
+        _stageMenuTab = 'quick';
+        stageMenu.style.right = '16px';
+        stageMenu.style.top = '64px';
         stageMenuOpen = true;
         stageMenu.classList.add('visible');
+        document.body.classList.add('aria-stage-menu-open');
+        renderStageMenu({ animateTab: false });
         if (trigger) {
-            const r = trigger.getBoundingClientRect();
-            const mh = stageMenu.offsetHeight;
-            const winH = window.innerHeight;
-            const topMin = document.body.classList.contains('aria-ws-ready') ? 54 : 8;
-            let topPx = Math.round(r.bottom + 8);
-            if (topPx + mh > winH - 10) topPx = Math.max(topMin, winH - mh - 10);
-            stageMenu.style.top = `${Math.max(topMin, topPx)}px`;
-            stageMenu.style.right = `${Math.max(12, Math.round(window.innerWidth - r.right))}px`;
+            repositionStageMenu();
+            trigger.classList.add('is-open');
             trigger.setAttribute('aria-expanded', 'true');
         }
     }
@@ -699,10 +764,18 @@ function initWorkspaceHub() {
         if (!stageMenuOpen) return;
         stageMenuOpen = false;
         stageMenu.classList.remove('visible');
-        byId('ariaStageMoreBtn')?.setAttribute('aria-expanded', 'false');
+        document.body.classList.remove('aria-stage-menu-open');
+        const trigger = byId('ariaStageMoreBtn');
+        if (trigger) {
+            trigger.classList.remove('is-open');
+            trigger.setAttribute('aria-expanded', 'false');
+        }
+        syncStageMoreDot();
     }
 
     mountStageOverflowButton();
+    window.addEventListener('aria:stage-fx-change', syncStageMoreDot);
+    setTimeout(syncStageMoreDot, 1200);
 
     /* ==================== 4. 统一 9 大内容页 58px 顶栏槽位 ==================== */
     (function unifyPageHeaders() {
@@ -1158,6 +1231,7 @@ function initWorkspaceHub() {
         initialRouteRestored = true;
         closeSearchDrop();
         closeStageMenu();
+        byId('eqPanel')?.classList.remove('visible');
         captureCurrentScroll();
         const snap = route === 'stage'
             ? router.toStage(opts)
@@ -1939,9 +2013,10 @@ function initWorkspaceHub() {
         if (typeof globalThis.updateVolume === 'function') {
             globalThis.updateVolume(val);
         } else {
+            state.volume = val;
             if (audio) {
                 audio.muted = val === 0;
-                audio.volume = val / 100;
+                audio.volume = volumePercentToGain(val);
             }
             const vb = byId('volumeBar');
             if (vb) vb.style.width = `${val}%`;

@@ -20,6 +20,8 @@ import {
     installBackgroundThrottle,
     onBackgroundThrottleChange,
     registerThrottleTarget,
+    setNativeWindowOccluded,
+    syncBackgroundThrottle,
 } from '../core/backgroundThrottle.js';
 
 function g(key) {
@@ -164,15 +166,127 @@ registerThrottleTarget({
     resume: () => startHeartbeat(),
 });
 
-installBackgroundThrottle({
-    env: {
-        window: typeof window !== 'undefined' ? window : null,
-        document: typeof document !== 'undefined' ? document : null,
-    },
-    silent: true,
+/* ---- 12. PV 动态分镜主循环 & 丝绸背景 Canvas（此前漏登导致后台满帧绘制） ---- */
+registerThrottleTarget({
+    id: 'pvEngine',
+    tier: TIER_HIDDEN,
+    get: () => g('pvEngineInstance'),
+    isBusy: inst => !!inst && inst.isRunning === true,
+    pause: inst => inst.stop(),
+    resume: inst => inst.start(),
 });
 
-/* 后台/失焦时冻结所有无限 CSS 动画并撤掉高开销合成器层提升（will-change） */
+registerThrottleTarget({
+    id: 'pvSilkBackground',
+    tier: TIER_IDLE,
+    get: () => {
+        const pv = g('pvEngineInstance');
+        return (pv && pv.background) || null;
+    },
+    isBusy: bg => !!(bg && typeof bg.isSilkRunning === 'function' && bg.isSilkRunning()),
+    pause: bg => bg.pause(),
+    resume: bg => bg.resume(),
+});
+
+const IS_WALLPAPER_MIRROR = typeof window !== 'undefined' && /[?&]wallpaper=1(?:&|$)/.test(window.location.search || '');
+
+if (!IS_WALLPAPER_MIRROR) {
+    installBackgroundThrottle({
+        env: {
+            window: typeof window !== 'undefined' ? window : null,
+            document: typeof document !== 'undefined' ? document : null,
+        },
+        silent: true,
+    });
+} else {
+    /* 壁纸镜像窗常驻桌面图标后方、永不获得焦点：
+       不挂 window blur/focus 节流（避免失焦即冻结），仅在全屏游戏盖住整屏时由 253 触发休眠。 */
+    installBackgroundThrottle({
+        env: { window: null, document: typeof document !== 'undefined' ? document : null },
+        silent: true,
+    });
+}
+
+/* ★ Tauri Win32 真遮挡 / 全屏游戏桥接：
+   无边框游戏或最大化窗口盖住 Aria 时，Rust 侧推送 aria:window-occlusion，
+   前端直接升级 TIER_HIDDEN 零 GPU 休眠；切回前台时零延迟唤醒。 */
+let _nativeOccDebounceTimer = 0;
+function applyNativeOcclusionPayload(payload) {
+    if (!payload || typeof payload !== 'object') return;
+    /* 壁纸镜像窗不受主窗被遮挡/最小化影响，仅在全屏游戏真正盖满桌面时休眠 */
+    if (IS_WALLPAPER_MIRROR) {
+        const fsGame = Boolean(payload.fullscreenGame);
+        setNativeWindowOccluded(fsGame, fsGame);
+        return;
+    }
+    const occ = Boolean(payload.occluded);
+    const fsGame = Boolean(payload.fullscreenGame);
+    const minimized = Boolean(payload.minimized);
+    if (_nativeOccDebounceTimer) {
+        clearTimeout(_nativeOccDebounceTimer);
+        _nativeOccDebounceTimer = 0;
+    }
+    if (!occ) {
+        /* 回到前台瞬间零延迟恢复 */
+        setNativeWindowOccluded(false, false);
+        return;
+    }
+    if (minimized || fsGame) {
+        setNativeWindowOccluded(true, fsGame);
+        return;
+    }
+    /* 普通窗口遮挡给 300ms 轻防抖，避免 Alt+Tab 瞬切闪烁 */
+    _nativeOccDebounceTimer = setTimeout(() => {
+        _nativeOccDebounceTimer = 0;
+        setNativeWindowOccluded(true, fsGame);
+    }, 300);
+}
+
+export function syncGameAutoHideOverlays() {
+    try {
+        const TA = typeof window !== 'undefined' ? window.__TAURI__ : null;
+        const invoke = TA && TA.core && typeof TA.core.invoke === 'function' ? TA.core.invoke.bind(TA.core) : null;
+        if (!invoke) return;
+        const s = g('appSettings');
+        const enabled = Boolean(s && s.interface && s.interface.gameAutoHideOverlays);
+        invoke('set_game_auto_hide_overlays', { enabled }).catch(e => logCatch('bgThrottle', e));
+    } catch (e) {
+        logCatch('bgThrottle', e);
+    }
+}
+
+export function refreshBackgroundThrottlePrefs() {
+    syncGameAutoHideOverlays();
+    syncBackgroundThrottle('prefs-updated');
+}
+
+(function bindTauriOcclusionBridge() {
+    if (typeof window === 'undefined') return;
+    let tries = 0;
+    function tryAttach() {
+        const TA = window.__TAURI__;
+        const listen = TA && TA.event && typeof TA.event.listen === 'function' ? TA.event.listen.bind(TA.event) : null;
+        const invoke = TA && TA.core && typeof TA.core.invoke === 'function' ? TA.core.invoke.bind(TA.core) : null;
+        if (!listen && !invoke) {
+            if (++tries < 40) setTimeout(tryAttach, 150);
+            return;
+        }
+        if (listen) {
+            listen('aria:window-occlusion', (ev) => {
+                applyNativeOcclusionPayload(ev && ev.payload);
+            }).catch(e => logCatch('bgThrottle', e));
+        }
+        if (invoke) {
+            syncGameAutoHideOverlays();
+            invoke('get_window_occlusion_state')
+                .then(applyNativeOcclusionPayload)
+                .catch(e => logCatch('bgThrottle', e));
+        }
+    }
+    tryAttach();
+})();
+
+/* 后台/失焦时冻结舞台无限 CSS 动画并撤掉高开销合成器层提升（will-change） */
 function injectThrottleStyle() {
     if (typeof document === 'undefined' || document.getElementById('bg-throttle-style')) return;
     const css = [
@@ -184,7 +298,19 @@ function injectThrottleStyle() {
         'html#ariaRoot.is-bg-throttled .vinyl-disc,',
         'html#ariaRoot.is-bg-throttled .vinyl-tonearm,',
         'html#ariaRoot.is-bg-throttled .fc-beam,',
-        'html#ariaRoot.is-bg-throttled .fc-shutter {',
+        'html#ariaRoot.is-bg-throttled .fc-shutter,',
+        'html#ariaRoot.is-bg-throttled .ai-breathing,',
+        'html#ariaRoot.is-bg-throttled .ai-glitch,',
+        'html#ariaRoot.is-bg-throttled .ai-floating,',
+        'html#ariaRoot.is-bg-throttled .preview-blur-bg {',
+        '    animation-play-state: paused !important;',
+        '    will-change: auto !important;',
+        '}',
+        '/* 仅在整个窗口真正隐藏/被游戏遮挡（is-window-hidden）时才全局暂停 CSS 动画，',
+        '   绝不能挂在 is-bg-hidden 上（否则切到发现/歌单/榜单等工作区页面时会冻死入场动画变空白） */',
+        'html#ariaRoot.is-window-hidden *,',
+        'html#ariaRoot.is-window-hidden *::before,',
+        'html#ariaRoot.is-window-hidden *::after {',
         '    animation-play-state: paused !important;',
         '    will-change: auto !important;',
         '}',

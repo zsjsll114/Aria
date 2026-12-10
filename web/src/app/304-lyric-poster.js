@@ -22,17 +22,18 @@ import { showCtxMenu } from './80-context-menu.js';
 import { openOverlay } from '../ui/overlay.js';
 import { offerReveal } from '../core/revealPath.js';
 import { escapeHtml as esc } from '../utils/formatters.js';
-import { getLanguage, translatePhrase } from '../core/i18n.js';
+import { translatePhrase } from '../core/i18n.js';
 import {
 	composePoster, composeStudioPoster, saveBlob, posterFileName,
-	POSTER_FRAMES, POSTER_STUDIO_FRAMES, POSTER_STYLES,
+	POSTER_FRAMES, POSTER_STYLES, POSTER_STUDIO_FRAMES,
 	POSTER_DEFAULT_FRAME, posterFrameFor, captureIsRenderable,
+	isFullBleedMode, TEXT_SAFE_MODES,
 } from '../core/lyricPoster.js';
 import { logInfo, logWarn, logCatch } from '../services/log.js';
+import { state as appState } from '../infrastructure/state.js';
 
 const TAG = 'lyricPoster';
 const tx = (s) => translatePhrase(s);
-const MAX_STUDIO_LINES = 6;
 
 /** 视图模式 → 海报角标短名（与样式选择器显示名一致） */
 const MODE_LABEL = {
@@ -46,7 +47,6 @@ const MODE_LABEL = {
 	dimension: '穿行',
 	jizura: '字缀',
 	letterpress: '活字',
-	neon: '霓虹',
 	prism: '棱镜',
 	astrolabe: '画册',
 	vitrail: '琉璃龛',
@@ -89,6 +89,8 @@ const HIDE_SELECTORS = [
 	'#aiStatusPanel', '.ai-status-panel',
 	/* 海报工坊浮层本身（重新抓取画面时必须从克隆体隐藏） */
 	'#lyricPosterOverlay', '.lp-studio-overlay',
+	/* 滚动浏览歌词时的「回到当前句」悬浮按钮 */
+	'#ariaBackToLyricBtn', '.aria-back-to-lyric-btn',
 ];
 
 /* ★★ 白名单之外的「画面层」：它们挂在 `document.body` 上，不属于 `.player-container`，
@@ -119,12 +121,190 @@ const VISUAL_LAYERS = [
  *   自定义属性驱动的，只要字拿到 `.active` 就会生效 —— 这正是"飞入的角度与错落"。
  * @returns {number} 补齐的节点数（诊断用）
  */
-function stageForMode(cloneEl, targetLineIndex) {
+const DOM_MODES = new Set(['cover', 'lyrics', 'flyin', 'wordcloud']);
+const MANAGED_VIS_MODES = new Set([
+	'dimension', 'jizura', 'letterpress', 'prism', 'astrolabe',
+	'vitrail', 'focalcut', 'sumi', 'automaton', 'hakoniwa',
+]);
+/* 纯画布直出模式：跳过 SVG foreignObject 序列化，直接 drawImage（单帧 ~15ms） */
+const DIRECT_CANVAS_VIS_MODES = new Set(['jizura', 'prism', 'astrolabe', 'vitrail']);
+
+/* 词云海报离屏排布槽位：严格按独立纵带错落分布（零行间碰撞重叠），兼顾紧凑饱满与大字号可读性 */
+const WORDCLOUD_POSTER_SLOTS = [
+	{ x: 42, y: 34, s: 0.96, r: -1.4, o: 0.78, b: 0.2 },
+	{ x: 58, y: 66, s: 0.96, r:  1.3, o: 0.78, b: 0.2 },
+	{ x: 60, y: 21, s: 0.88, r:  1.1, o: 0.64, b: 0.4 },
+	{ x: 40, y: 79, s: 0.88, r: -1.2, o: 0.64, b: 0.4 },
+	{ x: 44, y: 10, s: 0.80, r: -0.8, o: 0.50, b: 0.6 },
+	{ x: 56, y: 90, s: 0.80, r:  0.8, o: 0.50, b: 0.6 },
+];
+
+const WORDCLOUD_POSTER_SLOTS_TALL = [
+	{ x: 46, y: 38, s: 0.96, r: -1.0, o: 0.80, b: 0.2 },
+	{ x: 54, y: 62, s: 0.96, r:  1.0, o: 0.80, b: 0.2 },
+	{ x: 56, y: 27, s: 0.90, r:  1.2, o: 0.70, b: 0.3 },
+	{ x: 44, y: 73, s: 0.90, r: -1.2, o: 0.70, b: 0.3 },
+	{ x: 44, y: 17, s: 0.84, r: -0.9, o: 0.58, b: 0.5 },
+	{ x: 56, y: 83, s: 0.84, r:  0.9, o: 0.58, b: 0.5 },
+	{ x: 54, y:  8, s: 0.78, r:  0.6, o: 0.46, b: 0.7 },
+	{ x: 46, y: 92, s: 0.78, r: -0.6, o: 0.46, b: 0.7 },
+];
+
+/**
+ * 按目标画幅比例计算原生离屏渲染尺寸（与 lyricPoster.layoutFor 1:1 对齐，
+ * 彻底告别 16:9 延展/上下模糊黑边，方图/画报/竖图均原生构图渲染）。
+ */
+function nativeStageSizeFor(frameId, mode, fit) {
+	const f = posterFrameFor(frameId || POSTER_DEFAULT_FRAME);
+	if (f.id === 'native' || !f.w || !f.h) {
+		let aspect = 16 / 10;
+		try {
+			const pc = typeof document !== 'undefined' ? document.querySelector('.player-container') : null;
+			if (pc && pc.clientWidth > 120 && pc.clientHeight > 120) {
+				aspect = Math.max(0.65, Math.min(2.2, pc.clientWidth / pc.clientHeight));
+			}
+		} catch (e) { logCatch(TAG, e); }
+		const w = 960;
+		const h = Math.max(480, Math.min(960, Math.round(w / aspect)));
+		return { w, h };
+	}
+	const infoH = Math.min(f.infoH, Math.round(f.h * 0.26));
+	const availH = Math.max(200, f.h - infoH);
+	const fullByMode = isFullBleedMode(mode);
+	const effFit = String(fit || 'safe');
+	let useFullHeight = fullByMode;
+	if (effFit === 'contain') useFullHeight = false;
+	else if (effFit === 'cover') useFullHeight = true;
+	else if (effFit === 'safe' && TEXT_SAFE_MODES.has(String(mode || ''))) useFullHeight = false;
+
+	const targetW = f.w;
+	const targetH = useFullHeight ? f.h : availH;
+	/* 预览与离屏渲染使用紧凑逻辑基准；诗境(pv)按 1080 基准保证横排宽句不触发窄屏左裁切 */
+	const maxLong = String(mode || '') === 'pv'
+		? 1080
+		: (f.id === 'story' ? 920 : (f.id === 'portrait' ? 880 : 780));
+	const scaleDown = Math.min(1, maxLong / Math.max(targetW, targetH));
+	return {
+		w: Math.max(360, Math.round(targetW * scaleDown)),
+		h: Math.max(360, Math.round(targetH * scaleDown)),
+	};
+}
+
+const VISUAL_ENGINE_OVERLAY_SELECTORS = [
+	'.vis-view-container', '#pvViewContainer', '#temperaViewContainer', '#tunnelViewContainer',
+	'.fc-stage', '.sumi-stage', '.auto-stage', '.hako-stage', '.dim-stage',
+	'.lp-stage', '.prism-stage', '.astro-stage', '.vitrail-stage', '.jizura-stage',
+	'.tunnel-view-container',
+].join(', ');
+
+function resolveStageHighlightColor(isLight, effectiveMode, cloneEl) {
+	/* 优先遵循本模式自定义高亮色（modeSettings[mode].highlightColor 或离屏宿主的 --highlight-color） */
+	try {
+		const ms = (typeof globalThis !== 'undefined' && globalThis.appSettings && globalThis.appSettings.modeSettings) || {};
+		const modeCfg = (effectiveMode && ms[effectiveMode]) || null;
+		const custom = (modeCfg && typeof modeCfg.highlightColor === 'string' && modeCfg.highlightColor.trim())
+			|| (cloneEl && cloneEl.style && cloneEl.style.getPropertyValue('--highlight-color').trim())
+			|| '';
+		if (custom && custom !== 'transparent' && custom !== 'default' && custom !== 'auto') {
+			const low = custom.toLowerCase();
+			/* 浅色模式下若用户仅留默认纯白，仍退回深墨色防白字撞浅底；自定义彩色直接生效 */
+			if (!(isLight && (effectiveMode === 'cover' || effectiveMode === 'lyrics') && (low === '#fff' || low === '#ffffff'))) {
+				return custom;
+			}
+		}
+	} catch (e) { logCatch(TAG, e); }
+	/* 飞白/词云固定使用深色舞台背景，默认高亮文字为纯白 */
+	if (effectiveMode === 'flyin' || effectiveMode === 'wordcloud') {
+		return '#ffffff';
+	}
+	if (isLight) {
+		return '#111827';
+	}
+	try {
+		if (typeof document !== 'undefined') {
+			const v = getComputedStyle(document.documentElement).getPropertyValue('--highlight-color').trim();
+			if (v && v !== 'transparent') return v;
+		}
+	} catch (e) { logCatch(TAG, e); }
+	return '#ffffff';
+}
+
+function resolveEffectiveViewMode(pcClone, forcedViewMode) {
+	if (forcedViewMode) return String(forcedViewMode);
+	if (pcClone && pcClone.classList) {
+		for (const m of Object.keys(MODE_LABEL)) {
+			if (pcClone.classList.contains(`view-${m}`)) return m;
+		}
+	}
+	return modeKey();
+}
+
+function stageForMode(cloneEl, targetLineIndex, forcedViewMode, pinnedSession) {
 	if (!cloneEl) return 0;
 	let n = 0;
-	/* view-cover 克隆体隐藏空白封面占位层并微调左栏重心，避免controls-area隐藏后下半截留空 */
+	/* ★ 绝对禁止在 onStaged(cloneEl) 里调用 .remove()！
+	   domSnapshot._plan(root, clone) 随后按子节点索引 1:1 同步遍历源树与克隆树；
+	   删掉任何一个节点都会导致全树索引错位、样式彻底崩坏。这里一律用 display:none !important 隐藏！ */
 	const pcClone = cloneEl.querySelector('.player-container');
-	if (pcClone && pcClone.classList.contains('view-cover')) {
+	const effectiveMode = resolveEffectiveViewMode(pcClone, forcedViewMode);
+
+	/* 若用户在不切真舞台的前提下预览 DOM 模式（默认/歌词/飞白/词云），在克隆体中就地切换 view-* 类并恢复歌词层 */
+	if (pcClone && forcedViewMode && DOM_MODES.has(forcedViewMode)) {
+		for (const cls of Array.from(pcClone.classList)) {
+			if (cls.startsWith('view-')) pcClone.classList.remove(cls);
+		}
+		pcClone.classList.add(`view-${forcedViewMode}`);
+		for (const visNode of pcClone.querySelectorAll(VISUAL_ENGINE_OVERLAY_SELECTORS)) {
+			visNode.style.setProperty('display', 'none', 'important');
+			n++;
+		}
+		const laWrap = pcClone.querySelector('.lyrics-area-wrapper');
+		if (laWrap) {
+			laWrap.style.setProperty('display', 'flex', 'important');
+			laWrap.style.setProperty('visibility', 'visible', 'important');
+			laWrap.style.setProperty('opacity', '1', 'important');
+			if (forcedViewMode !== 'cover') {
+				laWrap.style.setProperty('position', 'absolute', 'important');
+				laWrap.style.setProperty('inset', '0', 'important');
+				laWrap.style.setProperty('flex', '1 1 100%', 'important');
+				laWrap.style.setProperty('width', '100%', 'important');
+				laWrap.style.setProperty('max-width', 'none', 'important');
+				laWrap.style.setProperty('height', '100%', 'important');
+				laWrap.style.setProperty('margin', '0', 'important');
+				laWrap.style.setProperty('padding', '0', 'important');
+			}
+		}
+		const lcWrap = pcClone.querySelector('.lyrics-container');
+		if (lcWrap) {
+			lcWrap.style.setProperty('display', 'block', 'important');
+			lcWrap.style.setProperty('visibility', 'visible', 'important');
+			lcWrap.style.setProperty('opacity', '1', 'important');
+		}
+		const ctrlWrap = pcClone.querySelector('.player-controls-wrapper');
+		if (ctrlWrap) {
+			if (forcedViewMode === 'cover') {
+				ctrlWrap.style.setProperty('display', 'flex', 'important');
+				ctrlWrap.style.setProperty('visibility', 'visible', 'important');
+				ctrlWrap.style.setProperty('opacity', '1', 'important');
+			} else {
+				ctrlWrap.style.setProperty('display', 'none', 'important');
+			}
+		}
+		/* 浅色外观下预览飞白/词云（暗色舞台白字）：补一层柔和深色渐变底幕确保白字高对比清晰可读 */
+		if (forcedViewMode === 'flyin' || forcedViewMode === 'wordcloud') {
+			pcClone.style.setProperty('background', 'radial-gradient(ellipse at 50% 45%, rgba(22, 26, 44, 0.88) 0%, rgba(10, 12, 20, 0.96) 100%)', 'important');
+		}
+		n++;
+	}
+
+	/* view-cover 克隆体隐藏空白封面占位层与控件区，让左栏卡片自然贴合封面+歌名（避免控件隐藏后卡片下半截留大块空白） */
+	if (pcClone && effectiveMode === 'cover') {
+		for (const sel of ['.controls-area', '#addToPlaylistBtn', '#favoriteBtn', '.favorite-btn', '.song-source-badge-slot', '.mobile-lyric-preview']) {
+			for (const node of pcClone.querySelectorAll(sel)) {
+				node.style.setProperty('display', 'none', 'important');
+				n++;
+			}
+		}
 		for (const cov of pcClone.querySelectorAll('.cover-area .song-cover')) {
 			const hasSrc = Boolean(cov.getAttribute('src'));
 			const op = Number(cov.style.opacity === '' ? 1 : cov.style.opacity);
@@ -136,11 +316,18 @@ function stageForMode(cloneEl, targetLineIndex) {
 		const ctrlWrap = pcClone.querySelector('.player-controls-wrapper');
 		if (ctrlWrap) {
 			ctrlWrap.style.setProperty('justify-content', 'center', 'important');
+			ctrlWrap.style.setProperty('height', 'auto', 'important');
 			ctrlWrap.style.setProperty('gap', '14px', 'important');
+		}
+		const infoBox = pcClone.querySelector('.song-info-container');
+		if (infoBox) {
+			infoBox.style.setProperty('margin-bottom', '0', 'important');
 		}
 	}
 
-	const allLrc = Array.isArray(globalThis.lyrics) ? globalThis.lyrics : [];
+	const allLrc = (pinnedSession && Array.isArray(pinnedSession.rawLyrics))
+		? pinnedSession.rawLyrics
+		: (Array.isArray(globalThis.lyrics) ? globalThis.lyrics : []);
 	const targetIdx = (Number.isInteger(targetLineIndex) && targetLineIndex >= 0 && targetLineIndex < allLrc.length)
 		? targetLineIndex
 		: Number(globalThis.activeLineIndex);
@@ -160,70 +347,460 @@ function stageForMode(cloneEl, targetLineIndex) {
 				if (rEl) rEl.textContent = (showRoma && rawR) ? rawR : '';
 			}
 			if ((transArea.textContent || '').trim()) {
-				transArea.style.setProperty('bottom', '28px', 'important');
+				transArea.style.setProperty('bottom', '34px', 'important');
+				transArea.style.setProperty('left', '50%', 'important');
+				transArea.style.setProperty('transform', 'translateX(-50%)', 'important');
+				transArea.style.setProperty('width', '88%', 'important');
+				transArea.style.setProperty('text-align', 'center', 'important');
 				transArea.style.setProperty('text-shadow', '0 2px 10px rgba(0, 0, 0, 0.85), 0 0 3px rgba(0, 0, 0, 0.65)', 'important');
-				if (transArea.style.opacity) transArea.style.opacity = '';
-				if (transArea.style.visibility) transArea.style.visibility = '';
+				const tText = transArea.querySelector('#flyinTranslation, .flyin-translation-text');
+				if (tText) {
+					tText.style.setProperty('text-align', 'center', 'important');
+					tText.style.setProperty('color', 'rgba(255, 255, 255, 0.84)', 'important');
+					tText.style.setProperty('font-size', '16px', 'important');
+				}
+				const rText = transArea.querySelector('#flyinRomaji, .flyin-romaji-text');
+				if (rText) {
+					rText.style.setProperty('text-align', 'center', 'important');
+					rText.style.setProperty('color', 'rgba(255, 255, 255, 0.66)', 'important');
+				}
+				if (effectiveMode === 'flyin' || effectiveMode === 'wordcloud') {
+					transArea.style.setProperty('display', 'block', 'important');
+				}
+				transArea.style.setProperty('opacity', '1', 'important');
+				transArea.style.setProperty('visibility', 'visible', 'important');
 				n++;
 			}
 		} catch (e) { logCatch(TAG, e); }
 	}
 
+	/* 穿行模式（view-dimension）：Chromium SVG foreignObject 对深层 CSS 3D translate3d(-4200px) 容易裁丢文字，
+	   克隆体中把 .dim-lyric-stage 拍平为居中 2D 舞台，清晰保留当前高亮句、上下淡化邻句、流体背景画布与 3D 粒子画布。 */
+	if (pcClone && effectiveMode === 'dimension') {
+		const dimStage = pcClone.querySelector('.dim-lyric-stage');
+		if (dimStage) {
+			dimStage.style.setProperty('transform', 'none', 'important');
+			dimStage.style.setProperty('transform-style', 'flat', 'important');
+			dimStage.style.setProperty('display', 'flex', 'important');
+			dimStage.style.setProperty('flex-direction', 'column', 'important');
+			dimStage.style.setProperty('align-items', 'center', 'important');
+			dimStage.style.setProperty('justify-content', 'center', 'important');
+			dimStage.style.setProperty('gap', '20px', 'important');
+			const dimLines = Array.from(dimStage.querySelectorAll('.dim-line'));
+			const activeDim = dimLines.find((d) => d.classList.contains('dim-line-active')) || dimLines[0] || null;
+			const activePos = activeDim ? dimLines.indexOf(activeDim) : -1;
+			for (let i = 0; i < dimLines.length; i++) {
+				const dl = dimLines[i];
+				const isAct = i === activePos;
+				const isNear = activePos >= 0 && Math.abs(i - activePos) === 1;
+				if (isAct) {
+					dl.style.setProperty('position', 'relative', 'important');
+					dl.style.setProperty('display', 'flex', 'important');
+					dl.style.setProperty('transform', 'none', 'important');
+					dl.style.setProperty('transform-style', 'flat', 'important');
+					dl.style.setProperty('opacity', '1', 'important');
+					dl.style.setProperty('filter', 'none', 'important');
+					for (const ch of dl.querySelectorAll('.dim-char, .dim-word')) {
+						ch.classList.add('active', 'sung');
+						ch.style.setProperty('opacity', '1', 'important');
+					}
+					n++;
+				} else if (isNear) {
+					dl.style.setProperty('position', 'relative', 'important');
+					dl.style.setProperty('display', 'flex', 'important');
+					dl.style.setProperty('transform', 'scale(0.76)', 'important');
+					dl.style.setProperty('transform-style', 'flat', 'important');
+					dl.style.setProperty('opacity', '0.36', 'important');
+					dl.style.setProperty('filter', 'blur(2px)', 'important');
+					n++;
+				} else {
+					dl.style.setProperty('display', 'none', 'important');
+				}
+			}
+		}
+	}
+
 	const lines = Array.from(cloneEl.querySelectorAll('.line'));
 	if (!lines.length) return n;
 	let line = null;
-	if (Number.isInteger(targetLineIndex) && targetLineIndex >= 0 && targetLineIndex < lines.length) {
+	let focusedPos = -1;
+	if (Number.isInteger(targetLineIndex) && targetLineIndex >= 0) {
+		for (let i = 0; i < lines.length; i++) {
+			const di = Number(lines[i].getAttribute('data-index'));
+			if (Number.isInteger(di) && di === targetLineIndex) {
+				focusedPos = i;
+				break;
+			}
+		}
+		if (focusedPos < 0 && targetLineIndex < lines.length) focusedPos = targetLineIndex;
 		for (const l of lines) l.classList.remove('active');
-		line = lines[targetLineIndex];
-		line.classList.add('active');
+		if (focusedPos >= 0 && lines[focusedPos]) {
+			line = lines[focusedPos];
+			line.classList.add('active');
+		}
 	} else {
-		line = lines.find((l) => l.classList.contains('active'));
+		focusedPos = lines.findIndex((l) => l.classList.contains('active'));
+		if (focusedPos >= 0) line = lines[focusedPos];
 	}
 	if (!line) {
 		/* 没人在唱（暂停/空闲）：退回"当前行"，再退回第一行 —— 总比整张空白强 */
 		const idx = Number(globalThis.activeLineIndex);
-		line = lines[Number.isFinite(idx) && idx >= 0 && idx < lines.length ? idx : 0];
+		focusedPos = (Number.isFinite(idx) && idx >= 0 && idx < lines.length) ? idx : 0;
+		line = lines[focusedPos];
 		if (!line) return n;
 		line.classList.add('active');
 	}
 	n++;
-	/* ★ 2026-10-06 起**所有模式**都补到"整行已唱完"（此前只补飞入）。
-	   用户报的「导出只显示一半」就是这个：逐字高亮是按播放进度铺的 ——
-	   `.word-highlight` 用 mask + `--reveal` 百分比只显示到当前唱到的那一帧，
-	   所以抓帧抓到的永远是"这半句亮着、后半句还是未唱色"。
-	   海报是静态快照，"唱到哪儿"对它没有意义，一律补到唱完：
-	     · `.word.active`  → 让逐字动画的字显形（飞入/逐字淡入类模式必需）
-	     · `--reveal:100%` → 让逐字高亮的遮罩放开到整行
-	   补完这一句就是**完整一句**，而不是半句。 */
-	for (const w of line.querySelectorAll('.word')) {
-		if (!w.classList.contains('active')) { w.classList.add('active'); n++; }
-	}
-	for (const h of line.querySelectorAll('.word-highlight')) {
-		try { h.style.setProperty('--reveal', '100%'); n++; } catch (e) { logCatch(TAG, e); }
+
+	/* 先清理非聚焦行残留的高亮状态，确保只有选中的目标金句处于明亮高亮态 */
+	for (let i = 0; i < lines.length; i++) {
+		if (i === focusedPos) continue;
+		const other = lines[i];
+		other.classList.remove('active');
+		for (const ow of other.querySelectorAll('.word')) {
+			ow.classList.remove('active', 'word-done');
+		}
+		for (const oh of other.querySelectorAll('.word-highlight')) {
+			oh.classList.remove('done', 'active');
+			oh.style.setProperty('--reveal', '0%');
+			oh.style.setProperty('display', 'none', 'important');
+		}
 	}
 
-	/* ★★★ 2026-10-06 关键修复：**光加类没用，必须清行内覆盖**。
-	   实测根因：飞入模式的歌词显隐**不是 CSS 类控制的**（`viewmode.css` 里没有
-	   任何 `.view-flyin .line` 规则），而是物理引擎逐帧写**行内**
-	   `el.style.opacity`（57-wordcloud-camera.js:990）与
-	   `el.style.visibility='hidden'`（:488/:495，屏外行）。`cloneNode(true)` 会把
-	   这些行内值一并复制，而**行内 > 类** —— 于是加上的 `.active` 被压住，
-	   克隆体里整行依旧不可见，海报主画面就是**全黑**
-	   （实测：飞入抓帧 1884x919 全黑，而同一时刻实时画面正常有字）。
-	   所以补态的最后一步是：把当前行的可见性行内值**清空**，让类/默认规则接管。
-	   ⚠ 只清 `opacity` 与 `visibility`：`transform` 绝对不清 ——
-	   飞入的定位（translate(-50%,-50%)）与逐字倾角全靠它，清了就整行飞出画面。 */
-	const clearVisibilityGates = (el) => {
+	const isLight = isLightStageMode(effectiveMode);
+	const highlightColor = resolveStageHighlightColor(isLight, effectiveMode, cloneEl);
+
+	/* ★★★ 默认模式（view-cover）与纯歌词模式（view-lyrics）：重算克隆体居中排版与清晰阶梯 */
+	if (pcClone && (effectiveMode === 'cover' || effectiveMode === 'lyrics') && focusedPos >= 0) {
 		try {
-			if (el.style.opacity) el.style.opacity = '';
-			if (el.style.visibility) el.style.visibility = '';
+			const lc = pcClone.querySelector('.lyrics-container');
+			const scroller = pcClone.querySelector('#lyricsScroll, .lyrics-scroll, .scroll-container');
+			if (scroller) {
+				scroller.style.setProperty('transform', 'none', 'important');
+				scroller.style.setProperty('top', '0px', 'important');
+			}
+			const vh = (lc && lc.clientHeight > 80) ? lc.clientHeight : ((pcClone.clientHeight || 800) * 0.84);
+			const centerY = vh * 0.5;
+			const winRadius = 8;
+			const fromIdx = Math.max(0, focusedPos - winRadius);
+			const toIdx = Math.min(lines.length - 1, focusedPos + winRadius);
+			const heights = new Map();
+			for (let i = 0; i < lines.length; i++) {
+				const el = lines[i];
+				el.style.position = 'absolute';
+				el.style.left = '0px';
+				el.style.top = '0px';
+				el.style.width = '100%';
+				const inWin = i >= fromIdx && i <= toIdx;
+				if (inWin) {
+					el.classList.remove('line-placeholder');
+					delete el.dataset.virtual;
+					el.style.setProperty('display', 'block', 'important');
+					el.style.setProperty('visibility', 'visible', 'important');
+					for (const sub of el.querySelectorAll('.lrc-original, .lrc-translation, .lrc-romaji')) {
+						if (sub.style.visibility) sub.style.visibility = '';
+					}
+					const h = el.offsetHeight || el.getBoundingClientRect().height || 52;
+					heights.set(i, Math.max(36, h));
+				} else {
+					el.classList.add('line-placeholder');
+					el.dataset.virtual = 'true';
+					el.style.setProperty('visibility', 'hidden', 'important');
+					el.style.setProperty('display', 'none', 'important');
+				}
+			}
+			const gap = 22;
+			const yCenters = new Map();
+			yCenters.set(focusedPos, centerY);
+			let accUp = centerY - (heights.get(focusedPos) || 52) / 2;
+			for (let i = focusedPos - 1; i >= fromIdx; i--) {
+				const h = heights.get(i) || 52;
+				accUp -= gap + h / 2;
+				yCenters.set(i, accUp);
+				accUp -= h / 2;
+			}
+			let accDn = centerY + (heights.get(focusedPos) || 52) / 2;
+			for (let i = focusedPos + 1; i <= toIdx; i++) {
+				const h = heights.get(i) || 52;
+				accDn += gap + h / 2;
+				yCenters.set(i, accDn);
+				accDn += h / 2;
+			}
+			for (let i = fromIdx; i <= toIdx; i++) {
+				const el = lines[i];
+				const dist = Math.abs(i - focusedPos);
+				const level = Math.min(dist, 8);
+				const h = heights.get(i) || 52;
+				const cy = yCenters.get(i) ?? centerY;
+				/* 隐藏上下边缘会被半字裁切的邻行，避免底栏上方露出半截残字 */
+				if (dist > 0 && ((cy - h / 2) < 10 || (cy + h / 2) > (vh - 14))) {
+					el.style.setProperty('display', 'none', 'important');
+					el.style.setProperty('opacity', '0', 'important');
+					continue;
+				}
+				el.dataset.blur = String(level);
+				el.classList.remove('blur-d0', 'blur-d1', 'blur-d2', 'blur-d3', 'blur-d4', 'blur-d5', 'blur-d6', 'blur-d7', 'blur-d8');
+				el.classList.add(`blur-d${level}`);
+				const sc = dist === 0 ? 1.04 : Math.max(0.92, 1 - dist * 0.02);
+				el.style.setProperty('width', '96%', 'important');
+				el.style.setProperty('transition', 'none', 'important');
+				el.style.setProperty('transform', `translate3d(0, ${(cy - h / 2).toFixed(2)}px, 0) scale(${sc.toFixed(3)})`, 'important');
+				const oLine = el.querySelector('.lrc-original');
+				if (oLine) {
+					oLine.style.setProperty('text-wrap', 'balance', 'important');
+					if (dist === 0 && (oLine.textContent || '').trim().length <= 10) {
+						oLine.style.setProperty('white-space', 'nowrap', 'important');
+					}
+				}
+				if (dist === 0) {
+					el.style.setProperty('opacity', '1', 'important');
+					el.style.setProperty('filter', 'none', 'important');
+				} else {
+					const op = isLight ? Math.max(0.42, 0.88 - dist * 0.1) : Math.max(0.22, 0.52 - dist * 0.08);
+					el.style.setProperty('opacity', op.toFixed(3), 'important');
+				}
+				n++;
+			}
 		} catch (e) { logCatch(TAG, e); }
-	};
-	clearVisibilityGates(line);
-	for (const el of line.querySelectorAll('.word, .lrc-original, .lrc-romaji, .lrc-translation')) {
-		clearVisibilityGates(el);
+	} else if (pcClone && effectiveMode === 'flyin') {
+		/* ★★★ 飞白模式（view-flyin）：禁用 0.5s 淡入过渡，精准居中展示目标句与字级错落倾角 */
+		const scroller = pcClone.querySelector('#lyricsScroll, .lyrics-scroll, .scroll-container');
+		if (scroller) {
+			scroller.style.setProperty('transform', 'none', 'important');
+			scroller.style.setProperty('transition', 'none', 'important');
+			scroller.style.setProperty('position', 'absolute', 'important');
+			scroller.style.setProperty('inset', '0', 'important');
+			scroller.style.setProperty('width', '100%', 'important');
+			scroller.style.setProperty('height', '100%', 'important');
+			scroller.style.setProperty('display', 'flex', 'important');
+			scroller.style.setProperty('align-items', 'center', 'important');
+			scroller.style.setProperty('justify-content', 'center', 'important');
+		}
+		for (let i = 0; i < lines.length; i++) {
+			const el = lines[i];
+			if (i !== focusedPos) {
+				el.style.setProperty('display', 'none', 'important');
+				el.style.setProperty('opacity', '0', 'important');
+				el.style.setProperty('visibility', 'hidden', 'important');
+			}
+		}
+		line.classList.remove('line-placeholder');
+		delete line.dataset.virtual;
+		line.style.setProperty('display', 'block', 'important');
+		line.style.setProperty('position', 'absolute', 'important');
+		line.style.setProperty('top', '50%', 'important');
+		line.style.setProperty('left', '50%', 'important');
+		line.style.setProperty('width', '90%', 'important');
+		line.style.setProperty('max-width', '1120px', 'important');
+		line.style.setProperty('transform', 'translate(-50%, -50%)', 'important');
+		line.style.setProperty('text-align', 'center', 'important');
+		line.style.setProperty('opacity', '1', 'important');
+		line.style.setProperty('visibility', 'visible', 'important');
+		line.style.setProperty('filter', 'none', 'important');
+		line.style.setProperty('transition', 'none', 'important');
+		const origEl = line.querySelector('.lrc-original');
+		if (origEl) {
+			const txtLen = (origEl.textContent || '').trim().length;
+			const targetPx = txtLen > 24 ? 36 : (txtLen > 14 ? 44 : 52);
+			origEl.style.setProperty('font-size', `${targetPx}px`, 'important');
+			origEl.style.setProperty('line-height', '1.32', 'important');
+			origEl.style.setProperty('text-align', 'center', 'important');
+			origEl.style.setProperty('opacity', '1', 'important');
+			origEl.style.setProperty('visibility', 'visible', 'important');
+			origEl.style.setProperty('animation', 'none', 'important');
+		}
+		for (const sub of line.querySelectorAll('.lrc-translation, .lrc-romaji')) {
+			sub.style.setProperty('text-align', 'center', 'important');
+			sub.style.setProperty('color', 'rgba(255, 255, 255, 0.80)', 'important');
+			sub.style.setProperty('-webkit-text-fill-color', 'rgba(255, 255, 255, 0.80)', 'important');
+		}
+		const wc = line.querySelector('.words-container');
+		if (wc) {
+			wc.style.setProperty('display', 'flex', 'important');
+			wc.style.setProperty('flex-wrap', 'wrap', 'important');
+			wc.style.setProperty('justify-content', 'center', 'important');
+			wc.style.setProperty('align-items', 'center', 'important');
+		}
+		const flyWords = Array.from(line.querySelectorAll('.word'));
+		for (let wi = 0; wi < flyWords.length; wi++) {
+			const w = flyWords[wi];
+			const curRot = w.style.getPropertyValue('--micro-r') || `${(((wi % 3) - 1) * 1.4).toFixed(1)}deg`;
+			const curY = w.style.getPropertyValue('--micro-y') || `${((wi % 2 === 0 ? -1 : 1) * 1.5).toFixed(1)}px`;
+			const curS = w.style.getPropertyValue('--micro-s') || '1';
+			w.style.setProperty('transition', 'none', 'important');
+			w.style.setProperty('transform', `scale(${curS}) rotate(${curRot}) translateY(${curY})`, 'important');
+		}
+		n++;
+	} else if (pcClone && effectiveMode === 'wordcloud') {
+		/* ★★★ 词云模式（view-wordcloud）：以选中金句为视觉中心，邻近句按防重叠槽位错落分布，彻底杜绝挤成一团 */
+		const scroller = pcClone.querySelector('#lyricsScroll, .lyrics-scroll, .scroll-container');
+		if (scroller) {
+			scroller.style.setProperty('position', 'relative', 'important');
+			scroller.style.setProperty('inset', '0', 'important');
+			scroller.style.setProperty('width', '100%', 'important');
+			scroller.style.setProperty('height', '100%', 'important');
+			scroller.style.setProperty('transform', 'none', 'important');
+			scroller.style.setProperty('transition', 'none', 'important');
+			scroller.style.setProperty('overflow', 'hidden', 'important');
+		}
+		const wcZoom = pcClone.querySelector('#wcZoom, .wc-zoom');
+		if (wcZoom) {
+			wcZoom.style.setProperty('position', 'relative', 'important');
+			wcZoom.style.setProperty('width', '100%', 'important');
+			wcZoom.style.setProperty('height', '100%', 'important');
+			wcZoom.style.setProperty('transform', 'none', 'important');
+		}
+		for (let i = 0; i < lines.length; i++) {
+			lines[i].style.setProperty('display', 'none', 'important');
+			lines[i].style.setProperty('visibility', 'hidden', 'important');
+		}
+		/* 聚焦句居中放大高亮 */
+		line.classList.remove('line-placeholder');
+		delete line.dataset.virtual;
+		line.style.setProperty('display', 'block', 'important');
+		line.style.setProperty('position', 'absolute', 'important');
+		line.style.setProperty('left', '50%', 'important');
+		line.style.setProperty('top', '50%', 'important');
+		line.style.setProperty('width', 'auto', 'important');
+		line.style.setProperty('max-width', '84%', 'important');
+		line.style.setProperty('transform', 'translate(-50%, -50%) scale(1.14)', 'important');
+		line.style.setProperty('text-align', 'center', 'important');
+		line.style.setProperty('z-index', '20', 'important');
+		line.style.setProperty('opacity', '1', 'important');
+		line.style.setProperty('visibility', 'visible', 'important');
+		line.style.setProperty('filter', 'none', 'important');
+		line.style.setProperty('transition', 'none', 'important');
+		const focOrig = line.querySelector('.lrc-original');
+		const stageW = (pcClone.clientWidth || _offscreenStage.width || 780);
+		const stageH = (pcClone.clientHeight || _offscreenStage.height || 640);
+		const isTallStage = stageH > stageW * 1.12;
+		const focLen = (focOrig?.textContent || '').trim().length;
+		const heroPx = Math.round(Math.max(28, Math.min(48, (stageW / Math.max(9, Math.min(18, focLen))) * (isTallStage ? 0.78 : 0.86))));
+		line.style.setProperty('max-width', isTallStage ? '90%' : '88%', 'important');
+		line.style.setProperty('transform', 'translate(-50%, -50%) scale(1.08)', 'important');
+		if (focOrig) {
+			focOrig.style.setProperty('text-align', 'center', 'important');
+			focOrig.style.setProperty('font-size', `${heroPx}px`, 'important');
+			focOrig.style.setProperty('line-height', '1.26', 'important');
+			focOrig.style.setProperty('text-wrap', 'balance', 'important');
+			focOrig.style.setProperty('white-space', focLen <= 12 ? 'nowrap' : 'normal', 'important');
+		}
+		for (const sub of line.querySelectorAll('.lrc-translation, .lrc-romaji')) {
+			sub.style.setProperty('text-align', 'center', 'important');
+			sub.style.setProperty('color', 'rgba(255, 255, 255, 0.80)', 'important');
+			sub.style.setProperty('-webkit-text-fill-color', 'rgba(255, 255, 255, 0.80)', 'important');
+			sub.style.setProperty('font-size', `${Math.max(14, Math.round(heroPx * 0.36))}px`, 'important');
+		}
+		/* 周围按严格防重叠纵带错落排布（每带仅一行，彻底杜绝字行相撞） */
+		const slotTable = isTallStage ? WORDCLOUD_POSTER_SLOTS_TALL : WORDCLOUD_POSTER_SLOTS;
+		const neighborOffsets = [-1, 1, -2, 2, -3, 3, -4, 4];
+		const baseSubPx = Math.round(Math.max(20, Math.min(26, stageW * 0.032)));
+		let slotIdx = 0;
+		for (const off of neighborOffsets) {
+			if (slotIdx >= slotTable.length) break;
+			const idx = focusedPos + off;
+			if (idx < 0 || idx >= lines.length) continue;
+			const nl = lines[idx];
+			const slot = slotTable[slotIdx++];
+			nl.classList.remove('line-placeholder');
+			delete nl.dataset.virtual;
+			nl.style.setProperty('display', 'block', 'important');
+			nl.style.setProperty('position', 'absolute', 'important');
+			nl.style.setProperty('left', `${slot.x}%`, 'important');
+			nl.style.setProperty('top', `${slot.y}%`, 'important');
+			nl.style.setProperty('width', 'auto', 'important');
+			nl.style.setProperty('max-width', isTallStage ? '84%' : '76%', 'important');
+			nl.style.setProperty('transform', `translate(-50%, -50%) scale(${slot.s}) rotate(${slot.r}deg)`, 'important');
+			nl.style.setProperty('text-align', 'center', 'important');
+			nl.style.setProperty('z-index', '5', 'important');
+			nl.style.setProperty('opacity', String(slot.o), 'important');
+			nl.style.setProperty('visibility', 'visible', 'important');
+			nl.style.setProperty('filter', `blur(${slot.b}px)`, 'important');
+			nl.style.setProperty('transition', 'none', 'important');
+			nl.style.setProperty('white-space', 'nowrap', 'important');
+			nl.style.setProperty('overflow', 'hidden', 'important');
+			const nOrig = nl.querySelector('.lrc-original');
+			if (nOrig) {
+				nOrig.style.setProperty('font-size', `${baseSubPx}px`, 'important');
+				nOrig.style.setProperty('white-space', 'nowrap', 'important');
+				nOrig.style.setProperty('text-overflow', 'ellipsis', 'important');
+				nOrig.style.setProperty('overflow', 'hidden', 'important');
+				nOrig.style.setProperty('color', '#e8eef8', 'important');
+				for (const nw of nOrig.querySelectorAll('.word')) {
+					nw.style.setProperty('color', '#e8eef8', 'important');
+					nw.style.setProperty('-webkit-text-fill-color', '#e8eef8', 'important');
+					nw.style.setProperty('background-image', 'none', 'important');
+				}
+			}
+			for (const sub of nl.querySelectorAll('.lrc-translation, .lrc-romaji')) {
+				sub.style.setProperty('display', 'none', 'important');
+			}
+		}
+		n++;
 	}
-	n++;
+
+	/* ★★★ 统一把聚焦金句补到「整句 100% 锐利高亮」：
+	   base.css 的 .word-highlight 用 mask-image + --reveal(0%) 遮罩，SVG foreignObject
+	   里 mask-image + CSS 变量极易失真或留暗带（挑选金句后高亮丢失的真根因）。
+	   这里直接撤除 mask 遮罩、写入 --reveal:300% 并把高亮色落到实色，无论逐字还是逐行歌词都 100% 高亮！ */
+	line.style.setProperty('opacity', '1', 'important');
+	line.style.setProperty('visibility', 'visible', 'important');
+	line.style.setProperty('filter', 'none', 'important');
+
+	const words = Array.from(line.querySelectorAll('.word'));
+	if (words.length) {
+		const fallbackAccent = currentAccent() || highlightColor;
+		const iframeWin = line.ownerDocument && line.ownerDocument.defaultView;
+		for (const w of words) {
+			/* 静态海报快照不需要 .word-done 触发 aiAnalyzer 的 `span:last-child { opacity:0 !important }`，
+			   也不需要双层 .word-highlight + mask-image 叠画；直接让真实文档流字形 span:last-child
+			   以实色 + 情感光晕 100% 锐利呈现，彻底杜绝情感词在 SVG foreignObject 中变透明空洞！ */
+			w.classList.add('active');
+			w.classList.remove('word-done');
+			w.style.setProperty('opacity', '1', 'important');
+			w.style.setProperty('visibility', 'visible', 'important');
+			w.style.setProperty('transition', 'none', 'important');
+			const isEmo = w.classList.contains('word-emotion');
+			let emoCol = highlightColor;
+			if (isEmo) {
+				let rawEmo = (w.style.getPropertyValue('--emotion-color') || '').trim();
+				if (!rawEmo && iframeWin && typeof iframeWin.getComputedStyle === 'function') {
+					try { rawEmo = iframeWin.getComputedStyle(w).getPropertyValue('--emotion-color').trim(); } catch (e) { logCatch(TAG, e); }
+				}
+				emoCol = (rawEmo && rawEmo !== 'transparent') ? rawEmo : fallbackAccent;
+			}
+			w.style.setProperty('color', emoCol, 'important');
+			w.style.setProperty('-webkit-text-fill-color', emoCol, 'important');
+			w.style.setProperty('background-image', 'none', 'important');
+			w.style.setProperty('-webkit-background-clip', 'border-box', 'important');
+			w.style.setProperty('background-clip', 'border-box', 'important');
+			for (const childSpan of w.querySelectorAll('span')) {
+				if (childSpan.classList.contains('word-highlight')) {
+					childSpan.style.setProperty('display', 'none', 'important');
+				} else {
+					childSpan.style.setProperty('opacity', '1', 'important');
+					childSpan.style.setProperty('visibility', 'visible', 'important');
+					childSpan.style.setProperty('color', emoCol, 'important');
+					childSpan.style.setProperty('-webkit-text-fill-color', emoCol, 'important');
+					childSpan.style.setProperty('background-image', 'none', 'important');
+					childSpan.style.setProperty('-webkit-background-clip', 'border-box', 'important');
+					childSpan.style.setProperty('background-clip', 'border-box', 'important');
+					if (isEmo) {
+						childSpan.style.setProperty('text-shadow', `0 0 10px ${emoCol}`, 'important');
+					}
+				}
+				n++;
+			}
+		}
+	} else {
+		const orig = line.querySelector('.lrc-original');
+		if (orig) {
+			orig.style.setProperty('opacity', '1', 'important');
+			orig.style.setProperty('visibility', 'visible', 'important');
+			orig.style.setProperty('color', highlightColor, 'important');
+			n++;
+		}
+	}
 	return n;
 }
 
@@ -236,7 +813,43 @@ function stageForMode(cloneEl, targetLineIndex) {
  */
 let _providersReady = false;
 let _stageSonnetFn = null;
+let _stageSonnetEngineFn = null;
+let _createDetachedSonnetFn = null;
 let _stageTemperaFn = null;
+let _createDetachedTemperaFn = null;
+
+/** 离屏隔离海报舞台状态（保证海报工坊切任何模式都 0 触碰用户真实 .player-container） */
+const _offscreenStage = {
+	wrap: null,
+	host: null,
+	pc: null,
+	mode: null,
+	songKey: '',
+	visManager: null,
+	sonnetEngine: null,
+	temperaHandle: null,
+	tunnelEngine: null,
+	width: 1200,
+	height: 750,
+};
+
+function renderCanvasFromVisInst(inst, cv) {
+	if (!inst || inst._destroyed) return null;
+	const matchCv = (inst._canvas && inst._canvas === cv)
+		|| (inst.canvas && inst.canvas === cv)
+		|| (inst.viewContainer && inst.viewContainer.contains(cv));
+	if (!matchCv) return null;
+	try {
+		if (typeof inst._renderCurrentFrame === 'function') {
+			inst._renderCurrentFrame(typeof performance !== 'undefined' ? performance.now() : 0);
+		} else if (inst._renderer && typeof inst._renderer.render === 'function' && inst._renderer.render.length === 0) {
+			inst._renderer.render();
+		} else {
+			return null;
+		}
+		return cv.toDataURL('image/png');
+	} catch (e) { logCatch(TAG, e); return null; }
+}
 
 async function ensureCanvasProviders() {
 	if (_providersReady) return;
@@ -244,8 +857,14 @@ async function ensureCanvasProviders() {
 	try {
 		const sonnet = await import('../core/visualizers/sonnet/sonnetMode.js');
 		if (typeof sonnet.stageSonnetForPoster === 'function') _stageSonnetFn = sonnet.stageSonnetForPoster;
+		if (typeof sonnet.stageSonnetEngineForPoster === 'function') _stageSonnetEngineFn = sonnet.stageSonnetEngineForPoster;
+		if (typeof sonnet.createDetachedSonnetEngine === 'function') _createDetachedSonnetFn = sonnet.createDetachedSonnetEngine;
 		registerCanvasSnapshot((cv) => {
-			const eng = typeof sonnet.getSonnetEngine === 'function' ? sonnet.getSonnetEngine() : null;
+			const liveEng = typeof sonnet.getSonnetEngine === 'function' ? sonnet.getSonnetEngine() : null;
+			const offEng = _offscreenStage.sonnetEngine;
+			const eng = (offEng && offEng.app && offEng.app.canvas === cv)
+				? offEng
+				: ((liveEng && liveEng.app && liveEng.app.canvas === cv) ? liveEng : null);
 			const app = eng && eng.app;
 			if (!app || !app.canvas || app.canvas !== cv || !app.renderer) return null;
 			try {
@@ -257,8 +876,13 @@ async function ensureCanvasProviders() {
 	try {
 		const tempera = await import('../core/visualizers/tempera/temperaMode.js');
 		if (typeof tempera.stageTemperaForPoster === 'function') _stageTemperaFn = tempera.stageTemperaForPoster;
+		if (typeof tempera.createDetachedTemperaRuntime === 'function') _createDetachedTemperaFn = tempera.createDetachedTemperaRuntime;
 		registerCanvasSnapshot((cv) => {
-			const rt = typeof tempera.getTemperaRuntime === 'function' ? tempera.getTemperaRuntime() : null;
+			const liveRt = typeof tempera.getTemperaRuntime === 'function' ? tempera.getTemperaRuntime() : null;
+			const offRt = _offscreenStage.temperaHandle && _offscreenStage.temperaHandle.runtime;
+			const rt = (offRt && offRt.app && offRt.app.canvas === cv)
+				? offRt
+				: ((liveRt && liveRt.app && liveRt.app.canvas === cv) ? liveRt : null);
 			const app = rt && rt.app;
 			if (!app || !app.canvas || app.canvas !== cv || !app.renderer) return null;
 			try {
@@ -269,14 +893,12 @@ async function ensureCanvasProviders() {
 	} catch (e) { logCatch(TAG, e); }
 	try {
 		registerCanvasSnapshot((cv) => {
+			const offInst = _offscreenStage.visManager && _offscreenStage.visManager.activeInstance;
+			const offHit = renderCanvasFromVisInst(offInst, cv);
+			if (offHit) return offHit;
 			const vm = typeof globalThis !== 'undefined' ? globalThis.mainVisManager : null;
-			const inst = vm && vm.activeInstance;
-			if (!inst || inst._destroyed || !inst._canvas || inst._canvas !== cv) return null;
-			if (typeof inst._renderCurrentFrame !== 'function') return null;
-			try {
-				inst._renderCurrentFrame(typeof performance !== 'undefined' ? performance.now() : 0);
-				return cv.toDataURL('image/png');
-			} catch (e) { logCatch(TAG, e); return null; }
+			const liveInst = vm && vm.activeInstance;
+			return renderCanvasFromVisInst(liveInst, cv);
 		});
 	} catch (e) { logCatch(TAG, e); }
 }
@@ -339,6 +961,855 @@ function modeKey() {
 
 function modeBadge() {
 	return tx(MODE_LABEL[modeKey()] || modeKey());
+}
+
+function isLightStageMode(targetMode, hostPc) {
+	try {
+		if (typeof document === 'undefined') return false;
+		const m = String(targetMode || modeKey() || 'cover');
+		const pc = hostPc
+			|| (_offscreenStage.mode === m && _offscreenStage.pc ? _offscreenStage.pc : null)
+			|| document.querySelector('.player-container');
+		if (m === 'sumi') return Boolean(pc && pc.classList.contains('sumi-light-paper'));
+		if (m === 'automaton') return Boolean(pc && pc.classList.contains('auto-light-dial'));
+		if (m === 'hakoniwa') return Boolean(pc && pc.classList.contains('hako-light-scene'));
+		/* 只有默认封面与纯歌词跟随浅色外观；其余视觉引擎自带独立暗色舞台 */
+		if (m !== 'cover' && m !== 'lyrics') return false;
+		const root = document.documentElement;
+		if (root && root.getAttribute('data-aria-mod-mode') === 'light') return true;
+		if (document.body && document.body.classList.contains('light-theme')) return true;
+	} catch (e) { logCatch(TAG, e); }
+	return false;
+}
+
+function teardownOffscreenEngine() {
+	if (_offscreenStage.visManager) {
+		try { _offscreenStage.visManager.destroy(); } catch (e) { logCatch(TAG, e); }
+		_offscreenStage.visManager = null;
+	}
+	if (_offscreenStage.sonnetEngine) {
+		try { _offscreenStage.sonnetEngine.destroy(); } catch (e) { logCatch(TAG, e); }
+		_offscreenStage.sonnetEngine = null;
+	}
+	if (_offscreenStage.temperaHandle) {
+		try { _offscreenStage.temperaHandle.destroy(); } catch (e) { logCatch(TAG, e); }
+		_offscreenStage.temperaHandle = null;
+	}
+	if (_offscreenStage.tunnelEngine) {
+		try {
+			if (typeof _offscreenStage.tunnelEngine.stop === 'function') _offscreenStage.tunnelEngine.stop();
+			if (typeof _offscreenStage.tunnelEngine.destroy === 'function') _offscreenStage.tunnelEngine.destroy();
+		} catch (e) { logCatch(TAG, e); }
+		_offscreenStage.tunnelEngine = null;
+	}
+	if (_offscreenStage.pc) {
+		_offscreenStage.pc.innerHTML = '';
+	}
+	_offscreenStage.mode = null;
+}
+
+function destroyOffscreenStage() {
+	teardownOffscreenEngine();
+	if (_offscreenStage.wrap && _offscreenStage.wrap.parentNode) {
+		_offscreenStage.wrap.parentNode.removeChild(_offscreenStage.wrap);
+	}
+	_offscreenStage.wrap = null;
+	_offscreenStage.host = null;
+	_offscreenStage.pc = null;
+	_offscreenStage.songKey = '';
+}
+
+const _backdropCache = new Map();
+const BACKDROP_CACHE_MAX = 14;
+
+function resolveModeFontStack(modeCfg, fallbackFont) {
+	try {
+		const key = modeCfg && modeCfg.fontFamily;
+		if (key && key !== 'default' && key !== 'inherit') {
+			if (typeof window !== 'undefined' && typeof window.resolveFontFamily === 'function') {
+				const resolved = window.resolveFontFamily(key);
+				if (resolved) return resolved;
+			}
+			return String(key);
+		}
+	} catch (e) { logCatch(TAG, e); }
+	return fallbackFont || '';
+}
+
+/** 合并全局歌词设置 + 本模式独立设置 + 工坊译文开关，返回该模式实际生效的完整参数 */
+function resolveEffectiveModeSettings(targetMode, studioShowTrans) {
+	const mode = String(targetMode || 'cover');
+	const allSettings = (typeof globalThis !== 'undefined' && globalThis.appSettings) || {};
+	const ly = allSettings.lyrics || {};
+	const modeAll = allSettings.modeSettings || {};
+	const modeCfg = modeAll[mode] || {};
+	const bgCfg = allSettings.background || {};
+	const merged = {
+		align: ly.align,
+		fontSize: ly.fontSize,
+		blurLevel: ly.blurLevel,
+		highlightColor: ly.highlightColor,
+		highlightInactiveColor: ly.highlightInactiveColor,
+		inactiveColor: ly.inactiveColor,
+		showTranslation: ly.showTranslation !== false,
+		showRomaji: ly.showRomaji !== false,
+		emotionGlow: 10,
+		bgBlur: bgCfg.blur,
+		bgBrightness: bgCfg.brightness,
+		...modeCfg,
+	};
+	if (typeof studioShowTrans === 'boolean') {
+		merged.showTranslation = studioShowTrans;
+	}
+	return merged;
+}
+
+function settingsSignature(mode, cfg) {
+	try {
+		const bg = (typeof globalThis !== 'undefined' && globalThis.appSettings && globalThis.appSettings.background) || {};
+		return JSON.stringify({
+			m: mode,
+			c: cfg || {},
+			b: { type: bg.type || 'cover', solidColor: bg.solidColor || '', blur: bg.blur, brightness: bg.brightness },
+		});
+	} catch (e) {
+		logCatch(TAG, e);
+		return String(mode || '');
+	}
+}
+
+function loadImageForBackdrop(src) {
+	const loadOnce = (url) => new Promise((resolve) => {
+		if (!url || typeof Image === 'undefined') { resolve(null); return; }
+		const img = new Image();
+		if (!url.startsWith('data:') && !url.startsWith('blob:')) {
+			img.crossOrigin = 'anonymous';
+		}
+		const done = (ok) => { resolve(ok && img.naturalWidth > 0 ? img : null); };
+		const timer = setTimeout(() => done(false), 1800);
+		img.onload = () => { clearTimeout(timer); done(true); };
+		img.onerror = () => { clearTimeout(timer); done(false); };
+		img.src = url;
+	});
+	return loadOnce(src).then((img) => {
+		if (img) return img;
+		const isExt = typeof src === 'string' && /^https?:\/\//i.test(src)
+			&& (typeof location === 'undefined' || !src.startsWith(location.origin));
+		if (!isExt) return null;
+		return loadOnce(`/proxy?url=${encodeURIComponent(src)}`);
+	});
+}
+
+function extractCssBgUrl(raw) {
+	if (!raw || typeof raw !== 'string' || raw === 'none') return '';
+	const m = raw.match(/url\(["']?([^"')]+)["']?\)/i);
+	return m ? m[1] : '';
+}
+
+/**
+ * 离屏预烘焙真实模糊封面背景（Canvas2D），彻底解决 SVG foreignObject 中
+ * CSS filter:blur 失效或被 is-software-renderer 禁用导致海报背景变死灰的问题。
+ */
+async function bakePosterBackdropDataUrl(pinnedSession, effectiveCfg, isLight, targetMode) {
+	try {
+		const bgCfg = (typeof globalThis !== 'undefined' && globalThis.appSettings && globalThis.appSettings.background) || {};
+		const bgType = String(bgCfg.type || 'cover');
+		const rawBlur = Number(effectiveCfg && effectiveCfg.bgBlur !== undefined ? effectiveCfg.bgBlur : (bgCfg.blur ?? 56));
+		const blurPx = Number.isFinite(rawBlur) ? Math.max(0, Math.min(100, rawBlur)) : 56;
+		const rawBrightNum = Number(effectiveCfg && effectiveCfg.bgBrightness !== undefined ? effectiveCfg.bgBrightness : (bgCfg.brightness ?? 0.35));
+		const baseBright = Number.isFinite(rawBrightNum) ? rawBrightNum : 0.35;
+		let bright;
+		if (isLight && (targetMode === 'cover' || targetMode === 'lyrics')) {
+			bright = Math.max(0.88, Math.min(1.16, baseBright + 0.56));
+		} else if (targetMode === 'flyin' || targetMode === 'wordcloud') {
+			bright = Math.max(0.46, Math.min(0.76, baseBright + 0.17));
+		} else {
+			bright = Math.max(0.48, Math.min(0.88, baseBright + 0.18));
+		}
+
+		const srcUrl = bgType === 'custom' && bgCfg.customImage
+			? String(bgCfg.customImage)
+			: ((pinnedSession && pinnedSession.coverUrl) || extractCssBgUrl(pinnedSession && pinnedSession.bgImage) || '');
+		const solidColor = String(bgCfg.solidColor || (isLight ? '#e8edf5' : '#0d1018'));
+		const pal = (pinnedSession && pinnedSession.palette) || null;
+		const acc = (pinnedSession && pinnedSession.accent) || '#4da6ff';
+		const cKey = `${bgType}|${solidColor}|${srcUrl.slice(0, 120)}|${Math.round(blurPx)}|${bright.toFixed(2)}|${isLight ? 1 : 0}|${targetMode}`;
+		if (_backdropCache.has(cKey)) return _backdropCache.get(cKey);
+
+		const S = 280;
+		const cv = document.createElement('canvas');
+		cv.width = S;
+		cv.height = S;
+		const ctx = cv.getContext('2d', { willReadFrequently: true });
+		if (!ctx) return '';
+
+		if (bgType === 'solid') {
+			ctx.fillStyle = solidColor;
+			ctx.fillRect(0, 0, S, S);
+		} else {
+			const img = srcUrl ? await loadImageForBackdrop(srcUrl) : null;
+			if (img) {
+				const bleed = Math.round(S * 0.14);
+				ctx.imageSmoothingEnabled = true;
+				ctx.imageSmoothingQuality = 'high';
+				ctx.drawImage(img, -bleed, -bleed, S + bleed * 2, S + bleed * 2);
+				const effSat = isLight ? 1.44 : 1.45;
+				const r = Math.max(6, Math.min(28, Math.round(blurPx * 0.24)));
+				if ('filter' in ctx) {
+					const tmp = document.createElement('canvas');
+					tmp.width = S;
+					tmp.height = S;
+					const tctx = tmp.getContext('2d', { willReadFrequently: true });
+					if (tctx) {
+						tctx.filter = `blur(${r}px) saturate(${effSat})`;
+						tctx.drawImage(cv, 0, 0);
+						ctx.clearRect(0, 0, S, S);
+						ctx.filter = `blur(${Math.max(4, Math.round(r * 0.65))}px) brightness(${bright.toFixed(2)})`;
+						ctx.drawImage(tmp, 0, 0);
+						ctx.filter = 'none';
+					} else {
+						ctx.filter = `blur(${r}px) saturate(${effSat}) brightness(${bright.toFixed(2)})`;
+						ctx.drawImage(img, -bleed, -bleed, S + bleed * 2, S + bleed * 2);
+						ctx.filter = 'none';
+					}
+				}
+				/* 仅加轻柔氛围暗角/柔雾确保歌词高可读性，不再用重黑幕吞掉专辑色彩 */
+				const grad = ctx.createLinearGradient(0, 0, 0, S);
+				if (isLight && (targetMode === 'cover' || targetMode === 'lyrics')) {
+					grad.addColorStop(0, 'rgba(248, 250, 255, 0.20)');
+					grad.addColorStop(1, 'rgba(238, 243, 252, 0.30)');
+				} else if (targetMode === 'flyin' || targetMode === 'wordcloud') {
+					grad.addColorStop(0, 'rgba(8, 11, 22, 0.08)');
+					grad.addColorStop(1, 'rgba(8, 10, 18, 0.20)');
+				} else {
+					grad.addColorStop(0, 'rgba(8, 11, 20, 0.06)');
+					grad.addColorStop(1, 'rgba(8, 11, 20, 0.20)');
+				}
+				ctx.fillStyle = grad;
+				ctx.fillRect(0, 0, S, S);
+			} else {
+				/* 无可用图片时用锁定色板绘出柔和氛围渐变，绝不留死灰底 */
+				const p1 = (pal && pal.primary) || acc;
+				const p2 = (pal && pal.secondary) || (isLight ? '#cbd5e1' : '#1e293b');
+				const g = ctx.createRadialGradient(S * 0.3, S * 0.28, 16, S * 0.5, S * 0.5, S * 0.85);
+				if (isLight) {
+					g.addColorStop(0, p1);
+					g.addColorStop(0.55, '#dfe7f3');
+					g.addColorStop(1, '#eef2f8');
+				} else {
+					g.addColorStop(0, p1);
+					g.addColorStop(0.55, p2);
+					g.addColorStop(1, '#090c14');
+				}
+				ctx.fillStyle = g;
+				ctx.fillRect(0, 0, S, S);
+				ctx.fillStyle = isLight ? 'rgba(248,250,255,0.34)' : 'rgba(8,10,18,0.28)';
+				ctx.fillRect(0, 0, S, S);
+			}
+		}
+		const url = cv.toDataURL('image/jpeg', 0.9);
+		_backdropCache.set(cKey, url);
+		while (_backdropCache.size > BACKDROP_CACHE_MAX) {
+			const first = _backdropCache.keys().next().value;
+			if (first === undefined) break;
+			_backdropCache.delete(first);
+		}
+		return url;
+	} catch (e) {
+		logCatch(TAG, e);
+		return '';
+	}
+}
+
+function ensureOffscreenHostShell(targetMode, stageW, stageH, pinnedSession, backdropDataUrl, effectiveCfg) {
+	if (typeof document === 'undefined') return null;
+	const w = Math.max(320, Math.round(Number(stageW) || _offscreenStage.width || 780));
+	const h = Math.max(320, Math.round(Number(stageH) || _offscreenStage.height || 644));
+	_offscreenStage.width = w;
+	_offscreenStage.height = h;
+	let wrap = _offscreenStage.wrap;
+	let host = _offscreenStage.host;
+	if (!wrap || !wrap.isConnected || !host || !host.isConnected) {
+		if (wrap && wrap.parentNode) wrap.parentNode.removeChild(wrap);
+		/* ★ 外层 wrap 负责移出可视区（left:-24000px）；内层 host 保持 position:relative; left:0; top:0，
+		   这样 snapshotElement(host) 克隆根节点进 SVG foreignObject 时不会把 -24000px 偏移一起带进去！ */
+		wrap = document.createElement('div');
+		wrap.id = 'ariaPosterOffscreenWrap';
+		wrap.setAttribute('aria-hidden', 'true');
+		wrap.style.cssText = `position:fixed;left:-24000px;top:0;width:${w}px;height:${h}px;overflow:hidden;pointer-events:none;z-index:-20;`;
+		host = document.createElement('div');
+		host.id = 'ariaPosterOffscreenHost';
+		host.style.cssText = `position:relative;left:0;top:0;width:${w}px;height:${h}px;overflow:hidden;background:#0c0e14;`;
+		wrap.appendChild(host);
+		document.body.appendChild(wrap);
+		_offscreenStage.wrap = wrap;
+		_offscreenStage.host = host;
+	} else {
+		wrap.style.width = `${w}px`;
+		wrap.style.height = `${h}px`;
+		host.style.width = `${w}px`;
+		host.style.height = `${h}px`;
+	}
+	host.innerHTML = '';
+	/* 锁定打开工坊那一刻的主题色 CSS 变量，防止后台切歌把新歌主题色泄漏到已锁定海报中 */
+	if (pinnedSession && pinnedSession.cssVars) {
+		for (const [k, v] of Object.entries(pinnedSession.cssVars)) {
+			if (v) host.style.setProperty(k, v);
+		}
+	}
+	/* 同步本模式独立字体栈与情感词发光强度 */
+	const modeFont = resolveModeFontStack(effectiveCfg, pinnedSession && pinnedSession.fontFamily);
+	if (modeFont) {
+		host.style.setProperty('--vis-font-family', modeFont);
+	}
+	if (effectiveCfg && effectiveCfg.emotionGlow !== undefined) {
+		host.style.setProperty('--emotion-glow', `${parseFloat(effectiveCfg.emotionGlow) || 10}px`);
+	}
+
+	/* 预烘焙真实模糊封面背景层（<img> 在 SVG foreignObject 中 100% 稳定渲染，绝不丢失背景） */
+	if (backdropDataUrl) {
+		const bgImg = document.createElement('img');
+		bgImg.className = 'lp-poster-bg-img';
+		bgImg.src = backdropDataUrl;
+		bgImg.alt = '';
+		bgImg.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block;pointer-events:none;z-index:0;';
+		host.appendChild(bgImg);
+	} else {
+		const bgDiv = document.createElement('div');
+		bgDiv.className = 'blur-background';
+		bgDiv.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;background-size:cover;background-position:center;z-index:0;';
+		const pinnedBg = (pinnedSession && pinnedSession.bgImage) || (pinnedSession && pinnedSession.coverUrl ? `url("${pinnedSession.coverUrl}")` : '');
+		if (pinnedBg) bgDiv.style.backgroundImage = pinnedBg;
+		host.appendChild(bgDiv);
+	}
+
+	const ovDiv = document.createElement('div');
+	ovDiv.className = 'color-overlay';
+	ovDiv.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;z-index:1;pointer-events:none;';
+	if (!backdropDataUrl && pinnedSession && pinnedSession.colorOverlayBg) {
+		ovDiv.style.background = pinnedSession.colorOverlayBg;
+	}
+	host.appendChild(ovDiv);
+
+	const pc = document.createElement('div');
+	pc.className = `player-container view-${targetMode}`;
+	/* ★ 清零 padding/margin/left，隔离 workspace-hub.css 给左导轨预留的 padding-left:56px，确保 3:4 / 9:16 封面与歌词绝对水平居中 */
+	pc.style.cssText = 'position:relative;z-index:2;left:0 !important;top:0 !important;width:100% !important;height:100% !important;padding:0 !important;margin:0 !important;box-sizing:border-box;overflow:hidden;background:transparent !important;';
+	host.appendChild(pc);
+	_offscreenStage.pc = pc;
+	return { host, pc };
+}
+
+function currentAiDataSnapshot() {
+	return {
+		emotionWords: Array.isArray(globalThis.aiEmotionWords) ? globalThis.aiEmotionWords.map((x) => (x && typeof x === 'object' ? { ...x } : x)) : [],
+		emotion_words: Array.isArray(globalThis.aiEmotionWords) ? globalThis.aiEmotionWords.map((x) => (x && typeof x === 'object' ? { ...x } : x)) : [],
+		colors: (globalThis.aiAnalysisResult && globalThis.aiAnalysisResult.colors) ? { ...globalThis.aiAnalysisResult.colors } : null,
+		mood: (globalThis.aiAnalysisResult && globalThis.aiAnalysisResult.mood) || '',
+		chorusSegments: Array.isArray(globalThis.chorusSegments) ? globalThis.chorusSegments.map((s) => ({ ...s })) : [],
+	};
+}
+
+function createPinnedSession(song) {
+	const rawSrc = Array.isArray(globalThis.lyrics) ? globalThis.lyrics : [];
+	const rawLyrics = rawSrc.map((item) => {
+		if (!item || typeof item !== 'object') return item;
+		return {
+			...item,
+			words: Array.isArray(item.words) ? item.words.map((w) => (w && typeof w === 'object' ? { ...w } : w)) : [],
+		};
+	});
+	const collected = collectSongLyrics(rawLyrics);
+	const coverUrl = currentCoverUrl(song);
+	let bgImage = '';
+	let colorOverlayBg = '';
+	try {
+		/* ★ 扫描全部 .blur-background 双层节点（#blurBg1 / #blurBg2），取当前真正可见的非空背景层 */
+		const bgLayers = Array.from(document.querySelectorAll('.blur-background'));
+		for (const layer of bgLayers) {
+			const cs = getComputedStyle(layer);
+			const op = Number(cs.opacity);
+			const rawUrl = (layer.dataset && layer.dataset.rawBgUrl) ? `url("${layer.dataset.rawBgUrl}")` : '';
+			const img = rawUrl || layer.style.backgroundImage || cs.backgroundImage || '';
+			if (img && img !== 'none') {
+				if (!bgImage || op > 0.05 || layer.classList.contains('visible')) {
+					bgImage = img;
+					if (op > 0.05 || layer.classList.contains('visible')) break;
+				}
+			}
+		}
+		const liveOv = document.querySelector('.color-overlay');
+		if (liveOv) colorOverlayBg = liveOv.style.background || getComputedStyle(liveOv).backgroundColor || '';
+	} catch (e) { logCatch(TAG, e); }
+	const cssVars = {};
+	try {
+		const rootCs = getComputedStyle(document.documentElement);
+		for (const k of [
+			'--theme-color', '--aria-accent', '--highlight-color', '--bg-color', '--text-color',
+			'--md-sys-color-primary', '--md-sys-color-surface', '--md-sys-color-surface-container',
+			'--md-sys-color-surface-container-low', '--md-sys-color-on-surface',
+			'--sumi-paper', '--sumi-ink', '--sumi-accent',
+		]) {
+			const val = rootCs.getPropertyValue(k).trim();
+			if (val) cssVars[k] = val;
+		}
+	} catch (e) { logCatch(TAG, e); }
+	return {
+		song: { ...song },
+		coverUrl,
+		accent: currentAccent(),
+		palette: (typeof window !== 'undefined' && window.coverPalette) ? { ...window.coverPalette } : null,
+		cssVars,
+		rawLyrics,
+		allLines: collected.lines,
+		defaultIdx: collected.defaultIdx,
+		aiData: currentAiDataSnapshot(),
+		fontFamily: resolveCurrentFontFamily(),
+		bgImage: (bgImage && bgImage !== 'none') ? bgImage : (coverUrl ? `url("${coverUrl}")` : ''),
+		colorOverlayBg,
+		songKey: songIdentityKey(song, collected.lines),
+	};
+}
+
+async function waitForOffscreenReady(targetMode, timeoutMs = 2400) {
+	const t0 = Date.now();
+	const nextFrame = () => new Promise((r) => {
+		if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => r());
+		else setTimeout(r, 20);
+	});
+	const isReady = () => {
+		const vm = _offscreenStage.visManager;
+		if (MANAGED_VIS_MODES.has(targetMode)) {
+			const inst = vm && vm.activeInstance;
+			if (!(vm && vm.currentMode === targetMode && inst && !inst._destroyed && inst.viewContainer && inst.viewContainer.isConnected)) {
+				return false;
+			}
+			if (targetMode === 'jizura') {
+				if (!inst.J && typeof inst._ensureEngine === 'function') void inst._ensureEngine();
+				else if (inst.J && !inst.plan && typeof inst.onUpdate === 'function') inst.onUpdate(0, 0);
+				if (!inst.J || !inst.plan) return false;
+			}
+			if (targetMode === 'focalcut' && (!Array.isArray(inst.walls) || !inst.walls.length)) return false;
+			if (targetMode === 'hakoniwa') {
+				/* 箱庭(Three.js 3D 场景)需等目标场景（含用户切换的指定场景）异步挂载完毕且首帧渲染完成 */
+				if (!inst._sceneMounted) return false;
+				if (inst._mountedGen !== inst._loadGen || (inst._currentSceneId && inst._mountedSceneId !== inst._currentSceneId)) {
+					return false;
+				}
+				if (inst.viewContainer.classList.contains('is-loading') && typeof inst._renderCurrentFrame === 'function') {
+					inst._renderCurrentFrame();
+				}
+				return !inst.viewContainer.classList.contains('is-loading');
+			}
+			return true;
+		}
+		return true;
+	};
+	const effectiveTimeout = targetMode === 'hakoniwa' ? Math.max(timeoutMs, 6000) : timeoutMs;
+	while (!isReady() && Date.now() - t0 < effectiveTimeout) {
+		await nextFrame();
+	}
+	await nextFrame();
+	await nextFrame();
+}
+
+async function ensureOffscreenMode(targetMode, stageW, stageH, pinnedSession, effectiveCfg) {
+	await ensureCanvasProviders();
+	const cfgSig = settingsSignature(targetMode, effectiveCfg);
+	const sKey = `${(pinnedSession && pinnedSession.songKey) || ''}|${stageW}x${stageH}|${cfgSig}`;
+	if (_offscreenStage.mode === targetMode && _offscreenStage.songKey === sKey && _offscreenStage.host?.isConnected) {
+		return true;
+	}
+	teardownOffscreenEngine();
+	const isLight = isLightStageMode(targetMode);
+	const backdropUrl = await bakePosterBackdropDataUrl(pinnedSession, effectiveCfg, isLight, targetMode);
+	const shell = ensureOffscreenHostShell(targetMode, stageW, stageH, pinnedSession, backdropUrl, effectiveCfg);
+	if (!shell) return false;
+	const { pc } = shell;
+	const rawLyrics = (pinnedSession && Array.isArray(pinnedSession.rawLyrics))
+		? pinnedSession.rawLyrics
+		: (Array.isArray(globalThis.lyrics) ? globalThis.lyrics : []);
+	const aiData = (pinnedSession && pinnedSession.aiData) || currentAiDataSnapshot();
+	const songMeta = (pinnedSession && pinnedSession.song) || currentSong() || {};
+	const modeCfg = effectiveCfg || resolveEffectiveModeSettings(targetMode);
+
+	if (targetMode === 'pv') {
+		if (!_createDetachedSonnetFn) return false;
+		const pvBox = document.createElement('div');
+		pvBox.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;';
+		pc.appendChild(pvBox);
+		const eng = await _createDetachedSonnetFn(pvBox, rawLyrics, {
+			palette: pinnedSession && pinnedSession.palette,
+			emotionWords: aiData && aiData.emotionWords,
+			settings: modeCfg,
+		});
+		if (!eng) return false;
+		_offscreenStage.sonnetEngine = eng;
+	} else if (targetMode === 'tempera') {
+		if (!_createDetachedTemperaFn) return false;
+		const tmpBox = document.createElement('div');
+		tmpBox.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;';
+		pc.appendChild(tmpBox);
+		const pal = pinnedSession && pinnedSession.palette;
+		const handle = await _createDetachedTemperaFn(tmpBox, rawLyrics, {
+			title: songMeta.title,
+			artist: songMeta.artist,
+			album: songMeta.album,
+			paused: true,
+			settings: modeCfg,
+			coverColors: pal ? [pal.primary, pal.secondary, pal.accent].filter(Boolean) : undefined,
+		});
+		if (!handle) return false;
+		_offscreenStage.temperaHandle = handle;
+	} else if (targetMode === 'tunnel') {
+		const { TunnelEngine } = await import('../core/tunnelEngine/TunnelEngine.js');
+		const tunBox = document.createElement('div');
+		tunBox.className = 'tunnel-view-container';
+		tunBox.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block;';
+		pc.appendChild(tunBox);
+		const te = new TunnelEngine(tunBox);
+		te.init(tunBox);
+		if (modeCfg && typeof te.applySettings === 'function') {
+			te.applySettings(modeCfg);
+		}
+		te.setLyrics(rawLyrics, aiData);
+		_offscreenStage.tunnelEngine = te;
+	} else if (MANAGED_VIS_MODES.has(targetMode)) {
+		const { VisualizerManager } = await import('../core/visualizers/VisualizerManager.js');
+		const vm = new VisualizerManager();
+		_offscreenStage.visManager = vm;
+		/* ★ 离屏视觉器初始化期间临时将 currentSongData / coverPalette 指向锁定会话，
+		   防止浮墨(sumi) / 箱庭(hakoniwa) 等视觉器按后台新歌名或新色板错选纸张/配色 */
+		const prevSongData = appState.currentSongData;
+		const prevPalette = typeof window !== 'undefined' ? window.coverPalette : undefined;
+		const hasPinnedSong = Boolean(pinnedSession && pinnedSession.song && pinnedSession.song.title);
+		const hasPinnedPal = Boolean(pinnedSession && 'palette' in pinnedSession);
+		try {
+			if (hasPinnedSong) appState.currentSongData = pinnedSession.song;
+			if (hasPinnedPal && typeof window !== 'undefined') window.coverPalette = pinnedSession.palette;
+			vm.setLyrics(rawLyrics, aiData);
+			if (modeCfg) {
+				vm.applySettings(modeCfg, targetMode);
+			}
+			await vm.switchMode(targetMode, pc);
+			if (vm.activeInstance && modeCfg && typeof vm.activeInstance.applySettings === 'function') {
+				/* ★ 挂载后再显式下发一次本模式完整配置，确保场景/色板/字体/译文开关 100% 生效 */
+				vm.activeInstance.applySettings(modeCfg);
+			}
+			if (targetMode === 'hakoniwa' && vm.activeInstance) {
+				vm.activeInstance._posterSongOverride = songMeta;
+				if (typeof vm.activeInstance._ensureSceneLoaded === 'function') {
+					await vm.activeInstance._ensureSceneLoaded(false);
+				}
+			} else if (vm.activeInstance && pinnedSession && pinnedSession.accent) {
+				/* 锁定视觉器主题色为打开工坊时的歌曲色板，防止切歌染色泄漏 */
+				vm.activeInstance.themeColor = pinnedSession.accent;
+			}
+			await waitForOffscreenReady(targetMode, 2800);
+			if (vm.activeInstance && typeof vm.activeInstance.stop === 'function') {
+				/* 离屏实例首帧建完后停掉空闲 rAF，避免后台持续占用 GPU */
+				vm.activeInstance.stop();
+			}
+		} finally {
+			if (hasPinnedSong) appState.currentSongData = prevSongData;
+			if (hasPinnedPal && typeof window !== 'undefined') window.coverPalette = prevPalette;
+		}
+	} else {
+		return false;
+	}
+	_offscreenStage.mode = targetMode;
+	_offscreenStage.songKey = sKey;
+	return true;
+}
+
+/** 将 Pixi / 纯 Canvas 视觉器画布直接合成为 2D Canvas（~15ms，跳过 SVG foreignObject 光栅化） */
+function captureCanvasDirect(srcCanvas, bgColor, scale) {
+	if (!srcCanvas || !srcCanvas.width || !srcCanvas.height) return null;
+	try {
+		const outW = Math.max(1, Math.round(_offscreenStage.width * scale));
+		const outH = Math.max(1, Math.round(_offscreenStage.height * scale));
+		const out = document.createElement('canvas');
+		out.width = outW;
+		out.height = outH;
+		const ctx = out.getContext('2d');
+		if (!ctx) return null;
+		if (bgColor) {
+			ctx.fillStyle = bgColor;
+			ctx.fillRect(0, 0, outW, outH);
+		}
+		ctx.drawImage(srcCanvas, 0, 0, outW, outH);
+		return out;
+	} catch (e) {
+		logCatch(TAG, e);
+		return null;
+	}
+}
+
+function capturePixiDirect(app, bgColor, scale) {
+	if (!app || !app.canvas || !app.renderer) return null;
+	try {
+		app.renderer.render(app.stage);
+		return captureCanvasDirect(app.canvas, bgColor, scale);
+	} catch (e) {
+		logCatch(TAG, e);
+		return null;
+	}
+}
+
+/**
+ * 构建轻量原生画幅 DOM 离屏舞台（仅 ~35 个节点，替代克隆整页 3500 节点）：
+ * 1) 100% 锁定打开工坊时的 pinnedSession（歌曲/歌词/封面/情感词），切歌绝不窜台；
+ * 2) 原生适配方图 1:1 / 画报 3:4 / 竖图 9:16 / 原画幅尺寸（竖幅封面自动上下排布）；
+ * 3) 节点数缩小 80 倍，单帧光栅化极快不卡顿。
+ */
+async function capturePinnedDomMode(targetMode, targetLineIndex, stageW, stageH, scaleOverride, pinnedSession, effectiveCfg) {
+	/* ★ 必须先释放上一次视觉器实例并清空 _offscreenStage.mode，防止后续切回同一视觉模式（如 sumi）时误命中空壳缓存 */
+	teardownOffscreenEngine();
+	const modeCfg = effectiveCfg || resolveEffectiveModeSettings(targetMode);
+	const isLight = isLightStageMode(targetMode);
+	const backdropUrl = await bakePosterBackdropDataUrl(pinnedSession, modeCfg, isLight, targetMode);
+	const shell = ensureOffscreenHostShell(targetMode, stageW, stageH, pinnedSession, backdropUrl, modeCfg);
+	if (!shell) return null;
+	const { host, pc } = shell;
+	const rawLyrics = (pinnedSession && Array.isArray(pinnedSession.rawLyrics)) ? pinnedSession.rawLyrics : [];
+	const songMeta = (pinnedSession && pinnedSession.song) || {};
+	const coverUrl = (pinnedSession && pinnedSession.coverUrl) || '';
+	const isTall = stageH > stageW * 1.12;
+	const showTrans = modeCfg.showTranslation !== false;
+	const showRoma = modeCfg.showRomaji !== false;
+	const rawFs = Number(modeCfg.fontSize);
+	const fontScale = Number.isFinite(rawFs) && rawFs > 0 ? Math.max(0.65, Math.min(1.6, rawFs > 3 ? (rawFs / 36) : rawFs)) : 1;
+	const modeAlign = (targetMode === 'cover' && isTall)
+		? 'center'
+		: (modeCfg.align === 'left' || modeCfg.align === 'right' || modeCfg.align === 'center'
+			? modeCfg.align
+			: (targetMode === 'cover' ? 'left' : 'center'));
+	const emoEntries = ((pinnedSession && pinnedSession.aiData && pinnedSession.aiData.emotionWords) || [])
+		.filter((x) => x && x.word && x.color)
+		.map((x) => ({ word: String(x.word), color: String(x.color) }))
+		.sort((a, b) => b.word.length - a.word.length);
+
+	const focusIdx = (Number.isInteger(targetLineIndex) && targetLineIndex >= 0 && targetLineIndex < rawLyrics.length)
+		? targetLineIndex
+		: (pinnedSession && pinnedSession.defaultIdx >= 0 && pinnedSession.allLines[pinnedSession.defaultIdx]
+			? pinnedSession.allLines[pinnedSession.defaultIdx].rawIdx : 0);
+
+	/* 仅渲染聚焦句前后 ±7 行，DOM 节点量压到 ~35 个，彻底消除 3500 节点克隆卡顿 */
+	const winFrom = Math.max(0, focusIdx - 7);
+	const winTo = Math.min(rawLyrics.length - 1, focusIdx + 7);
+	const buildLineHtml = (item, rawIdx) => {
+		const text = String(item?.original ?? item?.text ?? '').trim();
+		const trans = String(item?.translation ?? '').trim();
+		const roma = String(item?.romaji ?? '').trim();
+		const isCur = rawIdx === focusIdx;
+		/* 逐字包装并标注情感词颜色，保持与主舞台一致的情感词高光 */
+		const chars = Array.from(text);
+		const charEmo = new Array(chars.length).fill('');
+		if (text && emoEntries.length) {
+			const lower = text.toLowerCase();
+			for (const em of emoEntries) {
+				const needle = em.word.toLowerCase();
+				let pos = lower.indexOf(needle);
+				while (pos >= 0) {
+					for (let k = pos; k < pos + em.word.length && k < charEmo.length; k++) {
+						if (!charEmo[k]) charEmo[k] = em.color;
+					}
+					pos = lower.indexOf(needle, pos + em.word.length);
+				}
+			}
+		}
+		const spanParts = [];
+		for (let ci = 0; ci < chars.length; ci++) {
+			const ch = chars[ci];
+			if (ch === ' ') {
+				spanParts.push('<span style="white-space:pre;display:inline-block;"> </span>');
+				continue;
+			}
+			const ec = charEmo[ci];
+			const emoCls = ec ? ' word-emotion' : '';
+			const emoStyle = ec ? ` style="--emotion-color:${esc(ec)}"` : '';
+			const safeCh = esc(ch);
+			spanParts.push(`<span class="word${isCur ? ' active' : ''}${emoCls}"${emoStyle}><span class="word-highlight">${safeCh}</span><span>${safeCh}</span></span>`);
+		}
+		const romaHtml = (showRoma && roma) ? `<div class="lrc-romaji">${esc(roma)}</div>` : '';
+		const transHtml = (showTrans && trans && trans !== '//') ? `<div class="lrc-translation">${esc(trans)}</div>` : '';
+		return `<div class="line${isCur ? ' active' : ''}" data-index="${rawIdx}"><div class="lrc-original"><div class="words-container">${spanParts.join('')}</div></div>${romaHtml}${transHtml}</div>`;
+	};
+
+	const linesMarkup = [];
+	for (let i = winFrom; i <= winTo; i++) {
+		if (rawLyrics[i]) linesMarkup.push(buildLineHtml(rawLyrics[i], i));
+	}
+
+	let coverCardHtml = '';
+	if (targetMode === 'cover') {
+		const cardMaxW = isTall ? Math.round(stageW * 0.72) : Math.round(stageW * 0.36);
+		const covSize = isTall ? Math.round(Math.min(stageW * 0.44, stageH * 0.25)) : Math.round(Math.min(cardMaxW * 0.84, stageH * 0.42));
+		const cardBg = isLight ? 'rgba(255,255,255,0.68)' : 'rgba(18,22,34,0.44)';
+		const cardBd = isLight ? 'rgba(15,23,42,0.08)' : 'rgba(255,255,255,0.16)';
+		/* ★ 使用独立类名 lp-dom-cover-col（而非 .player-controls-wrapper），
+		   彻底隔离窄屏 @media(max-width:768px) 隐藏/偏移规则，保证 9:16 封面必显且 3:4 严丝合缝居中 */
+		coverCardHtml = `
+			<div class="lp-dom-cover-col" style="display:flex !important;flex-direction:column !important;align-items:center !important;justify-content:center !important;gap:${isTall ? 10 : 14}px;flex:0 0 auto;width:${isTall ? '100%' : `${cardMaxW}px`};padding:${isTall ? '24px 20px 10px' : '24px 16px'};box-sizing:border-box;margin:0 auto;">
+				<div style="display:flex;flex-direction:column;align-items:center;gap:${isTall ? 10 : 12}px;padding:${isTall ? '14px 16px 16px' : '16px'};border-radius:22px;background:${cardBg};border:1px solid ${cardBd};box-shadow:0 12px 30px rgba(0,0,0,0.22);box-sizing:border-box;width:${isTall ? `${Math.round(covSize + 36)}px` : `${Math.round(covSize + 32)}px`};">
+					<div style="width:${covSize}px;height:${covSize}px;flex:0 0 auto;position:relative;border-radius:16px;overflow:hidden;box-shadow:0 10px 26px rgba(0,0,0,0.26);">
+						${coverUrl ? `<img class="song-cover" src="${esc(coverUrl)}" alt="" style="width:100%;height:100%;object-fit:cover;display:block;opacity:1;">` : ''}
+					</div>
+					<div style="text-align:${isTall ? 'center' : 'left'};width:100%;margin:0;">
+						<div style="font-size:${isTall ? 17 : 16}px;font-weight:700;color:${isLight ? '#141824' : '#ffffff'};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(songMeta.title || '')}</div>
+						<div style="font-size:${isTall ? 13 : 12.5}px;margin-top:3px;color:${isLight ? 'rgba(20,24,36,0.68)' : 'rgba(255,255,255,0.72)'};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(songMeta.artist || '')}</div>
+					</div>
+				</div>
+			</div>`;
+	}
+
+	pc.style.display = 'flex';
+	pc.style.flexDirection = (targetMode === 'cover' && isTall) ? 'column' : 'row';
+	pc.style.alignItems = 'stretch';
+	pc.style.justifyContent = 'center';
+	const effectiveFont = resolveModeFontStack(modeCfg, pinnedSession && pinnedSession.fontFamily);
+	if (effectiveFont) {
+		pc.style.fontFamily = effectiveFont;
+	}
+	/* ★ 保持 pc 透明，让底层预烘焙模糊封面背景（.lp-poster-bg-img）真实透出，绝不再用高不透明实色把背景盖死！ */
+	pc.style.setProperty('background', 'transparent', 'important');
+	if (!backdropUrl) {
+		host.style.background = isLight ? '#eef1f6' : '#0b0e18';
+	}
+	if (modeCfg.highlightColor) {
+		host.style.setProperty('--highlight-color', String(modeCfg.highlightColor));
+	}
+
+	pc.innerHTML = `
+		${coverCardHtml}
+		<div class="lyrics-area-wrapper" style="position:relative;flex:1 1 auto;min-width:0;min-height:0;width:100%;display:flex;align-items:center;justify-content:center;overflow:hidden;padding:${targetMode === 'cover' ? (isTall ? '8px 28px 20px' : '16px 28px 16px 10px') : '0'};box-sizing:border-box;">
+			<div class="lyrics-container" style="position:relative;width:100%;height:100%;overflow:hidden;text-align:${modeAlign};">
+				<div class="scroll-container" style="position:relative;width:100%;height:100%;">${linesMarkup.join('')}</div>
+			</div>
+		</div>`;
+	const justifyAlign = modeAlign === 'left' ? 'flex-start' : (modeAlign === 'right' ? 'flex-end' : 'center');
+	if (targetMode === 'cover' || targetMode === 'lyrics') {
+		for (const ln of pc.querySelectorAll('.line, .lrc-original, .lrc-translation, .lrc-romaji')) {
+			ln.style.setProperty('text-align', modeAlign, 'important');
+		}
+		for (const wc of pc.querySelectorAll('.words-container')) {
+			wc.style.setProperty('justify-content', justifyAlign, 'important');
+		}
+		if (Math.abs(fontScale - 1) > 0.02) {
+			for (const orig of pc.querySelectorAll('.lrc-original')) {
+				orig.style.setProperty('font-size', `${Math.round(30 * fontScale)}px`, 'important');
+			}
+		}
+	}
+
+	const scale = Math.max(1, Math.min(2.2, Number(scaleOverride) || 1.0));
+	const snap = await snapshotElement(host, {
+		width: stageW,
+		height: stageH,
+		scale,
+		hide: HIDE_SELECTORS,
+		onStaged: (cloneEl) => {
+			if (cloneEl && cloneEl.style) {
+				cloneEl.style.setProperty('position', 'relative', 'important');
+				cloneEl.style.setProperty('left', '0px', 'important');
+				cloneEl.style.setProperty('top', '0px', 'important');
+			}
+			/* 仅传入 undefined 作为 forcedViewMode（因 pc 已直接按目标模式原生构图，无需再隐藏/重排封面卡） */
+			return stageForMode(cloneEl, focusIdx, undefined, pinnedSession);
+		},
+	});
+	if (!snap) return null;
+	_lastCaptureStats = Object.assign({}, snap.stats, {
+		crop: [stageW, stageH],
+		scale,
+		offscreenDom: true,
+	});
+	return snap.canvas;
+}
+
+async function captureOffscreenVisualMode(targetMode, targetLineIndex, scaleOverride, stageW, stageH, pinnedSession, effectiveCfg) {
+	const ok = await ensureOffscreenMode(targetMode, stageW, stageH, pinnedSession, effectiveCfg);
+	if (!ok || !_offscreenStage.host) return null;
+	const scale = Math.max(1, Math.min(2.5, Number(scaleOverride) || 1.1));
+	const rawLyrics = (pinnedSession && Array.isArray(pinnedSession.rawLyrics)) ? pinnedSession.rawLyrics : [];
+
+	if (targetMode === 'pv' && _offscreenStage.sonnetEngine) {
+		const eng = _offscreenStage.sonnetEngine;
+		if (_stageSonnetEngineFn) _stageSonnetEngineFn(eng, targetLineIndex, rawLyrics);
+		const bgCol = (eng.theme && eng.theme.backgroundColor) || '#09090b';
+		const direct = capturePixiDirect(eng.app, bgCol, scale);
+		if (direct) return direct;
+	}
+
+	if (targetMode === 'tempera' && _offscreenStage.temperaHandle) {
+		const handle = _offscreenStage.temperaHandle;
+		handle.stageForPoster(targetLineIndex);
+		const rt = handle.runtime;
+		const bgCol = (rt && rt.options && rt.options.theme && rt.options.theme.backgroundColor) || '#09090b';
+		const direct = capturePixiDirect(rt && rt.app, bgCol, scale);
+		if (direct) return direct;
+	}
+
+	let unstage = null;
+	try {
+		if (targetMode === 'tunnel' && _offscreenStage.tunnelEngine && typeof _offscreenStage.tunnelEngine.stageForPoster === 'function') {
+			unstage = _offscreenStage.tunnelEngine.stageForPoster(targetLineIndex);
+		} else if (_offscreenStage.visManager && _offscreenStage.visManager.activeInstance) {
+			const inst = _offscreenStage.visManager.activeInstance;
+			if (typeof inst.stageForPoster === 'function') {
+				unstage = inst.stageForPoster(targetLineIndex);
+			} else {
+				const idx = (Number.isInteger(targetLineIndex) && targetLineIndex >= 0 && targetLineIndex < rawLyrics.length)
+					? targetLineIndex : 0;
+				const row = rawLyrics[idx];
+				if (row) {
+					const rawStart = Number(row.start ?? row.time) || 0;
+					const rawEnd = Number(row.end) || (rawStart > 600 ? rawStart + 3500 : rawStart + 3.5);
+					const targetMs = rawEnd > 600 ? rawEnd : rawEnd * 1000;
+					if (typeof inst.onLineChange === 'function') inst.onLineChange(idx, row);
+					if (typeof inst.onUpdate === 'function') inst.onUpdate(targetMs, targetMs / 1000, idx);
+				}
+			}
+			/* 纯 Canvas 视觉器（字缀/棱镜/画册/琉璃龛）直接拷画布，耗时从 ~500ms 降至 ~15ms！ */
+			if (DIRECT_CANVAS_VIS_MODES.has(targetMode)) {
+				const srcCv = inst._canvas || inst.canvas || (inst.viewContainer && inst.viewContainer.querySelector('canvas'));
+				if (srcCv && srcCv.width > 0 && srcCv.height > 0) {
+					/* 仅对 WebGL 琉璃龛同步补渲一帧防 preserveDrawingBuffer 清空；Canvas2D 视觉器由 stageForPoster 直接绘好，禁止覆写 */
+					if (targetMode === 'vitrail' && typeof inst._renderCurrentFrame === 'function') {
+						try { inst._renderCurrentFrame(typeof performance !== 'undefined' ? performance.now() : 0); } catch (e) { logCatch(TAG, e); }
+					}
+					const direct = captureCanvasDirect(srcCv, '#09090b', scale);
+					if (direct) return direct;
+				}
+			}
+		}
+
+		const snap = await snapshotElement(_offscreenStage.host, {
+			width: _offscreenStage.width,
+			height: _offscreenStage.height,
+			scale,
+			hide: HIDE_SELECTORS,
+			onStaged: (cloneEl) => {
+				if (cloneEl && cloneEl.style) {
+					cloneEl.style.setProperty('position', 'relative', 'important');
+					cloneEl.style.setProperty('left', '0px', 'important');
+					cloneEl.style.setProperty('top', '0px', 'important');
+				}
+				return stageForMode(cloneEl, targetLineIndex, targetMode, pinnedSession);
+			},
+		});
+		if (!snap) return null;
+		_lastCaptureStats = Object.assign({}, snap.stats, {
+			crop: [_offscreenStage.width, _offscreenStage.height],
+			scale,
+			offscreen: true,
+		});
+		return snap.canvas;
+	} finally {
+		if (typeof unstage === 'function') {
+			try { unstage(); } catch (e) { logCatch(TAG, e); }
+		}
+	}
 }
 
 function today() {
@@ -417,22 +1888,68 @@ function stageCanvasForPoster(targetLineIndex) {
 		}
 		const vm = globalThis.mainVisManager;
 		const inst = vm && vm.activeInstance;
-		if (!inst || typeof inst.stageForPoster !== 'function') return null;
-		return inst.stageForPoster(targetLineIndex) || null;
+		if (!inst) return null;
+		if (typeof inst.stageForPoster === 'function') {
+			return inst.stageForPoster(targetLineIndex) || null;
+		}
+		/* 通用兜底：未单写 stageForPoster 的视觉器（浮墨/机械诗/箱庭等）临时把进度与激活行定位到所选金句 */
+		const allLrc = Array.isArray(globalThis.lyrics) ? globalThis.lyrics : [];
+		const idx = (Number.isInteger(targetLineIndex) && targetLineIndex >= 0 && targetLineIndex < allLrc.length)
+			? targetLineIndex
+			: Math.max(0, Math.min(allLrc.length - 1, Number(globalThis.activeLineIndex) || 0));
+		const row = allLrc[idx];
+		if (!row) return null;
+		const prevIdx = Number(globalThis.activeLineIndex);
+		const prevTimeSec = vm ? Number(vm._lastTimeSec || 0) : 0;
+		const rawStart = Number(row.start ?? row.time) || 0;
+		const rawEnd = Number(row.end) || (rawStart > 600 ? rawStart + 3500 : rawStart + 3.5);
+		const targetMs = rawEnd > 600 ? rawEnd : rawEnd * 1000;
+		const targetSec = targetMs / 1000;
+		if (typeof inst.onLineChange === 'function') inst.onLineChange(idx, row);
+		if (typeof inst.onUpdate === 'function') inst.onUpdate(targetMs, targetSec, idx);
+		/* 浮墨(sumi)把本行全部字单元墨迹拉满，防止抓到刚入场的极淡淡墨帧 */
+		const sumiRestore = [];
+		if (modeKey() === 'sumi' && inst.viewContainer) {
+			for (const u of inst.viewContainer.querySelectorAll('.sumi-unit')) {
+				sumiRestore.push([u, u.classList.contains('is-lit'), u.style.getPropertyValue('--ink-p')]);
+				u.classList.add('is-lit');
+				u.style.setProperty('--ink-p', '116%');
+			}
+		}
+		return () => {
+			for (const [u, wasLit, prevInk] of sumiRestore) {
+				u.classList.toggle('is-lit', wasLit);
+				if (prevInk) u.style.setProperty('--ink-p', prevInk);
+				else u.style.removeProperty('--ink-p');
+			}
+			if (Number.isInteger(prevIdx) && prevIdx >= 0 && prevIdx < allLrc.length && typeof inst.onLineChange === 'function') {
+				inst.onLineChange(prevIdx, allLrc[prevIdx]);
+			}
+			if (typeof inst.onUpdate === 'function') {
+				inst.onUpdate(prevTimeSec * 1000, prevTimeSec, prevIdx);
+			}
+		};
 	} catch (e) {
 		logCatch(TAG, e);
 		return null;
 	}
 }
 
-export async function captureView(scaleOverride, targetLineIndex) {
+export async function captureView(scaleOverride, targetLineIndex, forcedViewMode) {
 	if (typeof document === 'undefined') return null;
 	await ensureCanvasProviders();
 	const pc = document.querySelector('.player-container');
 	const body = document.body;
 	if (!pc || !body) return null;
 
-	const rect = contentRectOf(pc);
+	const useForcedDom = Boolean(forcedViewMode && DOM_MODES.has(forcedViewMode));
+	/* 克隆切换 DOM 模式时必须使用完整 .player-container 视口区域，避免按其他模式旧 rect 误裁 */
+	const rect = useForcedDom
+		? (() => {
+			const pr = pc.getBoundingClientRect();
+			return { x: pr.left, y: pr.top, w: pr.width, h: pr.height };
+		})()
+		: contentRectOf(pc);
 	if (!(rect.w >= 80 && rect.h >= 80)) return null;
 
 	const br = body.getBoundingClientRect();
@@ -440,14 +1957,17 @@ export async function captureView(scaleOverride, targetLineIndex) {
 	const cssH = body.clientHeight || Math.round(br.height);
 	const scale = Math.max(1, Math.min(3, Number(scaleOverride) || 1.6));
 
-	const unstage = stageCanvasForPoster(targetLineIndex);
+	const hideList = (useForcedDom && forcedViewMode !== 'cover')
+		? [...HIDE_SELECTORS, '.player-controls-wrapper']
+		: HIDE_SELECTORS;
+	const unstage = useForcedDom ? null : stageCanvasForPoster(targetLineIndex);
 	let snap = null;
 	try {
 		snap = await snapshotElement(body, {
 		width: cssW,
 		height: cssH,
 		scale,
-		hide: HIDE_SELECTORS,
+		hide: hideList,
 		/* ★ 只保留播放器那块 + 装饰背景层。弹窗 / 首启引导 / 浮动面板 / 登录二维码
 		   这些"会随版本不断增加"的界面件，靠黑名单永远追不完，这里一刀切干净。 */
 		onlyWithin: '.player-container',
@@ -455,7 +1975,7 @@ export async function captureView(scaleOverride, targetLineIndex) {
 		   只按 `.player-container` 裁会把它们整层切掉 —— 见 VISUAL_LAYERS 注释。 */
 		alsoKeep: VISUAL_LAYERS,
 		/* ★ 起照前给克隆体补上"唱完那一刻"的类（飞入模式否则整行不可见）—— 见 stageForMode */
-		onStaged: (cloneEl) => stageForMode(cloneEl, targetLineIndex),
+		onStaged: (cloneEl) => stageForMode(cloneEl, targetLineIndex, useForcedDom ? forcedViewMode : undefined),
 		});
 	} finally {
 		/* ★ 无论抓帧成功与否都要还原：失败时把画面留在补帧上，用户会看到"卡住的一帧" */
@@ -509,8 +2029,8 @@ function visibleLyricNodes() {
 	const pc = typeof document !== 'undefined' ? document.querySelector('.player-container') : null;
 	if (!pc) return 0;
 	let n = 0;
-	/* DOM 歌词行、活字(.lp-line)、格律(.tunnel-view-container)、穿行(.dim-line)、默认封面曲名 */
-	for (const el of pc.querySelectorAll('.line, .lp-line, .dim-line, .tunnel-stage-layer')) {
+	/* DOM 歌词行、活字(.lp-line/.lp-paper)、格律、穿行(.dim-line)、镜幕(.fc-line)、浮墨(.sumi-line)、机械诗(.auto-line)、箱庭(.hako-line) */
+	for (const el of pc.querySelectorAll('.line, .lp-line, .lp-paper, .dim-line, .fc-line, .sumi-line, .auto-line, .hako-line, .tunnel-stage-layer')) {
 		const text = el.textContent;
 		if (!text || !text.trim()) continue;
 		if (inDisplayNoneSubtree(el, pc)) continue;
@@ -630,6 +2150,8 @@ export async function generatePoster(frameId) {
 			   方图/竖图走 fit:'safe' 确保完整歌词句不被左右裁切。 */
 			mode: modeKey(),
 			fit: frame.id === 'native' ? 'cover' : 'safe',
+			lightStage: isLightStageMode(),
+			fontFamily: resolveCurrentFontFamily(),
 			song,
 			accent: currentAccent(),
 			footer: `Aria · ${today()}`,
@@ -702,14 +2224,10 @@ function wireBottomMoreItem() {
 
 let _studioSession = null;
 
-function isEnglishUi() {
-	try { return getLanguage() === 'en-US'; } catch (e) { logCatch(TAG, e); return false; }
-}
-
-function collectSongLyrics() {
-	const raw = (typeof globalThis !== 'undefined' && Array.isArray(globalThis.lyrics))
-		? globalThis.lyrics
-		: [];
+function collectSongLyrics(rawOverride) {
+	const raw = Array.isArray(rawOverride)
+		? rawOverride
+		: ((typeof globalThis !== 'undefined' && Array.isArray(globalThis.lyrics)) ? globalThis.lyrics : []);
 	const activeIdx = Number(typeof globalThis !== 'undefined' ? globalThis.activeLineIndex : -1);
 	const out = [];
 	let defaultIdx = -1;
@@ -721,6 +2239,7 @@ function collectSongLyrics() {
 		const isCurrent = i === activeIdx;
 		if (isCurrent && defaultIdx < 0) defaultIdx = out.length;
 		out.push({
+			rawIdx: i,
 			orig,
 			trans: tr && tr !== '//' ? tr : '',
 			isCurrent,
@@ -732,29 +2251,51 @@ function collectSongLyrics() {
 
 function resolveCurrentFontFamily() {
 	try {
+		/* 优先读歌词画板区域此刻真实生效的字体，确保海报画面与底栏字体与歌词画板完全一致 */
+		const lyricNode = document.querySelector('.lyrics-container .line.active .lrc-original')
+			|| document.querySelector('.lyrics-container .line .lrc-original')
+			|| document.querySelector('.lyrics-container');
+		if (lyricNode) {
+			const liveFf = getComputedStyle(lyricNode).fontFamily;
+			if (liveFf && liveFf.trim()) return liveFf.trim();
+		}
+		const userFf = getComputedStyle(document.documentElement).getPropertyValue('--aria-user-font-family').trim();
+		if (userFf) return userFf;
 		const ff = getComputedStyle(document.documentElement).getPropertyValue('--app-font-family').trim();
 		if (ff) return ff;
 	} catch (e) { logCatch(TAG, e); }
 	return '';
 }
 
-async function captureLiveStage(targetLineIndex) {
+function songIdentityKey(s, collectedLines) {
+	const t = s ? String(s.title || '') : '';
+	const a = s ? String(s.artist || '') : '';
+	const c = s ? String(s.cover || '') : '';
+	const list = Array.isArray(collectedLines) ? collectedLines : [];
+	const first = list.length ? String(list[0].orig || '') : '';
+	const mid = list.length > 2 ? String(list[Math.floor(list.length / 2)].orig || '') : '';
+	return `${t}|${a}|${c}|${list.length}|${first}|${mid}`;
+}
+
+/**
+ * 海报工坊统一抓帧路由（全部按目标画幅原生尺寸 + 锁定会话歌曲渲染）：
+ * 1) DOM 四模式（默认/歌词/飞白/词云）：走轻量 ~35 节点离屏原生舞台，100% 锁定打开工坊时的歌曲与原生画幅；
+ * 2) 纯画布视觉器（诗境/版画/字缀/棱镜/画册/琉璃龛）：离屏渲染后直接 drawImage 出图（~15ms）；
+ * 3) 其余混合视觉器（箱庭/浮墨/机械诗/镜幕/格律/穿行/活字）：按目标画幅尺寸在 #ariaPosterOffscreenHost 原生渲染。
+ * 全程 0 触碰真实 .player-container，且不受后台切歌影响！
+ */
+async function captureForPosterStudio(targetMode, targetLineIndex, scaleOverride, frameId, fit, pinnedSession, showTranslation) {
+	const desired = String(targetMode || modeKey() || 'cover');
+	const effectiveCfg = resolveEffectiveModeSettings(desired, showTranslation);
+	const { w: stageW, h: stageH } = nativeStageSizeFor(frameId || POSTER_DEFAULT_FRAME, desired, fit || 'safe');
 	try {
-		const ready = await waitForCaptureReady();
-		if (!captureIsRenderable({ lyricNodes: ready.chars, canvases: ready.canvases })) {
-			return null;
+		let view = null;
+		if (DOM_MODES.has(desired)) {
+			view = await capturePinnedDomMode(desired, targetLineIndex, stageW, stageH, scaleOverride, pinnedSession, effectiveCfg);
+		} else {
+			view = await captureOffscreenVisualMode(desired, targetLineIndex, scaleOverride, stageW, stageH, pinnedSession, effectiveCfg);
 		}
-		let view = await captureView(undefined, targetLineIndex);
 		if (!view) return null;
-		let stats = _lastCaptureStats || {};
-		if ((stats.blankCanvases || 0) > 0) {
-			await new Promise((r) => {
-				if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => requestAnimationFrame(() => r()));
-				else setTimeout(r, 64);
-			});
-			const retry = await captureView(undefined, targetLineIndex);
-			if (retry) view = retry;
-		}
 		const m = measureCanvas(view);
 		if (m.sd < 2 && m.opaqueRatio < 0.02) return null;
 		return view;
@@ -766,8 +2307,8 @@ async function captureLiveStage(targetLineIndex) {
 
 export async function openPosterStudio() {
 	if (typeof document === 'undefined') return false;
-	const song = currentSong();
-	if (!song || !song.title) {
+	const liveSong = currentSong();
+	if (!liveSong || !liveSong.title) {
 		hint(tx('请先播放一首歌'));
 		return false;
 	}
@@ -777,19 +2318,43 @@ export async function openPosterStudio() {
 		_studioSession = null;
 	}
 
-	/* 先于遮罩弹出抓一帧真舞台，首帧预览立刻完整就位 */
-	const initialView = await captureLiveStage();
-	const { lines: allLines, defaultIdx } = collectSongLyrics();
+	/* ★ 冻结打开工坊这一刻的歌曲/歌词/封面/情感词快照：
+	   只要用户未关闭并重新打开工坊，后台切歌绝不篡改当前正在编辑的海报！ */
+	const pinnedSession = createPinnedSession(liveSong);
+	const song = pinnedSession.song;
+	const allLines = pinnedSession.allLines;
+	const defaultIdx = pinnedSession.defaultIdx;
+	const originalMode = modeKey();
+	const initialRawIdx = (defaultIdx >= 0 && allLines[defaultIdx]) ? allLines[defaultIdx].rawIdx : undefined;
+
+	/* 预览 LRU 缓存（按 模式|画幅|适配|句号|本模式设置签名 缓存，修改模式设置后自动失效不读旧图） */
+	const previewCache = new Map();
+	const PREVIEW_CACHE_MAX = 18;
+	const cacheKeyOf = (mode, frame, fit, rawIdx, showTrans) => {
+		const sig = settingsSignature(mode, resolveEffectiveModeSettings(mode, showTrans));
+		return `${mode}|${frame}|${fit}|${rawIdx ?? 'cur'}|${sig}`;
+	};
+	const putCache = (key, canvas) => {
+		if (!canvas) return;
+		if (previewCache.has(key)) previewCache.delete(key);
+		previewCache.set(key, canvas);
+		while (previewCache.size > PREVIEW_CACHE_MAX) {
+			const oldest = previewCache.keys().next().value;
+			if (oldest === undefined) break;
+			previewCache.delete(oldest);
+		}
+	};
 
 	const state = {
-		style: initialView ? 'stage' : 'vinyl',
+		style: 'stage',
+		posterMode: originalMode,
 		frame: POSTER_DEFAULT_FRAME,
 		fit: 'safe',
 		tone: 'dark',
 		showTranslation: true,
 		showBadge: true,
 		selectedIndices: defaultIdx >= 0 ? [defaultIdx] : [],
-		view: initialView,
+		view: null,
 		capturing: false,
 		exporting: false,
 	};
@@ -805,6 +2370,7 @@ export async function openPosterStudio() {
 
 	let renderSeq = 0;
 	let disposed = false;
+	let pendingCapture = null;
 
 	const selectedEntries = () => {
 		const sorted = [...state.selectedIndices].sort((a, b) => a - b);
@@ -814,6 +2380,8 @@ export async function openPosterStudio() {
 			.map((x) => ({ original: x.orig, translation: x.trans }));
 	};
 
+	const currentSongSub = () => (song && song.artist ? `${song.title} · ${song.artist}` : (song ? song.title : ''));
+
 	const studioOpts = (dpr, skipBlob) => ({
 		style: state.style,
 		frame: state.frame,
@@ -821,33 +2389,44 @@ export async function openPosterStudio() {
 		tone: state.tone,
 		view: state.view,
 		song,
-		accent: currentAccent(),
+		accent: pinnedSession.accent,
 		footer: `Aria · ${today()}`,
-		badge: modeBadge(),
-		coverUrl: currentCoverUrl(song),
+		badge: tx(MODE_LABEL[state.posterMode] || state.posterMode),
+		coverUrl: pinnedSession.coverUrl,
 		lines: selectedEntries(),
 		showTranslation: state.showTranslation,
 		showBadge: state.showBadge,
-		mode: modeKey(),
-		fontFamily: resolveCurrentFontFamily(),
+		mode: state.posterMode,
+		lightStage: isLightStageMode(state.posterMode),
+		fontFamily: pinnedSession.fontFamily,
 		dpr,
 		skipBlob,
 	});
 
-	const songSub = song.artist ? `${song.title} · ${song.artist}` : song.title;
+	const ALL_POSTER_MODES = Object.keys(MODE_LABEL);
+
+	const rawIdxOf = (selIdx) => {
+		const it = Number.isInteger(selIdx) && selIdx >= 0 ? allLines[selIdx] : null;
+		return it && Number.isInteger(it.rawIdx) ? it.rawIdx : undefined;
+	};
+
+	const scrollListToSelected = () => {
+		const targetSel = state.selectedIndices.length ? state.selectedIndices[0] : defaultIdx;
+		if (targetSel < 0) return;
+		const lineList = shell.querySelector('#lpLineList');
+		const curBtn = shell.querySelector(`[data-lp-line="${targetSel}"]`);
+		if (lineList && curBtn) {
+			lineList.scrollTop = Math.max(0, curBtn.offsetTop - Math.round((lineList.clientHeight - curBtn.offsetHeight) / 2));
+		}
+	};
 
 	const renderControlsMarkup = () => {
-		const isStage = state.style === 'stage';
-		const isEditorial = state.style === 'editorial';
 		const isNative = state.frame === 'native';
 
-		const styleCards = POSTER_STYLES.map((st) => {
-			const active = state.style === st.id ? ' active' : '';
-			const label = st.id === 'stage' ? `${tx(st.label)} · ${modeBadge()}` : tx(st.label);
-			return `<button type="button" class="lp-style-card${active}" data-lp-style="${esc(st.id)}" aria-pressed="${state.style === st.id ? 'true' : 'false'}">
-				<span class="lp-style-name">${esc(label)}</span>
-				<span class="lp-style-desc">${esc(tx(st.hint))}</span>
-			</button>`;
+		const modeButtons = ALL_POSTER_MODES.map((m) => {
+			const active = state.posterMode === m ? ' active' : '';
+			const label = tx(MODE_LABEL[m] || m);
+			return `<button type="button" class="lp-mode-chip${active}" data-lp-mode="${esc(m)}" aria-pressed="${state.posterMode === m ? 'true' : 'false'}">${esc(label)}</button>`;
 		}).join('');
 
 		const framePills = POSTER_STUDIO_FRAMES.map((fr) => {
@@ -856,10 +2435,6 @@ export async function openPosterStudio() {
 			const sub = ratioMap[fr.id] ? `<span class="lp-pill-sub">${esc(ratioMap[fr.id])}</span>` : '';
 			return `<button type="button" class="lp-pill${active}" data-lp-frame="${esc(fr.id)}" title="${esc(tx(fr.hint))}" aria-pressed="${state.frame === fr.id ? 'true' : 'false'}">${esc(tx(fr.label))}${sub}</button>`;
 		}).join('');
-
-		const countText = isEnglishUi()
-			? `${state.selectedIndices.length} / ${MAX_STUDIO_LINES} selected`
-			: `已选 ${state.selectedIndices.length} / ${MAX_STUDIO_LINES} 句`;
 
 		const lineItems = allLines.length
 			? allLines.map((item, idx) => {
@@ -876,7 +2451,7 @@ export async function openPosterStudio() {
 			}).join('')
 			: `<div class="lp-empty-lines">${esc(tx('当前歌曲暂无歌词，仅展示歌曲封面与元数据'))}</div>`;
 
-		const fitSection = isStage && !isNative ? `
+		const fitSection = !isNative ? `
 			<div class="lp-section">
 				<div class="lp-section-head">
 					<span class="lp-section-label">${esc(tx('画面适配'))}</span>
@@ -888,28 +2463,16 @@ export async function openPosterStudio() {
 				</div>
 			</div>` : '';
 
-		const toneSection = isEditorial ? `
-			<div class="lp-section">
-				<div class="lp-section-head">
-					<span class="lp-section-label">${esc(tx('纸面色调'))}</span>
-				</div>
-				<div class="lp-pill-row">
-					<button type="button" class="lp-pill${state.tone === 'dark' ? ' active' : ''}" data-lp-tone="dark">${esc(tx('深色夜笺'))}</button>
-					<button type="button" class="lp-pill${state.tone === 'light' ? ' active' : ''}" data-lp-tone="light">${esc(tx('浅色纸笺'))}</button>
-				</div>
-			</div>` : '';
-
-		const linesHint = isStage
-			? tx('点击句行切换当前画面定格句；切至其他风格可多句选摘')
-			: countText;
+		const linesHint = tx('点击句行立即聚焦并居中该句');
 
 		return `
 			<div class="lp-controls-scroll">
 				<div class="lp-section">
 					<div class="lp-section-head">
-						<span class="lp-section-label">${esc(tx('海报风格'))}</span>
+						<span class="lp-section-label">${esc(tx('歌词视觉模式'))}</span>
+						<span class="lp-section-hint">${esc(tx('全 17 种实景模式一键出图'))}</span>
 					</div>
-					<div class="lp-style-grid">${styleCards}</div>
+					<div class="lp-style-grid">${modeButtons}</div>
 				</div>
 				<div class="lp-section">
 					<div class="lp-section-head">
@@ -918,7 +2481,6 @@ export async function openPosterStudio() {
 					<div class="lp-pill-row">${framePills}</div>
 				</div>
 				${fitSection}
-				${toneSection}
 				<div class="lp-section">
 					<div class="lp-option-bar">
 						<label class="lp-toggle-chip">
@@ -951,7 +2513,7 @@ export async function openPosterStudio() {
 			<div class="lp-studio-header">
 				<div class="lp-studio-title-wrap">
 					<h2 class="lp-studio-title" id="lpStudioTitle">${esc(tx('歌词海报工坊'))}</h2>
-					<span class="lp-studio-subtitle">${esc(songSub)}</span>
+					<span class="lp-studio-subtitle" id="lpStudioSubtitle">${esc(currentSongSub())}</span>
 				</div>
 				<button type="button" class="search-close" id="lpCloseBtn" aria-label="${esc(tx('关闭'))}" title="${esc(tx('关闭'))}">
 					<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
@@ -963,7 +2525,7 @@ export async function openPosterStudio() {
 						<canvas class="lp-preview-canvas" id="lpPreviewCanvas"></canvas>
 						<div class="lp-preview-status" id="lpPreviewStatus">${esc(tx('正在渲染…'))}</div>
 					</div>
-					<div class="lp-preview-meta" id="lpPreviewMeta">${state.view ? '' : esc(tx('当前画面暂无快照，已使用封面底图生成'))}</div>
+					<div class="lp-preview-meta" id="lpPreviewMeta">${state.view ? '' : esc(tx('正在渲染…'))}</div>
 				</div>
 				<div class="lp-controls-col">${renderControlsMarkup()}</div>
 			</div>`;
@@ -978,7 +2540,7 @@ export async function openPosterStudio() {
 		overlay.dataset.lpRendering = '1';
 		cv.classList.add('is-busy');
 		statusEl?.classList.add('visible');
-		const previewDpr = 1.25;
+		const previewDpr = 1.0;
 		try {
 			const res = await composeStudioPoster(studioOpts(previewDpr, true));
 			if (disposed || !overlay.isConnected || seq !== renderSeq) return;
@@ -990,14 +2552,14 @@ export async function openPosterStudio() {
 				ctx.clearRect(0, 0, cv.width, cv.height);
 				ctx.drawImage(outCv, 0, 0);
 			}
-			const styleMeta = POSTER_STYLES.find((s) => s.id === state.style) || POSTER_STYLES[0];
 			const logW = Math.round(outCv.width / previewDpr);
 			const logH = Math.round(outCv.height / previewDpr);
 			if (metaEl) {
-				const noSnapNote = (!state.view && state.style === 'stage')
+				const noSnapNote = !state.view
 					? ` · ${tx('当前画面暂无快照，已使用封面底图生成')}`
 					: '';
-				metaEl.textContent = `${logW} × ${logH} · ${tx(styleMeta.label)} · ${modeBadge()}${noSnapNote}`;
+				const modeLabel = tx(MODE_LABEL[state.posterMode] || state.posterMode);
+				metaEl.textContent = `${logW} × ${logH} · ${modeLabel}${noSnapNote}`;
 			}
 		} catch (e) {
 			logWarn(TAG, '工坊渲染失败：', e && e.message ? e.message : e);
@@ -1013,6 +2575,52 @@ export async function openPosterStudio() {
 		}
 	};
 
+	const recaptureForLine = async (rawLineIdx, targetMode, forceRefresh = false) => {
+		if (disposed) return;
+		const desiredMode = targetMode || state.posterMode;
+		const cKey = cacheKeyOf(desiredMode, state.frame, state.fit, rawLineIdx, state.showTranslation);
+		if (!forceRefresh && previewCache.has(cKey)) {
+			state.view = previewCache.get(cKey);
+			renderPreview();
+			return;
+		}
+		if (state.capturing) {
+			pendingCapture = { rawLineIdx, targetMode: desiredMode, forceRefresh };
+			return;
+		}
+		state.capturing = true;
+		overlay.dataset.lpRendering = '1';
+		const statusEl = shell.querySelector('#lpPreviewStatus');
+		statusEl?.classList.add('visible');
+		/* 让浏览器先绘制选中态与加载提示，避免点击瞬间主线程发卡 */
+		await new Promise((r) => {
+			if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => setTimeout(r, 0));
+			else setTimeout(r, 0);
+		});
+		try {
+			if (disposed) return;
+			let fresh = await captureForPosterStudio(desiredMode, rawLineIdx, 1.0, state.frame, state.fit, pinnedSession, state.showTranslation);
+			if (!fresh && desiredMode && !disposed) {
+				await new Promise((r) => setTimeout(r, 150));
+				fresh = await captureForPosterStudio(desiredMode, rawLineIdx, 1.0, state.frame, state.fit, pinnedSession, state.showTranslation);
+			}
+			if (fresh) {
+				putCache(cKey, fresh);
+				state.view = fresh;
+			}
+		} finally {
+			state.capturing = false;
+		}
+		if (disposed) return;
+		if (pendingCapture) {
+			const next = pendingCapture;
+			pendingCapture = null;
+			void recaptureForLine(next.rawLineIdx, next.targetMode, next.forceRefresh);
+			return;
+		}
+		renderPreview();
+	};
+
 	const runExport = async (kind) => {
 		if (state.exporting || disposed) return;
 		state.exporting = true;
@@ -1024,6 +2632,10 @@ export async function openPosterStudio() {
 		const prevLabel = activeBtn ? activeBtn.textContent : '';
 		if (activeBtn) activeBtn.textContent = tx('正在生成…');
 		try {
+			/* 导出高清成图前按目标画幅原生尺寸 + 1.6× 精细倍率补抓（始终锁定 pinnedSession） */
+			const exportRaw = rawIdxOf(state.selectedIndices.length ? state.selectedIndices[0] : defaultIdx);
+			const hdView = await captureForPosterStudio(state.posterMode, exportRaw, 1.6, state.frame, state.fit, pinnedSession, state.showTranslation);
+			if (hdView) state.view = hdView;
 			const res = await composeStudioPoster(studioOpts(2, false));
 			const blob = res && res.blob;
 			if (!blob) throw new Error('empty poster blob');
@@ -1067,6 +2679,8 @@ export async function openPosterStudio() {
 		if (existingCol && shell.querySelector('#lpPreviewCanvas')) {
 			const titleEl = shell.querySelector('#lpStudioTitle');
 			if (titleEl) titleEl.textContent = tx('歌词海报工坊');
+			const subEl = shell.querySelector('#lpStudioSubtitle');
+			if (subEl) subEl.textContent = currentSongSub();
 			const closeBtn = shell.querySelector('#lpCloseBtn');
 			if (closeBtn) {
 				const clLabel = tx('关闭');
@@ -1087,13 +2701,14 @@ export async function openPosterStudio() {
 		if (listEl && prevListScroll) listEl.scrollTop = prevListScroll;
 		if (ctrlEl && prevCtrlScroll) ctrlEl.scrollTop = prevCtrlScroll;
 
-		shell.querySelectorAll('[data-lp-style]').forEach((btn) => {
+		shell.querySelectorAll('[data-lp-mode]').forEach((btn) => {
 			btn.addEventListener('click', () => {
-				const nextStyle = btn.getAttribute('data-lp-style');
-				if (!nextStyle || nextStyle === state.style) return;
-				state.style = nextStyle;
+				const nextMode = btn.getAttribute('data-lp-mode');
+				if (!nextMode || nextMode === state.posterMode) return;
+				state.posterMode = nextMode;
 				mountAndBind();
-				renderPreview();
+				const curRaw = rawIdxOf(state.selectedIndices.length ? state.selectedIndices[0] : defaultIdx);
+				void recaptureForLine(curRaw, nextMode, false);
 			});
 		});
 
@@ -1103,7 +2718,9 @@ export async function openPosterStudio() {
 				if (!nextFrame || nextFrame === state.frame) return;
 				state.frame = nextFrame;
 				mountAndBind();
-				renderPreview();
+				/* 切换画幅（1:1 / 3:4 / 9:16 / 原画幅）时按新比例原生渲染，绝不拿 16:9 延展 */
+				const curRaw = rawIdxOf(state.selectedIndices.length ? state.selectedIndices[0] : defaultIdx);
+				void recaptureForLine(curRaw, state.posterMode, false);
 			});
 		});
 
@@ -1113,23 +2730,15 @@ export async function openPosterStudio() {
 				if (!nextFit || nextFit === state.fit) return;
 				state.fit = nextFit;
 				mountAndBind();
-				renderPreview();
-			});
-		});
-
-		shell.querySelectorAll('[data-lp-tone]').forEach((btn) => {
-			btn.addEventListener('click', () => {
-				const nextTone = btn.getAttribute('data-lp-tone');
-				if (!nextTone || nextTone === state.tone) return;
-				state.tone = nextTone;
-				mountAndBind();
-				renderPreview();
+				const curRaw = rawIdxOf(state.selectedIndices.length ? state.selectedIndices[0] : defaultIdx);
+				void recaptureForLine(curRaw, state.posterMode, false);
 			});
 		});
 
 		shell.querySelector('#lpShowTransChk')?.addEventListener('change', (ev) => {
 			state.showTranslation = !!ev.target.checked;
-			renderPreview();
+			const curRaw = rawIdxOf(state.selectedIndices.length ? state.selectedIndices[0] : defaultIdx);
+			void recaptureForLine(curRaw, state.posterMode, false);
 		});
 
 		shell.querySelector('#lpShowBadgeChk')?.addEventListener('change', (ev) => {
@@ -1137,44 +2746,17 @@ export async function openPosterStudio() {
 			renderPreview();
 		});
 
-		const recaptureForLine = async (lineIdx) => {
-			if (state.capturing || disposed) return;
-			state.capturing = true;
-			overlay.dataset.lpRendering = '1';
-			const statusEl = shell.querySelector('#lpPreviewStatus');
-			statusEl?.classList.add('visible');
-			const prevVis = overlay.style.visibility;
-			overlay.style.visibility = 'hidden';
-			try {
-				await new Promise((r) => {
-					if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => requestAnimationFrame(() => r()));
-					else setTimeout(r, 32);
-				});
-				const fresh = await captureLiveStage(lineIdx);
-				if (fresh) state.view = fresh;
-			} finally {
-				overlay.style.visibility = prevVis;
-				state.capturing = false;
-			}
-			mountAndBind();
-			renderPreview();
-		};
-
 		shell.querySelector('#lpRecaptureBtn')?.addEventListener('click', () => {
-			const target = state.selectedIndices.length ? state.selectedIndices[0] : defaultIdx;
-			void recaptureForLine(target);
+			const curRaw = rawIdxOf(state.selectedIndices.length ? state.selectedIndices[0] : defaultIdx);
+			void recaptureForLine(curRaw, state.posterMode, true);
 		});
 
 		shell.querySelector('#lpSelectCurrentBtn')?.addEventListener('click', () => {
 			state.selectedIndices = defaultIdx >= 0 ? [defaultIdx] : (allLines.length ? [0] : []);
 			mountAndBind();
-			const curBtn = shell.querySelector(`[data-lp-line="${state.selectedIndices[0]}"]`);
-			curBtn?.scrollIntoView({ block: 'nearest' });
-			if (state.style === 'stage' && state.selectedIndices.length) {
-				void recaptureForLine(state.selectedIndices[0]);
-			} else {
-				renderPreview();
-			}
+			scrollListToSelected();
+			const curRaw = rawIdxOf(state.selectedIndices[0]);
+			void recaptureForLine(curRaw, state.posterMode, false);
 		});
 
 		shell.querySelector('#lpLineList')?.addEventListener('click', (ev) => {
@@ -1182,28 +2764,9 @@ export async function openPosterStudio() {
 			if (!row) return;
 			const idx = Number(row.getAttribute('data-lp-line'));
 			if (!Number.isInteger(idx) || idx < 0 || idx >= allLines.length) return;
-			if (state.style === 'stage') {
-				state.selectedIndices = [idx];
-				mountAndBind();
-				void recaptureForLine(idx);
-				return;
-			}
-			const pos = state.selectedIndices.indexOf(idx);
-			if (pos >= 0) {
-				if (state.selectedIndices.length <= 1) {
-					hint(tx('至少保留 1 句歌词'));
-					return;
-				}
-				state.selectedIndices.splice(pos, 1);
-			} else {
-				if (state.selectedIndices.length >= MAX_STUDIO_LINES) {
-					hint(tx('最多选择 6 句歌词'));
-					return;
-				}
-				state.selectedIndices.push(idx);
-			}
+			state.selectedIndices = [idx];
 			mountAndBind();
-			renderPreview();
+			void recaptureForLine(rawIdxOf(idx), state.posterMode, false);
 		});
 
 		shell.querySelector('#lpCopyBtn')?.addEventListener('click', () => { runExport('copy'); });
@@ -1218,10 +2781,8 @@ export async function openPosterStudio() {
 	window.addEventListener('aria:languagechange', onLangChange);
 
 	mountAndBind();
-	/* 打开浮层后把默认句滚到可视区，并渲染首帧预览 */
-	if (defaultIdx >= 0) {
-		shell.querySelector(`[data-lp-line="${defaultIdx}"]`)?.scrollIntoView({ block: 'center' });
-	}
+	/* 打开浮层后立即呈现工坊并定位默认句，首帧预览异步不阻塞弹窗弹出 */
+	scrollListToSelected();
 
 	_studioSession = openOverlay(overlay, {
 		shell: '.lp-studio-modal',
@@ -1231,14 +2792,16 @@ export async function openPosterStudio() {
 		removeOnClose: true,
 		onClose: () => {
 			disposed = true;
+			previewCache.clear();
 			overlay.classList.remove('visible');
 			window.removeEventListener('aria:languagechange', onLangChange);
+			destroyOffscreenStage();
 			if (_studioSession && _studioSession.el === overlay) _studioSession = null;
 		},
 	});
 	overlay.classList.add('visible');
 
-	renderPreview();
+	void recaptureForLine(initialRawIdx, originalMode, false);
 	return true;
 }
 

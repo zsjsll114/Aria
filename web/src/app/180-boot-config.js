@@ -25,6 +25,8 @@ import { backgroundThrottleTier } from '../core/backgroundThrottle.js';
 import { logInfo, logWarn, logError, logCatch } from '../services/log.js';
 import { esc } from '../utils/formatters.js';
 
+const IS_WALLPAPER_MIRROR = typeof window !== 'undefined' && /[?&]wallpaper=1(?:&|$)/.test(window.location.search || '');
+
 /* ★ 开篇歌单（刚进入应用播放的歌单，装进播放队列的那一份）：
    优先 三平台日推合并（QQ → 酷狗 → 网易云，登录且有日推才会返回）；
    无日推 → 各平台热歌榜前 30 首合并（258 提供）；
@@ -33,6 +35,155 @@ import { esc } from '../utils/formatters.js';
      **未启用自建 vendor 的平台往后延**（稳定排序，组内仍保持该次序）。
      注：dayRecommend 本身依赖自建服务，没启用的平台本来也拿不到数据。 */
 const START_QUEUE_SRC_ORDER = ['qq', 'kugou', 'netease'];
+const RECENT_HISTORY_KEY = 'aria_recent_history';
+const BOOT_PLAYED_TS_KEY = 'aria_boot_played_ts_v1';
+const DAILY_BOOT_CACHE_KEY = 'aria_daily_boot_cache_v1';
+const BOOT_FRESH_WINDOW_MS = 48 * 3600 * 1000; /* 48 小时（近两天）内听过的曲目尽量跳过 */
+const BOOT_TS_RETENTION_MS = 7 * 24 * 3600 * 1000;
+const DAILY_CACHE_TTL_MS = 36 * 3600 * 1000;
+
+function normalizeBootTrackKeys(track) {
+    if (!track || typeof track !== 'object') return [];
+    const keys = [];
+    const src = String(track.source || '').toLowerCase();
+    const id = track.id != null ? String(track.id).trim() : '';
+    const mid = track.mid != null ? String(track.mid).trim() : '';
+    const hash = track.hash != null ? String(track.hash).trim() : '';
+    if (src && id) keys.push(`${src}:${id}`);
+    if (src && mid && mid !== id) keys.push(`${src}:${mid}`);
+    if (src && hash && hash !== id) keys.push(`${src}:${hash}`);
+    const title = String(track.title || track.name || track.song || '')
+        .toLowerCase()
+        .replace(/\(.*?\)|（.*?）|\[.*?\]|【.*?】/g, '')
+        .replace(/[\s\-_.,!?;:'"·，。！？、]+/g, '')
+        .trim();
+    const artist = String(track.artist || track.singer || '')
+        .toLowerCase()
+        .replace(/[\s\-_.,!?;:'"·，。！？、/]+/g, '')
+        .trim();
+    if (title) keys.push(`sig:${title}|${artist}`);
+    return keys;
+}
+
+function loadPlayedTimestampMap(nowMs) {
+    /** @type {Map<string, number>} */
+    const map = new Map();
+    const put = (k, ts) => {
+        if (!k || !Number.isFinite(ts) || ts <= 0) return;
+        const prev = map.get(k) || 0;
+        if (ts > prev) map.set(k, ts);
+    };
+    try {
+        const bootRaw = JSON.parse(localStorage.getItem(BOOT_PLAYED_TS_KEY) || '{}');
+        if (bootRaw && typeof bootRaw === 'object') {
+            for (const [k, v] of Object.entries(bootRaw)) {
+                const ts = Number(v);
+                if (Number.isFinite(ts) && nowMs - ts <= BOOT_TS_RETENTION_MS) put(k, ts);
+            }
+        }
+    } catch (e) { logCatch('bootConfig', e); }
+    try {
+        const recRaw = JSON.parse(localStorage.getItem(RECENT_HISTORY_KEY) || '[]');
+        if (Array.isArray(recRaw)) {
+            for (const item of recRaw) {
+                if (!item || typeof item !== 'object') continue;
+                const ts = Number(item.playedAt || item.ts || item.time || item.timestamp || 0);
+                if (!Number.isFinite(ts) || ts <= 0) continue;
+                const ms = ts < 1e12 ? ts * 1000 : ts;
+                for (const k of normalizeBootTrackKeys(item)) put(k, ms);
+            }
+        }
+    } catch (e) { logCatch('bootConfig', e); }
+    return map;
+}
+
+function recordBootPickedTrack(track, nowMs) {
+    try {
+        const raw = JSON.parse(localStorage.getItem(BOOT_PLAYED_TS_KEY) || '{}');
+        const next = {};
+        if (raw && typeof raw === 'object') {
+            for (const [k, v] of Object.entries(raw)) {
+                const ts = Number(v);
+                if (Number.isFinite(ts) && nowMs - ts <= BOOT_TS_RETENTION_MS) next[k] = ts;
+            }
+        }
+        for (const k of normalizeBootTrackKeys(track)) next[k] = nowMs;
+        localStorage.setItem(BOOT_PLAYED_TS_KEY, JSON.stringify(next));
+    } catch (e) { logCatch('bootConfig', e); }
+}
+
+/**
+ * 结合最近 48 小时听歌时间戳挑选开屏首曲：
+ * 优先从未听过或超过 48 小时未听过的候选池随机选一首；若全部都在 48 小时内听过，
+ * 则按上次播放时间从久到近排序，从最久未听的一批中挑选，避免重启总是同一首歌。
+ * @param {Array<any>} tracks
+ * @returns {number}
+ */
+function pickFreshStartTrackIndex(tracks) {
+    if (!Array.isArray(tracks) || tracks.length <= 1) return 0;
+    const nowMs = Date.now();
+    const playedMap = loadPlayedTimestampMap(nowMs);
+    const freshIndices = [];
+    const scored = [];
+    for (let i = 0; i < tracks.length; i++) {
+        const keys = normalizeBootTrackKeys(tracks[i]);
+        let lastTs = 0;
+        for (const k of keys) {
+            const t = playedMap.get(k) || 0;
+            if (t > lastTs) lastTs = t;
+        }
+        scored.push({ idx: i, lastTs });
+        if (!lastTs || (nowMs - lastTs) >= BOOT_FRESH_WINDOW_MS) {
+            freshIndices.push(i);
+        }
+    }
+    let chosenIdx = 0;
+    if (freshIndices.length > 0) {
+        chosenIdx = freshIndices[Math.floor(Math.random() * freshIndices.length)];
+    } else {
+        scored.sort((a, b) => a.lastTs - b.lastTs);
+        const oldestPoolSize = Math.max(1, Math.min(scored.length - 1, Math.ceil(scored.length * 0.25)));
+        chosenIdx = scored[Math.floor(Math.random() * oldestPoolSize)].idx;
+    }
+    recordBootPickedTrack(tracks[chosenIdx], nowMs);
+    return chosenIdx;
+}
+
+function readCachedDailyPlaylist() {
+    try {
+        const raw = JSON.parse(localStorage.getItem(DAILY_BOOT_CACHE_KEY) || 'null');
+        if (!raw || !Array.isArray(raw.list) || !raw.list.length) return [];
+        if (Date.now() - Number(raw.ts || 0) > DAILY_CACHE_TTL_MS) return [];
+        return raw.list;
+    } catch (e) {
+        logCatch('bootConfig', e);
+        return [];
+    }
+}
+
+function saveCachedDailyPlaylist(list) {
+    try {
+        if (!Array.isArray(list) || !list.length) return;
+        localStorage.setItem(DAILY_BOOT_CACHE_KEY, JSON.stringify({
+            ts: Date.now(),
+            list: list.slice(0, 120),
+        }));
+    } catch (e) { logCatch('bootConfig', e); }
+}
+
+function dedupeStartPlaylist(items) {
+    const seen = new Set();
+    const out = [];
+    for (const item of items) {
+        if (!item) continue;
+        const keys = normalizeBootTrackKeys(item);
+        const sig = keys.find(k => k.startsWith('sig:')) || keys[0] || '';
+        if (sig && seen.has(sig)) continue;
+        if (sig) seen.add(sig);
+        out.push(item);
+    }
+    return out;
+}
 
 function orderedStartQueueSources() {
     const enabled = (src) => {
@@ -49,25 +200,35 @@ async function pickPlatformStartQueue() {
             .catch(e => ({ src, r: { ok: false, err: (e && e.message) || 'fail' } })))
     );
     const daily = [];
-    for (const { src, r } of dRes) {
+    for (const { r } of dRes) {
         if (r && r.ok && Array.isArray(r.list) && r.list.length) {
             for (const s of r.list) daily.push(s);
         }
     }
     if (daily.length) {
-        const playlist = daily.map(s => ({
+        const playlist = dedupeStartPlaylist(daily.map(s => ({
             url: null, title: s.name || '', artist: s.singer || '', cover: s.cover || '',
-            source: s.source || '', id: s.id, mid: s.mid || '', key: (s.source || '') + '_' + (s.id || '')
-        }));
-        /* ★ 开篇随机选曲（用户要求）：~120 首聚合池每次进软件随机起一首，不再固定第一首 */
-        return { tag: 'daily', playlist, trackIndex: Math.floor(Math.random() * playlist.length) };
+            source: s.source || '', id: s.id, mid: s.mid || '', hash: s.hash || '',
+            key: (s.source || '') + '_' + (s.id || '')
+        })));
+        saveCachedDailyPlaylist(playlist);
+        const trackIndex = pickFreshStartTrackIndex(playlist);
+        return { tag: 'daily', playlist, trackIndex };
     }
-    /* 未登录/无日推：热歌榜前 30 合并 */
+    /* 自建日推冷启动未就绪时，优先使用最近 36h 本地日推缓存，保持开屏仍为每日推荐 */
+    const cachedDaily = readCachedDailyPlaylist();
+    if (cachedDaily.length) {
+        const trackIndex = pickFreshStartTrackIndex(cachedDaily);
+        return { tag: 'daily', playlist: cachedDaily, trackIndex };
+    }
+    /* 未登录/无日推：热歌榜前 30 合并（同样应用 48h 时间戳去重） */
     if (typeof Aria !== 'undefined' && typeof Aria.__fetchHotBoardQueue === 'function') {
         try {
             const hot = await Aria.__fetchHotBoardQueue(30);
             if (Array.isArray(hot) && hot.length) {
-                return { tag: 'hot', playlist: hot, trackIndex: Math.floor(Math.random() * hot.length) };
+                const dedupedHot = dedupeStartPlaylist(hot);
+                const trackIndex = pickFreshStartTrackIndex(dedupedHot);
+                return { tag: 'hot', playlist: dedupedHot, trackIndex };
             }
         } catch (e) { logWarn('bootConfig', '热歌榜开篇队列失败:', e); }
     }
@@ -76,6 +237,7 @@ async function pickPlatformStartQueue() {
 
 /* 预加载默认歌曲：在用户点击公告前就获取 URL、歌词、封面并加载音频，但不播放 */
 async function preloadDefaultSong() {
+            if (IS_WALLPAPER_MIRROR) return;
             if (initSongStarted) return;
             initSongStarted = true;
             preloadedSongReady = false;  /* 标记为加载中 */
@@ -106,6 +268,7 @@ async function preloadDefaultSong() {
         }
 
 async function initDefaultSong() {
+            if (IS_WALLPAPER_MIRROR) return;
             /* 如果预加载已启动，不再重复初始化 */
             if (initSongStarted) return;
             initSongStarted = true;
@@ -172,11 +335,10 @@ async function bootApp() {
             if (!globalThis.__ariaVolumeTouched) {
                 try { volume = readSavedVolume(); } catch (e) { logCatch('bootConfig', e); }
             }
-            /* 自动检测性能并应用配置（首次访问时） */
+            /* 自动检测性能并应用配置（首次访问时；动态壁纸镜像窗不弹性能对话框） */
             autoDetectAndApplyPerformance(true).then(result => {
                 if (result && result.auto) {
-                    /* 首次自动检测，显示对话框 */
-                    showPerformanceDialog(result);
+                    if (!IS_WALLPAPER_MIRROR) showPerformanceDialog(result);
                     /* 重新应用设置 */
                     applyAllSettings();
                 }
@@ -214,6 +376,15 @@ async function bootApp() {
                     ? requestIdleCallback(fn, { timeout: 4000 })
                     : setTimeout(fn, 1500));
             try { scheduleFontInit(() => { try { initCustomFonts(); } catch(e) { logError('bootConfig', 'initCustomFonts error:', e); } }); } catch(e) { logError('bootConfig', 'initCustomFonts schedule error:', e); }
+            /* ★ 动态壁纸镜像窗口（?wallpaper=1）只负责被动承接主窗口实时舞台镜像，
+               不抢占签到/默认首曲/配置回写/欢迎遮罩，杜绝与主窗口争夺小组件与播放态 */
+            if (IS_WALLPAPER_MIRROR) {
+                const wpWelcome = typeof document !== 'undefined' ? document.getElementById('welcomeOverlay') : null;
+                if (wpWelcome) {
+                    try { wpWelcome.remove(); } catch (err) { logCatch('bootConfig', err); }
+                }
+                return;
+            }
             /* 打开应用即自动签到酷狗 VIP（静默；启用+已登录+今日未签才触发） */
             try { autoKugouCheckinOnce(); } catch(e) { logWarn('bootConfig', '启动签到跳过:', e); }
             /* 右上角「自建服务」入口：更新未登录角标 */
@@ -738,8 +909,23 @@ function _paintDebugHud(nowTs) {
             _debugHudLastPaintTs = nowTs;
         }
 
+let _debugHudBgTimer = 0;
+
 function _debugHudTick(ts) {
             if (!_debugHudEnabled) { _debugHudRaf = 0; return; }
+            if (typeof document !== 'undefined' && (document.hidden || (document.documentElement && document.documentElement.classList.contains('is-window-hidden')))) {
+                _debugHudRaf = 0;
+                _debugHudLastTs = 0;
+                if (!_debugHudBgTimer) {
+                    _debugHudBgTimer = setTimeout(() => {
+                        _debugHudBgTimer = 0;
+                        if (_debugHudEnabled && typeof requestAnimationFrame === 'function') {
+                            _debugHudRaf = requestAnimationFrame(_debugHudTick);
+                        }
+                    }, 500);
+                }
+                return;
+            }
             if (_debugHudLastTs > 0) {
                 const dt = ts - _debugHudLastTs;
                 if (dt > 0.2 && dt < 1000) {
@@ -760,6 +946,7 @@ function setPerfDebugHud(enabled) {
             _debugHudEnabled = on;
             if (!on) {
                 if (_debugHudRaf) { cancelAnimationFrame(_debugHudRaf); _debugHudRaf = 0; }
+                if (_debugHudBgTimer) { clearTimeout(_debugHudBgTimer); _debugHudBgTimer = 0; }
                 _debugHudLastTs = 0;
                 _debugHudIdx = 0;
                 _debugHudCount = 0;
@@ -1085,6 +1272,10 @@ async function autoDetectAndApplyPerformance(skipIfSaved = true) {
 
 /* 显示性能检测对话框 */
 function showPerformanceDialog(detectResult) {
+            /* 首启全屏向导或聚光灯教学进行期间绝不弹性能检测遮罩（向导本身已提供性能档位选择） */
+            if (typeof document !== 'undefined' && (document.getElementById('ariaOobeOverlay') || document.getElementById('ariaSpotlightOverlay'))) {
+                return;
+            }
             const profile = PERFORMANCE_PROFILES[detectResult.profile];
             const hw = detectResult.hardware;
 

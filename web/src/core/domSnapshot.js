@@ -44,7 +44,11 @@ export const INLINE_PROPS = [
 	'border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color',
 	'border-top-left-radius', 'border-top-right-radius', 'border-bottom-right-radius', 'border-bottom-left-radius',
 	'box-shadow', 'opacity', 'filter', 'transform', 'transform-origin',
+	'perspective', 'perspective-origin', 'transform-style', 'backface-visibility',
 	'mix-blend-mode', 'isolation', 'object-fit', 'object-position', 'clip-path',
+	'mask-image', '-webkit-mask-image', 'mask-size', '-webkit-mask-size',
+	'mask-repeat', '-webkit-mask-repeat', 'mask-position', '-webkit-mask-position',
+	'mask-mode', '-webkit-mask-composite', 'mask-composite',
 	'vertical-align', 'pointer-events', 'visibility', 'list-style-type', 'outline-width', 'outline-color',
 ];
 
@@ -113,13 +117,14 @@ export function cssTextFromComputed(cs, props = INLINE_PROPS, opts = {}) {
 	let pos;
 	try { pos = String(cs.getPropertyValue('position') || '').trim(); } catch { pos = ''; }
 	if (opts.keepPosition) {
-		/* ★★ 根节点必须**原样保留** static：
-		   一旦把克隆体的根（body 克隆）提成 `relative`，它就成了所有绝对定位后代的包含块；
-		   而它的高度是 auto（子元素全是绝对定位）⇒ 高度 0 ⇒ 整页塌成一块黑。
-		   实测：海报主体直接从有内容变成全黑。
-		   保留 static 后，绝对定位后代在 SVG 里挂到 foreignObject 视口上，
-		   与浏览器里的初始包含块语义一致。 */
+		/* ★★ 根节点必须**原样保留** static，但同时开启 isolation:isolate 建立独立层叠上下文：
+		   · 不改 position:static → 绝对定位后代仍挂在 foreignObject 视口上，不会像
+		     position:relative 那样把自动高度的 body 塌成 0px；
+		   · 开启 isolation:isolate → 根节点自己的 background-color（如 M3E 浅色 #fcf5ff）
+		     先画在最底层，z-index:-2 的 .blur-background / z-index:-1 的 .color-overlay
+		     就能按真实浏览器的画布层序画在它上方，不再被纯白/浅灰 body 背景盖死。 */
 		if (pos) out += `position:${pos};`;
+		if (!out.includes('isolation:')) out += 'isolation:isolate;';
 		return out;
 	}
 	if (pos === 'fixed') out += 'position:absolute;';
@@ -140,19 +145,24 @@ export function outputSize(w, h, scale) {
 	return { w: Math.max(1, Math.round(w * s)), h: Math.max(1, Math.round(h * s)), scale: s };
 }
 
-/** 用 viewBox 放大：SVG 的外框是 W*s，但内部按 W 布局。 */
+/** 用 viewBox 放大：SVG 的外框是 W*s，但内部按 W 布局。可选注入 @font-face 等内联样式。 */
 /**
  * @param {string} innerXml
  * @param {number} cssW
  * @param {number} cssH
  * @param {number} [scale]
+ * @param {string} [extraStyle]
  * @returns {string}
  */
-export function svgShell(innerXml, cssW, cssH, scale) {
+export function svgShell(innerXml, cssW, cssH, scale, extraStyle = '') {
 	const o = outputSize(cssW, cssH, scale);
+	const styleBlock = extraStyle
+		? `<defs><style type="text/css"><![CDATA[${String(extraStyle).replace(/\]\]>/g, ']]&gt;')}]]></style></defs>`
+		: '';
 	return `<svg xmlns="http://www.w3.org/2000/svg" width="${o.w}" height="${o.h}" `
 		+ `viewBox="0 0 ${Math.round(cssW)} ${Math.round(cssH)}" `
 		+ `preserveAspectRatio="xMidYMid meet">`
+		+ styleBlock
 		+ `<foreignObject x="0" y="0" width="${Math.round(cssW)}" height="${Math.round(cssH)}">`
 		+ innerXml
 		+ '</foreignObject></svg>';
@@ -377,8 +387,220 @@ async function _inlineBackgroundImages(cloneRoot) {
 /* ★ 抓取结果按 URL 缓存（含失败）：连拍几张海报 / 同一首歌反复生成时，
    封面与背景图不该每次都过一遍网络。失败也缓存，避免反复等超时。 */
 const _dataUrlCache = new Map();
+const _fontDataUrlCache = new Map();
 
-export function clearDataUrlCache() { _dataUrlCache.clear(); }
+let _pooledStage = null;
+let _pooledStageTimer = null;
+
+function _disposePooledStage() {
+	if (_pooledStageTimer) { clearTimeout(_pooledStageTimer); _pooledStageTimer = null; }
+	if (_pooledStage && _pooledStage.frame) {
+		try { _pooledStage.frame.remove(); } catch { /* ignore */ }
+	}
+	_pooledStage = null;
+}
+
+export function clearDataUrlCache() { _dataUrlCache.clear(); _fontDataUrlCache.clear(); _disposePooledStage(); }
+
+/** 把中小型本地自定义字体拉成 data: URL（单文件上限 3.5MB，避免 24MB 可变字体塞进 SVG 引发数秒卡顿）。 */
+const MAX_INLINE_FONT_BYTES = 3_600_000;
+
+/** 为超过内联上限的超大型中文字体（如 24MB 思源宋体-VF）生成零开销 local() 别名规则，保留对应衬线/黑体/楷体风格且不阻塞出图。 */
+/** @param {string} targetFam @param {any} cf @returns {string} */
+function _buildLargeFontLocalAlias(targetFam, cf) {
+	const safeFam = String(targetFam || '').replace(/['"\\]/g, '');
+	if (!safeFam) return '';
+	const hint = `${cf?.label || ''} ${cf?.fileName || ''} ${cf?.url || ''} ${cf?.family || ''}`;
+	let locals;
+	if (/楷|kai/i.test(hint)) {
+		locals = ["'Kaiti SC'", "'STKaiti'", "'KaiTi'", "'DFKai-SB'"];
+	} else if (/仿宋|fangsong/i.test(hint)) {
+		locals = ["'STFangsong'", "'FangSong'"];
+	} else if (/宋|明|serif|mincho|myeongjo/i.test(hint)) {
+		locals = ["'Source Han Serif SC'", "'Noto Serif CJK SC'", "'Noto Serif SC'", "'Songti SC'", "'STSong'", "'SimSun'"];
+	} else if (/mono|code|consolas|courier/i.test(hint)) {
+		locals = ["'JetBrains Mono'", "'Cascadia Mono'", "'Consolas'", "'Courier New'"];
+	} else {
+		locals = ["'Source Han Sans SC'", "'Noto Sans CJK SC'", "'PingFang SC'", "'Microsoft YaHei'", "'SimHei'"];
+	}
+	return `@font-face{font-family:'${safeFam}';src:${locals.map(f => `local(${f})`).join(',')};font-weight:100 900;font-style:normal;}`;
+}
+
+/** @param {string} raw @returns {Promise<string|null>} */
+async function _fetchFontAsDataUrl(raw) {
+	if (!raw) return null;
+	if (_fontDataUrlCache.has(raw)) return _fontDataUrlCache.get(raw);
+	try {
+		const abs = new URL(raw, location.href);
+		if (abs.origin !== location.origin) { _fontDataUrlCache.set(raw, null); return null; }
+		const ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
+		const timer = ac ? setTimeout(() => { try { ac.abort(); } catch { /* ignore */ } }, 4000) : null;
+		try {
+			/* 先用 HEAD 检查体积，避免白白下载 24MB 大字体再丢弃 */
+			try {
+				const headRes = await fetch(abs.href, { method: 'HEAD', ...(ac ? { signal: ac.signal } : {}) });
+				const cl = Number(headRes.headers.get('content-length') || '0');
+				if (cl > MAX_INLINE_FONT_BYTES) {
+					_fontDataUrlCache.set(raw, null);
+					return null;
+				}
+			} catch { /* HEAD 不支持时退回 GET 检查 */ }
+			const res = await fetch(abs.href, ac ? { signal: ac.signal } : undefined);
+			if (!res.ok) { _fontDataUrlCache.set(raw, null); return null; }
+			const blob = await res.blob();
+			if (!blob || !blob.size || blob.size > MAX_INLINE_FONT_BYTES) {
+				_fontDataUrlCache.set(raw, null);
+				return null;
+			}
+			const du = await new Promise((resolve, reject) => {
+				const fr = new FileReader();
+				fr.onload = () => resolve(String(fr.result || ''));
+				fr.onerror = () => reject(new Error('font read fail'));
+				fr.readAsDataURL(blob);
+			});
+			const out = (du && du.length > 64) ? du : null;
+			if (_fontDataUrlCache.size >= 4) _fontDataUrlCache.clear();
+			_fontDataUrlCache.set(raw, out);
+			return out;
+		} finally {
+			if (timer !== null) clearTimeout(timer);
+		}
+	} catch (/** @type {any} */ e) {
+		logCatch('domSnapshot', e);
+		_fontDataUrlCache.set(raw, null);
+		return null;
+	}
+}
+
+/** 将 IndexedDB 中直接缓存的 ArrayBuffer 转为 font data: URL */
+/** @param {ArrayBuffer} buf @param {string} [fileName] @returns {Promise<string|null>} */
+async function _bufferToFontDataUrl(buf, fileName = '') {
+	if (!buf || !(buf instanceof ArrayBuffer) || !buf.byteLength || buf.byteLength > MAX_INLINE_FONT_BYTES) return null;
+	const lower = String(fileName || '').toLowerCase();
+	const mime = lower.endsWith('.woff2') ? 'font/woff2'
+		: (lower.endsWith('.woff') ? 'font/woff'
+			: (lower.endsWith('.otf') ? 'font/otf' : 'font/ttf'));
+	try {
+		const blob = new Blob([buf], { type: mime });
+		const du = await new Promise((resolve, reject) => {
+			const fr = new FileReader();
+			fr.onload = () => resolve(String(fr.result || ''));
+			fr.onerror = () => reject(new Error('font buf read fail'));
+			fr.readAsDataURL(blob);
+		});
+		return (du && du.length > 64) ? du : null;
+	} catch (/** @type {any} */ e) {
+		logCatch('domSnapshot', e);
+		return null;
+	}
+}
+
+/**
+ * 收集克隆体实际引用的 @font-face（系统多语 local() 规则 + 已激活的本地/IndexedDB 自定义字体），
+ * 注入到 SVG `<defs><style>` 中，让 foreignObject 渲染出与歌词画板完全一致的字体。
+ * @param {any} cloneRoot
+ * @returns {Promise<string>}
+ */
+async function _collectSvgFontCss(cloneRoot) {
+	const parts = [];
+	try {
+		const advStyle = typeof document !== 'undefined' ? document.getElementById('adv-font-style') : null;
+		if (advStyle && advStyle.textContent && advStyle.textContent.includes('@font-face')) {
+			parts.push(advStyle.textContent.trim());
+		}
+	} catch (/** @type {any} */ e) { logCatch('domSnapshot', e); }
+
+	try {
+		const cfMap = (typeof globalThis !== 'undefined' && /** @type {any} */ (globalThis).customFonts) || null;
+		if (cfMap && typeof cfMap === 'object' && cloneRoot) {
+			const usedStyles = [];
+			const rootSt = cloneRoot.getAttribute('style') || '';
+			if (rootSt.includes('font-family')) usedStyles.push(rootSt);
+			for (const el of cloneRoot.querySelectorAll('[style*="font-family"]')) {
+				usedStyles.push(el.getAttribute('style') || '');
+			}
+			const joined = usedStyles.join('\n');
+			const advCfg = (typeof globalThis !== 'undefined' && /** @type {any} */ (globalThis).appSettings?.interface?.advancedFonts) || null;
+			const advEnabled = Boolean(advCfg && advCfg.enabled);
+			if (joined) {
+				const entries = Object.values(cfMap);
+				const seen = new Set();
+				const embedFont = async (targetFam, cf) => {
+					const dedupe = `${targetFam}::${cf.key || cf.family || ''}`;
+					if (!cf || seen.has(dedupe)) return;
+					seen.add(dedupe);
+					let du = null;
+					if (cf.url) {
+						du = await _fetchFontAsDataUrl(String(cf.url));
+					} else if (cf.buffer instanceof ArrayBuffer) {
+						const bk = `buf:${cf.key || cf.family}`;
+						if (_fontDataUrlCache.has(bk)) du = _fontDataUrlCache.get(bk);
+						else {
+							du = await _bufferToFontDataUrl(cf.buffer, cf.fileName || '');
+							if (_fontDataUrlCache.size >= 2) _fontDataUrlCache.clear();
+							_fontDataUrlCache.set(bk, du);
+						}
+					}
+					if (!du) {
+						const alias = _buildLargeFontLocalAlias(targetFam, cf);
+						if (alias) parts.push(alias);
+						return;
+					}
+					const safeFam = String(targetFam).replace(/['"\\]/g, '');
+					parts.push(`@font-face{font-family:'${safeFam}';src:url("${du}");font-weight:100 900;font-style:normal;}`);
+				};
+				for (const cf of entries) {
+					if (!cf || !cf.family) continue;
+					if (joined.includes(cf.family)) {
+						await embedFont(cf.family, cf);
+					}
+				}
+				/* 高级多语字体（MultiLangFont-zh / ja / en / ko）映射回对应 customFont */
+				if (advEnabled && advCfg && typeof advCfg === 'object') {
+					const langs = ['zh', 'ja', 'ko', 'en', 'other'];
+					for (const lc of langs) {
+						const fam = `MultiLangFont-${lc}`;
+						if (!joined.includes(fam)) continue;
+						const fk = advCfg[lc];
+						if (!fk) continue;
+						const cf = cfMap[fk] || entries.find((c) => c && (c.key === fk || c.family === fk || c.label === fk));
+						if (cf) await embedFont(fam, cf);
+					}
+				}
+			}
+		}
+	} catch (/** @type {any} */ e) { logCatch('domSnapshot', e); }
+
+	return parts.join('\n');
+}
+
+/**
+ * 把 .cover-area::before（如 M3E Cookie-12/Clover 花边光环）物化为真实子节点，
+ * 在 _plan 结束后、_stripIdentifiers 之前调用，既保真又不打乱 src/clone 遍历索引。
+ * @param {any} cloneRoot
+ * @param {any} gcs
+ */
+function _materializeCoverPseudo(cloneRoot, gcs) {
+	try {
+		const coverClone = cloneRoot && cloneRoot.querySelector ? cloneRoot.querySelector('.cover-area') : null;
+		if (!coverClone || !gcs) return;
+		const pcs = gcs(coverClone, '::before');
+		if (!pcs) return;
+		const content = String(pcs.getPropertyValue('content') || '').trim();
+		const display = String(pcs.getPropertyValue('display') || '').trim();
+		const vis = String(pcs.getPropertyValue('visibility') || '').trim();
+		const op = parseFloat(String(pcs.getPropertyValue('opacity') || '1'));
+		const bgImg = String(pcs.getPropertyValue('background-image') || '').trim();
+		const bgCol = String(pcs.getPropertyValue('background-color') || '').trim();
+		if (!content || content === 'none' || content === 'normal' || display === 'none' || vis === 'hidden' || !(op > 0.04)) return;
+		if ((!bgImg || bgImg === 'none') && (!bgCol || bgCol === 'rgba(0, 0, 0, 0)' || bgCol === 'transparent')) return;
+		const span = coverClone.ownerDocument.createElement('span');
+		span.setAttribute('aria-hidden', 'true');
+		const css = cssTextFromComputed(pcs, INLINE_PROPS);
+		span.setAttribute('style', `${css}pointer-events:none;`);
+		coverClone.insertBefore(span, coverClone.firstChild);
+	} catch (/** @type {any} */ e) { logCatch('domSnapshot', e); }
+}
 
 /** @param {string} raw @returns {Promise<string|null>} */
 async function _fetchAsDataUrl(raw) {
@@ -839,8 +1061,52 @@ function _waitFrameStyles(doc, timeoutMs = 3000) {
  * @param {number} cssH
  * @returns {Promise<any>}
  */
+/** 同步源元素属性（id / class / style / data-*）到暂存 iframe 的 html/body */
+/** @param {Element} src @param {Element} dst */
+function _syncElementAttrs(src, dst) {
+	try {
+		const srcNames = new Set();
+		for (const a of [...src.attributes]) {
+			srcNames.add(a.name);
+			if (dst.getAttribute(a.name) !== a.value) dst.setAttribute(a.name, a.value);
+		}
+		for (const a of [...dst.attributes]) {
+			if (!srcNames.has(a.name)) dst.removeAttribute(a.name);
+		}
+	} catch (/** @type {any} */ e) { logCatch('domSnapshot', e); }
+}
+
+/** 计算当前文档样式表签名，样式表未增减时可安全复用已预热的暂存 iframe */
+function _headStyleSignature() {
+	try {
+		const nodes = document.querySelectorAll('link[rel="stylesheet"], style');
+		let sig = String(nodes.length);
+		for (const n of nodes) {
+			if (n.tagName === 'LINK') sig += '|' + (n.getAttribute('href') || '');
+			else sig += '|s:' + (n.id || '') + ':' + (n.textContent ? n.textContent.length : 0);
+		}
+		return sig;
+	} catch { return ''; }
+}
+
 async function _stageInFrame(clone, cssW, cssH) {
 	try {
+		if (_pooledStageTimer) { clearTimeout(_pooledStageTimer); _pooledStageTimer = null; }
+		const headSig = _headStyleSignature();
+		if (_pooledStage && _pooledStage.frame && _pooledStage.frame.isConnected
+			&& _pooledStage.headSig === headSig && _pooledStage.doc && _pooledStage.win) {
+			const { frame, win, doc } = _pooledStage;
+			frame.style.width = `${cssW}px`;
+			frame.style.height = `${cssH}px`;
+			_syncElementAttrs(document.documentElement, doc.documentElement);
+			_syncElementAttrs(document.body, doc.body);
+			doc.body.innerHTML = '';
+			doc.body.appendChild(clone);
+			await new Promise((r) => win.requestAnimationFrame(() => r()));
+			return { frame, win, doc, pooled: true };
+		}
+		_disposePooledStage();
+
 		const frame = document.createElement('iframe');
 		frame.setAttribute('aria-hidden', 'true');
 		frame.setAttribute('tabindex', '-1');
@@ -850,52 +1116,25 @@ async function _stageInFrame(clone, cssW, cssH) {
 		const doc = frame.contentDocument;
 		const win = frame.contentWindow;
 		if (!doc || !win) { frame.remove(); return null; }
-		/* base 用本页 URL —— iframe 里相对路径（字体/图片）要靠它解析。
-		   属性值一律按 HTML 属性转义，不用模板插值直接拼。 */
 		const baseHref = String(location.href).replace(/[&<>"]/g, (c) => /** @type {string} */ (/** @type {Record<string,string>} */ (HTML_ESCAPE)[c]));
 		doc.open();
 		doc.write('<!doctype html><html' + _attrText(document.documentElement) + '>'
 			+ '<head><base href="' + baseHref + '"></head>'
 			+ '<body' + _attrText(document.body) + '></body></html>');
 		doc.close();
-		/* 把页面上的样式整份搬过去（link 同源，走缓存，很快） */
 		for (const node of document.querySelectorAll('link[rel="stylesheet"], style')) {
 			try { doc.head.appendChild(node.cloneNode(true)); } catch (/** @type {any} */ e) { logCatch('domSnapshot', e); }
 		}
-		/* ★★★ 冻结过渡 —— 这条是「类加对了、画面还是空白」的根因。
-		   `getComputedStyle` 读的是**此刻**的值，而 CSS transition 会让「刚加上的类」
-		   从旧值**慢慢**过渡到新值 ⇒ 抓帧读到的是过渡的**起始帧**。
-		   实测：给飞入的行补上 `.active`（本意是让它显形）之后立刻读，
-		   `.line` 的 opacity 是 `0.981617`、`.word` 还是 `0` —— 海报上依然一片空白。
-		   这不是"类没加上"，是"还没到"。过渡只决定"何时到达"，不决定"到达什么"，
-		   对一张静态快照一律关掉即可；顺带把"正好卡在淡出中途的行"也拉到终值。
-		   ★ **只关过渡、不关动画**：动画的当前帧就是真实画面（飞入的旋转图形场靠它转），
-		     关掉反而变样；而过渡永远只是"过程"，没有画面意义。 */
 		try {
 			const freeze = doc.createElement('style');
 			freeze.textContent = '*,*::before,*::after{transition:none !important;transition-delay:0s !important;}';
 			doc.head.appendChild(freeze);
 		} catch (/** @type {any} */ e) { logCatch('domSnapshot', e); }
 		doc.body.appendChild(clone);
-		await _waitFrameStyles(doc, 3000);
-		/* 让布局与字体落定 */
+		await _waitFrameStyles(doc, 2200);
 		await new Promise((r) => win.requestAnimationFrame(() => win.requestAnimationFrame(r)));
-		/* ★ 2026-10-06 排查记录（未修好，故不留改动）：
-		   飞入海报主画面全黑 = 补态加的 `.active` 没能让那一行显形。
-		   已定位到**很窄的一步**：`_plan` 给那一行内联的样式里
-		     `visibility:visible`（说明 `.view-flyin .line.active` 确实生效了）
-		     但 `opacity:0`（`.view-flyin .line.active{opacity:1!important}` 是 (0,3,0)，
-		     本该压过 `.view-flyin .line{opacity:0!important}` 的 (0,2,0)）。
-		   而 `INLINE_PROPS` 含 `opacity`，一旦内联成 0 就被永久冻住（setAttribute 整段替换）⇒ 黑。
-		   已排除：① `HIDE_SELECTORS`（先前"二分"量到的 1265 亮像素其实全是顶栏/底控栏，
-		     不是歌词 —— 这是那次测量的自我更正，详见 207 行注释）；
-		     ② 过渡未走完（在本轮 rAF 之后对 `doc.getAnimations()` 里的 CSSTransition
-		     调 `finish()` 再量，内联值仍是 0）；
-		     ③ viewmode.css 里仅有的两条 `opacity:0!important` 都不该赢。
-		   下一步（一条命令可定）：在暂存 iframe 的 **plan 时刻**，遍历 `doc.styleSheets` 找出
-		   所有「选择器匹配该行且声明了 opacity」的规则，按特异性+顺序排出真正的赢家；
-		     同时打印 `doc.getAnimations()` 的数量。脚本骨架见 scratch/_clone_after_stage.py。 */
-		return { frame, win, doc };
+		_pooledStage = { frame, win, doc, headSig };
+		return { frame, win, doc, pooled: true };
 	} catch (/** @type {any} */ e) {
 		logCatch('domSnapshot', e);
 		return null;
@@ -1012,6 +1251,7 @@ export async function snapshotElement(root, opts = {}) {
 			if (!css) continue;
 			try { el.setAttribute('style', css); } catch (/** @type {any} */ e) { logCatch('domSnapshot', e); }
 		}
+		_materializeCoverPseudo(clone, gcs);
 		stats.plan = undefined;
 		/* 几何对账：源 vs 克隆体，逐对读矩形。见 `_plan` 里 `debugEls` 的说明。 */
 		if (stats.debugEls && stats.debugEls.length) {
@@ -1091,6 +1331,7 @@ export async function snapshotElement(root, opts = {}) {
 
 		const cv = await _replaceCanvases(root, clone, scope, hiddenSrcSet, keepSet);
 		stats.canvases = cv.canvases;
+		stats.okCanvases = cv.ok;
 		stats.blankCanvases = cv.blank;
 		stats.lenCanvas = sizeOf();
 
@@ -1117,14 +1358,14 @@ export async function snapshotElement(root, opts = {}) {
 		stats.fixedLeaks = _describeFixedLeaks(stats.fixed);
 		stats.fixed = undefined;
 
+		const extraFontCss = await _collectSvgFontCss(clone);
+
 		let xml;
 		try { xml = new XMLSerializer().serializeToString(clone); } catch (/** @type {any} */ e) { logCatch('domSnapshot', e); return null; }
 
 		const scale = Math.max(1, Math.min(4, Number(opts.scale) || 2));
-		const svg = svgShell(xml, cssW, cssH, scale);
+		const svg = svgShell(xml, cssW, cssH, scale, extraFontCss);
 		stats.svgLen = svg.length;
-		const img = await _loadSvgImage(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`);
-		if (!img) { logWarn('domSnapshot', 'SVG 光栅化失败（foreignObject 可能被拒）'); return null; }
 
 		const o = outputSize(cssW, cssH, scale);
 		const canvas = document.createElement('canvas');
@@ -1132,8 +1373,13 @@ export async function snapshotElement(root, opts = {}) {
 		canvas.height = o.h;
 		const ctx = canvas.getContext('2d');
 		if (!ctx) return null;
-		ctx.drawImage(img, 0, 0, o.w, o.h);
 
+		/* 始终使用 data:image/svg+xml 加载（Chromium/WebView2 中 blob: URL 的 SVG foreignObject
+		   必然触发 canvas tainted SecurityError，且不能在同一画布上二次回退）。 */
+		const safeSvg = svg.length > 6_000_000 ? svgShell(xml, cssW, cssH, scale) : svg;
+		const img = await _loadSvgImage(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(safeSvg)}`);
+		if (!img) { logWarn('domSnapshot', 'SVG 光栅化失败（foreignObject 可能被拒）'); return null; }
+		ctx.drawImage(img, 0, 0, o.w, o.h);
 		let dataURL;
 		try { dataURL = canvas.toDataURL('image/png'); } catch (/** @type {any} */ e) {
 			/* 被污染 —— 说明有跨域资源没走代理。返回 canvas 无用，直接判失败。 */
@@ -1145,8 +1391,16 @@ export async function snapshotElement(root, opts = {}) {
 		logWarn('domSnapshot', '快照过程中出错：', e && e.message ? e.message : e);
 		return null;
 	} finally {
-		/* 暂存区必须无条件撤掉 */
-		try { staged.frame.remove(); } catch (/** @type {any} */ e) { logCatch('domSnapshot', e); }
+		/* 复用暂存区时清空其 body 释放节点引用，空闲 15s 后自动销毁 iframe */
+		try {
+			if (staged.pooled && staged.doc && staged.doc.body) {
+				staged.doc.body.innerHTML = '';
+				if (_pooledStageTimer) clearTimeout(_pooledStageTimer);
+				_pooledStageTimer = setTimeout(_disposePooledStage, 15000);
+			} else {
+				staged.frame.remove();
+			}
+		} catch (/** @type {any} */ e) { logCatch('domSnapshot', e); }
 	}
 }
 

@@ -50,6 +50,8 @@ export function initDualDeck(primary) {
         deckB = document.createElement('audio');
         deckB.id = 'audioShadow';
         deckB.preload = 'none';
+        deckB.volume = typeof primary.volume === 'number' ? primary.volume : 1;
+        deckB.muted = !!primary.muted;
         deckB.setAttribute('aria-hidden', 'true');
         /* ★ 影子元素不 display:none——部分内核会据此跳过加载；移出视口外即可 */
         deckB.style.position = 'fixed';

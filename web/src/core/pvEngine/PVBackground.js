@@ -140,8 +140,13 @@ export class PVBackground {
    * 3D 深色丝绸波浪与柔光折痕渲染循环 (支持低配模式节流与极简静态渲染)
    */
   _startSilkLoop() {
+    this._paused = false;
     let frameCount = 0;
     const render = () => {
+      if (this._paused) {
+        this.animId = null;
+        return;
+      }
       const isMinimal = typeof document !== 'undefined' && document.body && document.body.classList.contains('perf-minimal');
       const isLow = typeof document !== 'undefined' && document.body && document.body.classList.contains('perf-low');
 
@@ -151,7 +156,7 @@ export class PVBackground {
         if (this._silkTimer) clearTimeout(this._silkTimer);
         this._silkTimer = setTimeout(() => {
           this._silkTimer = null;
-          this.animId = requestAnimationFrame(render);
+          if (!this._paused) this.animId = requestAnimationFrame(render);
         }, 1000);
         return;
       }
@@ -168,6 +173,25 @@ export class PVBackground {
       this.animId = requestAnimationFrame(render);
     };
     this.animId = requestAnimationFrame(render);
+  }
+
+  isSilkRunning() {
+    return !this._paused && Boolean(this.animId || this._silkTimer);
+  }
+
+  pause() {
+    this._paused = true;
+    if (this._silkTimer) { clearTimeout(this._silkTimer); this._silkTimer = null; }
+    if (this.animId) {
+      cancelAnimationFrame(this.animId);
+      this.animId = null;
+    }
+  }
+
+  resume() {
+    if (!this._paused && (this.animId || this._silkTimer)) return;
+    if (!this.ctx || !this.canvas) return;
+    this._startSilkLoop();
   }
 
   _renderSilkFrame(staticOnly = false) {

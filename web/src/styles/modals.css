@@ -1382,15 +1382,23 @@
             color: #fff;
         }
         .lyric-source-close {
-            background: none; border: none;
-            color: rgba(255, 255, 255, 0.6);
-            cursor: pointer; padding: 4px;
-            border-radius: 6px;
-            display: flex; align-items: center; justify-content: center;
+            width: 32px;
+            height: 32px;
+            padding: 0;
+            background: rgba(255, 255, 255, 0.06);
+            border: 1px solid rgba(255, 255, 255, 0.10);
+            color: rgba(255, 255, 255, 0.72);
+            cursor: pointer;
+            border-radius: 50%;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            line-height: 1;
+            flex-shrink: 0;
             transition: var(--t-base);
         }
         .lyric-source-close:hover {
-            background: rgba(255, 255, 255, 0.1);
+            background: rgba(255, 255, 255, 0.14);
             color: #fff;
         }
         .lyric-source-body {
@@ -3363,14 +3371,23 @@
         }
 
         .dw-primary-btn {
-            height: 32px;
-            padding: 0 16px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            min-height: 36px;
+            padding: 8px 18px;
             border-radius: 999px;
             border: 1px solid transparent;
             background: var(--dw-accent);
             color: var(--dw-on-accent);
-            font-size: 12.5px;
+            font-size: 13px;
             font-weight: 700;
+            line-height: 1;
+            text-align: center;
+            vertical-align: middle;
+            white-space: nowrap;
+            box-sizing: border-box;
             cursor: pointer;
             transition: transform 0.15s ease, filter 0.15s ease, background 0.15s ease;
         }
@@ -3387,14 +3404,22 @@
         }
 
         .dw-chip-btn {
-            height: 32px;
-            padding: 0 12px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            min-height: 32px;
+            padding: 6px 13px;
             border-radius: 999px;
             border: 1px solid var(--dw-border);
             background: transparent;
             color: var(--dw-ink-2);
             font-size: 12px;
             font-weight: 600;
+            line-height: 1;
+            text-align: center;
+            vertical-align: middle;
+            box-sizing: border-box;
             cursor: pointer;
             transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
         }
@@ -3974,7 +3999,34 @@
         }
 
         /* ==================== 2026 旗舰新功能样式（动态壁纸 / 调性顺排 / 练歌打分 / MV导出 / 歌词手账 / 共振空间） ==================== */
-        /* 动态壁纸模式：彻底隐藏全部 UI 控件与侧栏/顶栏/底栏/弹窗，仅全屏渲染纯净的歌词/视觉舞台 */
+        /* 动态壁纸模式：彻底隐藏全部 GUI 控件栏/侧栏/顶栏/底栏/弹窗/提示，100% 铺满仅呈现纯净歌词/视觉舞台 */
+        html#ariaRoot.is-wallpaper-mirror,
+        html#ariaRoot.is-wallpaper-mirror body,
+        html#ariaRoot body.aria-wallpaper-mode {
+            width: 100vw !important;
+            height: 100vh !important;
+            margin: 0 !important;
+            padding: 0 !important;
+            border-radius: 0 !important;
+            border: none !important;
+            overflow: hidden !important;
+        }
+        html#ariaRoot.is-wallpaper-mirror body.aria-wallpaper-mode #appTitlebar,
+        html#ariaRoot.is-wallpaper-mirror body.aria-wallpaper-mode #ariaWsRail,
+        html#ariaRoot.is-wallpaper-mirror body.aria-wallpaper-mode #ariaWsBottomBar,
+        html#ariaRoot.is-wallpaper-mirror body.aria-wallpaper-mode #ariaWsSubbar,
+        html#ariaRoot.is-wallpaper-mirror body.aria-wallpaper-mode #ariaWsTopNav,
+        html#ariaRoot.is-wallpaper-mirror body.aria-wallpaper-mode .aria-ws-rail,
+        html#ariaRoot.is-wallpaper-mirror body.aria-wallpaper-mode .aria-ws-bottombar,
+        html#ariaRoot.is-wallpaper-mirror #appTitlebar,
+        html#ariaRoot.is-wallpaper-mirror #welcomeOverlay,
+        html#ariaRoot.is-wallpaper-mirror #ariaOobeOverlay,
+        html#ariaRoot.is-wallpaper-mirror .aria-splash-screen,
+        html#ariaRoot.is-wallpaper-mirror .perf-debug-hud,
+        html#ariaRoot body.aria-wallpaper-mode #appTitlebar,
+        html#ariaRoot body.aria-wallpaper-mode #welcomeOverlay,
+        html#ariaRoot body.aria-wallpaper-mode #ariaOobeOverlay,
+        html#ariaRoot body.aria-wallpaper-mode .perf-debug-hud,
         html#ariaRoot body.aria-wallpaper-mode .aria-ws-rail,
         html#ariaRoot body.aria-wallpaper-mode #ariaCustomTitlebar,
         html#ariaRoot body.aria-wallpaper-mode .aria-custom-titlebar,
@@ -4001,7 +4053,36 @@
         html#ariaRoot body.aria-wallpaper-mode .search-overlay,
         html#ariaRoot body.aria-wallpaper-mode .settings-overlay,
         html#ariaRoot body.aria-wallpaper-mode .favorites-overlay,
-        html#ariaRoot body.aria-wallpaper-mode .view-mode-overlay {
+        html#ariaRoot body.aria-wallpaper-mode .view-mode-overlay,
+        html#ariaRoot body.aria-wallpaper-mode .zen-exit-pill,
+        html#ariaRoot.is-wallpaper-mirror #playlistManagerToggle,
+        html#ariaRoot.is-wallpaper-mirror .plm-toggle,
+        html#ariaRoot.is-wallpaper-mirror #plmPanel,
+        html#ariaRoot.is-wallpaper-mirror .plm-panel,
+        html#ariaRoot.is-wallpaper-mirror #plmMask,
+        html#ariaRoot.is-wallpaper-mirror .plm-mask,
+        html#ariaRoot.is-wallpaper-mirror #bottomCollapseBtn,
+        html#ariaRoot.is-wallpaper-mirror .bottom-collapse-btn,
+        html#ariaRoot body.aria-wallpaper-mode #playlistManagerToggle,
+        html#ariaRoot body.aria-wallpaper-mode .plm-toggle,
+        html#ariaRoot body.aria-wallpaper-mode #plmPanel,
+        html#ariaRoot body.aria-wallpaper-mode .plm-panel,
+        html#ariaRoot body.aria-wallpaper-mode #plmMask,
+        html#ariaRoot body.aria-wallpaper-mode .plm-mask,
+        html#ariaRoot body.aria-wallpaper-mode #bottomCollapseBtn,
+        html#ariaRoot body.aria-wallpaper-mode .bottom-collapse-btn,
+        html#ariaRoot body.aria-wallpaper-mode #zenExitBtn,
+        html#ariaRoot body.aria-wallpaper-mode #eqModalOverlay,
+        html#ariaRoot body.aria-wallpaper-mode #sleepTimerModal,
+        html#ariaRoot body.aria-wallpaper-mode #addToPlaylistOverlay,
+        html#ariaRoot body.aria-wallpaper-mode #shortcutsOverlay,
+        html#ariaRoot body.aria-wallpaper-mode #contextMenu,
+        html#ariaRoot body.aria-wallpaper-mode #ctxSubmenu,
+        html#ariaRoot.is-wallpaper-mirror #aiStatusIndicator,
+        html#ariaRoot.is-wallpaper-mirror .ai-status-indicator,
+        html#ariaRoot body.aria-wallpaper-mode #aiStatusIndicator,
+        html#ariaRoot body.aria-wallpaper-mode .ai-status-indicator,
+        html#ariaRoot body.aria-wallpaper-mode #aiStatusCloseBtn {
             display: none !important;
             opacity: 0 !important;
             pointer-events: none !important;
@@ -4016,9 +4097,24 @@
             bottom: 0 !important;
             width: 100vw !important;
             height: 100vh !important;
-            padding: clamp(24px, 5vh, 56px) clamp(32px, 6vw, 96px) !important;
+            max-width: none !important;
+            padding: 0 !important;
             margin: 0 !important;
             border-radius: 0 !important;
+            border: none !important;
+        }
+
+        html#ariaRoot body.aria-wallpaper-mode .player-container.view-lyrics:not(.preview-player),
+        html#ariaRoot body.aria-wallpaper-mode .player-container.view-cover:not(.preview-player) {
+            padding: clamp(24px, 5vh, 56px) clamp(40px, 7vw, 110px) !important;
+            justify-content: center !important;
+        }
+
+        html#ariaRoot body.aria-wallpaper-mode .lyrics-wrapper,
+        html#ariaRoot body.aria-wallpaper-mode .lyrics-container {
+            width: 100% !important;
+            max-width: none !important;
+            margin: 0 !important;
         }
 
         /* ==================== 本地逐字歌词悬浮进度条 & 原版/本地逐字切换胶囊 ==================== */
@@ -4386,14 +4482,16 @@
         }
 
         .aria-feature-modal {
-            width: min(588px, 94vw);
+            width: min(560px, 94vw);
+            height: auto;
             max-height: min(86vh, 720px);
             display: flex;
             flex-direction: column;
             color: var(--af-ink-1);
-            background: rgba(18, 22, 33, 0.92);
-            border: 1px solid rgba(255, 255, 255, 0.14);
-            box-shadow: 0 24px 64px rgba(0, 0, 0, 0.56);
+            background: var(--aria-glass-bg, rgba(18, 22, 33, 0.92));
+            border: 1px solid var(--aria-glass-border, rgba(255, 255, 255, 0.14));
+            border-radius: var(--aria-radius-xl, 22px);
+            box-shadow: var(--aria-glass-shadow, 0 24px 64px rgba(0, 0, 0, 0.56));
         }
 
         html#ariaRoot[data-aria-mod-mode="light"] .aria-feature-modal,
@@ -4404,11 +4502,19 @@
         }
 
         .aria-feature-modal .search-modal-header {
-            align-items: flex-start;
+            align-items: center;
             justify-content: space-between;
-            padding: 18px 20px 14px;
+            padding: 16px 20px 14px;
             border-bottom: 1px solid var(--af-border);
             gap: 14px;
+        }
+
+        .aria-feature-modal .favorites-title,
+        #desktopWidgetsOverlay .favorites-title {
+            font-size: 18px;
+            font-weight: 700;
+            line-height: 1.28;
+            letter-spacing: -0.015em;
         }
 
         .aria-feat-head-text {
@@ -4565,7 +4671,9 @@
         .aria-seg-btn {
             display: inline-flex;
             align-items: center;
+            justify-content: center;
             gap: 6px;
+            min-height: 30px;
             padding: 6px 12px;
             border-radius: 8px;
             border: none;
@@ -4573,6 +4681,9 @@
             color: var(--af-ink-2);
             font-size: 12px;
             font-weight: 600;
+            line-height: 1;
+            text-align: center;
+            box-sizing: border-box;
             cursor: pointer;
             transition: background 0.16s ease, color 0.16s ease;
         }

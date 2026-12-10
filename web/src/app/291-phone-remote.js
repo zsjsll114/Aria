@@ -336,30 +336,33 @@ async function cmdLoop() {
     }
 }
 
-/* ---------- 启动 ---------- */
+/* ---------- 启动（动态壁纸镜像窗跳过遥控总线） ---------- */
+const IS_WALLPAPER_MIRROR = typeof window !== 'undefined' && /[?&]wallpaper=1(?:&|$)/.test(window.location.search || '');
 
-/* 媒体事件驱动即时推送（比定时器快一个数量级，且窗口切到后台被节流时仍然触发）：
-   手机上「暂停」要立刻变灰，靠 2s 心跳会有明显延迟 */
-if (audio) {
-    ['play', 'pause', 'seeked', 'ended', 'loadedmetadata', 'durationchange'].forEach(ev => {
-        registerAudioListener(ev, () => { push(true); });
-    });
-}
-
-let _idleBeatCount = 0;
-_pushTimer = setInterval(() => {
-    _idleBeatCount++;
-    /* 长时间运行清理 Blink ResourceTiming 缓冲，防止长时间挂载后内存与 DevTools/性能采样膨胀 */
-    if (_idleBeatCount % 30 === 0 && typeof performance !== 'undefined' && typeof performance.clearResourceTimings === 'function') {
-        try { performance.clearResourceTimings(); } catch (_e) { /* ignore */ }
+if (!IS_WALLPAPER_MIRROR) {
+    /* 媒体事件驱动即时推送（比定时器快一个数量级，且窗口切到后台被节流时仍然触发）：
+       手机上「暂停」要立刻变灰，靠 2s 心跳会有明显延迟 */
+    if (audio) {
+        ['play', 'pause', 'seeked', 'ended', 'loadedmetadata', 'durationchange'].forEach(ev => {
+            registerAudioListener(ev, () => { push(true); });
+        });
     }
-    /* 暂停且无状态变化时降频为每 14s 保活，避免后台常驻高频 fetch/JSON 分配 */
-    const isPaused = Boolean(!audio || audio.paused);
-    if (isPaused && _idleBeatCount % 7 !== 0) return;
-    push(false);
-}, PUSH_HEARTBEAT_MS);
-push(true);
-cmdLoop();
-logInfo('phoneRemote', '遥控器总线已接线（/api/remote）');
+
+    let _idleBeatCount = 0;
+    _pushTimer = setInterval(() => {
+        _idleBeatCount++;
+        /* 长时间运行清理 Blink ResourceTiming 缓冲，防止长时间挂载后内存与 DevTools/性能采样膨胀 */
+        if (_idleBeatCount % 30 === 0 && typeof performance !== 'undefined' && typeof performance.clearResourceTimings === 'function') {
+            try { performance.clearResourceTimings(); } catch (_e) { /* ignore */ }
+        }
+        /* 暂停且无状态变化时降频为每 14s 保活，避免后台常驻高频 fetch/JSON 分配 */
+        const isPaused = Boolean(!audio || audio.paused);
+        if (isPaused && _idleBeatCount % 7 !== 0) return;
+        push(false);
+    }, PUSH_HEARTBEAT_MS);
+    push(true);
+    cmdLoop();
+    logInfo('phoneRemote', '遥控器总线已接线（/api/remote）');
+}
 
 export { buildPayload, execCmd, BUS };

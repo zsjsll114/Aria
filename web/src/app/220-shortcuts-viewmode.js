@@ -20,7 +20,7 @@ import { cleanupWordCloud, updateLyricsHighlight, updateWordcloudCamera } from '
 import { syncMobilePageState, updateMobileLyricPreview } from './60-mobile-dual-page.js';
 import { togglePlayPause } from './65-playback-position.js';
 import { cyclePlayMode, playModeIcons } from './75-play-mode.js';
-import { applyPreservesPitch, downloadCurrentSong } from './85-rate-download.js';
+import { applyPlaybackRate, applyPreservesPitch, downloadCurrentSong } from './85-rate-download.js';
 import { openEqPanel } from './90-eq.js';
 import { nextTrack, prevTrack } from './95-track-loading.js';
 import { saveFavorites } from './120-search-results.js';
@@ -34,6 +34,7 @@ import { registerAudioListener, onRoleSwap } from '../core/dualDeck.js';
 import { bindProgressHoverTip, calcProgressPercent, hideProgressTimeTip, showProgressTimeTip } from '../core/progressPreview.js';
 import { bindDropdownToggle, ensureDropdownDocClose, mountDropdown, syncDropdownSelection } from '../ui/settingsPrimitives.js';
 import { t } from '../core/i18n.js';
+import { syncBackgroundThrottle } from '../core/backgroundThrottle.js';
 
 /* 快捷键录制 */
 globalThis.recordingShortcut = null;
@@ -527,6 +528,50 @@ document.getElementById('setAutoDetectPerf')?.addEventListener('click', async ()
             }
             if (initialDebugOn && typeof Aria !== 'undefined' && typeof Aria.__setPerfDebugHud === 'function') {
                 Aria.__setPerfDebugHud(true);
+            }
+
+            /* ★「失焦即深度休眠（单屏/游戏省电）」开关（持久化到 appSettings.interface.bgHibernateOnBlur） */
+            const blurHibernateBtn = document.getElementById('setBgHibernateOnBlur');
+            const initialBlurHibernate = Boolean(appSettings && appSettings.interface && appSettings.interface.bgHibernateOnBlur);
+            if (blurHibernateBtn) {
+                blurHibernateBtn.classList.toggle('on', initialBlurHibernate);
+                if (!blurHibernateBtn.dataset.bound) {
+                    blurHibernateBtn.dataset.bound = '1';
+                    blurHibernateBtn.addEventListener('click', () => {
+                        const next = !blurHibernateBtn.classList.contains('on');
+                        blurHibernateBtn.classList.toggle('on', next);
+                        if (!appSettings.interface) appSettings.interface = {};
+                        appSettings.interface.bgHibernateOnBlur = next;
+                        saveSettings();
+                        syncBackgroundThrottle('prefs-updated');
+                        showSettingsHint(next ? '已开启失焦即深度休眠' : '已关闭失焦即深度休眠');
+                    });
+                }
+            }
+
+            /* ★「全屏游戏时自动隐藏桌面歌词」开关（持久化到 appSettings.interface.gameAutoHideOverlays，联动 Rust Win32 检测） */
+            const gameAutoHideBtn = document.getElementById('setGameAutoHideOverlays');
+            const initialGameAutoHide = Boolean(appSettings && appSettings.interface && appSettings.interface.gameAutoHideOverlays);
+            if (gameAutoHideBtn) {
+                gameAutoHideBtn.classList.toggle('on', initialGameAutoHide);
+                if (!gameAutoHideBtn.dataset.bound) {
+                    gameAutoHideBtn.dataset.bound = '1';
+                    gameAutoHideBtn.addEventListener('click', () => {
+                        const next = !gameAutoHideBtn.classList.contains('on');
+                        gameAutoHideBtn.classList.toggle('on', next);
+                        if (!appSettings.interface) appSettings.interface = {};
+                        appSettings.interface.gameAutoHideOverlays = next;
+                        saveSettings();
+                        try {
+                            const TA = typeof window !== 'undefined' ? window.__TAURI__ : null;
+                            const invoke = TA && TA.core && typeof TA.core.invoke === 'function' ? TA.core.invoke.bind(TA.core) : null;
+                            if (invoke) invoke('set_game_auto_hide_overlays', { enabled: next }).catch((e) => logCatch('shortcutsViewmode', e));
+                        } catch (e) {
+                            logCatch('shortcutsViewmode', e);
+                        }
+                        showSettingsHint(next ? '已开启全屏游戏自动隐藏桌面歌词' : '已关闭全屏游戏自动隐藏桌面歌词');
+                    });
+                }
             }
 
             /* ★「视觉开销」手动微调：渲染缩放 + 各模式特效开关 */
@@ -1164,10 +1209,16 @@ setTimeout(() => { if (typeof flyinAutoScaleFont === 'function') flyinAutoScaleF
                 liveModeCards.forEach(card => {
                     card.classList.toggle('active', card.dataset.mode === mode);
                 });
-                /* 保存偏好（仅变化时落盘，避免每次切模式无谓同步 I/O） */
-                if (lastSavedViewMode !== mode) {
-                    lastSavedViewMode = mode;
-                    try { localStorage.setItem('player_view_mode', mode); } catch (e) { logCatch('shortcutsViewmode', e); }
+                /* 保存偏好（仅变化时落盘，避免每次切模式无谓同步 I/O；壁纸镜像窗不覆写用户偏好） */
+                const isWallpaperMirror = typeof window !== 'undefined' && /[?&]wallpaper=1(?:&|$)/.test(window.location.search || '');
+                if (!isWallpaperMirror) {
+                    if (lastSavedViewMode !== mode) {
+                        lastSavedViewMode = mode;
+                        try { localStorage.setItem('player_view_mode', mode); } catch (e) { logCatch('shortcutsViewmode', e); }
+                    }
+                    try {
+                        window.dispatchEvent(new CustomEvent('aria:viewmode-change', { detail: { mode } }));
+                    } catch (e) { logCatch('shortcutsViewmode', e); }
                 }
             }
 
@@ -1530,7 +1581,7 @@ setTimeout(() => { if (typeof flyinAutoScaleFont === 'function') flyinAutoScaleF
                 speedSubmenu.querySelectorAll('.speed-option[data-speed]').forEach(opt => {
                     opt?.addEventListener('click', () => {
                         const spd = parseFloat(opt.dataset.speed);
-                        audio.playbackRate = spd;
+                        applyPlaybackRate(spd);
                         if (bottomSpeedValue) bottomSpeedValue.textContent = spd + 'x';
                         speedSubmenu.querySelectorAll('.speed-option[data-speed]').forEach(o => o.classList.remove('active'));
                         opt.classList.add('active');
@@ -1757,6 +1808,7 @@ setTimeout(() => { if (typeof flyinAutoScaleFont === 'function') flyinAutoScaleF
                 if (typeof updateVolume === 'function') {
                     updateVolume(nextPct);
                 } else {
+                    globalThis.volume = nextPct;
                     audio.muted = nextPct <= 0;
                     audio.volume = volumePercentToGain(nextPct);
                 }

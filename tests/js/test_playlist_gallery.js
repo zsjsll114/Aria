@@ -7,13 +7,18 @@ import {
   computeCardTilt,
   computeVinylStageSlots,
   countGalleryCategories,
+  createStageCrownController,
   extractPreviewTracks,
   filterGalleryItems,
   lerpRgb,
   normalizeAuraRgb,
+  normalizeCrownWheelDelta,
   normalizeGalleryDensity,
   normalizeGalleryFilter,
   normalizeGalleryViewStyle,
+  normalizeSongViewStyle,
+  loadSongViewPrefs,
+  saveSongViewPrefs,
   parseCssRgbTuple,
   pickDeterministicRgb,
   rgbTupleToCssVar,
@@ -156,6 +161,49 @@ describe('playlistGallery 3D tilt & vinyl stage geometry', () => {
     assert.equal(stepStageIndex(2, 1, 5), 3);
     assert.equal(stepStageIndex(4, 2, 5), 4);
   });
+
+  it('interpolates continuous float positions smoothly for Digital Crown scrolling', () => {
+    const mid = computeVinylStageSlots(10, 4.5, 3);
+    assert.equal(mid.length, 10);
+    /* 4.5 正居中于 4 和 5 之间，二者应完全镜像对称且同时平滑靠近中心 */
+    assert.equal(mid[4].tx, -mid[5].tx);
+    assert.equal(mid[4].ry, -mid[5].ry);
+    assert.equal(mid[4].tz, mid[5].tz);
+    assert.ok(Math.abs(mid[4].tx) > 90 && Math.abs(mid[4].tx) < 120);
+    assert.equal(mid[0].visible, false);
+    assert.equal(mid[9].visible, false);
+  });
+
+  it('accumulates continuous wheel impulses without 150ms lock and clamps rubber-band', () => {
+    const origRaf = globalThis.requestAnimationFrame;
+    const origCancel = globalThis.cancelAnimationFrame;
+    globalThis.requestAnimationFrame = () => 1;
+    globalThis.cancelAnimationFrame = () => {};
+    try {
+      const crown = createStageCrownController({
+        count: 40,
+        initialIndex: 0,
+        onFrame: () => {},
+      });
+      /* 快速连续滚动 6 格（每次间隔仅 25ms），绝不因锁死丢步，目标应连续推进 >= 6 */
+      let t = 1000;
+      for (let i = 0; i < 6; i++) {
+        crown.feedWheel(100, t);
+        t += 25;
+      }
+      assert.ok(crown.getTarget() >= 6, `expected continuous accumulation >= 6, got ${crown.getTarget()}`);
+      /* 左边界反向超出应有橡皮筋限幅（不跌破 -0.35） */
+      crown.goTo(0, true);
+      crown.feedWheel(-300, t + 300);
+      assert.ok(crown.getTarget() < 0 && crown.getTarget() >= -0.35);
+      /* 滚轮单位归一化：行模式 deltaMode=1 换算为像素 */
+      assert.equal(normalizeCrownWheelDelta({ deltaX: 0, deltaY: 3, deltaMode: 1 }), 96);
+      crown.destroy();
+    } finally {
+      globalThis.requestAnimationFrame = origRaf;
+      globalThis.cancelAnimationFrame = origCancel;
+    }
+  });
 });
 
 describe('playlistGallery chromatic aura sampling', () => {
@@ -237,5 +285,38 @@ describe('playlistDetailShell pure helpers', () => {
 
     // Invalid dims -> safe identity fallback
     assert.deepEqual(computeCoverCropUv(0, 1080, 1920, 1080), { scaleX: 1, scaleY: 1, offsetX: 0, offsetY: 0 });
+  });
+
+  it('normalizes and persists song gallery view preferences (list / lattice / stage / classic)', () => {
+    assert.equal(normalizeSongViewStyle('lattice'), 'lattice');
+    assert.equal(normalizeSongViewStyle('STAGE'), 'stage');
+    assert.equal(normalizeSongViewStyle('classic'), 'classic');
+    assert.equal(normalizeSongViewStyle('grid'), 'classic');
+    assert.equal(normalizeSongViewStyle('list'), 'list');
+    assert.equal(normalizeSongViewStyle('unknown'), 'list');
+
+    const store = new Map();
+    const prevLs = globalThis.localStorage;
+    try {
+      globalThis.localStorage = {
+        getItem: (k) => (store.has(k) ? store.get(k) : null),
+        setItem: (k, v) => store.set(k, String(v)),
+      };
+      // Default without storage
+      assert.deepEqual(loadSongViewPrefs(), { viewStyle: 'list', density: 'cozy' });
+      // Legacy aria_song_view='1' upgrades cleanly to classic grid
+      store.set('aria_song_view', '1');
+      assert.equal(loadSongViewPrefs().viewStyle, 'classic');
+      // Save stage + poster
+      const saved = saveSongViewPrefs({ viewStyle: 'stage', density: 'poster' });
+      assert.deepEqual(saved, { viewStyle: 'stage', density: 'poster' });
+      assert.deepEqual(loadSongViewPrefs(), { viewStyle: 'stage', density: 'poster' });
+      assert.equal(store.get('aria_song_view'), '1');
+      // Save list clears legacy grid flag
+      saveSongViewPrefs({ viewStyle: 'list' });
+      assert.equal(store.get('aria_song_view'), '0');
+    } finally {
+      globalThis.localStorage = prevLs;
+    }
   });
 });

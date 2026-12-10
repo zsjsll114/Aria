@@ -10,12 +10,15 @@
  * ============================================================ */
 
 export const PLAYLIST_VIEW_STYLES = /** @type {const} */ (['lattice', 'stage', 'classic']);
+export const SONG_VIEW_STYLES = /** @type {const} */ (['list', 'lattice', 'stage', 'classic']);
 export const PLAYLIST_DENSITIES = /** @type {const} */ (['compact', 'cozy', 'poster']);
 export const PLAYLIST_FILTERS = /** @type {const} */ (['all', 'mine', 'cloud', 'quick']);
 
 const PREFS_STORAGE_KEY = 'aria_pl_gallery_prefs_v1';
+const SONG_PREFS_STORAGE_KEY = 'aria_song_gallery_prefs_v1';
 
 /** @typedef {'lattice'|'stage'|'classic'} GalleryViewStyle */
+/** @typedef {'list'|'lattice'|'stage'|'classic'} SongViewStyle */
 /** @typedef {'compact'|'cozy'|'poster'} GalleryDensity */
 /** @typedef {'all'|'mine'|'cloud'|'quick'} GalleryFilter */
 /** @typedef {[number, number, number]} RgbTuple */
@@ -151,6 +154,72 @@ export function saveGalleryPrefs(patch) {
     if (g.appSettings && g.appSettings.interface) {
       g.appSettings.interface.playlistViewStyle = next.viewStyle;
       g.appSettings.interface.playlistDensity = next.density;
+    }
+  } catch { /* 非运行时环境忽略 */ }
+  return next;
+}
+
+/**
+ * 规范化歌曲列表视图模式（兼容旧版 'grid' → 'classic'）
+ * @param {any} value
+ * @returns {SongViewStyle}
+ */
+export function normalizeSongViewStyle(value) {
+  const s = String(value || '').trim().toLowerCase();
+  if (s === 'lattice' || s === 'stage' || s === 'classic' || s === 'list') return s;
+  if (s === 'grid') return 'classic';
+  return 'list';
+}
+
+/**
+ * 读取持久化的歌曲列表视图偏好（光影晶格 / 封面展台 / 经典宫格 / 列表 + 三档密度）
+ * @returns {{ viewStyle: SongViewStyle, density: GalleryDensity }}
+ */
+export function loadSongViewPrefs() {
+  /** @type {any} */
+  let raw = null;
+  let legacyGrid = false;
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const text = localStorage.getItem(SONG_PREFS_STORAGE_KEY);
+      if (text) raw = JSON.parse(text);
+      else legacyGrid = localStorage.getItem('aria_song_view') === '1';
+    }
+  } catch { /* 隐私模式或解析失败时回退默认值 */ }
+  const iface = (typeof globalThis !== 'undefined' && /** @type {any} */ (globalThis).appSettings?.interface) || null;
+  const fallbackStyle = legacyGrid ? 'classic' : 'list';
+  return {
+    viewStyle: normalizeSongViewStyle(raw?.viewStyle ?? iface?.songViewStyle ?? fallbackStyle),
+    density: normalizeGalleryDensity(raw?.density ?? iface?.songViewDensity ?? 'cozy'),
+  };
+}
+
+/**
+ * 保存歌曲列表视图偏好（localStorage + appSettings.interface 同步）
+ * @param {{ viewStyle?: SongViewStyle, density?: GalleryDensity }} patch
+ * @returns {{ viewStyle: SongViewStyle, density: GalleryDensity }}
+ */
+export function saveSongViewPrefs(patch) {
+  const prev = loadSongViewPrefs();
+  const next = {
+    viewStyle: patch.viewStyle !== undefined ? normalizeSongViewStyle(patch.viewStyle) : prev.viewStyle,
+    density: patch.density !== undefined ? normalizeGalleryDensity(patch.density) : prev.density,
+  };
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(SONG_PREFS_STORAGE_KEY, JSON.stringify(next));
+      localStorage.setItem('aria_song_view', next.viewStyle === 'list' ? '0' : '1');
+    }
+  } catch { /* 隐私模式忽略写失败 */ }
+  try {
+    const g = /** @type {any} */ (globalThis);
+    if (g.appSettings && g.appSettings.interface) {
+      g.appSettings.interface.songViewStyle = next.viewStyle;
+      g.appSettings.interface.songViewDensity = next.density;
+    }
+    if (g.Aria) {
+      g.Aria.__songView = next.viewStyle === 'list' ? 'list' : 'grid';
+      g.Aria.__songGalleryView = next.viewStyle;
     }
   } catch { /* 非运行时环境忽略 */ }
   return next;
@@ -488,6 +557,8 @@ export function stepStageIndex(current, delta, count) {
 
 /**
  * 计算 Aria 弧形 3D 唱片展台（Arc Vinyl Stage）的每个槽位空间几何
+ * 支持连续浮点 position（供 Apple Watch 表冠式无停顿滚轮动画直接驱动），
+ * 当 position 为整数时与历史离散槽位完全一致。
  * @param {number} count
  * @param {number} activeIndex
  * @param {number} [maxVisibleSide=3]
@@ -496,14 +567,16 @@ export function stepStageIndex(current, delta, count) {
 export function computeVinylStageSlots(count, activeIndex, maxVisibleSide = 3) {
   const n = Math.max(0, Math.floor(Number(count) || 0));
   if (n === 0) return [];
-  const center = clampStageIndex(activeIndex, n);
+  const rawPos = Number(activeIndex);
+  const center = Number.isFinite(rawPos) ? Math.max(-0.45, Math.min(n - 1 + 0.45, rawPos)) : 0;
   const sideCap = Math.max(1, Math.floor(Number(maxVisibleSide) || 3));
+  const fadeMargin = 0.65;
   /** @type {VinylStageSlot[]} */
   const slots = [];
   for (let i = 0; i < n; i++) {
     const offset = i - center;
     const abs = Math.abs(offset);
-    if (abs > sideCap) {
+    if (abs > sideCap + fadeMargin) {
       slots.push({
         index: i,
         offset,
@@ -518,7 +591,7 @@ export function computeVinylStageSlots(count, activeIndex, maxVisibleSide = 3) {
       });
       continue;
     }
-    if (offset === 0) {
+    if (abs < 1e-4) {
       slots.push({
         index: i,
         offset: 0,
@@ -534,27 +607,411 @@ export function computeVinylStageSlots(count, activeIndex, maxVisibleSide = 3) {
       continue;
     }
     const sign = offset > 0 ? 1 : -1;
-    /* 递减弧面步距：去除黑胶占位后首步更紧凑，侧翼卡片呈弧形展台层叠 */
-    const dist = abs === 1 ? 204 : (204 + (abs - 1) * 112);
-    const tx = sign * dist;
-    const tz = -(44 + abs * 42);
-    const ry = -sign * Math.min(44, 24 + abs * 8);
-    const scale = Number(Math.max(0.68, 1 - abs * 0.11).toFixed(3));
-    const opacity = Number(Math.max(0.28, 1 - abs * 0.22).toFixed(3));
+    let tx;
+    let tz;
+    let ry;
+    let scale;
+    let opacity;
+    if (abs < 1) {
+      /* 中心到第 1 翼槽位连续平滑过渡：tx 线性匀速防表冠顿挫，tz/ry 用 smoothstep 柔化入场 */
+      const sm = abs * abs * (3 - 2 * abs);
+      tx = Number((sign * 204 * abs).toFixed(2));
+      tz = Number((64 + (-86 - 64) * sm).toFixed(2));
+      ry = Number((-sign * 32 * sm).toFixed(2));
+      scale = Number((1 - 0.11 * abs).toFixed(3));
+      opacity = Number((1 - 0.22 * abs).toFixed(3));
+    } else {
+      const dist = 204 + (abs - 1) * 112;
+      tx = Number((sign * dist).toFixed(2));
+      tz = Number((-(44 + abs * 42)).toFixed(2));
+      ry = Number((-sign * Math.min(44, 24 + abs * 8)).toFixed(2));
+      scale = Number(Math.max(0.66, 1 - abs * 0.11).toFixed(3));
+      const baseOp = Math.max(0.28, 1 - Math.min(abs, sideCap) * 0.22);
+      const edgeFade = abs > sideCap ? Math.max(0, 1 - (abs - sideCap) / fadeMargin) : 1;
+      opacity = Number((baseOp * edgeFade).toFixed(3));
+    }
     slots.push({
       index: i,
       offset,
       visible: true,
-      isCenter: false,
+      isCenter: abs < 0.45,
       tx,
       tz,
       ry,
       scale,
       opacity,
-      zIndex: 30 - abs,
+      zIndex: Math.max(1, Math.round(30 - abs * 2)),
     });
   }
   return slots;
+}
+
+/**
+ * 将鼠标滚轮 / 触控板事件归一化为横向等效像素增量
+ * @param {WheelEvent|{ deltaX?: number, deltaY?: number, deltaMode?: number }} e
+ * @returns {number}
+ */
+export function normalizeCrownWheelDelta(e) {
+  if (!e) return 0;
+  const dx = Number(e.deltaX) || 0;
+  const dy = Number(e.deltaY) || 0;
+  const raw = Math.abs(dx) > Math.abs(dy) ? dx : dy;
+  if (!Number.isFinite(raw) || Math.abs(raw) < 0.5) return 0;
+  if (e.deltaMode === 1) return raw * 32;
+  if (e.deltaMode === 2) return raw * 240;
+  return raw;
+}
+
+/**
+ * 边界橡皮筋阻尼（仿 Apple Watch 表冠滚动到尽头的柔弹反馈）
+ * @param {number} value
+ * @param {number} maxIdx
+ * @param {number} [limit=0.34]
+ * @returns {number}
+ */
+function applyCrownRubberBand(value, maxIdx, limit = 0.34) {
+  if (value < 0) {
+    const over = -value;
+    return -limit * (1 - 1 / (1 + over * 2.4));
+  }
+  if (value > maxIdx) {
+    const over = value - maxIdx;
+    return maxIdx + limit * (1 - 1 / (1 + over * 2.4));
+  }
+  return value;
+}
+
+/**
+ * 创建 Apple Watch 表冠式连续旋转控制器（无 150ms 滚轮锁死 + 临界阻尼弹簧 + 自动磁吸停靠）
+ * @param {{
+ *   count: number,
+ *   initialIndex?: number,
+ *   onFrame: (pos: number, nearestIndex: number, rolling: boolean) => void,
+ *   onIndexChange?: (nearestIndex: number) => void,
+ *   onSettle?: (finalIndex: number) => void,
+ *   reducedMotion?: () => boolean,
+ * }} opts
+ */
+export function createStageCrownController(opts) {
+  const total = Math.max(0, Math.floor(Number(opts?.count) || 0));
+  const maxIdx = Math.max(0, total - 1);
+  let pos = clampStageIndex(opts?.initialIndex || 0, total);
+  let targetPos = pos;
+  let vel = 0;
+  let nearestIdx = pos;
+  let rafId = 0;
+  let lastTs = 0;
+  let rolling = false;
+  let destroyed = false;
+
+  /** @type {ReturnType<typeof setTimeout>|null} */
+  let snapTimer = null;
+  let lastWheelAt = 0;
+  let lastWheelSign = 0;
+  let spinEnergy = 0;
+
+  /* 拖动状态 */
+  let dragging = false;
+  let dragStartX = 0;
+  let dragStartPos = 0;
+  let dragLastX = 0;
+  let dragLastAt = 0;
+  let dragVelCardsPerSec = 0;
+
+  const clearSnapTimer = () => {
+    if (snapTimer) { clearTimeout(snapTimer); snapTimer = null; }
+  };
+
+  const emitNearestIfChanged = () => {
+    const nextNearest = clampStageIndex(Math.round(pos), total);
+    if (nextNearest !== nearestIdx) {
+      nearestIdx = nextNearest;
+      opts?.onIndexChange?.(nearestIdx);
+    }
+    return nearestIdx;
+  };
+
+  const stopLoop = () => {
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+    lastTs = 0;
+  };
+
+  const finishSettle = () => {
+    stopLoop();
+    const finalIdx = clampStageIndex(Math.round(targetPos), total);
+    pos = finalIdx;
+    targetPos = finalIdx;
+    vel = 0;
+    rolling = false;
+    emitNearestIfChanged();
+    opts?.onFrame?.(pos, nearestIdx, false);
+    opts?.onSettle?.(finalIdx);
+  };
+
+  const tick = (/** @type {number} */ ts) => {
+    if (destroyed) return;
+    rafId = 0;
+    if (dragging) return;
+    const dt = lastTs > 0 ? Math.max(0.004, Math.min(0.04, (ts - lastTs) / 1000)) : (1 / 60);
+    lastTs = ts;
+
+    if (opts?.reducedMotion?.()) {
+      finishSettle();
+      return;
+    }
+
+    /* 临界近阻尼弹簧（ζ ≈ 0.93）：跟手迅捷、无回弹晃眼、停靠干脆利落 */
+    const stiffness = 185;
+    const damping = 25.4;
+    const accel = (targetPos - pos) * stiffness - vel * damping;
+    vel += accel * dt;
+    pos += vel * dt;
+
+    emitNearestIfChanged();
+    opts?.onFrame?.(pos, nearestIdx, true);
+
+    const settled = !snapTimer
+      && targetPos >= 0
+      && targetPos <= maxIdx
+      && Math.abs(targetPos - pos) < 0.008
+      && Math.abs(vel) < 0.015;
+
+    if (settled) {
+      finishSettle();
+      return;
+    }
+    rafId = requestAnimationFrame(tick);
+  };
+
+  const ensureLoop = () => {
+    if (destroyed || dragging) return;
+    if (!rolling) rolling = true;
+    if (!rafId) {
+      lastTs = 0;
+      rafId = requestAnimationFrame(tick);
+    }
+  };
+
+  const scheduleSnap = (delayMs = 115) => {
+    clearSnapTimer();
+    snapTimer = setTimeout(() => {
+      snapTimer = null;
+      if (destroyed || dragging) return;
+      targetPos = clampStageIndex(Math.round(targetPos), total);
+      ensureLoop();
+    }, delayMs);
+  };
+
+  /**
+   * 推送一次滚轮或触控板增量（连续滚动绝不丢帧、不锁死）
+   * @param {number} deltaPx
+   * @param {number} [nowMs]
+   */
+  const feedWheel = (deltaPx, nowMs = Date.now()) => {
+    if (destroyed || total <= 1 || !Number.isFinite(deltaPx) || Math.abs(deltaPx) < 0.5) return;
+    const sign = deltaPx > 0 ? 1 : -1;
+    const dt = lastWheelAt > 0 ? (nowMs - lastWheelAt) : 999;
+
+    if (sign !== lastWheelSign && lastWheelSign !== 0) {
+      /* 反向旋转：立即卸掉旧方向惯性并从当前可视位置折返，跟手零拖泥带水 */
+      spinEnergy = 0;
+      vel *= 0.18;
+      targetPos = pos;
+    } else if (dt < 165) {
+      /* 连续快速旋转表冠：柔和递增转速倍率（1.0x -> 1.55x），轻松飞掠数十个歌单 */
+      spinEnergy = Math.min(0.55, spinEnergy + 0.09);
+    } else {
+      spinEnergy = Math.max(0, spinEnergy * 0.35);
+    }
+    lastWheelAt = nowMs;
+    lastWheelSign = sign;
+
+    const absPx = Math.abs(deltaPx);
+    let step;
+    if (dt >= 175 && absPx >= 60 && absPx <= 180) {
+      /* 单格鼠标滚轮轻拨：精准推进整 1 格 */
+      step = sign * 1;
+    } else {
+      /* 连续旋转 / 触控板细腻滚动：线性比例 + 连续表冠加速 */
+      step = (deltaPx / 100) * (1 + spinEnergy);
+    }
+
+    const rawNext = targetPos + step;
+    targetPos = applyCrownRubberBand(rawNext, maxIdx, 0.34);
+    ensureLoop();
+    scheduleSnap(115);
+  };
+
+  /**
+   * 直接跳到指定索引（点击左右箭头 / 侧边封面 / 底部缩略图 / 键盘方向键）
+   * @param {number} nextIdx
+   * @param {boolean} [instant=false]
+   */
+  const goTo = (nextIdx, instant = false) => {
+    if (destroyed || total <= 0) return;
+    clearSnapTimer();
+    spinEnergy = 0;
+    const clamped = clampStageIndex(nextIdx, total);
+    targetPos = clamped;
+    if (instant || opts?.reducedMotion?.()) {
+      finishSettle();
+      return;
+    }
+    if (Math.abs(clamped - pos) < 0.001 && Math.abs(vel) < 0.002) {
+      finishSettle();
+      return;
+    }
+    ensureLoop();
+  };
+
+  /**
+   * 相对当前目标步进（连续按键/连点支持叠加不丢步）
+   * @param {number} delta
+   */
+  const stepBy = (delta) => {
+    const base = Math.round(targetPos);
+    goTo(base + (Number(delta) || 0), false);
+  };
+
+  const beginDrag = (/** @type {number} */ clientX, /** @type {number} */ nowMs = Date.now()) => {
+    if (destroyed || total <= 1) return;
+    clearSnapTimer();
+    stopLoop();
+    dragging = true;
+    rolling = true;
+    dragStartX = clientX;
+    dragStartPos = pos;
+    dragLastX = clientX;
+    dragLastAt = nowMs;
+    dragVelCardsPerSec = 0;
+    vel = 0;
+  };
+
+  const moveDrag = (/** @type {number} */ clientX, /** @type {number} */ nowMs = Date.now()) => {
+    if (!dragging || destroyed) return;
+    const dt = Math.max(0.006, (nowMs - dragLastAt) / 1000);
+    const deltaCards = -(clientX - dragLastX) / 185;
+    dragVelCardsPerSec = dragVelCardsPerSec * 0.55 + (deltaCards / dt) * 0.45;
+    dragLastX = clientX;
+    dragLastAt = nowMs;
+    const raw = dragStartPos - (clientX - dragStartX) / 185;
+    pos = applyCrownRubberBand(raw, maxIdx, 0.34);
+    targetPos = pos;
+    emitNearestIfChanged();
+    opts?.onFrame?.(pos, nearestIdx, true);
+  };
+
+  const endDrag = () => {
+    if (!dragging || destroyed) return;
+    dragging = false;
+    const projected = pos + dragVelCardsPerSec * 0.14;
+    vel = Math.max(-14, Math.min(14, dragVelCardsPerSec * 0.72));
+    targetPos = clampStageIndex(Math.round(projected), total);
+    ensureLoop();
+  };
+
+  const destroy = () => {
+    destroyed = true;
+    dragging = false;
+    clearSnapTimer();
+    stopLoop();
+  };
+
+  return {
+    feedWheel,
+    goTo,
+    stepBy,
+    beginDrag,
+    moveDrag,
+    endDrag,
+    destroy,
+    getPosition: () => pos,
+    getTarget: () => targetPos,
+    getIndex: () => nearestIdx,
+    isRolling: () => rolling,
+  };
+}
+
+/**
+ * 同步底部横向歌单缩略条滚动位置：所有歌单完整展示，当前焦点自动平滑居中，不再截断丢焦点
+ * @param {HTMLElement|null} railEl
+ * @param {number} floatPos
+ * @param {number} activeIdx
+ * @param {HTMLElement[]} [cachedDots]
+ * @param {boolean} [updateActiveClass=true]
+ */
+/** @type {WeakMap<HTMLElement, { len: number, clientW: number, maxScroll: number, centers: number[], lastActive: number }>} */
+const _railMetricsCache = new WeakMap();
+
+/**
+ * 同步底部可横向滚动的展台缩略胶片条：
+ *  - 热路径（updateActiveClass=false，60fps 表冠滚动中）复用缓存几何，零同步布局回流；
+ *  - 索引变化时仅 O(1) 切换旧/新激活态，避免大歌单逐帧扫描数百个缩略图节点。
+ *
+ * @param {HTMLElement | null} railEl
+ * @param {number} floatPos
+ * @param {number} activeIdx
+ * @param {HTMLElement[]} [cachedDots]
+ * @param {boolean} [updateActiveClass=true]
+ */
+export function syncStageRailScroll(railEl, floatPos, activeIdx, cachedDots, updateActiveClass = true) {
+  if (!railEl) return;
+  const dots = Array.isArray(cachedDots) && cachedDots.length
+    ? cachedDots
+    : /** @type {HTMLElement[]} */ (Array.from(railEl.querySelectorAll('.pl-stage-dot')));
+  if (!dots.length) return;
+
+  let metrics = _railMetricsCache.get(railEl);
+
+  if (updateActiveClass) {
+    if (metrics && metrics.len === dots.length && metrics.lastActive >= 0 && metrics.lastActive < dots.length) {
+      if (metrics.lastActive !== activeIdx) {
+        dots[metrics.lastActive].classList.remove('is-active');
+        dots[metrics.lastActive].setAttribute('aria-selected', 'false');
+      }
+      const nextDot = dots[activeIdx];
+      if (nextDot) {
+        nextDot.classList.add('is-active');
+        nextDot.setAttribute('aria-selected', 'true');
+      }
+    } else {
+      for (let i = 0; i < dots.length; i++) {
+        const isAct = i === activeIdx;
+        dots[i].classList.toggle('is-active', isAct);
+        dots[i].setAttribute('aria-selected', isAct ? 'true' : 'false');
+      }
+    }
+  }
+
+  /* 仅在首次挂载、条目数变化或结算重绘时量测一次几何，60fps 滚动中零强制 Layout */
+  if (!metrics || metrics.len !== dots.length || (updateActiveClass && metrics.clientW <= 0)) {
+    const clientW = railEl.clientWidth;
+    const scrollW = railEl.scrollWidth;
+    const maxScroll = Math.max(0, scrollW - clientW);
+    const centers = new Array(dots.length);
+    for (let i = 0; i < dots.length; i++) {
+      centers[i] = dots[i].offsetLeft + dots[i].offsetWidth * 0.5;
+    }
+    metrics = { len: dots.length, clientW, maxScroll, centers, lastActive: activeIdx };
+    _railMetricsCache.set(railEl, metrics);
+    railEl.classList.toggle('is-overflowing', maxScroll > 2);
+  } else if (updateActiveClass) {
+    metrics.lastActive = activeIdx;
+  }
+
+  if (metrics.maxScroll <= 2 || metrics.clientW <= 0) return;
+
+  const clampedPos = Math.max(0, Math.min(dots.length - 1, Number(floatPos) || 0));
+  const lo = Math.floor(clampedPos);
+  const hi = Math.min(dots.length - 1, Math.ceil(clampedPos));
+  const frac = clampedPos - lo;
+  const cxLo = metrics.centers[lo] ?? 0;
+  const cxHi = metrics.centers[hi] ?? cxLo;
+  const centerX = cxLo + (cxHi - cxLo) * frac;
+  railEl.scrollLeft = Math.max(0, Math.min(metrics.maxScroll, centerX - metrics.clientW * 0.5));
 }
 
 /* ==================== 轻量离屏封面氛围主色采样 + LRU 缓存 ==================== */
@@ -852,4 +1309,192 @@ export function transitionAuraRgb(hostEl, cssVarName, targetRgb, opts = {}) {
     }
   };
   animState.rafId = requestAnimationFrame(step);
+}
+
+/* ============================================================
+ * 分段胶囊滑块动画引擎（支持原地切换、重渲染跨帧续接与尺寸自校准）
+ * ============================================================ */
+/** @type {WeakMap<Element, { left: number, top: number, width: number, height: number }>} */
+const _segThumbRectCache = new WeakMap();
+/** @type {WeakSet<Element>} */
+const _segResizeObserved = new WeakSet();
+/** @type {Map<string, { left: number, top: number, width: number, height: number, ts: number }>} */
+const _segPersistRectCache = new Map();
+/** @type {Map<string, { visible: boolean, ts: number }>} */
+const _densityPersistCache = new Map();
+
+/**
+ * 记录重渲染前密度控件的显隐态，使重渲染后也能平滑展开/收起
+ * @param {string} persistKey
+ * @param {boolean} visible
+ */
+export function snapshotDensityVisible(persistKey, visible) {
+  if (!persistKey) return;
+  _densityPersistCache.set(persistKey, { visible: Boolean(visible), ts: Date.now() });
+}
+
+/**
+ * 消费密度控件重渲染前的显隐态，返回过渡前的起始可见态（无变化时返回 null）
+ * @param {string} persistKey
+ * @param {boolean} nowVisible
+ * @returns {boolean | null}
+ */
+export function consumeDensityTransition(persistKey, nowVisible) {
+  if (!persistKey) return null;
+  const saved = _densityPersistCache.get(persistKey);
+  _densityPersistCache.delete(persistKey);
+  if (!saved || (Date.now() - saved.ts) > 900) return null;
+  return saved.visible !== Boolean(nowVisible) ? saved.visible : null;
+}
+
+/**
+ * 在可能触发容器重渲染的分段切换前，记录当前激活胶囊的位置快照
+ * @param {HTMLElement | null} groupEl
+ * @param {string} persistKey
+ */
+export function snapshotSegmentedThumb(groupEl, persistKey) {
+  if (!groupEl || !persistKey) return;
+  const active = /** @type {HTMLElement | null} */ (groupEl.querySelector('.is-active, .active'));
+  if (!active || active.offsetWidth <= 0) return;
+  _segPersistRectCache.set(persistKey, {
+    left: active.offsetLeft,
+    top: active.offsetTop,
+    width: active.offsetWidth,
+    height: active.offsetHeight,
+    ts: Date.now(),
+  });
+}
+
+/**
+ * 挂载并平滑滑动分段胶囊内的 `.pl-seg-thumb` 弹簧指示药丸。
+ * 使用组内局部坐标 + ResizeObserver 自校准，确保外部布局变动或右侧控件收起时绝不错位；
+ * 同步派发带局部坐标的 `aria:seg-slide` 事件，供 Liquid Glass WebGL2 实时跟随。
+ * @param {HTMLElement | null} groupEl
+ * @param {{ animate?: boolean, persistKey?: string }} [opts]
+ */
+export function syncSegmentedThumb(groupEl, opts = {}) {
+  if (!groupEl || typeof document === 'undefined') return;
+  const active = /** @type {HTMLElement | null} */ (groupEl.querySelector('.is-active, .active'));
+  let thumb = /** @type {HTMLElement | null} */ (groupEl.querySelector(':scope > .pl-seg-thumb'));
+  let newlyMounted = false;
+  if (!thumb) {
+    thumb = document.createElement('span');
+    thumb.className = 'pl-seg-thumb';
+    thumb.setAttribute('aria-hidden', 'true');
+    groupEl.insertBefore(thumb, groupEl.firstChild);
+    newlyMounted = true;
+  }
+
+  /* 绑定一次性 ResizeObserver：仅当组宽真实变化（字体就绪/窗口缩放/文案变更）时零漂移重对齐，不打断切换动画 */
+  if (!_segResizeObserved.has(groupEl) && typeof ResizeObserver === 'function') {
+    _segResizeObserved.add(groupEl);
+    let lastGroupW = groupEl.offsetWidth;
+    try {
+      const ro = new ResizeObserver(() => {
+        if (!groupEl.isConnected) {
+          ro.disconnect();
+          return;
+        }
+        const curW = groupEl.offsetWidth;
+        if (curW <= 0 || Math.abs(curW - lastGroupW) <= 1) return;
+        lastGroupW = curW;
+        syncSegmentedThumb(groupEl, { animate: false });
+      });
+      ro.observe(groupEl);
+    } catch { /* 非浏览器环境忽略 */ }
+  }
+
+  if (!active || active.offsetWidth <= 0) {
+    thumb.classList.remove('is-visible');
+    if (active && typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => {
+        if (groupEl.isConnected && active.offsetWidth > 0) {
+          syncSegmentedThumb(groupEl, opts);
+        }
+      });
+    }
+    return;
+  }
+
+  const next = {
+    left: active.offsetLeft,
+    top: active.offsetTop,
+    width: active.offsetWidth,
+    height: active.offsetHeight,
+  };
+  let prev = _segThumbRectCache.get(groupEl) || null;
+  let fromPersisted = false;
+  if (!prev && opts.persistKey) {
+    const saved = _segPersistRectCache.get(opts.persistKey);
+    if (saved && (Date.now() - saved.ts) < 900) {
+      prev = saved;
+      fromPersisted = true;
+      _segPersistRectCache.delete(opts.persistKey);
+    }
+  }
+
+  const commit = (/** @type {{ left: number, top: number, width: number, height: number }} */ r) => {
+    thumb.style.width = `${r.width}px`;
+    thumb.style.height = `${r.height}px`;
+    thumb.style.transform = `translate3d(${r.left}px, ${r.top}px, 0)`;
+  };
+
+  const moved = Boolean(
+    prev
+    && (Math.abs(prev.left - next.left) > 1 || Math.abs(prev.width - next.width) > 1)
+  );
+  const animate = opts.animate !== false && moved;
+
+  if (animate && (newlyMounted || fromPersisted)) {
+    thumb.classList.add('is-no-anim');
+    commit(prev);
+    groupEl.classList.add('is-thumb-ready');
+    thumb.classList.add('is-visible');
+    void thumb.offsetWidth;
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => {
+        if (!thumb || !thumb.isConnected) return;
+        thumb.classList.remove('is-no-anim');
+        commit(next);
+      });
+    } else {
+      thumb.classList.remove('is-no-anim');
+      commit(next);
+    }
+  } else if (!animate) {
+    thumb.classList.add('is-no-anim');
+    commit(next);
+    groupEl.classList.add('is-thumb-ready');
+    thumb.classList.add('is-visible');
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => {
+        if (thumb && thumb.isConnected) thumb.classList.remove('is-no-anim');
+      });
+    } else {
+      thumb.classList.remove('is-no-anim');
+    }
+  } else {
+    groupEl.classList.add('is-thumb-ready');
+    thumb.classList.remove('is-no-anim');
+    commit(next);
+    thumb.classList.add('is-visible');
+  }
+  _segThumbRectCache.set(groupEl, next);
+
+  if (animate && prev && typeof CustomEvent === 'function' && typeof groupEl.getBoundingClientRect === 'function') {
+    const gr = groupEl.getBoundingClientRect();
+    const fromRect = { left: gr.left + prev.left, top: gr.top + prev.top, width: prev.width, height: prev.height };
+    const toRect = { left: gr.left + next.left, top: gr.top + next.top, width: next.width, height: next.height };
+    if (Math.abs(next.left - prev.left) > 3) {
+      document.dispatchEvent(new CustomEvent('aria:seg-slide', {
+        detail: {
+          group: groupEl,
+          fromLocal: prev,
+          toLocal: next,
+          fromRect,
+          toRect,
+        },
+      }));
+    }
+  }
 }
