@@ -7,12 +7,11 @@
  * - 播放复用 loadOnlineSong（在线播放链），记录最近播放
  * 任何异常都安全降级为弹窗内报错，不阻塞主播放层。
  * ============================================================ */
-import { loadOnlineSong } from './175-track-index-online.js';
 import { invalidateSelfhostCaches, selfhostCloudLike, selfhostEnabled, selfhostFavorites, selfhostPlaylists, selfhostPlaylistSongs } from './selfhost-runtime.js';
-import { setHint, getFavorites, makeSongKey, saveFavorites, toggleFavCore } from './120-search-results.js';
+import { setHint, getFavorites, makeSongKey, toggleFavCore } from './120-search-results.js';
 import { loadPlaylistTrack, openAddToPlaylist } from './135-crossfade.js';
 import { buildCollectionQueue, enqueueTrack } from '../core/playlistQueue.js';
-import { logCatch, logInfo, logWarn, logError } from '../services/log.js';
+import { logCatch, logWarn } from '../services/log.js';
 import { songSourceIconHtml, sourceTabInnerHtml } from '../utils/platformIcons.js';
 import { bindUniversalSleeveEffects, enhanceDetailContainer, mountUniversalGalleryControls } from '../ui/playlistDetailShell.js';
 import { pickDeterministicRgb, rgbTupleToCssVar } from '../core/playlistGallery.js';
@@ -218,7 +217,7 @@ function renderSongList(songs) {
     return;
   }
   let favKeys = new Set();
-  try { favKeys = new Set((getFavorites() || []).map(f => makeSongKey(f))); } catch (e) { /* ignore */ }
+  try { favKeys = new Set((getFavorites() || []).map(f => makeSongKey(f))); } catch { /* ignore */ }
   listEl.innerHTML = `
     <div class="rank-list-head">
       <div class="rank-playall">
@@ -351,20 +350,18 @@ function addFavSongNow(song) {
     else if (res.duplicate) setHint('已在当前播放队列中');
   }
 }
-/* 添加到指定歌单：复用全局「加入歌单」弹层（130 renderAddToPlaylistList） */
+/* 添加到指定歌单：显式传入目标歌曲给 openAddToPlaylist，避免污染当前播放中的 globalThis.currentSongData */
 function addFavSongToPlaylist(song) {
   if (!song) return;
-  try {
-    globalThis.currentSongData = {
+  if (typeof openAddToPlaylist === 'function') {
+    openAddToPlaylist({
       title: song.name || song.song || '',
       artist: song.singer || '',
       cover: song.cover || '',
       source: song.source || '',
       id: String(song.id != null ? song.id : '')
-    };
-    globalThis.currentSongKey = makeSongKey(song);
-  } catch (e) { /* ignore */ }
-  if (typeof openAddToPlaylist === 'function') openAddToPlaylist();
+    }, makeSongKey(song));
+  }
 }
 /* 收藏 / 取消收藏 */
 function toggleFavSong(song, btn) {

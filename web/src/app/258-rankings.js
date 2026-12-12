@@ -7,15 +7,14 @@
  * 最近播放 = 子歌单样式（同样是歌单行式，最近到最久）。
  * 数据统一走服务端 /api/rank/*（超时/UA/Referer 可控，酷狗自动剥 HTML 裹 JSON）。
  * ============================================================ */
-import { API_BASE } from '../config/constants.js';
 import { cleanKugouSongMeta, escapeHtml as esc } from '../utils/formatters.js';
 import { audio } from './20-lyrics-render.js';
 import { loadOnlineSong, fetchPlayUrlForPreload } from './175-track-index-online.js';
 import { loadPlaylistTrack, openAddToPlaylist } from './135-crossfade.js';
-import { setHint, getFavorites, makeSongKey, saveFavorites, toggleFavCore } from './120-search-results.js';
+import { setHint, getFavorites, makeSongKey, toggleFavCore } from './120-search-results.js';
 import { getPlaylists, savePlaylists, renderPlaylistsView } from './130-playlists.js';
 import { dayRecommend, selfhostEnabled } from './selfhost-runtime.js';
-import { logInfo, logWarn, logError, logCatch } from '../services/log.js';
+import { logWarn, logCatch } from '../services/log.js';
 import { applyEqGains, buildEqBands, buildEqPresets } from './90-eq.js'; // EQ 分享码导入（90-eq 不 import 258，无环）
 import { platformKeyOf } from '../services/playSource.js'; // 平台规范名：历史去重与取链分支共用一份表
 import { titleOf, artistOf } from '../services/lyricIndex.js'; // title/song/name 与 artist/singer 字段归一
@@ -46,8 +45,8 @@ async function fetchJson(url, timeoutMs = 12000, raw = false) {
         const finalUrl = useProxy ? `/proxy?url=${encodeURIComponent(url)}` : url;
         const res = await fetch(finalUrl, { signal: ctl.signal });
         const text = await res.text();
-        return raw ? text : (() => { try { return JSON.parse(text); } catch (e) { return null; } })();
-    } catch (e) {
+        return raw ? text : (() => { try { return JSON.parse(text); } catch { return null; } })();
+    } catch {
         return null;
     } finally {
         clearTimeout(tid);
@@ -366,7 +365,7 @@ globalThis.Aria.__fetchHotBoardQueue = async function (cap = 30) {
             const data = (d && d.code === 0 && Array.isArray(d.data)) ? d.data : null;
             if (data) data.slice(0, cap).forEach(s => pushTrack({ ...s, source: s.source || 'qq' }));
         }
-    } catch (e) { /* 单平台失败不拖垮整体 */ }
+    } catch { /* 单平台失败不拖垮整体 */ }
     /* 酷狗：热歌/飙升榜优先，否则首个榜 */
     try {
         const obj = await fetchJson('/api/rank/kugou', 40000);
@@ -377,7 +376,7 @@ globalThis.Aria.__fetchHotBoardQueue = async function (cap = 30) {
             const data = (d && d.code === 0 && Array.isArray(d.data) && d.data.length) ? d.data : null;
             if (data) data.slice(0, cap).forEach(s => pushTrack({ ...normalizeRankSong(s, 'kugou') }));
         }
-    } catch (e) { /* 忽略 */ }
+    } catch { /* 忽略 */ }
     /* 网易云：热歌榜优先，否则首个榜 */
     try {
         const j = await fetchJson('/api/rank/ncm', 35000);
@@ -392,7 +391,7 @@ globalThis.Aria.__fetchHotBoardQueue = async function (cap = 30) {
                 cover: (t.al && (t.al.picUrl || t.al.url)) || '', id: t.id, source: 'netease'
             }));
         }
-    } catch (e) { /* 忽略 */ }
+    } catch { /* 忽略 */ }
     return queue.slice(0, cap * 3);
 };
 
@@ -561,7 +560,7 @@ function resetRankScroll() {
     if (!listEl) return;
     /* ★ 禁止在 DOM 写入后同步读取 scrollTop（会触发整页强制回流），直接写入并在 rAF 兜底归零 */
     listEl.scrollTop = 0;
-    requestAnimationFrame(() => { try { listEl.scrollTop = 0; } catch (e) { /* ignore */ } });
+    requestAnimationFrame(() => { try { listEl.scrollTop = 0; } catch { /* ignore */ } });
 }
 
 /* ★ 榜单不做持久缓存（用户反馈：命中缓存"先显示→滑一半变 skeleton→又出现"体验差）：
@@ -819,7 +818,7 @@ function renderSongs(songs) {
         return;
     }
     let favKeys = new Set();
-    try { favKeys = new Set((getFavorites() || []).map(f => makeSongKey(f))); } catch (e) { /* ignore */ }
+    try { favKeys = new Set((getFavorites() || []).map(f => makeSongKey(f))); } catch { /* ignore */ }
     listEl.innerHTML = `
         <div class="rank-list-head">
             <div class="rank-playall">
@@ -942,19 +941,17 @@ function addNowRankSong(song) {
         else if (res.duplicate) setHint('已在当前播放队列中');
     }
 }
-/* 添加到指定歌单：复用全局「加入歌单」弹层（130 renderAddToPlaylistList），
-   先同步 globalThis.currentSongData/currentSongKey 为该曲，再打开弹层 */
+/* 添加到指定歌单：显式传入目标歌曲给 openAddToPlaylist，避免污染当前播放中的 globalThis.currentSongData */
 function addRankSongToPlaylist(song) {
     if (!song) return;
-    try {
-        globalThis.currentSongData = {
+    if (typeof openAddToPlaylist === 'function') {
+        openAddToPlaylist({
             title: song.song || song.name || '', artist: song.singer || '', cover: song.cover || '',
             source: song.source || '', id: String(song.id != null ? song.id : '')
-        };
-        globalThis.currentSongKey = makeSongKey(song);
-    } catch (e) { /* ignore */ }
-    if (typeof openAddToPlaylist === 'function') openAddToPlaylist();
-    else if (typeof setHint === 'function') setHint('请点击右上角「＋」将当前歌曲加入歌单');
+        }, makeSongKey(song));
+    } else if (typeof setHint === 'function') {
+        setHint('请点击右上角「＋」将当前歌曲加入歌单');
+    }
 }
 /* 收藏 / 取消收藏 */
 function toggleRankFav(song, btn) {
@@ -1072,7 +1069,7 @@ function historyIdentity(songInfo) {
 }
 
 function getRecentHistory() {
-    try { return JSON.parse(localStorage.getItem(RECENT_KEY) || '[]'); } catch (e) { return []; }
+    try { return JSON.parse(localStorage.getItem(RECENT_KEY) || '[]'); } catch { return []; }
 }
 function saveRecentHistory(list) {
     try { localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, RECENT_MAX))); } catch (e) { logCatch('rankings', e); }
@@ -1341,7 +1338,7 @@ window.copyEqShareCode = function () {
     const code = 'AriaEQ1.' + b64EncodeUnicode(payload);
     try {
         navigator.clipboard.writeText(code).then(() => tip('EQ 分享码已复制'), () => tip('复制失败，手动拷贝: ' + code));
-    } catch (e) { tip('复制失败'); }
+    } catch { tip('复制失败'); }
 };
 window.importEqShareCode = function () {
     /* ★ 自行设计的毛玻璃输入弹窗（替代浏览器原生 prompt） */
@@ -1362,7 +1359,7 @@ window.importEqShareCode = function () {
                 } else {
                     tip('分享码无效');
                 }
-            } catch (e) { tip('分享码解析失败'); }
+            } catch { tip('分享码解析失败'); }
         }
     });
 };
@@ -1402,7 +1399,7 @@ window.batchDownloadSongs = async function (songs, label) {
                 setTimeout(() => URL.revokeObjectURL(a.href), 2000);
                 ok++;
             } else { fail++; }
-        } catch (e) { fail++; }
+        } catch { fail++; }
         await new Promise(r => setTimeout(r, 400));
     }
     tip(`批量下载完成：成功 ${ok} 首，失败 ${fail} 首`);

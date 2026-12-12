@@ -11,7 +11,7 @@ import { songCover, songCover2 } from './30-dom-refs.js';
 import { playerContainer } from './40-playback-state.js';
 import { updateLyricsHighlight } from './57-wordcloud-camera.js';
 import { updatePlaybackPosition } from './65-playback-position.js';
-import { logInfo, logWarn, logError, logCatch } from '../services/log.js';
+import { logError, logCatch } from '../services/log.js';
 
 /* 获取当前活动封面层 */
 function getActiveCover() {
@@ -252,7 +252,7 @@ function extractDominantColor(imgElement) {
                     root.style.setProperty('--cover-primary', toCss(palette.primary));
                     root.style.setProperty('--cover-secondary', toCss(palette.secondary));
                     root.style.setProperty('--cover-accent', toCss(palette.accent));
-                } catch (e) { /* 静默 */ }
+                } catch { /* 静默 */ }
             } catch (error) {
                 logError('coverBackground', '提取颜色失败:', error);
                 applyColorOverlay(100, 100, 100, 0.3);

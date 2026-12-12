@@ -127,7 +127,7 @@ export class TunnelEngine {
       /* 叠加深色基底(#121218 ≈ 0.015)后的有效亮度，避免半透明浅块误判反色导致黑字配深底 */
       const effectiveLuma = alpha * fgLuma + (1 - alpha) * 0.015;
       return effectiveLuma > 0.30;
-    } catch (e) { return false; }
+    } catch { return false; }
   }
 
   /**
@@ -1541,7 +1541,7 @@ export class TunnelEngine {
       const wx = Math.round((wl.x - 0.5) * vw);
       const wy = Math.round((wl.y - 0.5) * vh);
       return { x: wx, y: wy, worldX: wx, worldY: wy };
-    } catch (e) { return null; }
+    } catch { return null; }
   }
 
   /* ================= 翻译同步 ================= */
@@ -1641,7 +1641,27 @@ export class TunnelEngine {
       try { this._unsubBackdrop(); } catch { /* 退订失败不影响销毁 */ }
       this._unsubBackdrop = null;
     }
-    if (this.viewContainer && this.viewContainer.parentNode) this.viewContainer.remove();
+    if (this.viewContainer) {
+      try {
+        const canvases = typeof this.viewContainer.querySelectorAll === 'function'
+          ? this.viewContainer.querySelectorAll('canvas')
+          : [];
+        for (let i = 0; i < canvases.length; i++) {
+          const c = canvases[i];
+          if (!c) continue;
+          try {
+            const gl = c.getContext && (c.getContext('webgl2') || c.getContext('webgl'));
+            if (gl && typeof gl.getExtension === 'function') {
+              const ext = gl.getExtension('WEBGL_lose_context');
+              if (ext && typeof ext.loseContext === 'function') ext.loseContext();
+            }
+          } catch { /* 非 WebGL 画布忽略 */ }
+          c.width = 0;
+          c.height = 0;
+        }
+      } catch { /* 画布回收兜底忽略 */ }
+      if (this.viewContainer.parentNode) this.viewContainer.remove();
+    }
     this.viewContainer = null;
   }
 

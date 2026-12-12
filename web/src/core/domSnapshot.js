@@ -389,7 +389,9 @@ async function _inlineBackgroundImages(cloneRoot) {
 const _dataUrlCache = new Map();
 const _fontDataUrlCache = new Map();
 
+/** @type {{ frame: HTMLIFrameElement, win: Window, doc: Document, headSig: string } | null} */
 let _pooledStage = null;
+/** @type {ReturnType<typeof setTimeout> | null} */
 let _pooledStageTimer = null;
 
 function _disposePooledStage() {
@@ -525,6 +527,7 @@ async function _collectSvgFontCss(cloneRoot) {
 			if (joined) {
 				const entries = Object.values(cfMap);
 				const seen = new Set();
+				/** @param {string} targetFam @param {any} cf */
 				const embedFont = async (targetFam, cf) => {
 					const dedupe = `${targetFam}::${cf.key || cf.family || ''}`;
 					if (!cf || seen.has(dedupe)) return;
@@ -1089,6 +1092,7 @@ function _headStyleSignature() {
 	} catch { return ''; }
 }
 
+/** @param {Node} clone @param {number} cssW @param {number} cssH */
 async function _stageInFrame(clone, cssW, cssH) {
 	try {
 		if (_pooledStageTimer) { clearTimeout(_pooledStageTimer); _pooledStageTimer = null; }
@@ -1102,7 +1106,7 @@ async function _stageInFrame(clone, cssW, cssH) {
 			_syncElementAttrs(document.body, doc.body);
 			doc.body.innerHTML = '';
 			doc.body.appendChild(clone);
-			await new Promise((r) => win.requestAnimationFrame(() => r()));
+			await new Promise(/** @param {(v?: void) => void} r */ (r) => win.requestAnimationFrame(() => r()));
 			return { frame, win, doc, pooled: true };
 		}
 		_disposePooledStage();

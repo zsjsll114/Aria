@@ -67,8 +67,6 @@ globalThis.wordHighlightElementsByLine = [];
 
 globalThis.eqInited = false;
 
-globalThis.eqSourceNode = null;
-
 globalThis.eqFilterNodes = [];
 
 /* 搜索提示元素缓存 */
@@ -420,7 +418,6 @@ registerGlobal('currentScrollY', { owner: '10-config-state' });
 registerGlobal('lastWordProgress', { owner: '10-config-state' });
 registerGlobal('wordHighlightElementsByLine', { owner: '10-config-state' });
 registerGlobal('eqInited', { owner: '10-config-state' });
-registerGlobal('eqSourceNode', { owner: '10-config-state' });
 registerGlobal('eqFilterNodes', { owner: '10-config-state' });
 registerGlobal('searchHintEl', { owner: '10-config-state' });
 registerGlobal('bgGen', { owner: '10-config-state' });

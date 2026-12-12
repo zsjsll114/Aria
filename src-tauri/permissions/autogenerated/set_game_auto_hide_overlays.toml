@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-game-auto-hide-overlays"
+description = "Enables the set_game_auto_hide_overlays command without any pre-configured scope."
+commands.allow = ["set_game_auto_hide_overlays"]
+
+[[permission]]
+identifier = "deny-set-game-auto-hide-overlays"
+description = "Denies the set_game_auto_hide_overlays command without any pre-configured scope."
+commands.deny = ["set_game_auto_hide_overlays"]

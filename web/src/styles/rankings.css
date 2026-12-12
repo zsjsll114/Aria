@@ -462,7 +462,7 @@ body.aria-ws-ready #favoritesOverlay .fav-filter-bar {
 .sk {
     position: relative;
     overflow: hidden;
-    background: rgba(255, 255, 255, 0.07);
+    background: var(--aria-sk-bg, rgba(255, 255, 255, 0.07));
     border-radius: 8px;
 }
 .sk::after {
@@ -470,7 +470,7 @@ body.aria-ws-ready #favoritesOverlay .fav-filter-bar {
     position: absolute;
     inset: 0;
     transform: translateX(-100%);
-    background: linear-gradient(100deg, transparent 20%, rgba(255, 255, 255, 0.10) 50%, transparent 80%);
+    background: linear-gradient(100deg, transparent 20%, var(--aria-sk-shimmer, rgba(255, 255, 255, 0.10)) 50%, transparent 80%);
     animation: sk-shimmer 1.4s ease-in-out infinite;
     pointer-events: none;
 }

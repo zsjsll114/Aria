@@ -17,15 +17,17 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 
 function isEnLang() {
 	try {
-		return typeof globalThis.AriaI18n !== 'undefined'
-			&& typeof globalThis.AriaI18n.getLanguage === 'function'
-			&& globalThis.AriaI18n.getLanguage() === 'en-US';
+		const i18n = /** @type {any} */ (globalThis).AriaI18n;
+		return typeof i18n !== 'undefined'
+			&& typeof i18n.getLanguage === 'function'
+			&& i18n.getLanguage() === 'en-US';
 	} catch (e) {
 		logCatch(TAG, e);
 		return false;
 	}
 }
 
+/** @type {Record<string, string>} */
 const STEP_ICONS = {
 	search: '<circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.2" y2="16.2"/>',
 	rail: '<rect x="3" y="4" width="18" height="16" rx="3"/><line x1="9" y1="4" x2="9" y2="20"/>',
@@ -79,10 +81,10 @@ const TOUR_STEPS = [
 		selectors: ['#openViewModeBtn'],
 		tagZh: '核心功能',
 		tagEn: 'Visuals',
-		titleZh: '视觉工坊 · 18 种实景歌词舞台',
-		titleEn: 'Visual Studio · 18 Live Stages',
-		descZh: '自由切换经典封面、诗境、版画、格律、浮墨、琉璃龛、箱庭 3D 微缩场景等 18 种动态视觉模式，并可在工坊内微调场景、运镜、字号与氛围细节。',
-		descEn: 'Switch across 18 dynamic lyric stages including Sonnet, Tempera, Sumi, Vitrail, and Hakoniwa 3D miniature dioramas, each with customizable scenes, camera, typography, and mood controls.',
+		titleZh: '视觉工坊 · 17 种实景歌词舞台',
+		titleEn: 'Visual Studio · 17 Live Stages',
+		descZh: '自由切换经典封面、诗境、版画、格律、浮墨、琉璃龛、箱庭 3D 微缩场景等 17 种动态视觉模式，并可在工坊内微调场景、运镜、字号与氛围细节。',
+		descEn: 'Switch across 17 dynamic lyric stages including Sonnet, Tempera, Sumi, Vitrail, and Hakoniwa 3D miniature dioramas, each with customizable scenes, camera, typography, and mood controls.',
 		prefer: 'bottom',
 		pad: 5,
 		circle: true,
@@ -109,8 +111,8 @@ const TOUR_STEPS = [
 		tagEn: 'Toolbox',
 		titleZh: '右上角「⋯」全能创作工具箱',
 		titleEn: 'All-in-One Creation & Audio Toolbox',
-		descZh: '超多高能功能都藏在这里：歌词海报工坊（18 种实景多画幅出图）、高潮 30 秒 MV 导出、10 段均衡器与人声分离、声音手账、单句/A-B 复读、以及局域网一起听。',
-		descEn: 'Packed with power tools: Lyric Poster Studio (18 native-aspect modes), 30s Chorus MV Export, 10-band EQ & Stem Mixer, Lyric Notes, Single-Line / A-B Loop, and Listen Together.',
+		descZh: '超多高能功能都藏在这里：歌词海报工坊（17 种实景多画幅出图）、高潮 30 秒 MV 导出、10 段均衡器与人声分离、声音手账、单句/A-B 复读、以及局域网一起听。',
+		descEn: 'Packed with power tools: Lyric Poster Studio (17 native-aspect modes), 30s Chorus MV Export, 10-band EQ & Stem Mixer, Lyric Notes, Single-Line / A-B Loop, and Listen Together.',
 		prefer: 'bottom',
 		pad: 5,
 		circle: true,
@@ -487,6 +489,7 @@ function injectStyles() {
 	document.head.appendChild(st);
 }
 
+/** @param {DOMRect | null | undefined} r */
 function isRectUsable(r) {
 	if (!r) return false;
 	return r.width >= 2 && r.height >= 2
@@ -495,6 +498,7 @@ function isRectUsable(r) {
 		&& r.top < (window.innerHeight - 2);
 }
 
+/** @param {any} step */
 function resolveTarget(step) {
 	if (!step || !Array.isArray(step.selectors)) return null;
 	for (const sel of step.selectors) {
@@ -512,11 +516,16 @@ function resolveTarget(step) {
 	return null;
 }
 
-/** 计算给定步骤与目标元素的像素级精准抠洞框（独立裁边，绝不因贴边而偏移中心） */
+/**
+ * 计算给定步骤与目标元素的像素级精准抠洞框（独立裁边，绝不因贴边而偏移中心）
+ * @param {any} step
+ * @param {Element | null} target
+ */
 function computeHoleGeometry(step, target) {
 	if (!target) return null;
 	const vw = window.innerWidth;
 	const vh = window.innerHeight;
+	/** @type {{ left: number, top: number, right: number, bottom: number, width: number, height: number }} */
 	let r = target.getBoundingClientRect();
 
 	/* 歌词画板：优先框选当前可见区域内聚焦的歌词行簇，并主动避开右上工具栏 / 右侧偏移器 / 右下队列按钮 */
@@ -666,7 +675,13 @@ function computeHoleGeometry(step, target) {
 	};
 }
 
-/** 计算浮卡位置与指向箭标方向（箭标精确瞄准抠洞几何中心） */
+/**
+ * 计算浮卡位置与指向箭标方向（箭标精确瞄准抠洞几何中心）
+ * @param {{ x: number, y: number, w: number, h: number, rx: number, cx: number, cy: number } | null} hole
+ * @param {number} cardW
+ * @param {number} cardH
+ * @param {string} prefer
+ */
 function computeCardPlacement(hole, cardW, cardH, prefer) {
 	const vw = window.innerWidth;
 	const vh = window.innerHeight;
@@ -682,13 +697,16 @@ function computeCardPlacement(hole, cardW, cardH, prefer) {
 		};
 	}
 
+	/** @param {number} x */
 	const clampX = (x) => Math.round(Math.max(margin, Math.min(vw - cardW - margin, x)));
+	/** @param {number} y */
 	const clampY = (y) => Math.round(Math.max(margin, Math.min(vh - cardH - margin, y)));
 	const hRight = hole.x + hole.w;
 	const hBottom = hole.y + hole.h;
 	const cx = hole.cx - cardW / 2;
 	const cy = hole.cy - cardH / 2;
 
+	/** @type {Record<string, { fits: boolean, left: number, top: number, arrowSide: string }>} */
 	const candidates = {
 		bottom: {
 			fits: (vh - hBottom - gap) >= cardH + margin,
@@ -717,14 +735,16 @@ function computeCardPlacement(hole, cardW, cardH, prefer) {
 	};
 
 	const order = [prefer, 'bottom', 'right', 'left', 'top'].filter((v, i, a) => v && a.indexOf(v) === i);
+	/** @type {{ fits: boolean, left: number, top: number, arrowSide: string } | null} */
 	let chosen = null;
 	for (const dir of order) {
-		if (candidates[dir] && candidates[dir].fits) {
-			chosen = candidates[dir];
+		const cand = candidates[dir];
+		if (cand && cand.fits) {
+			chosen = cand;
 			break;
 		}
 	}
-	if (!chosen) chosen = candidates[prefer] || candidates.bottom;
+	if (!chosen) chosen = candidates[prefer] || /** @type {{ fits: boolean, left: number, top: number, arrowSide: string }} */ (candidates.bottom);
 
 	let arrowOffset = 0;
 	if (chosen.arrowSide === 'top' || chosen.arrowSide === 'bottom') {
@@ -842,7 +862,7 @@ export function startAriaSpotlightTour(opts = {}) {
 	try {
 		const rawAccent = getComputedStyle(overlay).getPropertyValue('--spot-accent').trim();
 		const m = rawAccent.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
-		if (m) {
+		if (m && m[1]) {
 			let hex = m[1];
 			if (hex.length === 3) hex = hex.split('').map((c) => c + c).join('');
 			const r = parseInt(hex.slice(0, 2), 16) / 255;
@@ -856,8 +876,11 @@ export function startAriaSpotlightTour(opts = {}) {
 	}
 
 	let idx = Math.max(0, Math.min(TOUR_STEPS.length - 1, Number(opts.startIndex) || 0));
+	/** @type {HTMLElement | null} */
 	let revealedEl = null;
+	/** @type {string[]} */
 	let revealedClasses = [];
+	/** @type {{ x: number, y: number, w: number, h: number, rx: number, cx: number, cy: number } | null} */
 	let currentHole = null;
 	let holeAnimRaf = 0;
 
@@ -868,6 +891,7 @@ export function startAriaSpotlightTour(opts = {}) {
 	};
 	syncSvgViewport();
 
+	/** @param {{ x: number, y: number, w: number, h: number, rx: number, cx: number, cy: number } | null} g */
 	const applySvgHole = (g) => {
 		if (!g) {
 			holeRectEl.setAttribute('width', '0');
@@ -910,6 +934,10 @@ export function startAriaSpotlightTour(opts = {}) {
 		ringInnerEl.setAttribute('ry', String(Math.max(0, rx - 1.5)));
 	};
 
+	/**
+	 * @param {{ x: number, y: number, w: number, h: number, rx: number, cx: number, cy: number } | null} targetGeom
+	 * @param {boolean} instant
+	 */
 	const animateHoleTo = (targetGeom, instant) => {
 		if (holeAnimRaf) {
 			cancelAnimationFrame(holeAnimRaf);
@@ -926,6 +954,7 @@ export function startAriaSpotlightTour(opts = {}) {
 		const to = { ...targetGeom };
 		const startTs = performance.now();
 		const dur = 220;
+		/** @param {number} now */
 		const tick = (now) => {
 			if (!overlay.isConnected) return;
 			const t = Math.min(1, (now - startTs) / dur);
@@ -959,6 +988,7 @@ export function startAriaSpotlightTour(opts = {}) {
 		revealedClasses = [];
 	};
 
+	/** @param {any} step */
 	const applyReveal = (step) => {
 		clearReveal();
 		if (!step || !step.reveal) return;
@@ -1010,7 +1040,7 @@ export function startAriaSpotlightTour(opts = {}) {
 		card.style.left = `${pos.left}px`;
 		card.style.top = `${pos.top}px`;
 
-		const arrow = card.querySelector('.aria-spot-arrow');
+		const arrow = /** @type {HTMLElement | null} */ (card.querySelector('.aria-spot-arrow'));
 		if (arrow) {
 			arrow.setAttribute('data-side', pos.arrowSide);
 			arrow.style.left = '';
@@ -1097,6 +1127,7 @@ export function startAriaSpotlightTour(opts = {}) {
 		positionCurrent(instantHole);
 	};
 
+	/** @param {KeyboardEvent} ev */
 	const onKeyDown = (ev) => {
 		if (!overlay.isConnected) return;
 		if (ev.key === 'Escape') {

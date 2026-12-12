@@ -56,7 +56,7 @@ export function bindSourceAccessors(fetchFn, applyFn) {
 function normTextKey(s) {
     return String(s || '')
         .toLowerCase()
-        .replace(/[\(\[（【][^)\]）】]*[\)\]）】]/g, '')
+        .replace(/[([（【][^)\]）】]*[)\]）】]/g, '')
         .replace(/\s+/g, '')
         .trim();
 }

@@ -10,7 +10,7 @@ import { currentTimeEl, playBtn, progressEl } from './30-dom-refs.js';
 import { getDuration } from './56-playback-misc.js';
 import { handleAudioPlayError } from './70-audio-engine.js';
 import { setHint } from './120-search-results.js';
-import { logInfo, logWarn, logError } from '../services/log.js';
+import { logError } from '../services/log.js';
 
 function updatePlaybackPosition() {
             /* ★ 接管只读显示模式：进度/时长来自 NPS 虚拟时钟（audio 未加载歌曲） */
@@ -69,6 +69,50 @@ async function waitForAudioReady(timeoutMs = 8000) {
             });
         }
 
+let _lastResumeRecoveryAt = 0;
+
+/* 长暂停后上游音频直链可能 403/过期：点续播失败时静默重解析当前曲目并无缝 seek 回断点 */
+async function _tryRecoverExpiredStreamOnResume(resumeSec) {
+            const now = Date.now();
+            if (now - _lastResumeRecoveryAt < 12000) return false;
+            const csd = (typeof globalThis !== 'undefined' && globalThis.currentSongData) || null;
+            if (!csd || !csd.id || !csd.source || csd.source === 'local') return false;
+            _lastResumeRecoveryAt = now;
+            try {
+                const { invalidateResolvedPlayByTrack } = await import('../core/resolveCache.js');
+                invalidateResolvedPlayByTrack(csd);
+                const mod175 = await import('./175-track-index-online.js');
+                if (typeof mod175.loadOnlineSong !== 'function') return false;
+                if (typeof setHint === 'function') setHint('音频链接已过期，正在自动续播…');
+                const songInfo = {
+                    ...csd,
+                    song: csd.title || csd.song || '',
+                    singer: csd.artist || csd.singer || '',
+                };
+                delete songInfo.url;
+                await mod175.loadOnlineSong(songInfo, true, false, false);
+                if (resumeSec > 1 && Number.isFinite(audio.duration) && resumeSec < audio.duration - 1) {
+                    audio.currentTime = resumeSec;
+                    currentTime = resumeSec * 1000;
+                    updatePlaybackPosition();
+                } else if (resumeSec > 1) {
+                    const onMeta = () => {
+                        audio.removeEventListener('loadedmetadata', onMeta);
+                        if (Number.isFinite(audio.duration) && resumeSec < audio.duration - 1) {
+                            audio.currentTime = resumeSec;
+                            currentTime = resumeSec * 1000;
+                            updatePlaybackPosition();
+                        }
+                    };
+                    audio.addEventListener('loadedmetadata', onMeta, { once: true });
+                }
+                return true;
+            } catch (err) {
+                logError('playbackPosition', '过期音频流续播失败:', err);
+                return false;
+            }
+        }
+
 /* ========== 音频播放控制 ========== */
 function togglePlayPause() {
             /* ★ 接管只读显示模式：本地播放/暂停无反应（Aria 只显示外部播放器状态） */
@@ -82,7 +126,21 @@ function togglePlayPause() {
                 if (audio.volume === 0 && volume > 0) {
                     audio.volume = volumePercentToGain(volume);
                 }
-                audio.play().catch(e => { logError('playbackPosition', '播放失败:', e); handleAudioPlayError(); });
+                const savedResumeSec = (Number.isFinite(audio.currentTime) && audio.currentTime > 1)
+                    ? audio.currentTime
+                    : (Number.isFinite(currentTime) && currentTime > 1000 ? currentTime / 1000 : 0);
+                if (audio.error) {
+                    _tryRecoverExpiredStreamOnResume(savedResumeSec).then((ok) => {
+                        if (!ok) handleAudioPlayError();
+                    });
+                    return;
+                }
+                audio.play().catch(e => {
+                    logError('playbackPosition', '播放失败:', e);
+                    _tryRecoverExpiredStreamOnResume(savedResumeSec).then((ok) => {
+                        if (!ok) handleAudioPlayError();
+                    });
+                });
                 /* ★ 续播即时对齐进度条：不等首个 timeupdate（暂停越久越明显），
                    避免续播瞬间进度条仍停在暂停前位置的"卡一下"观感；
                    注意 updatePlaybackPosition 读的是全局 currentTime（仅被 timeupdate/rAF

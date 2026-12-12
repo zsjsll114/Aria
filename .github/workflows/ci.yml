@@ -123,6 +123,7 @@ jobs:
           python -m unittest tests.python.test_mods_manager
           python -m unittest tests.python.test_agg_and_qq_resolver
           python -m unittest tests.python.test_ai_audio_align
+          python -m unittest tests.python.test_port_utils
 
       - name: Run PV regression tests
         run: |

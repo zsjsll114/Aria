@@ -5,8 +5,8 @@
  * ============================================================ */
 
 .lp-studio-overlay {
-    z-index: 10020;
-    padding: calc(var(--titlebar-height, 0px) + 18px) 20px max(18px, env(safe-area-inset-bottom, 0px));
+    z-index: 100120;
+    padding: 20px;
 }
 
 html#ariaRoot #lyricPosterOverlay.lp-studio-overlay .lp-studio-modal,

@@ -19,7 +19,7 @@ import { applyFontFamily, applyModeFontFamily, applyGlassStrength } from './210-
 import { applyAppearanceTokens } from '../core/appearanceMod.js';
 import { getLanguage, setLanguage } from '../core/i18n.js';
 import { readFlatSettingValue, writeFlatSettingValue } from '../core/settingsStore.js';
-import { logInfo, logWarn, logError, logCatch } from '../services/log.js';
+import { logWarn, logCatch } from '../services/log.js';
 
 let _lyricsDomDirty = false;
 
@@ -557,7 +557,7 @@ if (typeof document !== 'undefined' && typeof MutationObserver !== 'undefined') 
    族名解析会失败——注册完成后重跑 applyAllSettings 恢复用户字体设置 */
 if (typeof window !== 'undefined') {
     window.__reapplyFontSettings = () => {
-        try { applyAllSettings(); } catch (e) { /* 忽略：重放失败不影响首渲 */ }
+        try { applyAllSettings(); } catch { /* 忽略：重放失败不影响首渲 */ }
         /* ★ 视觉引擎容器的 --vis-font-family 是 inline 自定义属性，优先级高于
            根节点同名变量；boot 竞态下它可能已落到「注册前解析的错误回退值」，
            且此后无人再触碰（applyAllSettings 只刷根节点）——用户实测表现：
@@ -567,7 +567,7 @@ if (typeof window !== 'undefined') {
             const mgr = (typeof window !== 'undefined' && window.mainVisManager) ||
                         (typeof mainVisManager !== 'undefined' ? mainVisManager : null);
             if (mgr && mgr.activeInstance && mgr.settings) mgr.applySettings(mgr.settings);
-        } catch (e) { /* 忽略 */ }
+        } catch { /* 忽略 */ }
         try {
             const pe = (typeof window !== 'undefined' && window.previewEngineInstance) ||
                        (typeof previewEngineInstance !== 'undefined' ? previewEngineInstance : null);
@@ -578,6 +578,6 @@ if (typeof window !== 'undefined') {
                 pe.setModeVar('fontFamily', mf);
                 if (typeof pe.applyModeVars === 'function') pe.applyModeVars();
             }
-        } catch (e) { /* 忽略 */ }
+        } catch { /* 忽略 */ }
     };
 }

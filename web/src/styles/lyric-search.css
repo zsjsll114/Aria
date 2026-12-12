@@ -41,18 +41,21 @@
     letter-spacing: 0.01em;
 }
 .ls-close {
-    background: none;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    background: rgba(255, 255, 255, 0.08);
     border: none;
-    color: rgba(255, 255, 255, 0.6);
+    color: rgba(255, 255, 255, 0.72);
     cursor: pointer;
-    padding: 5px;
-    border-radius: 8px;
-    display: flex;
+    border-radius: 50%;
+    display: inline-flex;
     align-items: center;
     justify-content: center;
-    transition: background 0.2s ease, color 0.2s ease;
+    transition: var(--t-base);
 }
-.ls-close:hover { background: rgba(255, 255, 255, 0.1); color: #fff; }
+.ls-close:hover { background: rgba(255, 255, 255, 0.16); color: #fff; }
+.ls-close:active { transform: scale(0.92); }
 
 /* ---- 输入行 ---- */
 .ls-box {

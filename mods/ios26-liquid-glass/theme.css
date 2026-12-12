@@ -523,17 +523,27 @@ html#ariaRoot .aria-tb-search.is-open,
 html#ariaRoot.aria-bright-backdrop .aria-tb-search:focus-within,
 html#ariaRoot.aria-bright-backdrop .aria-tb-search.is-open {
   background-color: var(--lg-glass-fill-hi) !important;
-  box-shadow:
-    0 0 0 2px rgba(var(--lg-accent-rgb), 0.36),
-    var(--lg-shadow-pill) !important;
+  border: none !important;
+  outline: none !important;
+  box-shadow: var(--lg-shadow-pill) !important;
 }
 
 html#ariaRoot .aria-tb-search-ico { color: var(--lg-ink-2) !important; opacity: 0.9 !important; }
 html#ariaRoot .aria-tb-search:focus-within .aria-tb-search-ico,
 html#ariaRoot .aria-tb-search.is-open .aria-tb-search-ico { color: var(--lg-accent) !important; }
 html#ariaRoot .aria-tb-search-input,
+html#ariaRoot .aria-tb-search-input:hover,
+html#ariaRoot .aria-tb-search-input:focus,
+html#ariaRoot .aria-tb-search-input:focus-visible,
 html#ariaRoot body.aria-hub-open .aria-tb-search-input,
-html#ariaRoot .aria-tb-search:focus-within .aria-tb-search-input { color: var(--lg-ink-1) !important; font-size: 13.5px; }
+html#ariaRoot .aria-tb-search:focus-within .aria-tb-search-input {
+  color: var(--lg-ink-1) !important;
+  border: none !important;
+  outline: none !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  font-size: 13.5px;
+}
 html#ariaRoot .aria-tb-search-input::placeholder,
 html#ariaRoot body.aria-hub-open .aria-tb-search-input::placeholder { color: var(--lg-ink-3) !important; opacity: 1 !important; }
 
@@ -975,8 +985,12 @@ html#ariaRoot body.aria-ws-ready.aria-hub-open #importPlaylistOverlay,
 html#ariaRoot body.aria-ws-ready.aria-hub-open #createPlaylistModalOverlay,
 html#ariaRoot body.aria-ws-ready.aria-hub-open #selfFavOverlay,
 html#ariaRoot body.aria-ws-ready.aria-hub-open #desktopWidgetsOverlay {
-  left: calc(var(--lg-rail-w, 232px) + 24px) !important;
-  bottom: 96px !important;
+  inset: 0 !important;
+  top: 0 !important;
+  left: 0 !important;
+  right: 0 !important;
+  bottom: 0 !important;
+  z-index: 100120 !important;
 }
 
 /* ==================== 6. iOS 26 悬浮全圆折射胶囊底栏 ==================== */
@@ -2704,10 +2718,72 @@ html#ariaRoot #ariaStemMixerPanel.stem-panel {
   border-radius: 24px !important;
 }
 
-html#ariaRoot { scrollbar-color: var(--lg-glass-border) transparent; }
+html#ariaRoot {
+  --aria-scrollbar-thumb: var(--lg-glass-border);
+  --aria-scrollbar-thumb-hover: var(--lg-ink-3);
+  --aria-sk-bg: var(--lg-canvas-well);
+  --aria-sk-shimmer: var(--lg-glass-fill);
+  scrollbar-color: var(--lg-glass-border) transparent;
+}
 html#ariaRoot ::-webkit-scrollbar-thumb { background: var(--lg-glass-border) !important; border-radius: 9999px !important; }
 
+@media (max-width: 1080px) {
+  html#ariaRoot .aria-tb-search-drop {
+    max-width: calc(100vw - 24px) !important;
+  }
+  html#ariaRoot #ariaWsBottomBar .aria-ws-bottom-inner {
+    grid-template-columns: minmax(0, 1fr) minmax(180px, 320px) auto !important;
+    gap: 12px !important;
+    padding: 0 14px !important;
+  }
+}
 @media (max-width: 820px) {
+  html#ariaRoot body.aria-hub-open #ariaWsRail.aria-ws-rail {
+    top: var(--titlebar-height, 48px) !important;
+    bottom: auto !important;
+    left: 0 !important;
+    right: 0 !important;
+    width: 100% !important;
+    height: 46px !important;
+    padding: 0 10px !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    border-radius: 0 !important;
+    border-left: none !important;
+    border-right: none !important;
+    border-top: none !important;
+  }
+  html#ariaRoot body.aria-hub-open #ariaWsRail .aria-ws-rail-scroll {
+    flex-direction: row !important;
+    align-items: center !important;
+    gap: 6px !important;
+    overflow-x: auto !important;
+    overflow-y: hidden !important;
+    padding: 0 18px 0 0 !important;
+    mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 20px), transparent 100%);
+    -webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 20px), transparent 100%);
+  }
+  html#ariaRoot body.aria-hub-open #ariaWsRail .aria-ws-rail-group {
+    flex-direction: row !important;
+    gap: 4px !important;
+  }
+  html#ariaRoot body.aria-hub-open #ariaWsRail .aria-ws-rail-gtitle { display: none !important; }
+  html#ariaRoot body.aria-hub-open #ariaWsRail .aria-ws-rail-item {
+    width: auto !important;
+    height: 30px !important;
+    min-height: 30px !important;
+    padding: 0 12px !important;
+    font-size: 12.5px !important;
+    white-space: nowrap !important;
+  }
+  html#ariaRoot body.aria-hub-open #ariaWsRail .aria-ws-rail-foot {
+    flex-direction: row !important;
+    margin-top: 0 !important;
+    padding: 0 0 0 6px !important;
+    margin-left: 4px !important;
+    border-top: none !important;
+    border-left: 1px solid var(--lg-hairline) !important;
+  }
   html#ariaRoot body.aria-ws-ready #rankingsOverlay,
   html#ariaRoot body.aria-ws-ready #hotPlaylistsOverlay,
   html#ariaRoot body.aria-ws-ready #modMarketplaceOverlay,
@@ -2720,8 +2796,17 @@ html#ariaRoot ::-webkit-scrollbar-thumb { background: var(--lg-glass-border) !im
   html#ariaRoot body.aria-ws-ready #artistOverlay,
   html#ariaRoot body.aria-ws-ready #audioRecognizeOverlay,
   html#ariaRoot body.aria-ws-ready #lyricSearchOverlay,
-  html#ariaRoot body.aria-ws-ready #settingsOverlay { left: 0 !important; }
-  html#ariaRoot #ariaWsBottomBar.aria-ws-bottombar { left: 12px !important; right: 12px !important; }
+  html#ariaRoot body.aria-ws-ready #settingsOverlay {
+    top: calc(var(--titlebar-height, 48px) + 46px) !important;
+    left: 0 !important;
+    right: 0 !important;
+  }
+  html#ariaRoot:not(#_lg) body #ariaWsBottomBar.aria-ws-bottombar { left: 12px !important; right: 12px !important; }
+  html#ariaRoot #ariaWsBottomBar .aria-ws-bottom-inner {
+    grid-template-columns: minmax(0, 1fr) auto auto !important;
+    gap: 10px !important;
+    padding: 0 12px !important;
+  }
 }
 
 /* 进度条时间预览浮签 / 本地逐字胶囊 / 回到当前句胶囊 / 队列与收藏筛选栏 Liquid Glass 适配 */

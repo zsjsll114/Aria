@@ -3,16 +3,16 @@
  * 来源区间: 原第 3871-4691 行 | 单元数: 47
  * 参照源 web/src/app.js 已删除（拆分完成，勿按旧行号定位）；仅改分片
  * ============================================================ */
-import { API_BASE, PLAYLIST_STORAGE_KEY } from '../config/constants.js';
+import { API_BASE } from '../config/constants.js';
 import { escapeHtml } from '../utils/formatters.js';
 import { songSourceIconHtml } from '../utils/platformIcons.js';
-import { parseNeteaseYrc } from '../parsers/yrcParser.js';
 import { parseLrc } from '../parsers/lrcParser.js';
 import { detectAndParseLyrics, mergeLyrics } from '../parsers/lyricMerger.js';
 import { hasRealWordTiming } from '../parsers/wordTiming.js';
 import { fetchKugouLyric, fetchLyricWithFallback, searchCrossSourceCandidates } from '../services/musicApi.js';
 import { parseEnhancedLrc, convertToEnhancedLrc } from '../services/enhancedLrcConverter.js';
 import { calculateLyricMatchScore } from '../services/lyricMatcher.js';
+import { generatePlaylistId, getPlaylists, savePlaylists, setPlaylistsSyncHook } from '../services/playlistService.js';
 import { localMusicManager } from './10-config-state.js';
 import { audio, renderLyrics } from './20-lyrics-render.js';
 import { favoritesOverlay, songArtistEl, songTitleEl } from './30-dom-refs.js';
@@ -20,9 +20,9 @@ import { getLyricOffset, updateLineTimes, updateLyricOffsetUI } from './40-playb
 import { updateLyricsHighlight } from './57-wordcloud-camera.js';
 import { CTX_ICONS, showCtxConfirm, showCtxMenu } from './80-context-menu.js';
 import { setBlurBackground, setCoverImage } from './100-cover-background.js';
-import { getFavoriteKeySet, getFavorites, makeSongKey, saveFavorites, setHint, toggleFavCore, updateFavoriteBtn } from './120-search-results.js';
+import { getFavoriteKeySet, getFavorites, makeSongKey, setHint, toggleFavCore, updateFavoriteBtn } from './120-search-results.js';
 import { renderFavoritesList } from './125-favorites.js';
-import { applyVolumeOnSongChange, closePlaylists, loadPlaylistTrack } from './135-crossfade.js';
+import { closePlaylists, loadPlaylistTrack } from './135-crossfade.js';
 import { loadOnlineSong } from './175-track-index-online.js';
 import { debouncedSaveConfigToBackend, getStreamCachedAudioUrl } from './180-boot-config.js';
 /* ★ 自建平台歌单（网易云/酷狗/QQ）接入歌单页 */
@@ -32,7 +32,7 @@ import { buildPlaylistGalleryItems, extractPreviewTracks, loadGalleryPrefs, pick
 import { mountPlaylistGallery } from '../ui/playlistGalleryView.js';
 import { animateGalleryReturn, bindUniversalSleeveEffects, enhanceDetailContainer, mountUniversalGalleryControls } from '../ui/playlistDetailShell.js';
 import { collectCoverUrls, preloadImages, registerRoutePrewarmer } from '../services/hubPreloader.js';
-import { logInfo, logWarn, logError, logCatch } from '../services/log.js';
+import { logWarn, logCatch } from '../services/log.js';
 
 /* ===== 平台来源图标（内联品牌 SVG；供各歌单/队列列表复用） ===== */
 Aria.__platformIconHTML = (sourceOrSong, size, fallbackSource) => songSourceIconHtml(sourceOrSong, size || 13, fallbackSource || '');
@@ -47,7 +47,7 @@ const playlistsListEl = typeof document !== 'undefined' ? document.getElementByI
 function resetListScroll() {
     if (!playlistsListEl) return;
     if (playlistsListEl.scrollTop !== 0) playlistsListEl.scrollTop = 0;
-    requestAnimationFrame(() => { try { if (playlistsListEl) playlistsListEl.scrollTop = 0; } catch (e) { /* ignore */ } });
+    requestAnimationFrame(() => { try { if (playlistsListEl) playlistsListEl.scrollTop = 0; } catch { /* ignore */ } });
 }
 if (typeof window !== 'undefined') window.resetListScroll = resetListScroll;
 
@@ -111,18 +111,10 @@ const playlistsCloseBtn = typeof document !== 'undefined' ? document.getElementB
 
 const addToPlaylistCloseBtn = typeof document !== 'undefined' ? document.getElementById('addToPlaylistCloseBtn') : null;
 
-/* 读取歌单列表 */
-function getPlaylists() {
-            try {
-                return JSON.parse(localStorage.getItem(PLAYLIST_STORAGE_KEY) || '[]');
-            } catch (e) { return []; }
-        }
-
-/* 保存歌单列表 */
-function savePlaylists(list) {
-            localStorage.setItem(PLAYLIST_STORAGE_KEY, JSON.stringify(list));
-            if (typeof debouncedSaveConfigToBackend === 'function') debouncedSaveConfigToBackend();
-        }
+/* 歌单持久化已抽离至 services/playlistService.js（此处注入后端防抖同步钩子） */
+setPlaylistsSyncHook(() => {
+    if (typeof debouncedSaveConfigToBackend === 'function') debouncedSaveConfigToBackend();
+});
 
 /* 通用 FLIP 拖拽排序管理器（支持丝滑平滑过渡动效） */
 let _currentDraggingEl = null;
@@ -184,10 +176,7 @@ function _bindFlipDrag(container, itemSelector, onReorder) {
     };
 }
 
-/* 生成歌单唯一 ID */
-function generatePlaylistId() {
-            return 'pl_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
-        }
+/* generatePlaylistId 已由 services/playlistService.js 提供 */
 
 /* 创建新歌单 */
 function createPlaylist(name) {
@@ -341,33 +330,57 @@ playlistsListEl?.addEventListener('contextmenu', (e) => {
             e.preventDefault();
         }, true);
 
-/* 向歌单添加当前歌曲 */
+/* 待加入歌单的目标歌曲（避免从队列/榜单/搜索/歌手页点「添加到歌单」时污染全局 currentSongData） */
+let _pendingAddSong = null;
+let _pendingAddSongKey = '';
+
+function setPendingAddToPlaylistSong(song, key) {
+            if (song && typeof song === 'object') {
+                _pendingAddSong = song;
+                _pendingAddSongKey = key || makeSongKey(song);
+            } else {
+                _pendingAddSong = null;
+                _pendingAddSongKey = '';
+            }
+        }
+
+function clearPendingAddToPlaylistSong() {
+            _pendingAddSong = null;
+            _pendingAddSongKey = '';
+        }
+
+function _resolveAddTarget() {
+            if (_pendingAddSong) return { song: _pendingAddSong, key: _pendingAddSongKey || makeSongKey(_pendingAddSong) };
+            return { song: currentSongData, key: currentSongKey };
+        }
+
+/* 向歌单添加歌曲（优先使用显式目标，否则回退当前播放曲目） */
 function addToPlaylist(playlistId) {
-            if (!currentSongData) { addToPlaylistHintEl.textContent = '请先播放歌曲'; return; }
+            const { song: targetSong, key: songKey } = _resolveAddTarget();
+            if (!targetSong) { addToPlaylistHintEl.textContent = '请先播放歌曲'; return; }
             const playlists = getPlaylists();
             const pl = playlists.find(p => p.id === playlistId);
             if (!pl) return;
-            const songKey = currentSongKey;
             if (pl.songs.some(s => s.key === songKey)) {
                 addToPlaylistHintEl.textContent = '该歌曲已在歌单中';
                 return;
             }
             pl.songs.push({
                 key: songKey,
-                title: currentSongData.title,
-                artist: currentSongData.artist,
-                cover: currentSongData.cover || '',
-                source: currentSongData.source || '',
-                id: currentSongData.id || '',
-                mid: currentSongData.mid || '',
-                url: currentSongData.url || '',
+                title: targetSong.title,
+                artist: targetSong.artist,
+                cover: targetSong.cover || '',
+                source: targetSong.source || '',
+                id: targetSong.id || '',
+                mid: targetSong.mid || '',
+                url: targetSong.url || '',
                 /* ★ 2026-10-04：MV 关联也要存进歌单 —— 否则「加进歌单 → 以后从歌单播」
                    就只剩关键词搜索这一条路可走（歌曲自带的 MV id 已经丢在收藏那一刻）。 */
-                mvVid: currentSongData.mvVid || '',
-                mvId: currentSongData.mvId || '',
-                mvHash: currentSongData.mvHash || ''
+                mvVid: targetSong.mvVid || '',
+                mvId: targetSong.mvId || '',
+                mvHash: targetSong.mvHash || ''
             });
-            if (!pl.cover && currentSongData.cover) pl.cover = currentSongData.cover;
+            if (!pl.cover && targetSong.cover) pl.cover = targetSong.cover;
             savePlaylists(playlists);
             addToPlaylistHintEl.textContent = `已添加到「${pl.name}」`;
             if (playlistsOverlay.classList.contains('visible')) renderPlaylistsView();
@@ -1493,7 +1506,7 @@ async function renderLocalMusicDetail() {
             playlistsHintEl.textContent = '正在读取本地音乐库...';
             try {
                 localSongsCache = await localMusicManager.getLocalSongs();
-            } catch (e) { localSongsCache = []; }
+            } catch { localSongsCache = []; }
 
             playlistsHintEl.textContent = `共 ${localSongsCache.length} 首本地歌曲 (保存在 local_music/)`;
 
@@ -1623,7 +1636,7 @@ async function _asyncFillLocalCovers() {
                     box.replaceWith(img);
                 }
             }
-        } catch (e) { /* 静默失败 */ }
+        } catch { /* 静默失败 */ }
     });
 }
 
@@ -2300,8 +2313,8 @@ function renderAddToPlaylistList() {
                 addToPlaylistHintEl.textContent = '';
                 return;
             }
-            addToPlaylistHintEl.textContent = `当前歌曲: ${currentSongData ? currentSongData.title : '未知'}`;
-            const songKey = currentSongKey;
+            const { song: targetSong, key: songKey } = _resolveAddTarget();
+            addToPlaylistHintEl.textContent = `当前歌曲: ${targetSong ? targetSong.title : '未知'}`;
             let html = '';
             playlists.forEach(pl => {
                 const name = escapeHtml(pl.name || '未命名歌单');
@@ -2380,4 +2393,4 @@ async function playEntirePlaylist(playlistId) {
             playlistsHintEl.textContent = '';
         }
 
-export { _bindLocalMusicBannerEvents, addToPlaylist, addToPlaylistCloseBtn, addToPlaylistHintEl, addToPlaylistListEl, addToPlaylistOverlay, createPlaylist, deletePlaylist, generatePlaylistId, getPlaylists, importConfirmBtn, importHintEl, importPlaylistCloseBtn, importPlaylistOverlay, importProgressFill, importProgressText, importProgressWrap, importUrlInput, playEntirePlaylist, playFromPlaylistSong, playLocalMusicSong, playlistBackBtn, playlistCreateBox, playlistCreateConfirmBtn, playlistCreateToggleBtn, playlistImportToggleBtn, playlistNameInput, playlistSaveQueueBtn, playlistsCloseBtn, playlistsHintEl, playlistsListEl, playlistsOverlay, playlistsTitleEl, removeFromPlaylist, renamePlaylist, renderAddToPlaylistList, renderLocalMusicDetail, renderNowPlayingDetail, renderPlaylistDetail, renderPlaylistsView, savePlaylists, saveQueueAsPlaylist, togglePlaylistSongFav };
+export { _bindLocalMusicBannerEvents, addToPlaylist, addToPlaylistCloseBtn, addToPlaylistHintEl, addToPlaylistListEl, addToPlaylistOverlay, clearPendingAddToPlaylistSong, createPlaylist, deletePlaylist, generatePlaylistId, getPlaylists, importConfirmBtn, importHintEl, importPlaylistCloseBtn, importPlaylistOverlay, importProgressFill, importProgressText, importProgressWrap, importUrlInput, playEntirePlaylist, playFromPlaylistSong, playLocalMusicSong, playlistBackBtn, playlistCreateBox, playlistCreateConfirmBtn, playlistCreateToggleBtn, playlistImportToggleBtn, playlistNameInput, playlistSaveQueueBtn, playlistsCloseBtn, playlistsHintEl, playlistsListEl, playlistsOverlay, playlistsTitleEl, removeFromPlaylist, renamePlaylist, renderAddToPlaylistList, renderLocalMusicDetail, renderNowPlayingDetail, renderPlaylistDetail, renderPlaylistsView, savePlaylists, saveQueueAsPlaylist, setPendingAddToPlaylistSong, togglePlaylistSongFav };

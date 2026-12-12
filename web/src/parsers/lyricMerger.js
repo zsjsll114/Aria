@@ -391,8 +391,8 @@ function splitTranslationClauses(text) {
     if (!raw) return [];
     // 先按明显空格/斜杠/中文逗号顿号分号切分，保留标点附着于前子句尾部
     const parts = raw
-        .split(/\s{1,}|(?<=[，、；;,\/／])\s*/)
-        .map(p => p.trim().replace(/^[,，、；;\/／]+|[\/／]+$/g, '').trim())
+        .split(/\s{1,}|(?<=[，、；;,/／])\s*/)
+        .map(p => p.trim().replace(/^[,，、；;/／]+|[/／]+$/g, '').trim())
         .filter(p => visibleCharCount(p) >= 2);
     return parts.length >= 2 ? parts : [raw];
 }

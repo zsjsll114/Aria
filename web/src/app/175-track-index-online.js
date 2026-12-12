@@ -7,7 +7,7 @@ import { API_BASE } from '../config/constants.js';
 import { playerConfig } from '../config/defaults.js';
 import { getCoverLayers } from '../infrastructure/dom.js';
 import { detectAndParseLyrics, mergeLyrics } from '../parsers/lyricMerger.js';
-import { checkAudioUrlPlayable, checkAudioUrlPlayableDetail, fetchAggSameSongUrl, fetchKugouLyric, fetchKuwoPic, fetchKuwoSearch, fetchKuwoUrl, fetchLyricWithFallback, fetchQQSongMid, fetchSameSongUrlFrom, getKugouPlayInfo, getKuwoPlayInfo, intervalToSec, qqResolveInfo, qqResolveUrl, rankCrossSourceCandidates } from '../services/musicApi.js';
+import { checkAudioUrlPlayable, checkAudioUrlPlayableDetail, fetchAggSameSongUrl, fetchKugouLyric, fetchKuwoSearch, fetchLyricWithFallback, fetchQQSongMid, fetchSameSongUrlFrom, getKugouPlayInfo, getKuwoPlayInfo, intervalToSec, qqResolveInfo, qqResolveUrl, rankCrossSourceCandidates } from '../services/musicApi.js';
 import { getCachedResolvedPlay, invalidateResolvedPlayByTrack, isProviderInCooldown, makeResolveCacheKey, recordProviderFailure, recordProviderSuccess, setCachedResolvedPlay } from '../core/resolveCache.js';
 import { getTrialFallbackUrl, selfhostQQPlayUrl, selfhostNeteasePlayUrl } from './selfhost-runtime.js';
 import { volumePercentToGain } from '../utils/volumeCurve.js';
@@ -29,7 +29,7 @@ import { beginResolveTrace, clearResolveTrace, markResolveFailed, platformKeyOf,
 import { fetchExtraSourceLyric, isExtraSource, resolveExtraSource } from '../services/extraSourcesApi.js';
 import { conceal } from '../utils/motion.js'; // 退场后再卸载（utils→services/log 单向，无分片环）
 import { artistOf, titleOf } from '../services/lyricIndex.js'; // title/song/name 字段归一（该模块零 import，无环）
-import { buildSingleTrackQueue, insertNextAndPlay, normalizeQueueTrack } from '../core/playlistQueue.js';
+import { insertNextAndPlay, normalizeQueueTrack } from '../core/playlistQueue.js';
 import { logWarn, logInfo, logError, logCatch } from '../services/log.js';
 /* { key, url, lyricData, chorusSegments, aiTheme, trackIndex } */
 globalThis.preloadAbortFlag = { aborted: false };
@@ -166,7 +166,7 @@ async function _tryNeteaseSelfhost(id, level, { songName = '', songId = '', expS
         }
         logInfo('trackIndexOnline', '[Netease] 自建 song/url/v1 直链命中:', songName || songId || id);
         return url;
-    } catch (e) {
+    } catch {
         return null;
     } finally {
         clearTimeout(tid);
@@ -221,7 +221,7 @@ async function _resolveSameSong(platform, songName, singer, { songId, expSec = 0
             }
             if (verbose) logWarn('trackIndexOnline', `[跨源] ${platform} 同名歌链接探测不可播，继续下一源`);
         }
-    } catch (e) { /* 静默，继续下一源 */ }
+    } catch { /* 静默，继续下一源 */ }
     return null;
 }
 
@@ -243,7 +243,7 @@ async function _resolveKuwoByName(songName, singer, { songId, expSec = 0, verbos
             }
             if (verbose) logWarn('trackIndexOnline', `[跨源] 酷我候选 ${kwBest.song} - ${kwBest.singer} 不可播，尝试下一匹配`);
         }
-    } catch (e) { /* 酷我兜底失败，放弃 */ }
+    } catch { /* 酷我兜底失败，放弃 */ }
     return null;
 }
 
@@ -326,7 +326,7 @@ async function _applySongLyricsAsync({ songInfo, effSource, lyricPromise, gen, i
                         logWarn('trackIndexOnline', '[Lyric] 首曲歌词重试成功。');
                         break;
                     }
-                } catch (e) { /* 继续下一轮退避重试 */ }
+                } catch { /* 继续下一轮退避重试 */ }
             }
         }
 
@@ -352,7 +352,7 @@ async function _applySongLyricsAsync({ songInfo, effSource, lyricPromise, gen, i
                     romaji = reparsed.romaji;
                     logWarn('trackIndexOnline', '[Lyric] 跨源重取解析成功。');
                 }
-            } catch (e) { /* 保留原空结果，不阻塞播放 */ }
+            } catch { /* 保留原空结果，不阻塞播放 */ }
         }
 
         if (gen !== playbackGeneration) return;
@@ -389,13 +389,13 @@ async function _applySongLyricsAsync({ songInfo, effSource, lyricPromise, gen, i
                             nJson.lrc && nJson.lrc.lyric && nJson.lrc.lyric.trim()) {
                             parsedN = detectAndParseLyrics({ lrc: nJson.lrc.lyric, trans: nJson.tlyric.lyric });
                         }
-                    } catch (e) { parsedN = null; }
+                    } catch { parsedN = null; }
 
                     if (!parsedN || !parsedN.translations || parsedN.translations.length === 0) {
                         try {
                             const lData = await fetchLyricWithFallback(String(sItem.id), 'netease');
                             parsedN = detectAndParseLyrics(lData);
-                        } catch (e) { parsedN = null; }
+                        } catch { parsedN = null; }
                     }
 
                     if (parsedN && parsedN.translations && parsedN.translations.length > 0 && gen === playbackGeneration) {
@@ -561,7 +561,7 @@ async function fetchPlayUrlForPreload(songId, songMid, source, songName, durSec,
                     const urlJson = await fetch(`/proxy?url=${encodeURIComponent(target)}`).then(r => r.json());
                     playUrl = (urlJson.code === 200 && urlJson.data && urlJson.data.url) ? urlJson.data.url : null;
                     if (playUrl) resolvedChannel = 'unknown';
-                } catch (e) { /* 静默 */ }
+                } catch { /* 静默 */ }
                 if (!playUrl && songName) {
                     const hit = await fetchAggSameSongUrl(songName, singer);
                     if (hit && hit.url) { playUrl = hit.url; resolvedChannel = 'agg'; }
@@ -688,8 +688,12 @@ async function preloadNextSong() {
 
                 preloadData.url = await urlPromise;
                 if (myFlag.aborted) return;
-                preloadData.lyricData = await lyricPromise;
+                const _rawPreLyric = await lyricPromise;
                 if (myFlag.aborted) return;
+                /* 显式附带 .key（source:id），确保切歌消费时 _preloadedLyricData.key === _preLyricKey 命中复用，不再丢弃重拉 */
+                preloadData.lyricData = (_rawPreLyric && typeof _rawPreLyric === 'object')
+                    ? { ..._rawPreLyric, key: preloadData.key }
+                    : null;
 
                 /* 预加载高潮检测（仅检查缓存，避免下载音频影响当前播放） */
                 if (!myFlag.aborted) {
@@ -700,7 +704,7 @@ async function preloadNextSong() {
                             preloadData.chorusSegments = cached.chorusSegments;
                             logInfo('trackIndexOnline', '[Preload] 高潮检测命中缓存:', preloadTitle);
                         }
-                    } catch (e) { /* 静默 */ }
+                    } catch { /* 静默 */ }
                 }
 
                 /* AI 分析预加载已移除：改为播放时实时分析，确保情感词正确渲染 */

@@ -1,10 +1,72 @@
 use std::process::{Child, Command};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::net::TcpStream;
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
+use std::net::{TcpListener, TcpStream};
 use std::io::{Read, Write};
 use std::time::{Duration, Instant};
 use tauri::{Emitter, Manager};
+
+/* 主服务运行端口：默认 8001；若 8001 已被第三方软件占用则自动顺延至 8002..=8099 首个空闲端口 */
+static SERVER_PORT: AtomicU16 = AtomicU16::new(8001);
+
+fn server_port() -> u16 {
+    SERVER_PORT.load(Ordering::SeqCst)
+}
+
+fn is_port_free(port: u16) -> bool {
+    if TcpStream::connect_timeout(
+        &std::net::SocketAddr::from(([127, 0, 0, 1], port)),
+        Duration::from_millis(120),
+    )
+    .is_ok()
+    {
+        return false;
+    }
+    TcpListener::bind(("127.0.0.1", port)).is_ok()
+}
+
+fn http_probe_contains(port: u16, path: &str, needle: &str, timeout: Duration) -> bool {
+    let addr = format!("127.0.0.1:{}", port);
+    if let Ok(mut stream) = TcpStream::connect(&addr) {
+        let _ = stream.set_read_timeout(Some(timeout));
+        let _ = stream.set_write_timeout(Some(timeout));
+        let req = format!(
+            "GET {} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+            path
+        );
+        if stream.write_all(req.as_bytes()).is_ok() {
+            let mut buf = [0u8; 1024];
+            if let Ok(n) = stream.read(&mut buf) {
+                let text = String::from_utf8_lossy(&buf[..n]);
+                return (text.starts_with("HTTP/1.1 200") || text.starts_with("HTTP/1.0 200"))
+                    && text.contains(needle);
+            }
+        }
+    }
+    false
+}
+
+/// 解析本次启动应使用的主服务端口：优先 8001（空闲或已是 Aria 自身）；若被第三方软件占用则顺延空闲端口。
+fn resolve_server_port() -> u16 {
+    let preferred: u16 = std::env::var("ARIA_PORT")
+        .ok()
+        .and_then(|v| v.trim().parse::<u16>().ok())
+        .filter(|&p| p >= 1024)
+        .unwrap_or(8001);
+    if is_port_free(preferred) || http_probe_contains(preferred, "/api/version", "server_version", Duration::from_millis(500)) {
+        SERVER_PORT.store(preferred, Ordering::SeqCst);
+        return preferred;
+    }
+    for p in (preferred.saturating_add(1))..=preferred.saturating_add(99) {
+        if is_port_free(p) {
+            eprintln!("[sidecar] port {} is busy (non-Aria); switching to free port {}", preferred, p);
+            SERVER_PORT.store(p, Ordering::SeqCst);
+            return p;
+        }
+    }
+    SERVER_PORT.store(preferred, Ordering::SeqCst);
+    preferred
+}
 
 /* 原生音频引擎的 IPC 层（Phase 2b）。
    ★ 单独一个模块而不是塞进本文件：本文件是「Tauri 壳与 sidecar 生命周期」，
@@ -112,6 +174,8 @@ fn hide_console(cmd: &mut Command) -> &mut Command {
 }
 fn spawn_sidecars() -> (Option<Child>, Option<Child>) {
     let app = app_dir();
+    let port = resolve_server_port();
+    let port_str = port.to_string();
 
     /* ★ 2026-11-30 关键修复（绿色版浅目录打不开报错 8001 超时）：
        便携版必须优先检查同级 server.exe，绝对不能先调 project_root()（要向上跳 4 级目录）；
@@ -119,7 +183,7 @@ fn spawn_sidecars() -> (Option<Child>, Option<Child>) {
        直接提前 return (None, None)，导致 server.exe 根本没启动、45 秒后误报 8001 端口被占用！ */
     let bundled_server = app.join("server.exe");
     let py_cmd = if bundled_server.is_file() {
-        hide_console(Command::new(&bundled_server).current_dir(&app)).spawn()
+        hide_console(Command::new(&bundled_server).current_dir(&app).env("ARIA_PORT", &port_str)).spawn()
     } else {
         let root = match project_root() {
             Some(r) => r,
@@ -129,9 +193,9 @@ fn spawn_sidecars() -> (Option<Child>, Option<Child>) {
             }
         };
         #[cfg(target_os = "windows")]
-        let p = hide_console(Command::new("python").current_dir(&root).arg("server.py")).spawn();
+        let p = hide_console(Command::new("python").current_dir(&root).env("ARIA_PORT", &port_str).arg("server.py")).spawn();
         #[cfg(not(target_os = "windows"))]
-        let p = Command::new("python3").current_dir(&root).arg("server.py").spawn();
+        let p = Command::new("python3").current_dir(&root).env("ARIA_PORT", &port_str).arg("server.py").spawn();
         p
     };
 
@@ -431,9 +495,10 @@ async fn desktop_lyrics_show(
             /* ★ 必须用 localhost 而不是 127.0.0.1：见 AGENTS.md Origin 白名单约束
                ★ 必须 async fn：Tauri v2 在 Windows 上若在同步命令（主 UI 线程）里
                  WebviewWindowBuilder::build() 会阻塞 Win32 消息泵导致 WebView2 死锁/无法显示。 */
-            let url = tauri::Url::parse("http://localhost:8001/lyrics.html")
+            let lyrics_url = format!("http://localhost:{}/lyrics.html", server_port());
+            let url = tauri::Url::parse(&lyrics_url)
                 .map_err(|e| e.to_string())?;
-            let builder = tauri::WebviewWindowBuilder::new(
+            let mut builder = tauri::WebviewWindowBuilder::new(
                 &app,
                 "desktop_lyrics",
                 tauri::WebviewUrl::External(url),
@@ -448,20 +513,33 @@ async fn desktop_lyrics_show(
             .shadow(false)
             .focused(false)
             .visible(true);
+            if let (Some(px), Some(py)) = (x, y) {
+                if px > -8000.0 && py > -8000.0 {
+                    builder = builder.position(px, py);
+                }
+            } else if let Ok(Some(mon)) = app.primary_monitor() {
+                let scale = mon.scale_factor().max(1.0);
+                let mw = mon.size().width as f64 / scale;
+                let mh = mon.size().height as f64 / scale;
+                let dx = ((mw - 920.0) * 0.5).max(16.0);
+                let dy = (mh - 140.0).max(40.0);
+                builder = builder.position(dx, dy);
+            }
             let w = builder.build().map_err(|e| e.to_string())?;
             #[cfg(target_os = "windows")]
             apply_transparent_overlay_frame_fix(&w);
             w
         };
-        if let (Some(x), Some(y)) = (x, y) {
-            if x > -1000.0 && y > -1000.0 {
+        if let (Some(px), Some(py)) = (x, y) {
+            if px > -8000.0 && py > -8000.0 {
                 use tauri::LogicalPosition;
-                let _ = win.set_position(LogicalPosition::new(x, y));
+                let _ = win.set_position(LogicalPosition::new(px, py));
             }
         }
         if let Ok(cur) = win.url() {
             if cur.path() != "/lyrics.html" {
-                if let Ok(u) = tauri::Url::parse("http://localhost:8001/lyrics.html") {
+                let lyrics_url = format!("http://localhost:{}/lyrics.html", server_port());
+                if let Ok(u) = tauri::Url::parse(&lyrics_url) {
                     let _ = win.navigate(u);
                 }
             }
@@ -506,7 +584,7 @@ async fn desktop_widget_open(
     let w = width.max(180.0);
     let h = height.max(48.0);
     let on_top = always_on_top.unwrap_or(true);
-    let target_url = format!("http://localhost:8001/widget.html?kind={}", kind);
+    let target_url = format!("http://localhost:{}/widget.html?kind={}", server_port(), kind);
     let parsed_url = tauri::Url::parse(&target_url).map_err(|e| e.to_string())?;
 
     /* 计算主显示器可见工作区，用于默认落位与防越界钳位（避免历史负坐标导致窗口跑到屏幕外不可见） */
@@ -942,7 +1020,8 @@ async fn desktop_wallpaper_toggle(app: tauri::AppHandle, enable: bool) -> Result
         } else {
             /* ★ 直接加载 Aria 真实主应用（?wallpaper=1 纯舞台镜像模式）：
                完整渲染 Aria 全部 17 种歌词/视觉舞台，零 GUI 控件栏，同时 100% 保留主窗口。 */
-            let url = tauri::Url::parse("http://localhost:8001/index.html?wallpaper=1")
+            let wp_url = format!("http://localhost:{}/index.html?wallpaper=1", server_port());
+            let url = tauri::Url::parse(&wp_url)
                 .map_err(|e| e.to_string())?;
             let builder = tauri::WebviewWindowBuilder::new(
                 &app,
@@ -1031,7 +1110,7 @@ fn heal_webview_mic_denial() -> (bool, String) {
             {
                 let keys: Vec<String> = mic_map.keys().cloned().collect();
                 for k in keys {
-                    if k.contains("localhost:8001") || k.contains("127.0.0.1:8001") {
+                    if k.contains("localhost:80") || k.contains("127.0.0.1:80") || k.contains(&format!("localhost:{}", server_port())) {
                         let is_blocked = mic_map
                             .get(&k)
                             .and_then(|v| v.get("setting"))
@@ -1597,21 +1676,25 @@ pub fn run() {
                 }
                 let win = window.clone();
                 std::thread::spawn(move || {
-                    let ready = wait_for_port("127.0.0.1", 8001, Duration::from_secs(45));
+                    let port = server_port();
+                    let ready = wait_for_port("127.0.0.1", port, Duration::from_secs(45));
                     if !ready {
-                        eprintln!("[sidecar] server not ready within timeout");
-                        let _ = win.eval(
-                            "if(window.__setSplashNotice){window.__setSplashNotice('本地服务启动超时，请确认 8001 端口未被占用','Local service timed out (port 8001)');}"
+                        eprintln!("[sidecar] server not ready within timeout on port {}", port);
+                        let notice_js = format!(
+                            "if(window.__setSplashNotice){{window.__setSplashNotice('本地服务启动超时，请确认 {} 端口未被防火墙拦截','Local service timed out (port {})');}}",
+                            port, port
                         );
+                        let _ = win.eval(&notice_js);
                         return;
                     }
                     /* TCP 就绪后再等 HTTP 200（Python listen 后仍在初始化） */
-                    if !wait_for_http(8001, "/index.html", Duration::from_secs(30)) {
-                        eprintln!("[sidecar] http probe failed within timeout");
+                    if !wait_for_http(port, "/index.html", Duration::from_secs(30)) {
+                        eprintln!("[sidecar] http probe failed within timeout on port {}", port);
                     }
                     /* ★ 同 lyrics.html：窗口必须走 localhost —— AI 反代 Worker 的来源
-                       白名单只放行 http://localhost:8001，用 127.0.0.1 会 403。 */
-                    if let Ok(url) = tauri::Url::parse("http://localhost:8001/index.html") {
+                       白名单只放行 localhost，用 127.0.0.1 会 403。 */
+                    let main_url = format!("http://localhost:{}/index.html", port);
+                    if let Ok(url) = tauri::Url::parse(&main_url) {
                         for attempt in 1..=3 {
                             PAGE_LOADED.store(false, Ordering::SeqCst);
                             if let Err(e) = win.navigate(url.clone()) {
@@ -1721,7 +1804,7 @@ pub fn run() {
                     occ_state.running.store(false, Ordering::SeqCst);
                 }
                 let _ = set_wallpaper_mode_impl(app, false);
-                request_shutdown(8001);
+                request_shutdown(server_port());
                 std::thread::sleep(Duration::from_millis(350));
                 if let Some(state) = app.try_state::<SidecarState>() {
                     let mut children = state.children.lock().unwrap();

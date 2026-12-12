@@ -1958,12 +1958,20 @@ void main() {
                 if (fboMed) gl.deleteFramebuffer(fboMed);
                 if (fboWide) gl.deleteFramebuffer(fboWide);
                 if (vaoEmpty) gl.deleteVertexArray(vaoEmpty);
+                const loseExt = gl.getExtension('WEBGL_lose_context');
+                if (loseExt && typeof loseExt.loseContext === 'function') loseExt.loseContext();
             } catch (_e) { /* ignore GL cleanup error */ }
             gl = null;
         }
         if (glCanvas) {
+            glCanvas.width = 0;
+            glCanvas.height = 0;
             glCanvas.remove();
             glCanvas = null;
+        }
+        if (backdropCanvas) {
+            backdropCanvas.width = 0;
+            backdropCanvas.height = 0;
         }
         backdropCanvas = null;
         backdropCtx = null;

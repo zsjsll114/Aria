@@ -487,8 +487,11 @@ export function refineChorusWithSpectrum(segs, spectralProfile, durationSec = 0)
             if (before >= riseThreshold * 0.85 && drop > 0.05) {
                 const score = drop * prox;
                 if (score > bestDropScore) {
-                    bestDropScore = score;
-                    bestEnd = sp[i + 1].time;
+                    const nextPt = sp[i + 1];
+                    if (nextPt) {
+                        bestDropScore = score;
+                        bestEnd = nextPt.time;
+                    }
                 }
             }
         }

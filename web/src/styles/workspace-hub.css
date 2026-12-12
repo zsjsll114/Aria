@@ -198,6 +198,10 @@ html#ariaRoot body.aria-ws-ready:not(.aria-desktop) .top-action-buttons {
     background: var(--titlebar-hover-bg, rgba(255, 255, 255, 0.14));
 }
 
+.aria-tb-nav-btn:active:not(:disabled) {
+    transform: scale(0.93);
+}
+
 .aria-tb-nav-btn:disabled {
     opacity: 0.28;
     cursor: default;
@@ -224,34 +228,37 @@ html#ariaRoot body.aria-ws-ready:not(.aria-desktop) .top-action-buttons {
     padding: 0 12px;
     border-radius: var(--aria-radius-full);
     background: rgba(255, 255, 255, 0.08);
-    border: 1px solid rgba(255, 255, 255, 0.07);
+    border: none;
+    outline: none;
     box-shadow: none;
     backdrop-filter: blur(20px) saturate(150%);
     -webkit-backdrop-filter: blur(20px) saturate(150%);
     -webkit-app-region: no-drag;
-    transition: background var(--d-fast) var(--e-enter-soft), border-color var(--d-fast) var(--e-enter-soft), box-shadow var(--d-fast) var(--e-enter-soft);
+    transition: background var(--d-fast) var(--e-enter-soft), box-shadow var(--d-fast) var(--e-enter-soft);
 }
 
 body.aria-hub-open .aria-tb-search {
     background: rgba(255, 255, 255, 0.075);
-    border-color: rgba(255, 255, 255, 0.06);
+    border: none;
 }
 
 .aria-tb-search:hover {
-    background: rgba(255, 255, 255, 0.12);
-    border-color: rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.13);
+    border: none;
+    outline: none;
+    box-shadow: none;
 }
 
 .aria-tb-search:focus-within,
 .aria-tb-search.is-open {
-    background: linear-gradient(180deg, rgba(255, 255, 255, 0.19) 0%, rgba(255, 255, 255, 0.10) 100%);
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.18) 0%, rgba(255, 255, 255, 0.11) 100%);
     backdrop-filter: blur(28px) saturate(190%);
     -webkit-backdrop-filter: blur(28px) saturate(190%);
-    border-color: rgba(var(--aria-accent-rgb), 0.56);
+    border: none;
+    outline: none;
     box-shadow:
-        0 0 0 2px rgba(var(--aria-accent-rgb), 0.16),
         0 8px 24px rgba(0, 0, 0, 0.22),
-        inset 0 1px 0 rgba(255, 255, 255, 0.28);
+        inset 0 1px 0 rgba(255, 255, 255, 0.22);
 }
 
 html#ariaRoot.aria-bright-backdrop .aria-tb-search:focus-within,
@@ -273,13 +280,17 @@ html#ariaRoot.aria-bright-backdrop .aria-tb-search.is-open {
     opacity: 1;
 }
 
-.aria-tb-search-input {
+html#ariaRoot .aria-tb-search-input,
+html#ariaRoot .aria-tb-search-input:hover,
+html#ariaRoot .aria-tb-search-input:focus,
+html#ariaRoot .aria-tb-search-input:focus-visible {
     flex: 1;
     min-width: 0;
     height: 100%;
-    border: none;
-    outline: none;
-    background: transparent;
+    border: none !important;
+    outline: none !important;
+    box-shadow: none !important;
+    background: transparent !important;
     color: var(--titlebar-fg, #ffffff);
     font-size: 13px;
     font-family: inherit;
@@ -2636,8 +2647,7 @@ body.aria-ws-ready #artistOverlay .artist-desc { margin: 0 32px 14px; max-width:
 body.aria-ws-ready #artistOverlay .artist-tabs { padding: 0 32px 14px; }
 body.aria-ws-ready #artistOverlay .artist-list { padding: 4px 28px 32px; }
 
-/* 二级独立模态与队列面板始终悬浮在常驻侧栏(1065)与底栏(1070)之上，且严格收拢在舞台安全框内；
- * 仅在 aria-hub-open（整页停靠 216px）时让位到 216px，绝不在舞台悬停预览(.aria-rail-peek)时挤压重排弹窗 */
+/* 二级独立模态全部统一为真全屏覆盖（与一起听 / 海报工坊 / 均衡器保持同一顶层覆盖契约，不再只遮挡歌词区） */
 html#ariaRoot body.aria-ws-ready #viewModeOverlay,
 html#ariaRoot body.aria-ws-ready #lyricSourceOverlay,
 html#ariaRoot body.aria-ws-ready #playSourceOverlay,
@@ -2651,13 +2661,14 @@ html#ariaRoot body.aria-ws-ready #addToPlaylistOverlay,
 html#ariaRoot body.aria-ws-ready #importPlaylistOverlay,
 html#ariaRoot body.aria-ws-ready #createPlaylistModalOverlay,
 html#ariaRoot body.aria-ws-ready #selfFavOverlay {
-    top: var(--titlebar-height, 48px);
-    left: 56px;
+    top: 0;
+    left: 0;
     right: 0;
-    bottom: 0px;
-    width: auto;
-    height: auto;
-    padding: 20px;
+    bottom: 0;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    padding: 24px;
     box-sizing: border-box;
     contain: layout style;
 }
@@ -2674,11 +2685,7 @@ html#ariaRoot body.aria-ws-ready.aria-hub-open #sleepTimerOverlay,
 html#ariaRoot body.aria-ws-ready.aria-hub-open #addToPlaylistOverlay,
 html#ariaRoot body.aria-ws-ready.aria-hub-open #importPlaylistOverlay,
 html#ariaRoot body.aria-ws-ready.aria-hub-open #createPlaylistModalOverlay,
-html#ariaRoot body.aria-ws-ready.aria-hub-open #selfFavOverlay {
-    left: 216px;
-    bottom: 76px;
-}
-
+html#ariaRoot body.aria-ws-ready.aria-hub-open #selfFavOverlay,
 html#ariaRoot body.aria-ws-ready.aria-ws-nav-suppressed #viewModeOverlay,
 html#ariaRoot body.aria-ws-ready.aria-ws-nav-suppressed #lyricSourceOverlay,
 html#ariaRoot body.aria-ws-ready.aria-ws-nav-suppressed #playSourceOverlay,
@@ -2692,16 +2699,20 @@ html#ariaRoot body.aria-ws-ready.aria-ws-nav-suppressed #addToPlaylistOverlay,
 html#ariaRoot body.aria-ws-ready.aria-ws-nav-suppressed #importPlaylistOverlay,
 html#ariaRoot body.aria-ws-ready.aria-ws-nav-suppressed #createPlaylistModalOverlay,
 html#ariaRoot body.aria-ws-ready.aria-ws-nav-suppressed #selfFavOverlay {
+    top: 0;
     left: 0;
+    right: 0;
+    bottom: 0;
+    inset: 0;
 }
 
 html#ariaRoot body.aria-ws-ready #selfhostQrOverlay {
     box-sizing: border-box;
-    padding: calc(var(--titlebar-height, 48px) + 16px) 20px 16px;
+    padding: 24px;
 }
 
 html#ariaRoot body.aria-ws-ready.aria-hub-open #selfhostQrOverlay {
-    padding: calc(var(--titlebar-height, 48px) + 16px) 20px 92px;
+    padding: 24px;
 }
 
 html#ariaRoot body.aria-ws-ready #diagnosticsOverlay .lyric-source-panel {
@@ -2712,13 +2723,20 @@ html#ariaRoot body.aria-ws-ready #lyricDownloadOverlay .lyric-download-panel {
     max-height: min(680px, 100%);
 }
 
+html#ariaRoot body.aria-ws-ready #viewModeOverlay.visible,
+html#ariaRoot body.aria-ws-ready #lyricSourceOverlay.visible,
+html#ariaRoot body.aria-ws-ready #playSourceOverlay.visible,
+html#ariaRoot body.aria-ws-ready #diagnosticsOverlay.visible,
+html#ariaRoot body.aria-ws-ready #lyricDownloadOverlay.visible,
+html#ariaRoot body.aria-ws-ready #colorPickerOverlay.visible,
+html#ariaRoot body.aria-ws-ready #aiModelsOverlay.visible,
+html#ariaRoot body.aria-ws-ready #aiTestResultOverlay.visible,
+html#ariaRoot body.aria-ws-ready #sleepTimerOverlay.visible,
 html#ariaRoot body.aria-ws-ready #addToPlaylistOverlay.visible,
 html#ariaRoot body.aria-ws-ready #importPlaylistOverlay.visible,
 html#ariaRoot body.aria-ws-ready #createPlaylistModalOverlay.visible,
-html#ariaRoot body.aria-ws-ready #sleepTimerOverlay.visible,
-html#ariaRoot body.aria-ws-ready #selfFavOverlay.visible,
-html#ariaRoot body.aria-ws-ready #viewModeOverlay.visible {
-    z-index: 1090;
+html#ariaRoot body.aria-ws-ready #selfFavOverlay.visible {
+    z-index: 100120;
 }
 
 .aria-ws-fav-btn.active {
@@ -3139,8 +3157,14 @@ body.aria-hub-open #ariaWsBottomBar.aria-ws-bottombar {
     height: 3px;
     border-radius: var(--aria-radius-full);
     background: linear-gradient(90deg, rgba(var(--aria-accent-rgb), 0.85) var(--vol-pct, 80%), rgba(255, 255, 255, 0.14) var(--vol-pct, 80%));
-    outline: none;
     cursor: pointer;
+}
+.aria-ws-vol-slider:focus:not(:focus-visible) {
+    outline: none;
+}
+.aria-ws-vol-slider:focus-visible {
+    outline: 2px solid var(--aria-accent, #7dd3fc);
+    outline-offset: 4px;
 }
 
 .aria-ws-vol-slider::-webkit-slider-thumb {
@@ -3170,7 +3194,20 @@ body.aria-hub-open #ariaWsBottomBar.aria-ws-bottombar {
     box-shadow: 0 1px 4px rgba(0, 0, 0, 0.42);
 }
 
-/* ==================== 9. 窄屏 / 移动端适配 ==================== */
+/* ==================== 9. 分屏 / 窄屏 / 移动端适配 ==================== */
+@media (max-width: 1080px) {
+    #appTitlebar .tb-left { min-width: auto; }
+    .aria-tb-search-drop { max-width: calc(100vw - 24px); }
+    .aria-ws-bottom-inner {
+        grid-template-columns: minmax(0, 1fr) minmax(190px, 340px) auto;
+        gap: 12px;
+        padding: 0 16px;
+    }
+    .aria-ws-vol-slider { width: 58px; }
+}
+@media (max-width: 960px) {
+    .aria-ws-vol-slider { display: none; }
+}
 @media (max-width: 820px) {
     #appTitlebar .tb-left { min-width: auto; }
     .aria-tb-nav { margin-left: 6px; }
@@ -3217,6 +3254,9 @@ body.aria-hub-open #ariaWsBottomBar.aria-ws-bottombar {
         align-items: center;
         gap: 6px;
         overflow-x: auto;
+        padding-right: 18px;
+        mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 20px), transparent 100%);
+        -webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 20px), transparent 100%);
     }
     body.aria-hub-open .aria-ws-rail-group { flex-direction: row; gap: 4px; }
     body.aria-hub-open .aria-ws-rail-item { width: auto; height: 30px; padding: 0 10px; font-size: 12.5px; }
@@ -3250,30 +3290,16 @@ body.aria-hub-open #ariaWsBottomBar.aria-ws-bottombar {
     html#ariaRoot body.aria-ws-ready #importPlaylistOverlay,
     html#ariaRoot body.aria-ws-ready #createPlaylistModalOverlay,
     html#ariaRoot body.aria-ws-ready #selfFavOverlay {
-        left: 0;
-        padding: 12px;
-    }
-    html#ariaRoot body.aria-ws-ready.aria-hub-open #viewModeOverlay,
-    html#ariaRoot body.aria-ws-ready.aria-hub-open #lyricSourceOverlay,
-    html#ariaRoot body.aria-ws-ready.aria-hub-open #playSourceOverlay,
-    html#ariaRoot body.aria-ws-ready.aria-hub-open #diagnosticsOverlay,
-    html#ariaRoot body.aria-ws-ready.aria-hub-open #lyricDownloadOverlay,
-    html#ariaRoot body.aria-ws-ready.aria-hub-open #colorPickerOverlay,
-    html#ariaRoot body.aria-ws-ready.aria-hub-open #aiModelsOverlay,
-    html#ariaRoot body.aria-ws-ready.aria-hub-open #aiTestResultOverlay,
-    html#ariaRoot body.aria-ws-ready.aria-hub-open #sleepTimerOverlay,
-    html#ariaRoot body.aria-ws-ready.aria-hub-open #addToPlaylistOverlay,
-    html#ariaRoot body.aria-ws-ready.aria-hub-open #importPlaylistOverlay,
-    html#ariaRoot body.aria-ws-ready.aria-hub-open #createPlaylistModalOverlay,
-    html#ariaRoot body.aria-ws-ready.aria-hub-open #selfFavOverlay {
-        top: calc(var(--titlebar-height, 48px) + 46px);
+        inset: 0;
+        padding: 14px;
     }
     body.aria-ws-ready #searchOverlay #searchHistory:not(:has(.suggest-item)) {
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
     .aria-ws-bottom-inner {
         padding: 0 14px;
-        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 10px;
+        grid-template-columns: minmax(0, 1fr) auto auto;
     }
     .aria-ws-scrubber-row,
     #ariaWsStageBtn { display: none; }

@@ -218,10 +218,9 @@
     z-index: 0;
     opacity: 0;
     transform: translate3d(0, 0, 0);
-    will-change: transform, width;
     transition:
-        transform 340ms cubic-bezier(0.34, 1.32, 0.64, 1),
-        width 340ms cubic-bezier(0.34, 1.32, 0.64, 1),
+        transform 280ms var(--e-enter),
+        width 280ms var(--e-enter),
         height 240ms var(--e-enter-soft),
         opacity 140ms ease;
 }
@@ -819,11 +818,9 @@ html#ariaRoot .is-sleeve-grid .pl-sleeve-card:active {
     transition: transform var(--d-layer) var(--e-enter), opacity var(--d-base) var(--e-enter-soft);
 }
 
-/* 表冠式连续旋转中：完全交给 rAF 临界阻尼弹簧逐帧驱动，移除 CSS transition 防止双重缓动拖尾；
-   仅对当前可见的 ≤7 张展台卡片开启 will-change，避免大歌单把数百张隐藏卡全部抬升为 GPU 纹理层 */
+/* 表冠式连续旋转中：完全交给 rAF 临界阻尼弹簧逐帧驱动，移除 CSS transition 防止双重缓动拖尾 */
 .pl-stage-viewport.is-crown-rolling .pl-stage-card:not(.is-hidden) {
     transition: none !important;
-    will-change: transform, opacity;
 }
 
 .pl-stage-viewport.is-crown-dragging {

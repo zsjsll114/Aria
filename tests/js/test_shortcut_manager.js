@@ -191,9 +191,23 @@ test('长按到端点自动停住（不越界）', () => {
     }
 });
 
-test('Alt+ArrowLeft / Alt+ArrowRight 不触发上一曲/下一曲（留给工作区后退/前进）', () => {
+test('模态弹窗打开时不触发全局播放/切歌/音量快捷键', () => {
     const ctx = makeCtx();
-    sm.handleShortcutKeys(fakeKey('ArrowLeft', { altKey: true }), ctx);
-    sm.handleShortcutKeys(fakeKey('ArrowRight', { altKey: true }), ctx);
-    assert.deepEqual(ctx.clicked, [], 'Alt+方向键必须让位给历史前进/后退');
+    ctx.modalOpen = true;
+    const evSpace = fakeKey(' ');
+    assert.equal(sm.handleShortcutKeys(evSpace, ctx), false);
+    assert.equal(sm.handleShortcutKeys(fakeKey('f'), ctx), false);
+    assert.equal(sm.handleShortcutKeys(fakeKey('='), ctx), false);
+    assert.equal(ctx.clicked.length, 0);
+    assert.equal(ctx.volumes.length, 0);
+    assert.equal(evSpace.prevented, false);
+});
+
+test('焦点在按钮上按 Space 留给原生按钮激活，不抢占为播放暂停', () => {
+    const ctx = makeCtx();
+    ctx.inInteractive = true;
+    const evSpace = fakeKey(' ');
+    assert.equal(sm.handleShortcutKeys(evSpace, ctx), false);
+    assert.equal(ctx.clicked.length, 0);
+    assert.equal(evSpace.prevented, false);
 });

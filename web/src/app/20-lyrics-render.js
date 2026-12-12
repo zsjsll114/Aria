@@ -3,16 +3,15 @@
  * 来源区间: 原第 231-586 行 | 单元数: 6
  * 参照源 web/src/app.js 已删除（拆分完成，勿按旧行号定位）；仅改分片
  * ============================================================ */
-import { PVEngine } from '../core/pvEngine/PVEngine.js';
 import { TunnelEngine } from '../core/tunnelEngine/TunnelEngine.js';
 import { LYRICS_VIRTUAL_SCROLL } from '../config/constants.js';
 import { escapeHtml, formatTime, processTextForLatin } from '../utils/formatters.js';
-import { getCoverLayers, dom } from '../infrastructure/dom.js';
+import { dom } from '../infrastructure/dom.js';
 import { initDualDeck, onRoleSwap, replaceActiveDeck } from '../core/dualDeck.js';
 import { playerContainer } from './40-playback-state.js';
 import { layoutWordCloud } from './56-playback-misc.js';
 import { updateWordcloudCamera } from './57-wordcloud-camera.js';
-import { logInfo, logWarn, logError, logCatch } from '../services/log.js';
+import { logInfo, logCatch } from '../services/log.js';
 import { ensureWordTiming } from '../parsers/wordTiming.js'; // 行级歌词 → 逐字时间补全
 import { alignLyrics, needsAlign, wordAlignKey } from '../services/wordAlign.js'; // 频谱逐字对齐
 import { perCharSynthesisWanted } from '../config/wordPerChar.js'; // 开关1：要不要摊平（纯函数判定）

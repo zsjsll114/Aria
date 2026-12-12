@@ -1566,6 +1566,20 @@ function buildFullConfigBundle(now = Date.now()) {
                     delete currentSettings.playback.initialVolume;
                 }
 
+                let dtkPos = null;
+                try {
+                    const rawDtk = localStorage.getItem('aria_dtk_pos');
+                    if (rawDtk) dtkPos = JSON.parse(rawDtk);
+                } catch (e) { logCatch('bootConfig', e); }
+
+                let lyricOffsets = null;
+                try {
+                    const rawOff = localStorage.getItem('lyrics_player_offsets');
+                    if (rawOff) lyricOffsets = JSON.parse(rawOff);
+                } catch (e) { logCatch('bootConfig', e); }
+
+                const oobeDone = localStorage.getItem('aria_oobe_done') === '1';
+
                 return {
                     settings: currentSettings,
                     volume: rawVol,
@@ -1573,6 +1587,9 @@ function buildFullConfigBundle(now = Date.now()) {
                     favorites: favs,
                     eq: eqData,
                     performance: perfData,
+                    oobeDone,
+                    ...(Array.isArray(dtkPos) ? { dtkPos } : {}),
+                    ...(lyricOffsets && typeof lyricOffsets === 'object' ? { lyricOffsets } : {}),
                     lastUpdated: now
                 };
 }
@@ -1829,6 +1846,19 @@ async function loadConfigFromBackend() {
                         }
                         hasValidData = true;
                     }
+                    /* 跨端口无缝延续：主服务端口因冲突顺延（如 8001 → 8002）时，新 Origin 的 localStorage 为空；
+                       这里从 user_config.json 自动补回 OOBE 完成态、桌面歌词坐标与单曲歌词偏移，避免重弹首启引导或丢失位置。 */
+                    try {
+                        if (data && data.oobeDone && localStorage.getItem('aria_oobe_done') === null) {
+                            localStorage.setItem('aria_oobe_done', '1');
+                        }
+                        if (data && Array.isArray(data.dtkPos) && data.dtkPos.length === 2 && !localStorage.getItem('aria_dtk_pos')) {
+                            localStorage.setItem('aria_dtk_pos', JSON.stringify(data.dtkPos));
+                        }
+                        if (data && data.lyricOffsets && typeof data.lyricOffsets === 'object' && !localStorage.getItem('lyrics_player_offsets')) {
+                            localStorage.setItem('lyrics_player_offsets', JSON.stringify(data.lyricOffsets));
+                        }
+                    } catch (e) { logCatch('bootConfig', e); }
                     if (hasValidData) {
                         return true;
                     } else {
@@ -1836,7 +1866,7 @@ async function loadConfigFromBackend() {
                         setTimeout(syncConfigToBackend, 600);
                     }
                 }
-            } catch (e) {
+            } catch {
                 // 本地服务未运行
             }
             return false;

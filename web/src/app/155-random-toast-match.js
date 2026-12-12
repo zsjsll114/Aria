@@ -5,7 +5,7 @@
  * ============================================================ */
 import { setHint } from './120-search-results.js';
 import { loadOnlineSong } from './175-track-index-online.js';
-import { logInfo, logWarn, logError } from '../services/log.js';
+import { logWarn, logError } from '../services/log.js';
 import { toSimplified } from '../services/vendor/han-convert/index.mjs';
 
 /* 从随机API获取一首歌并播放（限流：最多2s内4次） */
@@ -64,6 +64,8 @@ function showToast(message, duration = 2200) {
                     globalToastEl = document.createElement('div');
                     globalToastEl.id = 'globalFloatingToast';
                     globalToastEl.className = 'global-floating-toast';
+                    globalToastEl.setAttribute('role', 'status');
+                    globalToastEl.setAttribute('aria-live', 'polite');
                     document.body.appendChild(globalToastEl);
                 }
             }
@@ -90,13 +92,13 @@ function calculateSongMatchScore(targetTitle, targetArtist, candTitle, candArtis
             const VER_RE = /(instrumental|inst\b|off\s*vocal|karaoke|remix|mix\b|version|ver\.?|cover|live|edit|arrange|demo|speed\s*up|slowed?|伴奏|纯音乐|无人声|钢琴版|吉他版|翻唱|dj版?|加速版?|减速版?|完整版|片段|铃声|试听|戏腔|现场|カラオケ|インスト|リミックス|remaster(?:ed)?)/iu;
             const hasVerTag = (s) => {
                 let hit = false;
-                String(s || '').replace(/[\(\[（【]([^\)\]）】]+)[\)\]）】]/gu, (_, c) => { if (VER_RE.test(c)) hit = true; return ''; });
+                String(s || '').replace(/[([（【]([^)\]）】]+)[)\]）】]/gu, (_, c) => { if (VER_RE.test(c)) hit = true; return ''; });
                 return hit;
             };
             const stripMeta = s => (s || '')
-                .replace(/[\(\[（【]\s*(feat|featuring|ft)\.?\s+[^\)\]）】]+[\)\]）】]/gi, '')
+                .replace(/[([（【]\s*(feat|featuring|ft)\.?\s+[^)\]）】]+[)\]）】]/gi, '')
                 .replace(/\b(feat|featuring|ft)\.?\s+.+$/i, '')
-                .replace(/[\(\[（【]([^\)\]）】]+)[\)\]）】]/g, (m, content) => (VER_RE.test(content) ? m : ''));
+                .replace(/[([（【]([^)\]）】]+)[)\]）】]/g, (m, content) => (VER_RE.test(content) ? m : ''));
             const normalize = str => toSimplified(str || '')
                 .replace(/[０-９Ａ-Ｚａ-ｚ]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
                 .toLowerCase()

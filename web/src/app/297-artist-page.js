@@ -72,6 +72,11 @@ function snapshotReturnContext() {
 
 export async function openArtist(artist, opts = {}) {
     if (!artist) return;
+    if (typeof artist === 'string') {
+        const name = artist.trim();
+        if (!name) return;
+        artist = { name, source: (opts && opts.source) || '' };
+    }
     const hasId = !!(artist.artistId || artist.artistMid);
     if (!hasId && !artist.name) return;
     const ov = el('artistOverlay');
@@ -391,19 +396,14 @@ function toggleSongFav(i) {
 function addSongToPlaylist(i) {
     const s = songAt(i);
     if (!s) return;
-    /* 135 的 openAddToPlaylist 读全局 currentSongData（150 的搜索结果也走同一条路）。
-       裸赋值而非 globalThis.xxx：这两个键已在 10-config-state.js 登记（顶层裸写是
-       本项目的既有写法，加 globalThis. 前缀反而会触发 no-restricted-syntax）。 */
-    currentSongData = {
+    openAddToPlaylist({
         title: s.song || '未知歌曲',
         artist: s.singer || (_current && _current.name) || '未知歌手',
         cover: s.cover || '',
         source: s.source,
         id: s.id,
         mid: s.mid || '',
-    };
-    currentSongKey = keyOf(s);
-    openAddToPlaylist();
+    }, keyOf(s));
 }
 
 if (typeof document !== 'undefined') {

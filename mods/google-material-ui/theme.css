@@ -579,6 +579,9 @@ html#ariaRoot body.aria-hub-open .aria-tb-search {
 
 html#ariaRoot .aria-tb-search:hover {
   background: var(--md-sys-color-surface-container-highest) !important;
+  border: none !important;
+  outline: none !important;
+  box-shadow: none !important;
 }
 
 html#ariaRoot .aria-tb-search:focus-within,
@@ -586,8 +589,10 @@ html#ariaRoot .aria-tb-search.is-open,
 html#ariaRoot.aria-bright-backdrop .aria-tb-search:focus-within,
 html#ariaRoot.aria-bright-backdrop .aria-tb-search.is-open {
   background: var(--md-sys-color-surface) !important;
-  box-shadow: 0 0 0 2.5px var(--md-sys-color-primary), var(--md-elev-2) !important;
-  transform: scale(1.012);
+  border: none !important;
+  outline: none !important;
+  box-shadow: var(--md-elev-2) !important;
+  transform: scale(1.01);
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }
@@ -603,9 +608,16 @@ html#ariaRoot .aria-tb-search.is-open .aria-tb-search-ico {
 }
 
 html#ariaRoot .aria-tb-search-input,
+html#ariaRoot .aria-tb-search-input:hover,
+html#ariaRoot .aria-tb-search-input:focus,
+html#ariaRoot .aria-tb-search-input:focus-visible,
 html#ariaRoot body.aria-hub-open .aria-tb-search-input,
 html#ariaRoot .aria-tb-search:focus-within .aria-tb-search-input {
   color: var(--md-sys-color-on-surface) !important;
+  border: none !important;
+  outline: none !important;
+  box-shadow: none !important;
+  background: transparent !important;
   font-size: 14px;
   font-weight: 500;
 }
@@ -1090,6 +1102,7 @@ html#ariaRoot .aria-ws-subpage-title {
   color: var(--md-sys-color-on-surface) !important;
 }
 
+/* M3E 所有独立弹窗统一全屏覆盖，不再缩在侧栏与底栏之间 */
 html#ariaRoot body.aria-ws-ready.aria-hub-open #viewModeOverlay,
 html#ariaRoot body.aria-ws-ready.aria-hub-open #lyricSourceOverlay,
 html#ariaRoot body.aria-ws-ready.aria-hub-open #playSourceOverlay,
@@ -1103,8 +1116,12 @@ html#ariaRoot body.aria-ws-ready.aria-hub-open #addToPlaylistOverlay,
 html#ariaRoot body.aria-ws-ready.aria-hub-open #importPlaylistOverlay,
 html#ariaRoot body.aria-ws-ready.aria-hub-open #createPlaylistModalOverlay,
 html#ariaRoot body.aria-ws-ready.aria-hub-open #selfFavOverlay {
-  left: var(--md-rail-w, 248px) !important;
-  bottom: 104px !important;
+  inset: 0 !important;
+  top: 0 !important;
+  left: 0 !important;
+  right: 0 !important;
+  bottom: 0 !important;
+  z-index: 100120 !important;
 }
 
 /* ==================== 6. M3E Vibrant Floating Media Toolbar + Wavy Scrubber 波形进度条 ==================== */
@@ -1644,15 +1661,20 @@ html#ariaRoot[data-aria-mod-shape="clover"] .player-container.view-cover:not(.pr
   z-index: 0;
   pointer-events: none;
   background: linear-gradient(135deg, var(--md-sys-color-primary-container) 0%, var(--md-sys-color-tertiary-container) 100%);
-  opacity: 0.55;
-  -webkit-mask-image: var(--m3e-shape-burst);
-  mask-image: var(--m3e-shape-burst);
+  opacity: 0.42;
+  -webkit-mask-image: var(--m3e-shape-cookie12);
+  mask-image: var(--m3e-shape-cookie12);
   -webkit-mask-size: 100% 100%;
   mask-size: 100% 100%;
   -webkit-mask-repeat: no-repeat;
   mask-repeat: no-repeat;
   transform: scale(1.03);
   transition: opacity 320ms var(--md-spring-effects-default);
+}
+
+html#ariaRoot[data-aria-mod-shape="clover"] .player-container.view-cover:not(.preview-player) .cover-area::before {
+  -webkit-mask-image: var(--m3e-shape-clover4);
+  mask-image: var(--m3e-shape-clover4);
 }
 
 html#ariaRoot[data-aria-mod-shape="cookie-12"] body.aria-ws-playing .player-container.view-cover:not(.preview-player) .cover-area::before,
@@ -2551,7 +2573,7 @@ html#ariaRoot .mm-switch span::before {
   top: 6px !important;
   bottom: auto !important;
   border-radius: 50% !important;
-  background: var(--md-sys-color-outline) !important;
+  background: var(--md-sys-color-on-surface-variant) !important;
   box-shadow: none !important;
   transition:
     transform var(--md-dur-fast) var(--md-spring-spatial-fast),
@@ -2756,11 +2778,11 @@ html#ariaRoot .settings-nav {
 
 html#ariaRoot .settings-body {
   color: var(--md-sys-color-on-surface) !important;
-  scroll-padding-bottom: 56px;
+  scroll-padding-bottom: 120px;
 }
 
 html#ariaRoot #settingsOverlay .settings-section:not([data-section="appearance"]) {
-  padding-bottom: 64px !important;
+  padding-bottom: 124px !important;
 }
 
 html#ariaRoot .settings-nav-group-title {
@@ -2954,7 +2976,7 @@ html#ariaRoot .ws-family-header {
 
 html#ariaRoot .setting-row {
   border-bottom-color: var(--md-sys-color-outline-variant) !important;
-  border-radius: var(--md-shape-md) !important;
+  border-radius: 0 !important;
 }
 
 html#ariaRoot .setting-row:hover {
@@ -4017,26 +4039,96 @@ html#ariaRoot .view-mode-overlay::before,
 html#ariaRoot .lyric-source-overlay::before,
 html#ariaRoot .color-picker-overlay::before,
 html#ariaRoot .aria-dialog-overlay::before,
-html#ariaRoot .settings-overlay::before {
+html#ariaRoot .settings-overlay::before,
+html#ariaRoot .eq-overlay::before,
+html#ariaRoot .aria-feature-overlay::before,
+html#ariaRoot .aria-room-overlay::before,
+html#ariaRoot .aria-scguide-overlay,
+html#ariaRoot #stemMixerOverlay::before,
+html#ariaRoot #lyricPosterOverlay::before,
+html#ariaRoot #selfhostQrOverlay::before {
   background: var(--md-sys-color-scrim) !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }
 
-/* M3E Dialogs：32px 大圆角无边框 Surface Container High + Level 3 阴影 */
-html#ariaRoot .search-modal,
-html#ariaRoot .view-mode-modal,
-html#ariaRoot .aria-dialog,
-html#ariaRoot .lyric-source-panel,
-html#ariaRoot .play-source-panel,
-html#ariaRoot .color-picker-panel,
-html#ariaRoot .sleep-timer-panel,
-html#ariaRoot .diagnostics-panel,
-html#ariaRoot .eq-panel,
-html#ariaRoot .vfx-recipe-modal,
-html#ariaRoot .lyric-search-modal,
-html#ariaRoot .ai-models-modal,
-html#ariaRoot .ai-status-panel,
+/* ★ M3E 全部弹窗严格纯色 Surface Container High + 零毛玻璃（backdrop-filter:none !important）
+   特异性 (2,1,2) 压过 sleep-timer/lyric-search/vfx-recipe/modals 的 is-software-renderer/perf-low 深色兜底 */
+html#ariaRoot:not(#_m3e) body .search-modal,
+html#ariaRoot:not(#_m3e) body .view-mode-modal,
+html#ariaRoot:not(#_m3e) body .aria-dialog,
+html#ariaRoot:not(#_m3e) body .lyric-source-panel,
+html#ariaRoot:not(#_m3e) body .play-source-panel,
+html#ariaRoot:not(#_m3e) body .lyric-download-panel,
+html#ariaRoot:not(#_m3e) body .color-picker-panel,
+html#ariaRoot:not(#_m3e) body .sleep-timer-panel,
+html#ariaRoot:not(#_m3e) body .diagnostics-panel,
+html#ariaRoot:not(#_m3e) body .eq-panel,
+html#ariaRoot:not(#_m3e) body .vfx-recipe-modal,
+html#ariaRoot:not(#_m3e) body .lyric-search-modal,
+html#ariaRoot:not(#_m3e) body .ai-models-modal,
+html#ariaRoot:not(#_m3e) body .ai-status-panel,
+html#ariaRoot:not(#_m3e) body .aria-feature-modal,
+html#ariaRoot:not(#_m3e) body .aria-room-modal,
+html#ariaRoot:not(#_m3e) body .aria-scguide-modal,
+html#ariaRoot:not(#_m3e) body .stem-mixer-panel,
+html#ariaRoot:not(#_m3e) body .ab-loop-modal,
+html#ariaRoot:not(#_m3e) body .mv-export-modal,
+html#ariaRoot:not(#_m3e) body .lp-studio-modal,
+html#ariaRoot:not(#_m3e) body .remote-modal,
+html#ariaRoot:not(#_m3e) body .selfhost-qr-modal,
+html#ariaRoot:not(#_m3e) body .next-up-panel,
+html#ariaRoot:not(#_m3e) body #plmPanel,
+html#ariaRoot:not(#_m3e) body .ctx-menu,
+html#ariaRoot:not(#_m3e) body #ariaStageMoreMenu,
+html#ariaRoot:not(#_m3e) body #ariaGlobalSearchDrop {
+  background: var(--md-sys-color-surface-container-high) !important;
+  background-image: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border: 1px solid var(--md-sys-color-outline-variant) !important;
+  border-radius: var(--md-shape-xl) !important;
+  box-shadow: var(--md-elev-3) !important;
+  color: var(--md-sys-color-on-surface) !important;
+}
+
+/* 睡眠定时器 M3E 纯色表面内文字与按钮对比度对齐 */
+html#ariaRoot .sleep-timer-panel .st-header {
+  border-bottom-color: var(--md-sys-color-outline-variant) !important;
+}
+html#ariaRoot .sleep-timer-panel .st-status,
+html#ariaRoot .sleep-timer-panel .st-fade-note,
+html#ariaRoot .sleep-timer-panel .st-preset-unit {
+  color: var(--md-sys-color-on-surface-variant) !important;
+}
+html#ariaRoot .sleep-timer-panel .st-preset {
+  background: var(--md-sys-color-surface-container) !important;
+  border-color: var(--md-sys-color-outline-variant) !important;
+  color: var(--md-sys-color-on-surface) !important;
+}
+html#ariaRoot .sleep-timer-panel .st-preset:hover {
+  background: var(--md-sys-color-surface-container-highest) !important;
+}
+html#ariaRoot .sleep-timer-panel .st-preset.active {
+  background: var(--md-sys-color-secondary-container) !important;
+  border-color: var(--md-sys-color-primary) !important;
+  color: var(--md-sys-color-on-secondary-container) !important;
+}
+html#ariaRoot .sleep-timer-panel .st-custom-input {
+  background: var(--md-sys-color-surface-container) !important;
+  border-color: var(--md-sys-color-outline-variant) !important;
+  color: var(--md-sys-color-on-surface) !important;
+}
+html#ariaRoot .sleep-timer-panel .st-btn-ok {
+  background: var(--md-sys-color-primary) !important;
+  color: var(--md-sys-color-on-primary) !important;
+}
+html#ariaRoot .sleep-timer-panel .st-btn-cancel {
+  background: var(--md-sys-color-surface-container) !important;
+  border-color: var(--md-sys-color-outline-variant) !important;
+  color: var(--md-sys-color-on-surface) !important;
+}
+
 html#ariaRoot #ariaOobeOverlay,
 html#ariaRoot[data-aria-mod-mode="light"] #ariaOobeOverlay,
 html#ariaRoot[data-aria-mod-mode="dark"] #ariaOobeOverlay {
@@ -4114,6 +4206,8 @@ html#ariaRoot .view-mode-close,
 html#ariaRoot .st-close,
 html#ariaRoot .eq-close,
 html#ariaRoot .vr-close,
+html#ariaRoot .ls-close,
+html#ariaRoot .aria-scguide-close,
 html#ariaRoot .aria-feature-overlay .search-close,
 html#ariaRoot #desktopWidgetsOverlay .search-close,
 html#ariaRoot #lyricPosterOverlay .search-close {
@@ -4129,6 +4223,7 @@ html#ariaRoot #lyricPosterOverlay .search-close {
   justify-content: center !important;
   line-height: 1 !important;
   flex-shrink: 0 !important;
+  transition: background var(--md-dur-short3) var(--md-spring-effects-fast), color var(--md-dur-short3) var(--md-spring-effects-fast), transform var(--md-dur-short3) var(--md-spring-spatial-fast) !important;
 }
 
 html#ariaRoot .lyric-source-close:hover,
@@ -4136,11 +4231,23 @@ html#ariaRoot .view-mode-close:hover,
 html#ariaRoot .st-close:hover,
 html#ariaRoot .eq-close:hover,
 html#ariaRoot .vr-close:hover,
+html#ariaRoot .ls-close:hover,
+html#ariaRoot .aria-scguide-close:hover,
 html#ariaRoot .aria-feature-overlay .search-close:hover,
 html#ariaRoot #desktopWidgetsOverlay .search-close:hover,
 html#ariaRoot #lyricPosterOverlay .search-close:hover {
   background: var(--md-sys-color-secondary-container) !important;
   color: var(--md-sys-color-on-secondary-container) !important;
+}
+
+html#ariaRoot .lyric-source-close:active,
+html#ariaRoot .view-mode-close:active,
+html#ariaRoot .st-close:active,
+html#ariaRoot .eq-close:active,
+html#ariaRoot .vr-close:active,
+html#ariaRoot .ls-close:active,
+html#ariaRoot .aria-scguide-close:active {
+  transform: scale(0.92) !important;
 }
 
 html#ariaRoot .aria-dialog-desc {
@@ -4538,7 +4645,62 @@ html#ariaRoot .lp-pill.active {
 
 html#ariaRoot .lp-style-card.active .lp-style-name,
 html#ariaRoot .lp-style-card.active .lp-style-desc {
+  color: var(--md-sys-color-on-primary) !important;
+}
+
+/* M3E 均衡器（EQ）滑块 / 标签 / 预设在浅色与深色模式下的清晰对比度 */
+html#ariaRoot .eq-panel .eq-header {
+  border-bottom-color: var(--md-sys-color-outline-variant) !important;
+}
+html#ariaRoot .eq-panel .eq-title,
+html#ariaRoot .eq-panel .eq-band-value {
+  color: var(--md-sys-color-on-surface) !important;
+}
+html#ariaRoot .eq-panel .eq-band-label {
+  color: var(--md-sys-color-on-surface-variant) !important;
+}
+html#ariaRoot .eq-panel .eq-slider {
+  background: var(--md-sys-color-surface-container-highest) !important;
+}
+html#ariaRoot .eq-panel .eq-slider::-webkit-slider-thumb {
+  background: var(--md-sys-color-primary) !important;
+  border: 2px solid var(--md-sys-color-surface-container-high) !important;
+  box-shadow: var(--md-elev-1) !important;
+}
+html#ariaRoot .eq-panel .eq-slider::-moz-range-thumb {
+  background: var(--md-sys-color-primary) !important;
+  border: 2px solid var(--md-sys-color-surface-container-high) !important;
+  box-shadow: var(--md-elev-1) !important;
+}
+html#ariaRoot .eq-panel .eq-preset,
+html#ariaRoot .eq-panel .eq-header-btn {
+  background: var(--md-sys-color-surface-container) !important;
+  border-color: var(--md-sys-color-outline-variant) !important;
+  color: var(--md-sys-color-on-surface) !important;
+}
+html#ariaRoot .eq-panel .eq-preset:hover,
+html#ariaRoot .eq-panel .eq-header-btn:hover {
+  background: var(--md-sys-color-surface-container-highest) !important;
+}
+html#ariaRoot .eq-panel .eq-preset.active {
+  background: var(--md-sys-color-secondary-container) !important;
+  border-color: var(--md-sys-color-primary) !important;
   color: var(--md-sys-color-on-secondary-container) !important;
+}
+
+/* M3E 歌词全文搜索 / 配方弹窗边界与行态对齐 */
+html#ariaRoot .lyric-search-modal .ls-row:hover,
+html#ariaRoot .lyric-search-modal .ls-row.is-sel {
+  background: var(--md-sys-color-surface-container-highest) !important;
+}
+html#ariaRoot .lyric-search-modal .ls-time {
+  background: var(--md-sys-color-secondary-container) !important;
+  color: var(--md-sys-color-on-secondary-container) !important;
+}
+html#ariaRoot .lyric-search-modal .ls-foot,
+html#ariaRoot .vfx-recipe-modal .vr-head,
+html#ariaRoot .vfx-recipe-modal .vr-block {
+  border-color: var(--md-sys-color-outline-variant) !important;
 }
 
 html#ariaRoot .lp-line-list {
@@ -4601,6 +4763,12 @@ html#ariaRoot #ariaStemMixerPanel.stem-panel {
   -webkit-backdrop-filter: none !important;
 }
 
+html#ariaRoot {
+  --aria-scrollbar-thumb: var(--md-sys-color-outline-variant);
+  --aria-scrollbar-thumb-hover: var(--md-sys-color-outline);
+  --aria-sk-bg: var(--md-sys-color-surface-container-highest);
+  --aria-sk-shimmer: color-mix(in srgb, var(--md-sys-color-on-surface) 8%, transparent);
+}
 html#ariaRoot ::-webkit-scrollbar-thumb {
   background: var(--md-sys-color-outline-variant) !important;
   border-radius: var(--md-shape-full) !important;
@@ -4626,8 +4794,64 @@ html#ariaRoot ::-webkit-scrollbar-thumb:hover {
   }
 }
 
-/* 窄屏适配 */
+/* 分屏 / 窄屏适配（含 ≤820px 侧栏切换顶条，避免 248px 竖向导航压住左侧正文与底栏） */
+@media (max-width: 1080px) {
+  html#ariaRoot .aria-tb-search-drop {
+    max-width: calc(100vw - 24px) !important;
+  }
+  html#ariaRoot #ariaWsBottomBar .aria-ws-bottom-inner {
+    grid-template-columns: minmax(0, 1fr) minmax(180px, 320px) auto !important;
+    gap: 12px !important;
+    padding: 0 14px !important;
+  }
+}
 @media (max-width: 820px) {
+  html#ariaRoot:not(#_m3e) body.aria-hub-open #ariaWsRail.aria-ws-rail {
+    top: var(--titlebar-height, 48px) !important;
+    bottom: auto !important;
+    left: 0 !important;
+    right: 0 !important;
+    width: 100% !important;
+    height: 46px !important;
+    padding: 0 10px !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    border-radius: 0 !important;
+    border-right: none !important;
+    border-bottom: 1px solid var(--md-sys-color-outline-variant) !important;
+    box-shadow: none !important;
+  }
+  html#ariaRoot body.aria-hub-open #ariaWsRail .aria-ws-rail-scroll {
+    flex-direction: row !important;
+    align-items: center !important;
+    gap: 6px !important;
+    overflow-x: auto !important;
+    overflow-y: hidden !important;
+    padding: 0 18px 0 0 !important;
+    mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 20px), transparent 100%);
+    -webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 20px), transparent 100%);
+  }
+  html#ariaRoot body.aria-hub-open #ariaWsRail .aria-ws-rail-group {
+    flex-direction: row !important;
+    gap: 4px !important;
+  }
+  html#ariaRoot body.aria-hub-open #ariaWsRail .aria-ws-rail-gtitle { display: none !important; }
+  html#ariaRoot body.aria-hub-open #ariaWsRail .aria-ws-rail-item {
+    width: auto !important;
+    height: 32px !important;
+    min-height: 32px !important;
+    padding: 0 12px !important;
+    font-size: 12.5px !important;
+    white-space: nowrap !important;
+  }
+  html#ariaRoot body.aria-hub-open #ariaWsRail .aria-ws-rail-foot {
+    flex-direction: row !important;
+    margin-top: 0 !important;
+    padding: 0 0 0 6px !important;
+    margin-left: 4px !important;
+    border-top: none !important;
+    border-left: 1px solid var(--md-sys-color-outline-variant) !important;
+  }
   html#ariaRoot body.aria-ws-ready #rankingsOverlay,
   html#ariaRoot body.aria-ws-ready #hotPlaylistsOverlay,
   html#ariaRoot body.aria-ws-ready #modMarketplaceOverlay,
@@ -4641,12 +4865,18 @@ html#ariaRoot ::-webkit-scrollbar-thumb:hover {
   html#ariaRoot body.aria-ws-ready #audioRecognizeOverlay,
   html#ariaRoot body.aria-ws-ready #lyricSearchOverlay,
   html#ariaRoot body.aria-ws-ready #settingsOverlay {
+    top: calc(var(--titlebar-height, 48px) + 46px) !important;
     left: 8px !important;
     right: 8px !important;
   }
-  html#ariaRoot #ariaWsBottomBar.aria-ws-bottombar {
+  html#ariaRoot:not(#_m3e) body #ariaWsBottomBar.aria-ws-bottombar {
     left: 8px !important;
     right: 8px !important;
+  }
+  html#ariaRoot #ariaWsBottomBar .aria-ws-bottom-inner {
+    grid-template-columns: minmax(0, 1fr) auto auto !important;
+    gap: 10px !important;
+    padding: 0 12px !important;
   }
 }
 

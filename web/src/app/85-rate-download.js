@@ -7,7 +7,7 @@ import { audio } from './20-lyrics-render.js';
 import { songArtistEl, songTitleEl } from './30-dom-refs.js';
 import { showSettingsHint } from './220-shortcuts-viewmode.js';
 import { intervalToSec, qqResolveUrl, getKugouPlayInfo } from '../services/musicApi.js';
-import { logInfo, logWarn, logError } from '../services/log.js';
+import { logWarn } from '../services/log.js';
 import { offerReveal } from '../core/revealPath.js';
 import { clampPracticeRate, practicePlanFor } from '../core/practiceRate.js';
 
@@ -73,7 +73,7 @@ async function downloadCurrentSong() {
                                 downloadUrl = resolved;
                                 ext = resolved.includes('.flac') || resolved.includes('AI00') || resolved.includes('F000') ? 'flac' : 'mp3';
                             }
-                        } catch (e) { /* 静默，走原链 */ }
+                        } catch { /* 静默，走原链 */ }
                         /* ★ 2026-09-29：ygking.top 音质阶梯已移除（上游死亡）。
                            解析池未命中时落 vkeys 元数据链（server /tencent?id=）。 */
                         if (!downloadUrl || downloadUrl === audio.src) {
@@ -84,7 +84,7 @@ async function downloadCurrentSong() {
                                     downloadUrl = vkJson.data.url;
                                     ext = downloadUrl.includes('.flac') || downloadUrl.includes('AI00') || downloadUrl.includes('F000') ? 'flac' : 'mp3';
                                 }
-                            } catch (e) { /* 静默，降级到当前播放 URL */ }
+                            } catch { /* 静默，降级到当前播放 URL */ }
                         }
                     } else if (dlSource === 'netease') {
                         const userLevel = (appSettings.quality && appSettings.quality.neteaseDownload) || 'lossless';
@@ -102,7 +102,7 @@ async function downloadCurrentSong() {
                                     if (level === 'hires' || level === 'lossless') ext = 'flac';
                                     break;
                                 }
-                            } catch (e) { /* 静默 */ }
+                            } catch { /* 静默 */ }
                         }
                     } else if (dlSource === 'kugou') {
                         const userQ = (appSettings.quality && appSettings.quality.kugouDownload) || 'flac';
@@ -114,7 +114,7 @@ async function downloadCurrentSong() {
                                     downloadUrl = info.url;
                                     if (userQ === 'flac' || userQ === 'high' || downloadUrl.includes('.flac')) ext = 'flac';
                                 }
-                            } catch (e) { /* ignore */ }
+                            } catch { /* ignore */ }
                         }
                     }
                 }

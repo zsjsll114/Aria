@@ -8,11 +8,10 @@
  * - ★ 所有逐字歌词硬编码，不再从 API 获取
  * - ★ 设置改动同步到主播放器
  */
-import { PVEngine } from './pvEngine/PVEngine.js';
 import { TunnelEngine } from './tunnelEngine/TunnelEngine.js';
 import { VisualizerManager } from './visualizers/VisualizerManager.js';
 import { parseYrc } from '../parsers/yrcParser.js';
-import { logInfo, logWarn, logError, logCatch } from '../services/log.js';
+import { logWarn, logCatch } from '../services/log.js';
 
 const global = typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : this);
 

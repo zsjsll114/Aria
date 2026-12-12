@@ -78,7 +78,7 @@ function navLang() {
   try {
     const g = /** @type {any} */ (globalThis);
     return (typeof globalThis !== 'undefined' && g.AriaI18n) ? g.AriaI18n.getLanguage() : 'zh-CN';
-  } catch (e) { return 'zh-CN'; }
+  } catch { return 'zh-CN'; }
 }
 const navIsEn = () => navLang() === 'en-US';
 
@@ -277,7 +277,7 @@ export function refreshSectionAnchors() {
       chip.classList.add('active');
       /* 点击是明确意图：短暂锁住滚动跟随，别让随后的 scroll 事件把高亮抢回上一组
          （最后一组永远跨不过判定线，实测点了"背景与字体"会立刻被标回"日文字体包"） */
-      try { scroller.__anchorClickLock = Date.now() + 900; } catch (e) { /* scroller 见下方，闭包内可达 */ }
+      try { scroller.__anchorClickLock = Date.now() + 900; } catch { /* scroller 见下方，闭包内可达 */ }
     });
     row.appendChild(chip);
   });

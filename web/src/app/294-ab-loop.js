@@ -15,7 +15,6 @@
  * ============================================================ */
 import { audio } from './20-lyrics-render.js';
 import { setHint } from './120-search-results.js';
-import { saveSettings } from './180-boot-config.js';
 import { t } from '../core/i18n.js';
 import { logCatch, logInfo } from '../services/log.js';
 import { lineRangeMs, seekCancelsLoop, shouldRewind } from '../core/abLoop.js';

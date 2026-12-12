@@ -425,7 +425,7 @@ async function searchPlatformSongCandidates(platform, songTitle, songArtist, ext
             const rawTitle = String(songTitle || '').trim();
             if (!rawTitle) return [];
             const stripBrackets = (s) => String(s || '')
-                .replace(/[\(\[（【][^)\]）】]*[\)\]）】]/g, '')
+                .replace(/[([（【][^)\]）】]*[)\]）】]/g, '')
                 .replace(/\s+-\s+.+$/, '')
                 .replace(/\s+/g, ' ')
                 .trim();

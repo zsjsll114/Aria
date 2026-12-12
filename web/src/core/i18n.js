@@ -3809,7 +3809,9 @@ const STATIC_PHRASE_MAP = {
   '睡眠定时': 'Sleep Timer',
   '全局多源聚合搜索': 'Multi-Source Global Search',
   '智能自动隐现左侧导轨': 'Auto-Hiding Workspace Rail',
+  '视觉工坊 · 17 种实景歌词舞台': 'Visual Studio · 17 Live Stages',
   '视觉工坊 · 18 种实景歌词舞台': 'Visual Studio · 18 Live Stages',
+  '音频链接已过期，正在自动续播…': 'Stream URL expired, resuming automatically…',
   '独立桌面悬浮歌词窗': 'Floating Desktop Lyrics',
   '右上角「⋯」全能创作工具箱': 'All-in-One Creation & Audio Toolbox',
   '封面流光取色 & 点歌手名进主页': 'Dynamic Palette & Artist Page',
@@ -4069,11 +4071,11 @@ function translateTextNode(text) {
   if (m) return `Delete cloud playlist "${m[1]}"? This removes it from your account and cannot be undone.`;
   m = /^将「(.+)」从云端歌单「(.+)」中移除？$/.exec(t0);
   if (m) return `Remove "${m[1]}" from cloud playlist "${m[2]}"?`;
-  m = /^正在为「(.+)」在线检索歌词[…\.]+$/.exec(t0);
+  m = /^正在为「(.+)」在线检索歌词[….]+$/.exec(t0);
   if (m) return `Searching online lyrics for "${m[1]}"…`;
   m = /^✅\s*已采用「(.+)」逐字歌词$/.exec(t0);
   if (m) return `Applied word-by-word lyrics from "${m[1]}"`;
-  m = /^已采用「(.+)」歌词，保存中[…\.]+$/.exec(t0);
+  m = /^已采用「(.+)」歌词，保存中[….]+$/.exec(t0);
   if (m) return `Applied "${m[1]}" lyrics, saving…`;
   m = /^加载中[：:]\s*(.+)$/.exec(t0);
   if (m) return `Loading: ${m[1]}`;
@@ -4448,10 +4450,10 @@ let _i18nTimer = null;
        全文档单轮几 ms，仅启动跑一次。 */
     if (currentLang !== 'zh-CN') {
       const _bootApply = () => {
-        try { applyLanguageToDocument(); } catch (e) { /* 静默 */ }
+        try { applyLanguageToDocument(); } catch { /* 静默 */ }
       };
       if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', _bootApply);
       else _bootApply();
     }
-  } catch (e) { /* ignore */ }
+  } catch { /* ignore */ }
 }

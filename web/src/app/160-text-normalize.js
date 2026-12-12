@@ -11,7 +11,7 @@ const REC_CACHE_KEY = 'rec_isrc_cache';
 
 const ITUNES_SEARCH = 'https://itunes.apple.com/search';
 
-function normLC(s) { return (s || '').toLowerCase().replace(/[\s\-_—·.,/\\()\[\]'`'"（）]/g, ''); }
+function normLC(s) { return (s || '').toLowerCase().replace(/[\s\-_—·.,/\\()[\]'`'"（）]/g, ''); }
 
 function isCJK(s) { return /[\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF]/.test(s || ''); }
 
@@ -87,7 +87,7 @@ async function fetchStorefrontLocalizedName(term, artist, country) {
                 const ranked = results.map(r => ({ r, hit: normA && (normLC(r.artistName).includes(normA) || normA.includes(normLC(r.artistName))) }));
                 const best = ranked.find(x => x.hit) || ranked[0];
                 return { name: best.r.trackName, artistName: best.r.artistName, country };
-            } catch (e) { return null; } finally { clearTimeout(timer); }
+            } catch { return null; } finally { clearTimeout(timer); }
         }
 
 async function localizeRecognizedName(title, artist, isrc) {
@@ -115,7 +115,7 @@ async function localizeRecognizedName(title, artist, isrc) {
 /* ---- isrc 本地缓存（localStorage 主缓存 + 后端 recognize_cache.json 归档） ---- */
 function getIsrcCache() {
             try { return JSON.parse(localStorage.getItem(REC_CACHE_KEY) || '{}') || {}; }
-            catch (e) { return {}; }
+            catch { return {}; }
         }
 
 function persistIsrcCache(cache) {

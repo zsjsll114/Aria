@@ -480,7 +480,7 @@ export class DimensionVisualizer extends VisualizerBase {
             }
         });
 
-        const isEnglishWord = (str) => /^[a-zA-Z0-9'’\-]+$/.test(str.trim());
+        const isEnglishWord = (str) => /^[a-zA-Z0-9'’-]+$/.test(str.trim());
 
         // 收集所有"可见字符"的 span，并按它们在整行中的先后顺序拼接为 fullText。
         // 同时记录每个字符 span 在 fullText 中的全局偏移，便于后续按"子串"匹配情感词，
@@ -541,7 +541,7 @@ export class DimensionVisualizer extends VisualizerBase {
         // 2. 普通 LRC 歌词：智能切分并在字符级别赋予连续时间戳
         else {
             const rawText = line.original || line.text || '';
-            const regex = /([a-zA-Z0-9'’\-]+|[\u4e00-\u9fa5\u3040-\u30ff\uac00-\ud7af]|[\s]+|[^\s\w\u4e00-\u9fa5\u3040-\u30ff\uac00-\ud7af]+)/gu;
+            const regex = /([a-zA-Z0-9'’-]+|[\u4e00-\u9fa5\u3040-\u30ff\uac00-\ud7af]|[\s]+|[^\s\w\u4e00-\u9fa5\u3040-\u30ff\uac00-\ud7af]+)/gu;
             const rawTokens = [];
             let m;
             while ((m = regex.exec(rawText)) !== null) {

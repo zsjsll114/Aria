@@ -47,12 +47,12 @@ function loadPrefs() {
   try {
     const raw = JSON.parse(localStorage.getItem(SH_KEY));
     if (raw && typeof raw === 'object') return raw;
-  } catch (e) { /* ignore */ }
+  } catch { /* ignore */ }
   return { enabled: { kugou: false, qq: false, netease: false }, dailySource: 'netease' };
 }
 
 function savePrefs(p) {
-  try { localStorage.setItem(SH_KEY, JSON.stringify(p)); } catch (e) { /* ignore */ }
+  try { localStorage.setItem(SH_KEY, JSON.stringify(p)); } catch { /* ignore */ }
 }
 
 /* ★ 登录成功自动启用该平台（2026-09-25 用户反馈「日推没了？我明明登录了」）：
@@ -65,7 +65,7 @@ function enablePlatform(platform) {
     const p = loadPrefs();
     p.enabled = p.enabled || {};
     if (!p.enabled[platform]) { p.enabled[platform] = true; savePrefs(p); }
-  } catch (e) { /* ignore */ }
+  } catch { /* ignore */ }
 }
 
 async function shFetch(path, opts) {
@@ -76,7 +76,7 @@ async function shFetch(path, opts) {
 
 async function getStatus() {
   try { return await shFetch('/api/selfhost/status'); }
-  catch (e) { return null; }
+  catch { return null; }
 }
 
 /* ★ 竞态防护：多次快速调用 initSelfhostSection 时，只有最新版本的回调才允许渲染 */
@@ -514,7 +514,7 @@ let kgCiTimer = null;
 function autoKugouCheckin(btn, row) {
   try {
     if (localStorage.getItem(KG_CI_KEY) === kugouTodayStr()) return;
-  } catch (e) { /* ignore */ }
+  } catch { /* ignore */ }
   runKugouCheckin(btn, row, true);
 }
 
@@ -540,14 +540,14 @@ async function runKugouCheckin(btn, row, auto = false) {
   /* 轮询进度（签到最多 8 次领取、每次间隔 30s） */
   const poll = async () => {
     let st = null;
-    try { st = await shFetch('/api/selfhost/kugou/checkin/status'); } catch (e) { st = null; }
+    try { st = await shFetch('/api/selfhost/kugou/checkin/status'); } catch { st = null; }
     if (!st) { kgCiTimer = setTimeout(poll, 3000); return; }
     if (st.log && st.log.length) setLog(st.log[st.log.length - 1]);
     if (st.done) {
       kgCiTimer = null;
       btn.disabled = false; btn.textContent = '再领一次';
       if (st.result && st.result.ok) {
-        try { localStorage.setItem(KG_CI_KEY, kugouTodayStr()); } catch (e) { /* ignore */ }
+        try { localStorage.setItem(KG_CI_KEY, kugouTodayStr()); } catch { /* ignore */ }
         setLog(`今日领到 ${st.result.claimed} 天 VIP，到期 ${st.result.vipEnd || '未知'}`);
       } else if (st.err) {
         setLog(`✗ ${st.err}`);
@@ -991,7 +991,7 @@ function startPoll() {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ key: qrState.keyObj }),
       });
-    } catch (e) {
+    } catch {
       r = null;
     }
     qrPolling = false;

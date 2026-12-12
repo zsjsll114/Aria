@@ -528,6 +528,7 @@ export function mountPlaylistGallery(opts) {
         if (!slot.visible && !prevVisible[i]) continue;
         prevVisible[i] = slot.visible;
         const el = cardEls[i];
+        if (!el) continue;
         el.classList.toggle('is-center', slot.isCenter);
         el.classList.toggle('is-hidden', !slot.visible);
         el.style.setProperty('--st-tx', `${slot.tx}px`);

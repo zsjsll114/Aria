@@ -1051,8 +1051,9 @@
             flex-direction: column;
             align-items: center;
             gap: 6px;
-            padding: 10px 6px;
-            min-width: 44px;
+            padding: 10px 7px;
+            min-width: 54px;
+            box-sizing: border-box;
             border-radius: 16px;
             background: rgba(255, 255, 255, 0.06);
             border: 1px solid rgba(255, 255, 255, 0.1);
@@ -1091,19 +1092,21 @@
             display: flex;
             align-items: center;
             justify-content: center;
-            gap: 1px;
+            gap: 2px;
+            width: 100%;
         }
 
         .lyric-offset-input {
-            width: 36px;
+            width: 31px;
+            box-sizing: border-box;
             text-align: center;
             background: rgba(255, 255, 255, 0.08);
             border: 1px solid rgba(255, 255, 255, 0.12);
-            border-radius: 8px;
+            border-radius: 7px;
             color: rgba(255, 255, 255, 0.9);
-            font-size: 12px;
+            font-size: 11.5px;
             font-weight: 600;
-            padding: 4px 2px;
+            padding: 3px 2px;
             outline: none;
             -moz-appearance: textfield;
             appearance: textfield;
@@ -1794,6 +1797,21 @@
         max-width: 404px;
         align-items: stretch;
     }
+}
+
+/* 桌面半屏分屏（701–1020px）：适度收紧左侧控台与边距，给歌词留出舒适阅读宽度 */
+@media (min-width: 701px) and (max-width: 1020px) {
+    .player-container.view-cover:not(.preview-player) {
+        gap: clamp(20px, 2.8vw, 36px);
+        padding: clamp(18px, 3vh, 36px) clamp(18px, 2.6vw, 32px) clamp(18px, 3vh, 36px) clamp(24px, 3.2vw, 44px);
+    }
+    .player-container.view-cover:not(.preview-player) .player-controls-wrapper {
+        width: clamp(264px, 31vw, 332px);
+        min-width: 264px;
+    }
+}
+
+@media (min-width: 701px) {
 
     .player-container.view-cover:not(.preview-player) .cover-area {
         width: min(clamp(210px, 22vw, 316px), 34vh);

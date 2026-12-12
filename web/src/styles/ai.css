@@ -749,13 +749,15 @@
 
         .result-item:hover {
             background: rgba(255, 255, 255, 0.1);
-            backdrop-filter: blur(20px);
-            -webkit-backdrop-filter: blur(20px);
+        }
+
+        .result-item:active {
+            background: rgba(255, 255, 255, 0.14);
         }
 
         .result-item.now-playing-active {
             background: rgba(255, 255, 255, 0.15);
-            border-left: 3px solid #fff;
+            box-shadow: inset 3px 0 0 var(--aria-accent, #fff);
         }
 
         .result-item.loading-result {

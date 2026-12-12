@@ -252,7 +252,7 @@ export async function ensureTemperaRuntime(container) {
             temperaSettings = (typeof globalThis !== 'undefined' && globalThis.appSettings
                 && globalThis.appSettings.modeSettings
                 && globalThis.appSettings.modeSettings.tempera) || null;
-        } catch (e) { /* ignore */ }
+        } catch { /* ignore */ }
     }
     const userFontScale = (temperaSettings && parseFloat(temperaSettings.fontSize)) || 1;
     const effFontScale = TEMPERA_LYRICS_FONT_SCALE * userFontScale;
@@ -483,7 +483,7 @@ export function destroyTemperaRuntime() {
         rafId = null;
     }
     if (runtime) {
-        try { runtime.destroy(); } catch (e) { /* ignore */ }
+        try { runtime.destroy(); } catch { /* ignore */ }
         runtime = null;
     }
 }
@@ -549,7 +549,7 @@ export function stageTemperaForPoster(targetLineIndex) {
         targetSec = st + span * 0.72;
     }
     paused = true;
-    try { runtime.setPaused(true); } catch (e) { /* poster capture freeze */ }
+    try { runtime.setPaused(true); } catch { /* poster capture freeze */ }
     currentTimeBox.value = targetSec;
     try {
         runtime.renderOnce();
@@ -581,17 +581,17 @@ export function stageTemperaForPoster(targetLineIndex) {
                 runtime.renderOnce();
             }
         }
-    } catch (e) { /* poster capture render fallback */ }
+    } catch { /* poster capture render fallback */ }
     return () => {
         paused = prevPaused;
         if (prevCtx && !runtime.destroyed && typeof runtime.commitSongContext === 'function') {
-            try { runtime.commitSongContext(prevCtx); } catch (e) { /* ignore */ }
+            try { runtime.commitSongContext(prevCtx); } catch { /* ignore */ }
         }
         currentTimeBox.value = audioTime();
         try {
             runtime.setPaused(prevPaused);
             if (!prevPaused) runtime.renderOnce();
-        } catch (e) { /* ignore */ }
+        } catch { /* ignore */ }
     };
 }
 
@@ -696,15 +696,15 @@ export async function createDetachedTemperaRuntime(container, lyrics, meta = {})
                     rt.renderOnce();
                 }
             }
-        } catch (e) { /* poster capture fallback */ }
+        } catch { /* poster capture fallback */ }
         return null;
     };
     return {
         runtime: rt,
         box,
         setTime(t) { box.value = t; },
-        setPaused(p) { try { rt.setPaused(p); } catch (e) { /* ignore */ } },
+        setPaused(p) { try { rt.setPaused(p); } catch { /* ignore */ } },
         stageForPoster,
-        destroy() { try { rt.destroy(); } catch (e) { /* ignore */ } },
+        destroy() { try { rt.destroy(); } catch { /* ignore */ } },
     };
 }

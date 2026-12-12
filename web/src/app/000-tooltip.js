@@ -769,8 +769,8 @@ import { startAriaSpotlightTour } from '../ui/spotlightTour.js';
         ? '<div class="aria-oobe-qr-box">' +
             (oobeExtraQr.img ? '<img src="' + esc(oobeExtraQr.img) + '" alt="" />' : '') +
             '<div><div class="aria-oobe-choice-t">' +
-              esc(oobeExtraQr.id === 'qishui' ? '请使用抖音扫码登录汽水音乐' : '请使用波点音乐扫码登录') +
-            '</div><div class="aria-oobe-choice-d">' + esc(oobeExtraQr.msg || '等待扫码确认…') + '</div></div></div>'
+              esc(en ? 'Scan with Bodian Music to sign in' : '请使用波点音乐扫码登录') +
+            '</div><div class="aria-oobe-choice-d">' + esc(oobeExtraQr.msg || (en ? 'Waiting for QR confirmation…' : '等待扫码确认…')) + '</div></div></div>'
         : '';
 
       el.innerHTML =
@@ -841,8 +841,8 @@ import { startAriaSpotlightTour } from '../ui/spotlightTour.js';
           '<div class="aria-oobe-check-ring"><svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></div>' +
           '<h2 class="aria-oobe-page-title">' + esc(en ? 'You Are All Set' : '一切就绪，欢迎来到 Aria') + '</h2>' +
           '<p class="aria-oobe-page-sub">' + esc(en
-            ? 'Your preferences are ready. Take a 30-second interactive Spotlight Tour to discover Aria’s 18 lyric stages, Poster Studio, and hidden gems right on the live player.'
-            : '个性化配置已准备就绪。推荐用 30 秒体验「聚光灯实景教学」，直接在主界面逐一认识 18 种视觉舞台、海报工坊、对轨微调与隐藏小功能。') + '</p>' +
+            ? 'Your preferences are ready. Take a 30-second interactive Spotlight Tour to discover Aria’s 17 lyric stages, Poster Studio, and hidden gems right on the live player.'
+            : '个性化配置已准备就绪。推荐用 30 秒体验「聚光灯实景教学」，直接在主界面逐一认识 17 种视觉舞台、海报工坊、对轨微调与隐藏小功能。') + '</p>' +
           '<div class="aria-oobe-summary-chips">' +
             '<span class="aria-oobe-chip">' + esc(themeModePref === 'light' ? (en ? 'Light Theme' : '晴朗浅色') : (themeModePref === 'auto' ? (en ? 'System Theme' : '跟随系统') : (en ? 'Dark Theme' : '深邃暗色'))) + '</span>' +
             '<span class="aria-oobe-chip">' + esc(perfLabel) + '</span>' +
@@ -854,8 +854,8 @@ import { startAriaSpotlightTour } from '../ui/spotlightTour.js';
             '<div>' +
               '<div class="aria-oobe-choice-t">' + esc(en ? 'Interactive Spotlight Tour · 11 Stops' : '全功能聚光灯实景教学 · 共 11 站') + '</div>' +
               '<div class="aria-oobe-choice-d">' + esc(en
-                ? 'Highlights real controls on screen: Ctrl+K search, auto-hiding rail, 18 visual modes, Poster & MV tools, artist page link, chorus scrub markers, 0.1s lyric sync & Zen mode.'
-                : '真实照亮主界面每个入口：Ctrl+K 搜索、自动隐现导轨、18 种舞台、海报/MV 工具箱、点歌手名进主页、进度条高潮预览、0.1 秒对轨与 Z 键专注模式。') + '</div>' +
+                ? 'Highlights real controls on screen: Ctrl+K search, auto-hiding rail, 17 visual modes, Poster & MV tools, artist page link, chorus scrub markers, 0.1s lyric sync & Zen mode.'
+                : '真实照亮主界面每个入口：Ctrl+K 搜索、自动隐现导轨、17 种舞台、海报/MV 工具箱、点歌手名进主页、进度条高潮预览、0.1 秒对轨与 Z 键专注模式。') + '</div>' +
             '</div>' +
           '</div>' +
         '</div>';

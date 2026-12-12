@@ -3,9 +3,8 @@
  * 来源区间: 原第 13955-15012 行 | 单元数: 14
  * 参照源 web/src/app.js 已删除（拆分完成，勿按旧行号定位）；仅改分片
  * ============================================================ */
-import { PVEngine } from '../core/pvEngine/PVEngine.js';
 import { TunnelEngine } from '../core/tunnelEngine/TunnelEngine.js';
-import { triggerAiAnalysisIfNeeded, updateAiSettingsPreview } from '../services/aiAnalyzer.js';
+import { updateAiSettingsPreview } from '../services/aiAnalyzer.js';
 import { state } from '../infrastructure/state.js';
 import { AI_PROVIDERS, EQ_STORAGE_KEY, SETTINGS_STORAGE_KEY } from '../config/constants.js';
 import { createAiProviderIconEl } from '../config/aiProviderIcons.js';
@@ -1608,6 +1607,16 @@ setTimeout(() => { if (typeof flyinAutoScaleFont === 'function') flyinAutoScaleF
                     closeAllPopups();
                     volumeSliderPopup.classList.toggle('open');
                 });
+                /* 非封面底栏音量按钮与弹出条同步支持滚轮调音 */
+                const onBottomVolWheel = (e) => {
+                    e.preventDefault();
+                    const cur = typeof volume === 'number' ? volume : 80;
+                    const next = Math.max(0, Math.min(100, Math.round(cur + (e.deltaY < 0 ? 5 : -5))));
+                    if (typeof updateVolume === 'function') updateVolume(next);
+                    if (typeof globalThis.showVolume === 'function') globalThis.showVolume(next);
+                };
+                bottomVolumeBtn?.addEventListener('wheel', onBottomVolWheel, { passive: false });
+                volumeSliderPopup?.addEventListener('wheel', onBottomVolWheel, { passive: false });
             }
 
             if (bottomVolumeTrack) {

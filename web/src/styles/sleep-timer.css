@@ -20,7 +20,6 @@
     box-shadow: 0 20px 56px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.22);
     color: #fff;
     padding: 16px 18px 18px;
-    animation: sleep-panel-in 0.28s var(--e-enter);
 }
 
 /* 无显卡/低配档：模糊的代价在合成器软件光栅化，退成实色底（必须锚 #ariaRoot，见约束 12） */
@@ -30,10 +29,6 @@ html#ariaRoot body.perf-minimal .sleep-timer-panel {
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
     background: rgba(20, 22, 30, 0.98) !important;
-}
-@keyframes sleep-panel-in {
-    from { transform: scale(0.92) translateY(10px); opacity: 0; }
-    to { transform: scale(1) translateY(0); opacity: 1; }
 }
 
 .st-header {
@@ -48,16 +43,20 @@ html#ariaRoot body.perf-minimal .sleep-timer-panel {
     font-weight: 700;
 }
 .st-close {
-    background: none;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    background: rgba(255, 255, 255, 0.08);
     border: none;
-    color: rgba(255, 255, 255, 0.6);
+    color: rgba(255, 255, 255, 0.72);
     cursor: pointer;
-    padding: 4px;
-    border-radius: 6px;
-    display: flex;
+    border-radius: 50%;
+    display: inline-flex;
     align-items: center;
     justify-content: center;
-    transition: background 0.2s ease, color 0.2s ease;
+    transition: var(--t-base);
+}
+.st-close:active { transform: scale(0.92); }
 }
 .st-close:hover { background: rgba(255, 255, 255, 0.1); color: #fff; }
 

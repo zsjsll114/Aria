@@ -146,7 +146,7 @@ export default [
             /* ---- 存量债务（warn，先清零再提 error）---- */
             'no-unused-vars': [
                 'warn',
-                { varsIgnorePattern: '^_', argsIgnorePattern: '^_' },
+                { varsIgnorePattern: '^_', argsIgnorePattern: '^_', caughtErrorsIgnorePattern: '^_' },
             ],
             'no-var': 'off',                         // var 历史遗留不参与自动修复（var→let 有作用域语义差异，清账须人工）；如需提示改为 warn 但不建议 --fix
             'no-useless-escape': 'warn',            // 正则字符类内冗余转义，行为等价
@@ -190,8 +190,6 @@ export default [
                     {
                         group: [
                             '**/core/audioPlayer.js',
-                            '**/services/favoritesService.js', '**/services/playlistService.js',
-                            '**/services/fontService.js',
                         ],
                         message: '该模块从入口不可达（未接线的影子层），改动不会生效，活实现见其文件头封存注释。确需接线：先修 state.xxx 与 globalThis 的双写，再连同本条规则一起改。',
                     },
@@ -232,10 +230,10 @@ export default [
             'web/src/app/150-search-engine.js', 'web/src/app/155-random-toast-match.js', 'web/src/app/165-audio-recognize.js',
             'web/src/app/170-lyric-sources.js', 'web/src/app/175-track-index-online.js', 'web/src/app/180-boot-config.js',
             'web/src/app/20-lyrics-render.js', 'web/src/app/201-settings-ai.js', 'web/src/app/210-color-multilang.js',
-            'web/src/app/215-multilang-fonts.js', 'web/src/app/220-shortcuts-viewmode.js', 'web/src/app/240-titlebar.js',
+            'web/src/app/220-shortcuts-viewmode.js', 'web/src/app/240-titlebar.js',
             'web/src/app/245-playlist-manager.js', 'web/src/app/258-rankings.js', 'web/src/app/259-selfhost-favorites.js',
             'web/src/app/40-playback-state.js', 'web/src/app/57-wordcloud-camera.js', 'web/src/app/60-mobile-dual-page.js',
-            'web/src/app/70-audio-engine.js', 'web/src/app/80-context-menu.js', 'web/src/app/95-track-loading.js',
+            'web/src/app/70-audio-engine.js', 'web/src/app/95-track-loading.js',
             'web/src/app/999-global-audit.js', 'web/src/core/globalRegistry.js', 'web/src/core/i18n.js',
         ],
         rules: {
@@ -271,7 +269,7 @@ export default [
         rules: {
             ...js.configs.recommended.rules,
             'no-undef': 'error',
-            'no-unused-vars': ['warn', { varsIgnorePattern: '^_', argsIgnorePattern: '^_' }],
+            'no-unused-vars': ['warn', { varsIgnorePattern: '^_', argsIgnorePattern: '^_', caughtErrorsIgnorePattern: '^_' }],
             'no-console': 'off',
         },
     },

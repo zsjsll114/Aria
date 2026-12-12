@@ -87,16 +87,17 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
 /**
  * 处理非导航模式下的用户快捷键。
  * @param {KeyboardEvent} event
- * @param {{inInput: boolean, audio: HTMLAudioElement, playBtn: HTMLElement, prevBtn: HTMLElement,
+ * @param {{inInput: boolean, inInteractive?: boolean, modalOpen?: boolean, audio: HTMLAudioElement, playBtn: HTMLElement, prevBtn: HTMLElement,
  *          nextBtn: HTMLElement, favoriteBtn: HTMLElement, moreBtn: HTMLElement,
  *          updateVolume: (percent: number) => void}} ctx
  * @returns {boolean} true = 本次按键已被消费（调用方应直接 return，不再走后续逻辑）
  */
 export function handleShortcutKeys(event, ctx) {
     const key = event.key;
-    const { inInput, playBtn, prevBtn, nextBtn, favoriteBtn, moreBtn } = ctx;
+    const { inInput, inInteractive, modalOpen, playBtn, prevBtn, nextBtn, favoriteBtn, moreBtn } = ctx;
     const settings = state.appSettings || {};
     const sc = settings.shortcuts || {};
+    if (modalOpen) return false;
 
     /* Ctrl+← / Ctrl+→ = 按 seekStep 前进/后退（无论是否真的改动都算已消费） */
     if (event.ctrlKey && !event.shiftKey && !event.altKey) {
@@ -114,6 +115,7 @@ export function handleShortcutKeys(event, ctx) {
 
     if (key === sc.playPause) {
         if (inInput) return true;
+        if (key === ' ' && inInteractive) return false;
         event.preventDefault();
         playBtn.click();
     } else if (key === sc.prev) {

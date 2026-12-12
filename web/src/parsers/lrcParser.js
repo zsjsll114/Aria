@@ -32,7 +32,7 @@ export function parseLrc(lrcText) {
         const line = rawLine.trim();
         if (!line) continue;
         /* 兼容 [00:12.34], [00:12.345], [00:12:34], [00:12] 等各类时间戳格式，支持同行多个时间标签 */
-        const tagRegex = /\[(\d{1,2}):(\d{1,2})(?:[\.:](\d{1,3}))?\]/g;
+        const tagRegex = /\[(\d{1,2}):(\d{1,2})(?:[.:](\d{1,3}))?\]/g;
         let match;
         const timeTags = [];
         let lastTagEnd = 0;

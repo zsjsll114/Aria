@@ -104,6 +104,7 @@ import extra_sources
 import mods_manager
 import remote_bus
 import room_bus
+import port_utils
 import json
 import threading
 import time
@@ -828,11 +829,20 @@ class LyricServerHandler(http.server.SimpleHTTPRequestHandler):
             try:
                 with open(ver_file, 'r', encoding='utf-8') as f:
                     data = json.load(f)
+                data['port'] = PORT
+                data['shazam_port'] = _SHAZAM_PORT
+                data['ai_audio_port'] = _AI_AUDIO_PORT
                 self._send_json_response(data)
                 return
             except Exception:
                 pass
-        self._send_json_response({"server_version": SERVER_VERSION, "tauri_supported": True})
+        self._send_json_response({
+            "server_version": SERVER_VERSION,
+            "tauri_supported": True,
+            "port": PORT,
+            "shazam_port": _SHAZAM_PORT,
+            "ai_audio_port": _AI_AUDIO_PORT,
+        })
 
     def _serve_file_with_range(self, path, total_override=None, content_type=None):
         """支持 HTTP 206 Partial Content (Range) 断点与时间轴拖拽。
@@ -1871,7 +1881,7 @@ class LyricServerHandler(http.server.SimpleHTTPRequestHandler):
             }, status_code=503)
             return
         sub = self.path[len('/api/ai-audio'):]
-        target = f'http://127.0.0.1:18090{sub}'
+        target = f'http://127.0.0.1:{_AI_AUDIO_PORT}{sub}'
         body = None
         headers = {}
         if method == 'POST':
@@ -2188,20 +2198,17 @@ _SHAZAM_PROC = None
 _SHAZAM_LOCK = threading.Lock()
 
 
+_SHAZAM_PORT = int(os.environ.get('SHAZAM_PORT', '18089') or '18089')
+
+
 def _ensure_shazam_sidecar(wait_ready=False):
-    """按需拉起 18089 识曲 sidecar（未打开识曲时 0 内存占用）：
+    """按需拉起识曲 sidecar（默认 18089，冲突时自动顺延空闲端口；未打开识曲时 0 内存占用）：
     用同一套 node 解析（ARIA_NODE → runtime/node.exe → PATH），失败仅静默
     （识曲不可用，不影响主服务/自建三平台）。"""
-    global _SHAZAM_PROC
+    global _SHAZAM_PROC, _SHAZAM_PORT
     try:
-        import urllib.request as _urq
-
-        def _alive():
-            try:
-                with _urq.urlopen('http://127.0.0.1:18089/health', timeout=0.8) as r:
-                    return r.status == 200
-            except Exception:
-                return False
+        def _alive(p=None):
+            return port_utils.probe_local_http(p or _SHAZAM_PORT, '/health', timeout=0.8)
 
         if _alive():
             return True
@@ -2214,9 +2221,22 @@ def _ensure_shazam_sidecar(wait_ready=False):
                 script = os.path.join(_PROJECT_DIR, 'scripts', 'shazam-server.mjs')
                 if not os.path.isfile(script):
                     return False
+                chosen, st = port_utils.find_available_port(
+                    _SHAZAM_PORT, '127.0.0.1', max_offset=99,
+                    exclude={PORT, _AI_AUDIO_PORT},
+                    is_ours=lambda p: port_utils.probe_local_http(p, '/health', 'shazam', timeout=0.5),
+                )
+                if st == 'ours':
+                    _SHAZAM_PORT = chosen
+                    return True
+                if st == 'fallback':
+                    print(f"[!] 识曲端口 {_SHAZAM_PORT} 被其他软件占用，已自动切换至空闲端口 {chosen}")
+                _SHAZAM_PORT = chosen
                 import subprocess as _sp
+                env = dict(os.environ)
+                env['SHAZAM_PORT'] = str(_SHAZAM_PORT)
                 _SHAZAM_PROC = _sp.Popen(
-                    [node, script], cwd=_PROJECT_DIR, shell=False,
+                    [node, script], cwd=_PROJECT_DIR, shell=False, env=env,
                     stdout=_sp.DEVNULL, stderr=_sp.DEVNULL,
                     creationflags=getattr(_sp, 'CREATE_NO_WINDOW', 0),
                 )
@@ -2234,21 +2254,16 @@ def _ensure_shazam_sidecar(wait_ready=False):
 
 _AI_AUDIO_PROC = None
 _AI_AUDIO_LOCK = threading.Lock()
+_AI_AUDIO_PORT = int(os.environ.get('ARIA_AI_AUDIO_PORT', '18090') or '18090')
 
 
 def _ensure_ai_audio_worker(wait_ready=True):
-    """按需拉起 18090 轻量本地 GPU 音频 AI 侧车（<=180MB 显存红线，空闲自动退出归 0）。
+    """按需拉起轻量本地 GPU 音频 AI 侧车（默认 18090，冲突时自动顺延；<=180MB 显存红线，空闲自动退出归 0）。
     优先使用独立隔离环境 .venv-ai/Scripts/python.exe，回退当前 Python 解释器。"""
-    global _AI_AUDIO_PROC
+    global _AI_AUDIO_PROC, _AI_AUDIO_PORT
     try:
-        import urllib.request as _urq
-
-        def _alive():
-            try:
-                with _urq.urlopen('http://127.0.0.1:18090/health', timeout=0.8) as r:
-                    return r.status == 200
-            except Exception:
-                return False
+        def _alive(p=None):
+            return port_utils.probe_local_http(p or _AI_AUDIO_PORT, '/health', timeout=0.8)
 
         if _alive():
             return True
@@ -2258,6 +2273,17 @@ def _ensure_ai_audio_worker(wait_ready=True):
                 script = os.path.join(_PROJECT_DIR, 'scripts', 'ai_audio_worker.py')
                 if not os.path.isfile(script):
                     return False
+                chosen, st = port_utils.find_available_port(
+                    _AI_AUDIO_PORT, '127.0.0.1', max_offset=99,
+                    exclude={PORT, _SHAZAM_PORT},
+                    is_ours=lambda p: port_utils.probe_local_http(p, '/health', '"ok"', timeout=0.5),
+                )
+                if st == 'ours':
+                    _AI_AUDIO_PORT = chosen
+                    return True
+                if st == 'fallback':
+                    print(f"[!] AI 音频侧车端口 {_AI_AUDIO_PORT} 被其他软件占用，已自动切换至空闲端口 {chosen}")
+                _AI_AUDIO_PORT = chosen
                 py_candidates = [
                     os.path.join(_PROJECT_DIR, '.venv-ai', 'Scripts', 'python.exe'),
                     os.path.join(_PROJECT_DIR, '.venv-ai', 'bin', 'python'),
@@ -2265,8 +2291,10 @@ def _ensure_ai_audio_worker(wait_ready=True):
                 ]
                 py_bin = next((p for p in py_candidates if p and os.path.isfile(p)), sys.executable)
                 import subprocess as _sp
+                env = dict(os.environ)
+                env['ARIA_AI_AUDIO_PORT'] = str(_AI_AUDIO_PORT)
                 _AI_AUDIO_PROC = _sp.Popen(
-                    [py_bin, script], cwd=_PROJECT_DIR, shell=False,
+                    [py_bin, script], cwd=_PROJECT_DIR, shell=False, env=env,
                     stdout=_sp.DEVNULL, stderr=_sp.DEVNULL,
                     creationflags=getattr(_sp, 'CREATE_NO_WINDOW', 0),
                 )
@@ -2322,13 +2350,14 @@ _MAIN_HTTPD = None     # main() 里绑定后赋值，供 /api/shutdown 引用
 
 
 def _shutdown_server_process():
-    """网页版/桌面版后端退出时的统一清理：停掉本进程拉起的 shazam(18089)。
-    自建 vendor(3100/3200/3201) 由 selfhost_service.shutdown_all() 清理
-    （该模块已注册 atexit，宿主进程正常退出即触发）。"""
-    try:
-        _kill_port_occupant(18089)
-    except Exception:
-        pass
+    """网页版/桌面版后端退出时的统一清理：只停掉本进程拉起的 shazam / ai_audio 副进程，
+    绝不误杀用户机器上其他软件。自建 vendor 由 selfhost_service.shutdown_all() 清理。"""
+    for proc in (_SHAZAM_PROC, _AI_AUDIO_PROC):
+        try:
+            if proc is not None and proc.poll() is None:
+                proc.terminate()
+        except Exception:
+            pass
 
 
 def _graceful_exit():
@@ -2378,22 +2407,52 @@ if __name__ == '__main__':
     else:
         _build_stamp = '测试隔离'
 
-    # 尝试绑定端口，如遇 WinError 10048 自动清理并自愈重试
+    # 优先绑定首选端口（默认 8001）：
+    #   · 若空闲 → 直接使用；
+    #   · 若被自家旧 Aria 实例占用且允许回收 → 清理旧实例并复用原端口；
+    #   · 若被第三方软件占用（绝不误杀！）→ 自动向后顺延寻找首个空闲端口。
+    _preferred_port = PORT
+    try:
+        _chosen_port, _port_state = port_utils.find_available_port(
+            PORT, BIND_HOST, max_offset=99,
+            is_ours=lambda p: port_utils.probe_local_http(p, '/api/version', '"server_version"', timeout=0.6),
+        )
+        if _port_state == 'fallback':
+            print(f"[!] 端口 {PORT} 已被其他软件占用，自动切换至空闲端口 {_chosen_port}")
+            PORT = _chosen_port
+        elif _port_state == 'ours' and os.environ.get('ARIA_NO_PORT_KILL', '').strip() != '1':
+            print(f"[!] 检测到旧 Aria 实例占用端口 {PORT}，正在自动释放...")
+            _kill_port_occupant(PORT)
+            time.sleep(0.8)
+    except Exception:
+        pass
+
     httpd = None
-    for attempt in range(3):
+    for attempt in range(4):
         try:
             httpd = ReusableThreadingTCPServer((BIND_HOST, PORT), LyricServerHandler)
             break
         except OSError as e:
-            if (getattr(e, 'winerror', None) == 10048 or '10048' in str(e)) and os.environ.get('ARIA_NO_PORT_KILL', '').strip() != '1':
-                print(f"[!] 端口 {PORT} 被占用，正在自动清理旧实例 (重试 {attempt + 1}/3)...")
-                _kill_port_occupant(PORT)
-                time.sleep(1.0)
+            err_in_use = (getattr(e, 'winerror', None) == 10048 or getattr(e, 'errno', None) in (48, 98, 10048) or '10048' in str(e))
+            if err_in_use:
+                if attempt == 0 and port_utils.probe_local_http(PORT, '/api/version', '"server_version"', timeout=0.5) and os.environ.get('ARIA_NO_PORT_KILL', '').strip() != '1':
+                    print(f"[!] 端口 {PORT} 被旧 Aria 实例占用，正在自动清理 (重试 {attempt + 1}/4)...")
+                    _kill_port_occupant(PORT)
+                    time.sleep(0.8)
+                    continue
+                # 端口仍被占用（大概率是其他软件）→ 自动顺延到下一个空闲端口
+                try:
+                    next_p, _ = port_utils.find_available_port(PORT + 1, BIND_HOST, max_offset=99)
+                    print(f"[!] 端口 {PORT} 已被占用，自动顺延至空闲端口 {next_p}")
+                    PORT = next_p
+                    continue
+                except Exception:
+                    raise e
             else:
                 raise
 
     if not httpd:
-        print(f"[ERROR] 无法绑定端口 {PORT}，请检查是否有其他软件占用了该端口。")
+        print(f"[ERROR] 无法绑定端口 {_preferred_port}..{PORT}，请检查本机网络或防火墙配置。")
         sys.exit(1)
 
     _MAIN_HTTPD = httpd

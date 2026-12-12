@@ -58,7 +58,7 @@ export async function aiCacheGet(key) {
             req.onsuccess = () => resolve(req.result ? req.result.data : null);
             req.onerror = () => resolve(null);
         });
-    } catch (e) { return null; }
+    } catch { return null; }
 }
 
 /** 写入单条缓存到 IndexedDB */
@@ -76,7 +76,7 @@ export async function aiCacheSet(key, data) {
             tx.oncomplete = () => resolve(true);
             tx.onerror = () => resolve(false);
         });
-    } catch (e) { return false; }
+    } catch { return false; }
 }
 
 /** 获取所有缓存（用于导出） */
@@ -96,7 +96,7 @@ export async function aiCacheGetAll() {
             };
             req.onerror = () => resolve({});
         });
-    } catch (e) { return {}; }
+    } catch { return {}; }
 }
 
 /** 批量导入缓存（用于导入配置文件） */
@@ -115,7 +115,7 @@ export async function aiCacheBulkSet(entries) {
             tx.oncomplete = () => { logInfo('aiCache', `AI 缓存导入 ${count} 条`); resolve(count); };
             tx.onerror = () => resolve(0);
         });
-    } catch (e) { return 0; }
+    } catch { return 0; }
 }
 
 /** 清空所有缓存 */
@@ -128,7 +128,7 @@ export async function aiCacheClear() {
             tx.oncomplete = () => resolve(true);
             tx.onerror = () => resolve(false);
         });
-    } catch (e) { return false; }
+    } catch { return false; }
 }
 
 /** 获取缓存条数 */
@@ -141,7 +141,7 @@ export async function aiCacheCount() {
             req.onsuccess = () => resolve(req.result || 0);
             req.onerror = () => resolve(0);
         });
-    } catch (e) { return 0; }
+    } catch { return 0; }
 }
 
 /* ========== 高潮检测缓存读写（v4 起从此导出，200-settings-panel 仅 import） ========== */
@@ -157,7 +157,7 @@ export async function chorusCacheGet(key) {
             req.onsuccess = () => resolve(req.result ? req.result.data : null);
             req.onerror = () => resolve(null);
         });
-    } catch (e) { return null; }
+    } catch { return null; }
 }
 
 /** 写入单条高潮缓存 */
@@ -175,7 +175,7 @@ export async function chorusCacheSet(key, data) {
             tx.oncomplete = () => resolve(true);
             tx.onerror = () => resolve(false);
         });
-    } catch (e) { return false; }
+    } catch { return false; }
 }
 
 /** 清空高潮缓存 */
@@ -188,7 +188,7 @@ export async function chorusCacheClear() {
             tx.oncomplete = () => resolve(true);
             tx.onerror = () => resolve(false);
         });
-    } catch (e) { return false; }
+    } catch { return false; }
 }
 
 /** 获取高潮缓存条数 */
@@ -201,7 +201,7 @@ export async function chorusCacheCount() {
             req.onsuccess = () => resolve(req.result || 0);
             req.onerror = () => resolve(0);
         });
-    } catch (e) { return 0; }
+    } catch { return 0; }
 }
 
 /* ========== 频谱逐字对齐缓存（v5 起）：一首歌 × 一份歌词只算一次 ==========
@@ -219,7 +219,7 @@ export async function wordTimingCacheGet(key) {
             req.onsuccess = () => resolve(req.result ? req.result.data : null);
             req.onerror = () => resolve(null);
         });
-    } catch (e) { return null; }
+    } catch { return null; }
 }
 
 /** 写入单条逐字对齐缓存 */
@@ -237,7 +237,7 @@ export async function wordTimingCacheSet(key, data) {
             tx.oncomplete = () => resolve(true);
             tx.onerror = () => resolve(false);
         });
-    } catch (e) { return false; }
+    } catch { return false; }
 }
 
 /** 清空逐字对齐缓存 */
@@ -250,7 +250,7 @@ export async function wordTimingCacheClear() {
             tx.oncomplete = () => resolve(true);
             tx.onerror = () => resolve(false);
         });
-    } catch (e) { return false; }
+    } catch { return false; }
 }
 
 /** 获取逐字对齐缓存条数 */
@@ -263,7 +263,7 @@ export async function wordTimingCacheCount() {
             req.onsuccess = () => resolve(req.result || 0);
             req.onerror = () => resolve(0);
         });
-    } catch (e) { return 0; }
+    } catch { return 0; }
 }
 
 /* ========== Automix 分析结果缓存（v6 起）：core/automix/analyzer.js 专用 ========== */

@@ -561,11 +561,15 @@ function persistVolume(v) {
             } catch (e) { logCatch('audioEngine', e); }
         }
 
+/* 静音记忆：取消静音时恢复静音前的非零音量（不再硬切 80% 炸耳） */
+let _lastNonZeroVolume = (typeof volume === 'number' && volume > 0) ? volume : 80;
+
 function updateVolume(newVolume) {
             if ((typeof window !== 'undefined' && window.Aria && window.Aria.__npActive && window.Aria.__npActive())) return; /* 接管只读：音量不可调 */
             /* 取消在途淡入淡出，避免 rAF/timeout 下一帧把用户刚调低的音量顶回旧目标值 */
             cancelAllFades();
             volume = Math.max(0, Math.min(100, Number(newVolume) || 0));
+            if (volume > 0) _lastNonZeroVolume = volume;
             const targetGain = volumePercentToGain(volume);
             audio.muted = volume <= 0;
             audio.volume = targetGain;
@@ -663,11 +667,29 @@ document.addEventListener('touchend', () => {
 
 volumeIcon?.addEventListener('click', () => {
             if (volume > 0) {
+                _lastNonZeroVolume = volume;
                 updateVolume(0);
             } else {
-                updateVolume(80);
+                const restore = (_lastNonZeroVolume > 0 && _lastNonZeroVolume <= 100) ? _lastNonZeroVolume : 80;
+                updateVolume(restore);
             }
         });
+
+/* 舞台音量区支持鼠标滚轮微调（±5%，含实时音量/dB 提示），与 Hub 底栏体感一致 */
+let _volWheelHideTimer = null;
+const _stageVolWrap = volumeTrack?.closest('.volume-container') || volumeIcon?.closest('.volume-container');
+_stageVolWrap?.addEventListener('wheel', (e) => {
+            e.preventDefault();
+            const cur = typeof volume === 'number' ? volume : 80;
+            const next = Math.max(0, Math.min(100, Math.round(cur + (e.deltaY < 0 ? 5 : -5))));
+            if (next > 0) _lastNonZeroVolume = next;
+            updateVolume(next);
+            const rect = volumeTrack ? volumeTrack.getBoundingClientRect() : null;
+            const tipX = rect ? (rect.left + rect.width * (next / 100)) : e.clientX;
+            _showVolumeTip(tipX, next);
+            if (_volWheelHideTimer) clearTimeout(_volWheelHideTimer);
+            _volWheelHideTimer = setTimeout(_hideVolumeTip, 950);
+        }, { passive: false });
 
 function syncForegroundLyricsNow() {
     const now = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();

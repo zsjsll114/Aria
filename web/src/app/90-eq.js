@@ -11,7 +11,7 @@ import { handleAudioPlayError } from './70-audio-engine.js';
 import { CTX_ICONS, ctxMenu, hideCtxMenu, showCtxMenu } from './80-context-menu.js';
 import { RATE_OPTIONS, applyPlaybackRate, applyPreservesPitch, downloadCurrentSong } from './85-rate-download.js';
 import { nextTrack, prevTrack } from './95-track-loading.js';
-import { fetchLyricLinesFromSource, probeLyricSourcesAvailability, renderSourceBadges, switchLyricSource } from './170-lyric-sources.js';
+import { fetchLyricLinesFromSource, probeLyricSourcesAvailability, switchLyricSource } from './170-lyric-sources.js';
 import { convertToEnhancedLrc, formatTimestamp } from '../services/enhancedLrcConverter.js';
 import { KRC_XOR_KEY } from '../services/krcParser.js';
 import { logError, logCatch } from '../services/log.js';
@@ -249,7 +249,12 @@ if (typeof document !== 'undefined') {
 
 /* 均衡器常驻调音体验：允许连续调节多个频段/预设/重置而不意外关闭，仅通过右上角关闭按钮或 Escape 退出 */
 if (typeof document !== "undefined") document.addEventListener('keydown', (e) => {
-            if (e.key === 'Escape') hideEqPanel();
+            const eqEl = document.getElementById('eqPanel');
+            if (e.key === 'Escape' && !e.defaultPrevented && eqEl && eqEl.classList.contains('visible')) {
+                e.preventDefault();
+                e.stopPropagation();
+                hideEqPanel();
+            }
         });
 
 /* 构建更多菜单（优先打开右上角舞台「⋯」面板；无面板时回退原右键菜单） */
@@ -482,7 +487,7 @@ function openLyricDownloadModal() {
                         if (fetched && Array.isArray(fetched.originals) && fetched.originals.length > 0) {
                             lines = fetched.originals;
                         }
-                    } catch (e) { lines = null; }
+                    } catch { lines = null; }
                 }
             }
 
@@ -774,7 +779,11 @@ if (typeof document !== 'undefined') {
         hideCoverSpeedPopover();
     });
     document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape') hideCoverSpeedPopover();
+        if (e.key === 'Escape' && !e.defaultPrevented && _coverSpeedPop && _coverSpeedPop.classList.contains('visible')) {
+            e.preventDefault();
+            e.stopPropagation();
+            hideCoverSpeedPopover();
+        }
     });
 }
 if (typeof window !== 'undefined') {

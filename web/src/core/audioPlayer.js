@@ -24,14 +24,13 @@
  * core/audioPlayer.js — 音频播放核心控制
  * 封装 Audio 元素操作、播放/暂停、曲目加载、代际控制、进度更新
  */
-import { state, setState } from '../infrastructure/state.js';
+import { state } from '../infrastructure/state.js';
 import { dom, getBlurBgLayers } from '../infrastructure/dom.js';
 import { eventBus, EVENTS } from '../infrastructure/eventBus.js';
-import { fadeOutVolume, fadeInVolume } from './fadeController.js';
+import { fadeInVolume } from './fadeController.js';
 import { startStallCheck, stopStallCheck, initStallEventListeners } from './stallDetector.js';
-import { getPlayUrl } from '../services/musicApi.js';
 import { formatTime } from '../utils/formatters.js';
-import { logInfo, logWarn, logError } from '../services/log.js';
+import { logError } from '../services/log.js';
 import { registerAudioListener } from './dualDeck.js';
 
 const PLAY_ICON_PATH = '<path d="M10.345 23.287c.415 0 .763-.15 1.22-.407l12.742-7.404c.838-.481 1.178-.855 1.178-1.46 0-.599-.34-.972-1.178-1.462L11.565 5.158c-.457-.265-.805-.407-1.22-.407-.789 0-1.345.606-1.345 1.57V21.71c0 .971.556 1.577 1.345 1.577z" fill-rule="nonzero"></path>';

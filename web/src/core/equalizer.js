@@ -216,6 +216,21 @@ if (typeof document !== 'undefined' && typeof document.addEventListener === 'fun
     };
     document.addEventListener('pointerdown', _kickCtx, true);
     document.addEventListener('keydown', _kickCtx, true);
+    /* 耳机拔插 / 蓝牙断连 / USB DAC 热切换兜底：系统音频输出设备变化时自动补推一次 resume */
+    try {
+        const md = typeof navigator !== 'undefined' ? navigator.mediaDevices : null;
+        if (md && typeof md.addEventListener === 'function') {
+            /** @type {any} */
+            let _devTimer = null;
+            md.addEventListener('devicechange', () => {
+                if (_devTimer) clearTimeout(_devTimer);
+                _devTimer = setTimeout(() => {
+                    _devTimer = null;
+                    _kickCtx();
+                }, 350);
+            });
+        }
+    } catch (/** @type {any} */ e) { logCatch('eq', e); }
 }
 
 /** ★ 诊断快照（只读、零副作用）：音频链路每一环的真实状态。
@@ -947,7 +962,7 @@ export async function initEqAudioGraph() {
             window.playerLoudnessComp.release.value = 0.18;
             node.connect(window.playerLoudnessComp);
             node = window.playerLoudnessComp;
-        } catch (ce) { /* 不支持则跳过 */ }
+        } catch { /* 不支持则跳过 */ }
         /* ★ 输出声道矩阵（需求 20）：链路最末端，compressor 之后 / destination 之前 */
         node = _buildChannelMatrix(node);
         node.connect(state.audioCtx.destination);

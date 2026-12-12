@@ -617,7 +617,7 @@ export class JizuraVisualizer extends VisualizerBase {
                 const r = this.viewContainer.getBoundingClientRect();
                 this._rect = { width: r.width, height: r.height };
             }
-        } catch (e) {
+        } catch {
             this._rect = null;
         }
         return this._rect;

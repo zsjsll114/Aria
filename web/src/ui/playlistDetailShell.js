@@ -345,6 +345,7 @@ export function enhanceDetailContainer(container, opts) {
  *   cardSelector: string,
  *   coverSelector?: string,
  *   auraHost?: HTMLElement | null,
+ *   auraVar?: string,
  * }} opts
  */
 export function bindUniversalSleeveEffects(rootEl, opts) {
@@ -718,6 +719,7 @@ export function mountUniversalGalleryControls(hostEl, gridEl, opts) {
           if (!slot.visible && !prevVisible[i]) continue;
           prevVisible[i] = slot.visible;
           const el = cardEls[i];
+          if (!el) continue;
           el.classList.toggle('is-center', slot.isCenter);
           el.classList.toggle('is-hidden', !slot.visible);
           el.style.setProperty('--st-tx', `${slot.tx}px`);
@@ -1409,6 +1411,7 @@ function mountSongGalleryViews(container, opts) {
           if (!slot.visible && !prevVisible[i]) continue;
           prevVisible[i] = slot.visible;
           const el = cardEls[i];
+          if (!el) continue;
           el.classList.toggle('is-center', slot.isCenter);
           el.classList.toggle('is-hidden', !slot.visible);
           if (slot.visible) {

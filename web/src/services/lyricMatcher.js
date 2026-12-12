@@ -42,7 +42,7 @@ function extractVersionMarker(value) {
     const raw = String(value || '');
     /** @type {string[]} */
     const tokens = [];
-    raw.replace(/[\(\[（【]([^\)\]）】]+)[\)\]）】]/gu, (_, content) => {
+    raw.replace(/[([（【]([^)\]）】]+)[)\]）】]/gu, (_, content) => {
         if (VERSION_MARKER_PATTERN.test(content)) tokens.push(normalizeLyricMatchText(content));
         return '';
     });
@@ -53,9 +53,9 @@ function extractVersionMarker(value) {
 function normalizeTitleForMatch(value) {
     return normalizeLyricMatchText(
         String(value || '')
-            .replace(/[\(\[（【]\s*(feat|featuring|ft)\.?\s+[^\)\]）】]+[\)\]）】]/giu, '')
+            .replace(/[([（【]\s*(feat|featuring|ft)\.?\s+[^)\]）】]+[)\]）】]/giu, '')
             .replace(/\b(feat|featuring|ft)\.?\s+.+$/iu, '')
-            .replace(/[\(\[（【]([^\)\]）】]+)[\)\]）】]/gu, (match, content) =>
+            .replace(/[([（【]([^)\]）】]+)[)\]）】]/gu, (match, content) =>
                 VERSION_MARKER_PATTERN.test(content) ? match : '')
     );
 }

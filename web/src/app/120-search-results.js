@@ -3,14 +3,17 @@
  * 来源区间: 原第 3542-3659 行 | 单元数: 15
  * 参照源 web/src/app.js 已删除（拆分完成，勿按旧行号定位）；仅改分片
  * ============================================================ */
-import { FAV_STORAGE_KEY } from '../config/constants.js';
 import { favoriteBtn, favoritesHintEl, favoritesOverlay, openSearchBtn, searchCloseBtn, searchInput, searchOverlay, searchResultsEl, sourceBtns } from './30-dom-refs.js';
 import { kbExitNavMode } from './110-keyboard-nav.js';
 import { renderFavoritesList } from './125-favorites.js';
 import { ensureSearchExtras, getLoadedSearchResults, renderSearchResults } from './150-search-engine.js';
 import { debouncedSaveConfigToBackend } from './180-boot-config.js';
 import { updateSearchView } from './157-search-history.js';
-import { logInfo, logWarn, logError } from '../services/log.js';
+import { getFavoriteKeySet, getFavorites, makeSongKey, saveFavorites, setFavoritesSyncHook } from '../services/favoritesService.js';
+
+setFavoritesSyncHook(() => {
+	if (typeof debouncedSaveConfigToBackend === 'function') debouncedSaveConfigToBackend();
+});
 
 /* 点击页面时退出导航模式（用户改用鼠标了） */
 if (typeof document !== "undefined") document.addEventListener('mousedown', function() {
@@ -114,72 +117,7 @@ Aria.__clearSongView?.(searchResultsEl);
 if (searchResultsEl) searchResultsEl.innerHTML = '';
 }
 
-/* ========== 收藏功能（localStorage 持久化 + 原文指纹缓存，避免列表渲染 O(N) 重复 JSON.parse） ========== */
-let _favCacheRaw = null;
-/** @type {any[]} */
-let _favCacheList = [];
-/** @type {Set<string>} */
-let _favCacheKeySet = new Set();
-
-function _refreshFavCache() {
-            try {
-                const raw = localStorage.getItem(FAV_STORAGE_KEY) || '[]';
-                if (raw === _favCacheRaw) return;
-                const parsed = JSON.parse(raw);
-                const list = Array.isArray(parsed) ? parsed : [];
-                _favCacheRaw = raw;
-                _favCacheList = list;
-                const nextSet = new Set();
-                for (let i = 0; i < list.length; i++) {
-                    const item = list[i];
-                    if (!item) continue;
-                    const k = item.key || makeSongKey(item);
-                    if (k) nextSet.add(k);
-                }
-                _favCacheKeySet = nextSet;
-            } catch (e) {
-                _favCacheRaw = null;
-                _favCacheList = [];
-                _favCacheKeySet = new Set();
-            }
-        }
-
-function getFavorites() {
-            _refreshFavCache();
-            /* 返回浅拷贝数组，避免调用方就地 splice/unshift 污染缓存 */
-            return _favCacheList.slice();
-        }
-
-function getFavoriteKeySet() {
-            _refreshFavCache();
-            return _favCacheKeySet;
-        }
-
-function saveFavorites(list) {
-            try {
-                const safeList = Array.isArray(list) ? list : [];
-                const raw = JSON.stringify(safeList);
-                localStorage.setItem(FAV_STORAGE_KEY, raw);
-                _favCacheRaw = raw;
-                _favCacheList = safeList.slice();
-                const nextSet = new Set();
-                for (let i = 0; i < safeList.length; i++) {
-                    const item = safeList[i];
-                    if (!item) continue;
-                    const k = item.key || makeSongKey(item);
-                    if (k) nextSet.add(k);
-                }
-                _favCacheKeySet = nextSet;
-                if (typeof debouncedSaveConfigToBackend === 'function') debouncedSaveConfigToBackend();
-            } catch (e) { logError('searchResults', '保存收藏失败:', e); }
-        }
-
-/* 生成当前歌曲的唯一标识：在线歌曲用 source+id，本地文件用 url */
-function makeSongKey(song) {
-            if (!song) return '';
-            if (song.source && song.id) return `${song.source}:${song.id}`;
-            return 'local:' + (song.url || song.title || '');
-        }
+/* 收藏数据读写已抽离至 services/favoritesService.js（保留本文件 export 兼容既有导入方） */
 
 /* 更新标题旁、底部控制栏与工作区底栏收藏按钮的激活状态（O(1) 命中缓存 Set） */
 function updateFavoriteBtn() {

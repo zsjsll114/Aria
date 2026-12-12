@@ -134,7 +134,7 @@ export function extractMainColor(imgUrl) {
                 if (count === 0) { resolve(null); return; }
                 r = Math.round(r / count); g = Math.round(g / count); b = Math.round(b / count);
                 resolve(`#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`);
-            } catch (e) { resolve(null); }
+            } catch { resolve(null); }
         };
         img.onerror = () => resolve(null);
         img.src = imgUrl;

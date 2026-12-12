@@ -6,6 +6,7 @@ import re
 import urllib.request
 import urllib.parse
 import shutil
+import threading
 import time
 
 # ★ PyInstaller 打包（绿色版）时：EXE 所在目录 == 绿色版根目录（local_music 数据目录相对它找）
@@ -546,35 +547,86 @@ def handle_delete_font(data_dict):
 
 # ==================== 用户全量配置持久化 (user_config.json) ====================
 USER_CONFIG_FILE = _resolve_user_file('ARIA_USER_CONFIG_FILE', 'user_config.json', ('user_config.json',))
+_USER_CONFIG_LOCK = threading.Lock()
+
+
+def _atomic_write_json(target_path, data):
+    """线程安全原子写盘：唯一临时文件 + flush/fsync + .bak 备份 + os.replace。"""
+    parent = os.path.dirname(os.path.abspath(target_path))
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    tmp_file = f"{target_path}.{os.getpid()}.{threading.get_ident()}.tmp"
+    try:
+        with open(tmp_file, 'w', encoding='utf-8') as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+            f.flush()
+            try:
+                os.fsync(f.fileno())
+            except OSError:
+                pass
+        if os.path.exists(target_path):
+            try:
+                shutil.copy2(target_path, f"{target_path}.bak")
+            except OSError:
+                pass
+        os.replace(tmp_file, target_path)
+    finally:
+        if os.path.exists(tmp_file):
+            try:
+                os.remove(tmp_file)
+            except OSError:
+                pass
+
 
 def load_user_config():
-    """读取本地 user_config.json 配置文件，若不存在则自动初始化创建"""
-    if os.path.exists(USER_CONFIG_FILE):
+    """读取本地 user_config.json；若主文件异常损坏，先留档 .corrupt 再尝试从 .bak 恢复，绝不直接覆写清空歌单与收藏。"""
+    with _USER_CONFIG_LOCK:
+        if os.path.exists(USER_CONFIG_FILE):
+            try:
+                with open(USER_CONFIG_FILE, 'r', encoding='utf-8') as f:
+                    config = json.load(f)
+                    if isinstance(config, dict):
+                        _restore_ai_credentials(config)
+                        return config
+            except Exception as e:
+                print(f"[Config] 读取 user_config.json 失败: {e}")
+                # 保留损坏现场，防止静默清空用户歌单/收藏
+                try:
+                    corrupt_copy = f"{USER_CONFIG_FILE}.corrupt.{int(time.time())}"
+                    shutil.copy2(USER_CONFIG_FILE, corrupt_copy)
+                    print(f"[Config] 已备份损坏配置文件至 {corrupt_copy}")
+                except OSError:
+                    pass
+                bak_file = f"{USER_CONFIG_FILE}.bak"
+                if os.path.exists(bak_file):
+                    try:
+                        with open(bak_file, 'r', encoding='utf-8') as bf:
+                            bak_cfg = json.load(bf)
+                        if isinstance(bak_cfg, dict):
+                            _restore_ai_credentials(bak_cfg)
+                            _atomic_write_json(USER_CONFIG_FILE, bak_cfg)
+                            print("[Config] 已自动从 user_config.json.bak 恢复用户配置")
+                            return bak_cfg
+                    except Exception as be:
+                        print(f"[Config] 从备份恢复失败: {be}")
+        # 自动创建初始 user_config.json 模板
+        init_data = {
+            'settings': {},
+            'playlists': [],
+            'favorites': [],
+            'eq': {},
+            'performance': {},
+            'lastUpdated': int(time.time() * 1000)
+        }
         try:
-            with open(USER_CONFIG_FILE, 'r', encoding='utf-8') as f:
-                config = json.load(f)
-                _restore_ai_credentials(config)
-                return config
+            _atomic_write_json(USER_CONFIG_FILE, init_data)
         except Exception as e:
-            print(f"[Config] 读取 user_config.json 失败: {e}")
-    # 自动创建初始 user_config.json 模板
-    init_data = {
-        'settings': {},
-        'playlists': [],
-        'favorites': [],
-        'eq': {},
-        'performance': {},
-        'lastUpdated': int(time.time() * 1000)
-    }
-    try:
-        with open(USER_CONFIG_FILE, 'w', encoding='utf-8') as f:
-            json.dump(init_data, f, ensure_ascii=False, indent=2)
-    except Exception as e:
-        print(f"[Config] 初始化 user_config.json 失败: {e}")
-    return init_data
+            print(f"[Config] 初始化 user_config.json 失败: {e}")
+        return init_data
+
 
 def save_user_config(config_dict):
-    """原子保存配置到本地 user_config.json 文件（支持 settingsOnlyPatch 轻量增量提交，防止 >64KB pagehide 丢设置）"""
+    """线程安全原子保存配置到本地 user_config.json 文件（支持 settingsOnlyPatch 轻量增量提交，防止 >64KB pagehide 丢设置）"""
     if not isinstance(config_dict, dict):
         raise ValueError("Config data must be a JSON object")
 
@@ -601,11 +653,8 @@ def save_user_config(config_dict):
     except Exception as e:
         print(f"[Config] AI 凭据备份失败（不影响主配置保存）: {e}")
 
-    tmp_file = f"{USER_CONFIG_FILE}.tmp"
-    with open(tmp_file, 'w', encoding='utf-8') as f:
-        json.dump(config_dict, f, ensure_ascii=False, indent=2)
-
-    os.replace(tmp_file, USER_CONFIG_FILE)
+    with _USER_CONFIG_LOCK:
+        _atomic_write_json(USER_CONFIG_FILE, config_dict)
     return {'success': True, 'savedAt': config_dict.get('lastUpdated')}
 
 

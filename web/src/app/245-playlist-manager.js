@@ -100,6 +100,7 @@ import { logCatch } from '../services/log.js';
   const DEL_SVG = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18"></line><line x1="18" y1="6" x2="6" y2="18"></line></svg>`;
 
   function render() {
+    const prevScrollTop = listEl.scrollTop;
     const pl = getPlaylist();
     const cur = typeof globalThis.currentTrackIndex === 'number' ? globalThis.currentTrackIndex : 0;
     if (pl.length > 0 && cur >= 0 && cur < pl.length) {
@@ -175,6 +176,7 @@ import { logCatch } from '../services/log.js';
       return;
     }
     listEl.innerHTML = html;
+    if (prevScrollTop > 0) listEl.scrollTop = Math.min(prevScrollTop, Math.max(0, listEl.scrollHeight - listEl.clientHeight));
   }
 
   /* ---- 拖拽：FLIP 让位动画 ---- */
@@ -418,7 +420,7 @@ import { logCatch } from '../services/log.js';
 
   /* ---- 队尾自动续推开关（队列剩 ≤3 首时自动追加每日推荐，135 钩子消费） ---- */
   const headerEl = panel.querySelector('.plm-header');
-  globalThis.__autoRefill = (() => { try { return localStorage.getItem('aria_auto_refill') === '1'; } catch (e) { return false; } })();
+  globalThis.__autoRefill = (() => { try { return localStorage.getItem('aria_auto_refill') === '1'; } catch { return false; } })();
   const refillBtn = document.createElement('button');
   refillBtn.type = 'button';
   refillBtn.className = 'plm-clear plm-refill';
@@ -432,7 +434,7 @@ import { logCatch } from '../services/log.js';
   refillBtn.addEventListener('click', (e) => {
     e.stopPropagation();
     globalThis.__autoRefill = !globalThis.__autoRefill;
-    try { localStorage.setItem('aria_auto_refill', globalThis.__autoRefill ? '1' : '0'); } catch (err) { /* ignore */ }
+    try { localStorage.setItem('aria_auto_refill', globalThis.__autoRefill ? '1' : '0'); } catch { /* ignore */ }
     refillPaint();
   });
   if (headerEl && document.getElementById('plmClear')) {
@@ -564,14 +566,10 @@ import { logCatch } from '../services/log.js';
       e.stopPropagation();
       const tr = pl[+saveBtn.dataset.savepl];
       if (!tr) return;
-      try {
-        globalThis.currentSongData = {
-          title: tr.title || tr.song || tr.name || '', artist: tr.artist || tr.singer || '', cover: tr.cover || '',
-          source: tr.source || '', id: String(tr.id != null ? tr.id : ''), mid: tr.mid || ''
-        };
-        globalThis.currentSongKey = makeSongKey(tr);
-      } catch (_e) { /* ignore */ }
-      openAddToPlaylist();
+      openAddToPlaylist({
+        title: tr.title || tr.song || tr.name || '', artist: tr.artist || tr.singer || '', cover: tr.cover || '',
+        source: tr.source || '', id: String(tr.id != null ? tr.id : ''), mid: tr.mid || ''
+      }, makeSongKey(tr));
       return;
     }
     const favBtn = e.target.closest('[data-fav]');

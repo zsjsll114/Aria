@@ -639,6 +639,12 @@
           "markdownDescription": "Enables the desktop_widget_set_top command without any pre-configured scope."
         },
         {
+          "description": "Enables the get_window_occlusion_state command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-get-window-occlusion-state",
+          "markdownDescription": "Enables the get_window_occlusion_state command without any pre-configured scope."
+        },
+        {
           "description": "Enables the native_audio_check_exclusive command without any pre-configured scope.",
           "type": "string",
           "const": "allow-native-audio-check-exclusive",
@@ -739,6 +745,12 @@
           "type": "string",
           "const": "allow-reset-mic-permission",
           "markdownDescription": "Enables the reset_mic_permission command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the set_game_auto_hide_overlays command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-set-game-auto-hide-overlays",
+          "markdownDescription": "Enables the set_game_auto_hide_overlays command without any pre-configured scope."
         },
         {
           "description": "Enables the sidecar_start command without any pre-configured scope.",
@@ -843,6 +855,12 @@
           "markdownDescription": "Denies the desktop_widget_set_top command without any pre-configured scope."
         },
         {
+          "description": "Denies the get_window_occlusion_state command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-get-window-occlusion-state",
+          "markdownDescription": "Denies the get_window_occlusion_state command without any pre-configured scope."
+        },
+        {
           "description": "Denies the native_audio_check_exclusive command without any pre-configured scope.",
           "type": "string",
           "const": "deny-native-audio-check-exclusive",
@@ -943,6 +961,12 @@
           "type": "string",
           "const": "deny-reset-mic-permission",
           "markdownDescription": "Denies the reset_mic_permission command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the set_game_auto_hide_overlays command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-set-game-auto-hide-overlays",
+          "markdownDescription": "Denies the set_game_auto_hide_overlays command without any pre-configured scope."
         },
         {
           "description": "Denies the sidecar_start command without any pre-configured scope.",

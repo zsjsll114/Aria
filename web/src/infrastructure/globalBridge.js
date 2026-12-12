@@ -33,12 +33,12 @@ export const BRIDGED = [
     'lyrics', 'activeLineIndex', 'lineElements', 'wordElementsByLine', 'wordHighlightElementsByLine',
     'lastWordProgress', 'isUserScrolling', 'currentScrollY', 'scrollTimeout', 'lyricsRafId',
     'isLyricsLoopRunning', 'playlist', 'currentTrackIndex', 'isLoadingSong', 'playbackGeneration',
-    'retryCount', 'lastLoadedSongInfo', 'currentSongKey', 'currentSongData', 'currentSource',
+    'retryCount', 'currentSongKey', 'currentSongData', 'currentSource',
     'searchResultsCache', 'lastSearchKeyword', 'currentAiTheme', 'aiEmotionWords', 'isAiAnalyzing',
-    'currentAiAbortController', 'audioCtx', 'eqSourceNode', 'eqFilterNodes', 'eqGains',
+    'currentAiAbortController', 'audioCtx', 'eqFilterNodes', 'eqGains',
     'eqActivePreset', 'eqInited', 'eqInitFailed', 'stallTimer', 'isBuffering', 'stallLastTime',
-    'stallCheckGeneration', 'lastPercent', 'lastFormattedTime', 'ctxSubmenuEl',
-    'submenuHideTimer', 'initSongStarted', 'preloadedSongReady', 'pendingPlayAfterPreload',
+    'stallCheckGeneration', 'lastPercent', 'lastFormattedTime',
+    'initSongStarted', 'preloadedSongReady', 'pendingPlayAfterPreload',
     'playlistViewMode', 'currentPlaylistId', 'customFonts', 'appSettings',
 ];
 

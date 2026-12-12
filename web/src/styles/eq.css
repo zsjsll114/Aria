@@ -1,7 +1,7 @@
         /* ========== 均衡器面板（与全站右上角弹窗共享 --aria-glass-* 视觉令牌） ========== */
         .eq-panel {
             position: fixed;
-            z-index: 10020;
+            z-index: 100120;
             width: 520px;
             max-width: calc(100vw - 32px);
             background: var(--aria-glass-bg, rgba(16, 20, 30, 0.72));
@@ -113,9 +113,15 @@
             height: 130px;
             background: rgba(255, 255, 255, 0.15);
             border-radius: 3px;
-            outline: none;
             cursor: pointer;
             margin: 0;
+        }
+        .eq-slider:focus:not(:focus-visible) {
+            outline: none;
+        }
+        .eq-slider:focus-visible {
+            outline: 2px solid var(--aria-accent, #7dd3fc);
+            outline-offset: 4px;
         }
         .eq-slider::-webkit-slider-thumb {
             -webkit-appearance: none;

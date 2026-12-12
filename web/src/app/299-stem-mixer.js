@@ -90,7 +90,8 @@ function _fmtSec(sec) {
 function _resolveCurrentAudioUrl() {
     const src = (audio && (audio.currentSrc || audio.src)) || '';
     if (!src) return '';
-    if (src.startsWith('http://127.0.0.1:8001') || src.startsWith('http://localhost:8001')) {
+    const origin = (typeof window !== 'undefined' && window.location && window.location.origin) || '';
+    if ((origin && src.startsWith(origin)) || /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//i.test(src)) {
         return src;
     }
     if (src.startsWith('/')) return src;

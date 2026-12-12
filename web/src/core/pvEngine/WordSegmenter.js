@@ -1,4 +1,4 @@
-import { logInfo, logWarn, logError, logCatch } from '../../services/log.js';
+import { logInfo, logWarn, logCatch } from '../../services/log.js';
 /**
  * WordSegmenter.js
  * 专业级多语言语义分词与 YRC 时间轴聚合引擎：
@@ -223,7 +223,7 @@ export class WordSegmenter {
           }
           tryAt(i + 1);
         });
-      } catch (e) {
+      } catch {
         if (settled) return;
         settled = true;
         tryAt(i + 1);
@@ -263,7 +263,7 @@ export class WordSegmenter {
         if (kuromojiLib) {
           await new Promise((resolve) => this._buildKuromoji(kuromojiLib, () => resolve()));
         }
-      } catch (e) {
+      } catch {
         this.isKuromojiLoading = false;
       }
     }

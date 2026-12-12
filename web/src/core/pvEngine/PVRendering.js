@@ -89,7 +89,7 @@ export class PVRendering {
             oldPoster.remove();
           }
         }, Math.max(640, durMs + 150));
-      } catch (e) {
+      } catch {
         setTimeout(() => {
           if (oldPoster && oldPoster.parentNode) oldPoster.remove();
         }, 560);
@@ -675,7 +675,7 @@ export class PVRendering {
         worldX: Math.round(sentenceWorldPos.x + localOffsetX),
         worldY: Math.round(sentenceWorldPos.y + localOffsetY)
       };
-    } catch (e) {
+    } catch {
       return null;
     }
   }

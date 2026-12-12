@@ -25,10 +25,6 @@ const E2E_DIR = 'tests';
 export const EXEMPT = {
     // 素材在 .gitignore 的 local_music/ 里（真逐字 .elrc + flac），CI 上永远 SKIP
     'tests/test_word_align_accuracy.py': '需要 gitignore 的本地音频素材，CI 永远 SKIP',
-    /* 2026-09-27：另一位会话正在改这份（本机实测 19/20，gutter-is-what-holds-alignment 还红着）。
-       登记进 CI 会立刻把主干弄红，所以先豁免；它转绿之后必须补进 ci.yml 并删掉这条。
-       这条豁免就是门禁的意义所在——它不会自己消失，下次跑门禁就会一直提醒。 */
-    'tests/test_oobe_settings_polish.py': '会话在改，当前 19/20 有 1 条红；转绿后必须登记进 ci.yml',
 };
 
 function listFiles(dir, filter) {

@@ -9,7 +9,7 @@ import { audio } from './20-lyrics-render.js';
 import { favoriteBtn, favoritesCloseBtn, favoritesHintEl, favoritesListEl, favoritesOverlay, openFavoritesBtn, songArtistEl, songTitleEl } from './30-dom-refs.js';
 import { setBlurBackground, setCoverImage } from './100-cover-background.js';
 import { getFavorites, saveFavorites, setHint, toggleFavorite, updateFavoriteBtn } from './120-search-results.js';
-import { applyVolumeOnSongChange, loadPlaylistTrack, openAddToPlaylist } from './135-crossfade.js';
+import { loadPlaylistTrack, openAddToPlaylist } from './135-crossfade.js';
 import { loadOnlineSong } from './175-track-index-online.js';
 import { getStreamCachedAudioUrl } from './180-boot-config.js';
 import { buildCollectionQueue, enqueueTrack } from '../core/playlistQueue.js';

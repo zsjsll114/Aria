@@ -274,13 +274,15 @@ function resolveLineTimeSec(lyrics, idx) {
  * @returns {number}
  */
 function computeBeatAlignment(timeSec, rhythm) {
-    if (!rhythm || !Number.isFinite(rhythm.bpm) || rhythm.bpm < 40 || rhythm.bpm > 240) return 0.5;
-    const period = 60 / rhythm.bpm;
-    const offset = Number.isFinite(rhythm.beatOffsetSec) ? rhythm.beatOffsetSec : 0;
+    const bpm = rhythm && typeof rhythm.bpm === 'number' ? rhythm.bpm : NaN;
+    if (!Number.isFinite(bpm) || bpm < 40 || bpm > 240) return 0.5;
+    const period = 60 / bpm;
+    const offset = (rhythm && typeof rhythm.beatOffsetSec === 'number' && Number.isFinite(rhythm.beatOffsetSec)) ? rhythm.beatOffsetSec : 0;
     const phase = ((((timeSec - offset) % period) + period) % period) / period;
     const dist = Math.min(phase, 1 - phase); /* 0 = 正落拍, 0.5 = 反拍中点 */
     const raw = Math.max(0, 1 - dist * 2.4);
-    const conf = Number.isFinite(rhythm.confidence) ? Math.max(0.25, Math.min(1, rhythm.confidence)) : 0.6;
+    const rawConf = rhythm && typeof rhythm.confidence === 'number' ? rhythm.confidence : NaN;
+    const conf = Number.isFinite(rawConf) ? Math.max(0.25, Math.min(1, rawConf)) : 0.6;
     return 0.5 * (1 - conf) + raw * conf;
 }
 
@@ -433,8 +435,10 @@ function lineContainsEmotionWord(lineText, word) {
     while (from <= lowerLine.length - lowerWord.length) {
         const idx = lowerLine.indexOf(lowerWord, from);
         if (idx === -1) return false;
-        const prevOk = idx === 0 || !/[\p{L}]/u.test(lineText[idx - 1]);
-        const nextOk = (idx + lowerWord.length >= lineText.length) || !/[\p{L}]/u.test(lineText[idx + lowerWord.length]);
+        const prevChar = idx > 0 ? (lineText[idx - 1] || '') : '';
+        const nextChar = (idx + lowerWord.length < lineText.length) ? (lineText[idx + lowerWord.length] || '') : '';
+        const prevOk = idx === 0 || !/[\p{L}]/u.test(prevChar);
+        const nextOk = (idx + lowerWord.length >= lineText.length) || !/[\p{L}]/u.test(nextChar);
         if (prevOk && nextOk) return true;
         from = idx + 1;
     }
@@ -457,7 +461,7 @@ function lineContainsEmotionWord(lineText, word) {
  * @returns {Array<any>}
  */
 export function modulateEmotionWordsWithSpectrum(emotionWords, lyrics, spectralProfile, chorusSegments, rhythm, songData = null) {
-    if (isInstrumentalTrack({ songData, lyrics, spectralProfile }).isInstrumental) {
+    if (isInstrumentalTrack({ songData, lyrics, spectralProfile: spectralProfile ?? null }).isInstrumental) {
         return [];
     }
     if (!Array.isArray(emotionWords) || !emotionWords.length) return [];
@@ -469,7 +473,7 @@ export function modulateEmotionWordsWithSpectrum(emotionWords, lyrics, spectralP
     const lineTexts = lyrics.map((l) => {
         if (!l) return '';
         if (Array.isArray(l.words) && l.words.length > 0) {
-            return l.words.map((w) => String((w && w.text) || '')).join('');
+            return l.words.map(/** @param {any} w */ (w) => String((w && w.text) || '')).join('');
         }
         return String(l.original || l.text || '');
     });
@@ -500,10 +504,12 @@ export function modulateEmotionWordsWithSpectrum(emotionWords, lyrics, spectralP
         if (!matched.length) continue;
 
         matched.sort((a, b) => b.score - a.score);
+        const topMatch = matched[0];
+        if (!topMatch) continue;
         candidates.push({
             entry: ew,
             scoredLines: matched,
-            peakScore: matched[0].score,
+            peakScore: topMatch.score,
         });
     }
 
@@ -519,6 +525,7 @@ export function modulateEmotionWordsWithSpectrum(emotionWords, lyrics, spectralP
 
     for (const cand of candidates) {
         const best = cand.scoredLines[0];
+        if (!best) continue;
         const threshold = hasAcousticSignal
             ? Math.max(0.36, best.intensity * 0.72)
             : 0.25;

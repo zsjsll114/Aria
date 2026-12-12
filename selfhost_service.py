@@ -28,6 +28,8 @@ import urllib.parse
 import urllib.request
 import uuid
 
+import port_utils
+
 # ★ PyInstaller 打包（绿色版）时：EXE 所在目录 == 绿色版根目录（_eval/cache 数据相对它找）
 if getattr(sys, 'frozen', False):
     PROJECT_DIR = os.path.dirname(sys.executable)
@@ -379,8 +381,24 @@ def ensure_running(name):
                 svc.alive = False
                 svc.err = '未检测到 Node.js（请安装 Node 或检查 PATH / ARIA_NODE）'
                 return False
+            # 端口冲突自检：若默认端口被第三方软件占用（非本平台已运行的副进程），自动顺延到空闲端口，绝不冲突报错
+            _other_ports = {c['port'] for k, c in _SERVICES.items() if k != name}
+            if svc.proc is None or svc.proc.poll() is not None:
+                if not port_utils.is_port_available(cfg['port'], '127.0.0.1') and not _probe_alive(name):
+                    try:
+                        _new_port, _ = port_utils.find_available_port(
+                            cfg['port'], '127.0.0.1', max_offset=99, exclude=_other_ports,
+                        )
+                        if _new_port != cfg['port']:
+                            print(f"[!] 自建服务 {cfg['label']} 端口 {cfg['port']} 被占用，已自动切换至空闲端口 {_new_port}")
+                            cfg['port'] = _new_port
+                            cfg.setdefault('env', {})['PORT'] = str(_new_port)
+                            svc.base = f'http://127.0.0.1:{_new_port}'
+                    except Exception:
+                        pass
             env = dict(os.environ)
             env.update(cfg.get('env', {}))
+            env['PORT'] = str(cfg['port'])
             scfg = _SERVICE_CONFIG.get(name) or {}
             if name == 'kugou':
                 env['platform'] = 'lite' if scfg.get('platform', 'lite') == 'lite' else ''
@@ -562,12 +580,13 @@ def _encode_path_ascii(path_and_query):
         return path_and_query
 
 
-def _proxy_raw(name, method, path_and_query, body=None, headers=None):
+def _proxy_raw(name, method, path_and_query, body=None, headers=None, _allow_recover=True):
     """代理底层：多返回一个 set-cookie 列表（netease 扫码登录用）。"""
     if not is_platform_enabled(name):
         return (503, {'error': f'{_SERVICES[name]["label"]} 平台已停用'}, b'', [])
     if not ensure_running(name):
         return (502, {'error': f'{_SERVICES[name]["label"]} 副进程未运行'}, b'', [])
+    raw_input_path = path_and_query
     cfg = _SERVICES[name]
     sep = '&' if '?' in path_and_query else '?'
     inject_cookie_header = None
@@ -616,6 +635,16 @@ def _proxy_raw(name, method, path_and_query, body=None, headers=None):
         except Exception:
             return (e.code, {'error': str(e.code)}, b'', [])
     except Exception as e:
+        # ★ 副进程中途崩溃自愈：幂等 GET 遇连接中断且检测到副进程已退出时，自动拉起并重试一次
+        svc = _STATE.get(name)
+        if _allow_recover and str(method).upper() == 'GET' and svc is not None:
+            proc = getattr(svc, 'proc', None)
+            if proc is not None and proc.poll() is not None:
+                try:
+                    if ensure_running(name):
+                        return _proxy_raw(name, method, raw_input_path, body=body, headers=headers, _allow_recover=False)
+                except Exception:
+                    pass
         # ★ 附带诊断三件套：实际请求的 URL、base、当前代理配置。
         #   这类失败单看异常文本无法区分「base 拼错 / path 编码错了 / 系统代理截胡」
         #   （2026-10-04 排查「不带 query 的 path 一律 getaddrinfo failed」时就卡在这）。

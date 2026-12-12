@@ -16,7 +16,7 @@
    点「管理配方」会弹在设置下面——看着像没反应（2026-09-26 用户实测）。
    取 10100：高于设置、远低于 #aria-tip（21 亿）与 OOBE（2147483000）。 */
 .vfx-recipe-overlay {
-    z-index: 10100;
+    z-index: 100120;
 }
 
 .vfx-recipe-modal {
@@ -50,18 +50,22 @@
     letter-spacing: 0.01em;
 }
 .vr-close {
-    background: none;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    background: rgba(255, 255, 255, 0.08);
     border: none;
-    color: rgba(255, 255, 255, 0.6);
+    color: rgba(255, 255, 255, 0.72);
     cursor: pointer;
-    padding: 4px;
-    border-radius: 6px;
-    display: flex;
+    border-radius: 50%;
+    display: inline-flex;
     align-items: center;
     justify-content: center;
     flex: 0 0 auto;
+    transition: var(--t-base);
 }
-.vr-close:hover { background: rgba(255, 255, 255, 0.1); color: #fff; }
+.vr-close:hover { background: rgba(255, 255, 255, 0.16); color: #fff; }
+.vr-close:active { transform: scale(0.92); }
 
 .vr-scroll {
     overflow-y: auto;

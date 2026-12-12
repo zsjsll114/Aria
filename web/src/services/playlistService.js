@@ -1,58 +1,72 @@
 /* ============================================================
- * ⚠ 封存：未接线模块（从入口 web/src/app/index.js 静态不可达）
+ * services/playlistService.js — 本地自建歌单 CRUD（localStorage 持久化）
  *
- * 证据：scripts/audits/module-reachability.mjs 复扫（2026-09-25）——没有任何存活模块 import 本文件，
- *       运行期不会加载；在这里改东西不会生效。
- * 活实现：app/130-playlists.js（歌单页与自建平台歌单）+ app/245-playlist-manager.js（当前播放队列）
- * 为什么还留着：docs/模块化重构方案.md 阶段 2-4 把本层列为目标架构，是否删除属产品决定；
- *       现按「原地冻结」处理，配套门禁见 eslint.config.mjs 的 no-restricted-imports。
- * state 双写已由 infrastructure/globalBridge.js 收口（state 是唯一存储，globalThis 同名键是视图），
- * 所以接线不再会读到初始值；但仍须逐模块从活实现重新抽取——见 core/stallDetector.js 等已接管模块的
- * 头注释：旧快照普遍缺活实现后来补的修复，直接接线等于退回旧行为。
+ * 从 app/130-playlists.js 活实现抽取（2026-12-10 接管）：
+ *  - 纯数据层，不依赖 DOM；通过 setPlaylistsSyncHook() 解耦后端防抖配置同步
  * ============================================================ */
-
-/**
- * services/playlistService.js — 歌单 CRUD（localStorage 持久化）
- * 纯数据操作，不依赖 DOM
- */
 import { PLAYLIST_STORAGE_KEY } from '../config/constants.js';
+import { logCatch } from './log.js';
 
+/** @type {(() => void) | null} */
+let _onSavedHook = null;
+
+/** 读取歌单列表 */
 export function getPlaylists() {
-    try {
-        return JSON.parse(localStorage.getItem(PLAYLIST_STORAGE_KEY) || '[]');
-    } catch (e) { return []; }
+	try {
+		const parsed = JSON.parse(localStorage.getItem(PLAYLIST_STORAGE_KEY) || '[]');
+		return Array.isArray(parsed) ? parsed : [];
+	} catch (e) {
+		logCatch('playlistService', e);
+		return [];
+	}
 }
 
+/** 保存歌单列表并通知后端同步钩子 */
 export function savePlaylists(list) {
-    localStorage.setItem(PLAYLIST_STORAGE_KEY, JSON.stringify(list));
+	const safeList = Array.isArray(list) ? list : [];
+	localStorage.setItem(PLAYLIST_STORAGE_KEY, JSON.stringify(safeList));
+	if (typeof _onSavedHook === 'function') _onSavedHook();
 }
 
 /** 生成歌单唯一 ID */
 export function generatePlaylistId() {
-    return 'pl_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
+	return 'pl_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
 }
 
 /** 创建新歌单（纯数据，返回新歌单列表） */
 export function createPlaylistData(name) {
-    const playlists = getPlaylists();
-    if (playlists.some(p => p.name === name)) {
-        return { success: false, error: '已存在同名歌单', playlists };
-    }
-    playlists.unshift({
-        id: generatePlaylistId(),
-        name: name,
-        cover: '',
-        songs: [],
-        createdAt: Date.now()
-    });
-    savePlaylists(playlists);
-    return { success: true, playlists };
+	const trimmed = String(name || '').trim();
+	const playlists = getPlaylists();
+	if (!trimmed) {
+		return { success: false, error: '请输入歌单名称', playlists };
+	}
+	if (playlists.some((p) => p && p.name === trimmed)) {
+		return { success: false, error: '已存在同名歌单', playlists };
+	}
+	playlists.unshift({
+		id: generatePlaylistId(),
+		name: trimmed,
+		cover: '',
+		songs: [],
+		createdAt: Date.now(),
+	});
+	savePlaylists(playlists);
+	return { success: true, playlists };
 }
 
 /** 删除歌单（纯数据，返回新歌单列表） */
 export function deletePlaylistData(playlistId) {
-    let playlists = getPlaylists();
-    playlists = playlists.filter(p => p.id !== playlistId);
-    savePlaylists(playlists);
-    return playlists;
+	const playlists = getPlaylists().filter((p) => p && p.id !== playlistId);
+	savePlaylists(playlists);
+	return playlists;
+}
+
+/** 注册保存后的后端配置同步钩子（由 app 层启动时注入） */
+export function setPlaylistsSyncHook(fn) {
+	_onSavedHook = typeof fn === 'function' ? fn : null;
+}
+
+/** 仅用于单测重置同步钩子 */
+export function _resetPlaylistServiceForTest() {
+	_onSavedHook = null;
 }

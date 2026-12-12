@@ -1434,7 +1434,7 @@ export function parseThemeMod(text) {
     let parsed;
     try {
         parsed = JSON.parse(text);
-    } catch (e) {
+    } catch {
         return { ok: false, errors: [{ path: '$', code: 'bad-json', expect: '合法 JSON', got: '解析失败' }] };
     }
 

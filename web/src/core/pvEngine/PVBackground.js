@@ -611,7 +611,7 @@ export class PVBackground {
           if (!ctx) { resolve(null); return; }
           ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
           resolve(canvas.toDataURL('image/jpeg', 0.82));
-        } catch (e) { resolve(null); } /* CORS 污染 → 回退原图 URL，由 decode 门控兜底 */
+        } catch { resolve(null); } /* CORS 污染 → 回退原图 URL，由 decode 门控兜底 */
       };
       img.onerror = () => resolve(null);
       img.src = url;

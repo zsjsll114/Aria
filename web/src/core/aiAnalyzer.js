@@ -497,7 +497,7 @@ export function computeEmotionWordQuota(lyricsInput) {
             .replace(/^\[\d+ms\](?:★\[CHORUS\]|[★◆])?\s*/u, '')
             .replace(/^★\[CHORUS\]\s*/u, '')
             .replace(/\[\d{1,3}:\d{2}(?:\.\d{1,3})?\]/g, '')
-            .replace(/[\(（](?:无歌词|no\s*lyrics?)[\)）]/giu, '')
+            .replace(/[(（](?:无歌词|no\s*lyrics?)[)）]/giu, '')
             .trim();
         if (!cleaned) continue;
         if (INSTRUMENTAL_NOTICE_RE.test(cleaned)) continue;

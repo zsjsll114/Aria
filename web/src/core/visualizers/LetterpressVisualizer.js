@@ -483,7 +483,7 @@ export class LetterpressVisualizer extends VisualizerBase {
          绝不让整页空白（用户反馈"活字什么东西都没了"的可能来源之一） */
       try {
         this.renderLine(line, incoming);            /* 填充 + fitBody 同步完成 */
-      } catch (e) {
+      } catch {
         try {
           incoming._main.innerHTML = '';
           const span = document.createElement('span');
@@ -491,7 +491,7 @@ export class LetterpressVisualizer extends VisualizerBase {
           span.textContent = String(line.original || line.text || '');
           incoming._main.appendChild(span);
           incoming._trans.textContent = String(line.trans || line.translation || '');
-        } catch (e2) { /* 保底失败也只能放弃 */ }
+        } catch { /* 保底失败也只能放弃 */ }
       }
       incoming._roller.classList.remove('lp-inking');
       requestAnimationFrame(() => {

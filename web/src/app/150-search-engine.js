@@ -351,7 +351,7 @@ async function fetchVkeysSearchPage(source, word, page) {
                     .map(s => ({ id: String((s && s.id) || ''), mid: (s && s.mid) || '', name: (s && s.name) || '' }))
                     .filter(a => a.name);
             } else if (typeof it.singer === 'string' && it.singer) {
-                it.artists = it.singer.split(/[\/、,&;]+/).map(n => n.trim())
+                it.artists = it.singer.split(/[/、,&;]+/).map(n => n.trim())
                     .filter(Boolean).map(name => ({ id: '', mid: '', name }));
             } else {
                 it.artists = [];
@@ -485,7 +485,7 @@ async function fetchVendorSearchPage(source, word, page, want) {
             });
         }
         return list.length ? list : null;
-    } catch (e) {
+    } catch {
         return null;  /* vendor 未在线/超时/结构不符 → 静默回退公网 */
     }
 }
@@ -717,8 +717,7 @@ function addSearchResultToPlaylist(idx) {
             if (!item) return;
             const src = item.source || currentSource;
             const songKey = `${src}:${item.id}`;
-            /* 临时设置 currentSongData 以便 openAddToPlaylist 使用 */
-            currentSongData = {
+            openAddToPlaylist({
                 title: item.song || '未知歌曲',
                 artist: item.singer || '未知歌手',
                 cover: item.cover || '',
@@ -726,9 +725,7 @@ function addSearchResultToPlaylist(idx) {
                 id: item.id,
                 mid: item.mid || item.hash || '',
                 ...(item.mediaMid ? { mediaMid: item.mediaMid } : {}),
-            };
-            currentSongKey = songKey;
-            openAddToPlaylist();
+            }, songKey);
         }
 
 /* ★ 歌手名渲染成可点链接（297 歌手页的入口）。
@@ -744,7 +741,7 @@ function artistLinksHtml(item) {
     const ars = (item && Array.isArray(item.artists)) ? item.artists.filter(a => a && a.name) : [];
     const list = ars.length
         ? ars
-        : (cap ? String((item && item.singer) || '').split(/[\/、,&;]+/).map(n => n.trim())
+        : (cap ? String((item && item.singer) || '').split(/[/、,&;]+/).map(n => n.trim())
             .filter(Boolean).map(name => ({ id: '', mid: '', name })) : []);
     if (!list.length) return escapeHtml((item && item.singer) || '未知歌手');
     const srcEsc = escapeHtml(src);

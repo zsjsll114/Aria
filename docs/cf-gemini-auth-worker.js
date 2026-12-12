@@ -55,11 +55,18 @@ export default {
     }
 
     // ---------- 1. 页面来源白名单（可选，ALLOWED_ORIGINS 未配置则放行所有来源） ----------
+    // 支持精确来源（如 http://localhost:8001）以及端口通配（如 http://localhost:*，用于自动避让端口）
     const allowOrigins = (env.ALLOWED_ORIGINS || '').split(',').map(s => s.trim()).filter(Boolean);
     if (allowOrigins.length > 0) {
       const origin = request.headers.get('Origin') || request.headers.get('Referer') || '';
       if (origin) {
-        const ok = allowOrigins.some(o => origin === o || origin.startsWith(o + '/') || origin.startsWith(o + ':'));
+        const ok = allowOrigins.some(o => {
+          if (o.endsWith(':*')) {
+            const prefix = o.slice(0, -1); // e.g. 'http://localhost:'
+            return origin.startsWith(prefix) && /^\d+(?:\/|$)/.test(origin.slice(prefix.length));
+          }
+          return origin === o || origin.startsWith(o + '/') || origin.startsWith(o + ':');
+        });
         if (!ok) {
           return corsResponse(request, JSON.stringify({ error: 'Forbidden: origin not allowed' }), 403);
         }

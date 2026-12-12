@@ -282,13 +282,13 @@ export function playEnterAnimation(el, type = 'slide-up', delay = 0, duration = 
       try { anim.effect.updateTiming({ duration: Math.max(80, Math.round(duration)) }); } catch (e) { logCatch('TunnelAnimations', e); }
     }
     return anim;
-  } catch (e) { return null; }
+  } catch { return null; }
 }
 
 export function playExitAnimation(el, type = 'fade-out', delay = 0, charIndex = 0, charTotal = 1) {
   if (!el || !el.animate) return null;
   const fn = EXIT_ANIMATIONS[type] || EXIT_ANIMATIONS['fade-out'];
-  try { return fn(el, delay, charIndex, charTotal); } catch (e) { return null; }
+  try { return fn(el, delay, charIndex, charTotal); } catch { return null; }
 }
 
 /* ========== 第 10.2 节：splitToCharSpans —— 每字独立动画参数（char 档） ========== */
@@ -351,7 +351,7 @@ export function playMaskTransition(el, shape = 'wipe-left', duration = 300) {
     return el.animate(
       [{ clipPath: m.from, opacity: 0.4 }, { clipPath: m.to, opacity: 1 }],
       { duration: Math.max(150, duration), easing: 'ease-in-out', fill: 'backwards' });
-  } catch (e) { return null; }
+  } catch { return null; }
 }
 
 /* 第 11.5 节：段落白闪（柔和） */

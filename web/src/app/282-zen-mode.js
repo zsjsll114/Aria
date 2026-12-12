@@ -23,7 +23,7 @@
  * ============================================================ */
 import { saveSettings } from './180-boot-config.js';
 import { esc } from '../utils/formatters.js';
-import { logCatch, logInfo } from '../services/log.js';
+import { logCatch } from '../services/log.js';
 import { registerSettingsGroup, registerSettingsHook } from '../core/settingsRegistry.js';
 
 const TAG = 'zenMode';

@@ -16,7 +16,7 @@
 import { PVLyricLayout } from '../pvEngine/PVLyricLayout.js';
 import { wordSegmenter } from '../pvEngine/WordSegmenter.js';
 import { pickDecorationCombo, pickEnterFamily, ENTER_FAMILIES, splitToCharAnimParams } from './TunnelAnimations.js';
-import { segmentBlocksByAI, multiPageSegment } from './AILyricSegmenter.js';
+import { multiPageSegment } from './AILyricSegmenter.js';
 import { logCatch } from '../../services/log.js';
 
 /* ========== 第 7.2 节：情感词典（无 AI 时的降级路径） ========== */

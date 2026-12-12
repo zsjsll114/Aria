@@ -4,14 +4,15 @@
  * 参照源 web/src/app.js 已删除（拆分完成，勿按旧行号定位）；仅改分片
  * ============================================================ */
 import { openPlaylistsBtn } from './30-dom-refs.js';
-import { addToPlaylistCloseBtn, addToPlaylistHintEl, addToPlaylistOverlay, createPlaylist, importConfirmBtn, importHintEl, importPlaylistCloseBtn, importPlaylistOverlay, importProgressWrap, importUrlInput, playlistBackBtn, playlistCreateToggleBtn, playlistImportToggleBtn, playlistSaveQueueBtn, playlistsCloseBtn, playlistsHintEl, playlistsOverlay, renderPlaylistsView, saveQueueAsPlaylist } from './130-playlists.js';
+import { addToPlaylistCloseBtn, addToPlaylistHintEl, addToPlaylistOverlay, clearPendingAddToPlaylistSong, createPlaylist, importConfirmBtn, importHintEl, importPlaylistCloseBtn, importPlaylistOverlay, importProgressWrap, importUrlInput, playlistBackBtn, playlistCreateToggleBtn, playlistImportToggleBtn, playlistSaveQueueBtn, playlistsCloseBtn, playlistsHintEl, playlistsOverlay, renderPlaylistsView, saveQueueAsPlaylist } from './130-playlists.js';
 import { closePlaylists, openPlaylists } from './135-crossfade.js';
 import { importPlaylistFromUrl } from './145-playlist-import.js';
-import { logInfo, logWarn, logError } from '../services/log.js';
+import { logWarn } from '../services/log.js';
 
 function closeAddToPlaylist() {
             addToPlaylistOverlay.classList.remove('visible');
             addToPlaylistHintEl.textContent = '';
+            clearPendingAddToPlaylistSong();
         }
 
 /* 事件绑定 */

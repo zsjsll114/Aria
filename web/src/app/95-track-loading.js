@@ -14,7 +14,7 @@ import { applyVolumeOnSongChange, loadPlaylistTrack } from './135-crossfade.js';
 import { fetchAndPlayRandomSong } from './155-random-toast-match.js';
 import { getStreamCachedAudioUrl } from './180-boot-config.js';
 import { computeNextQueueDecision, normalizeQueueTrack } from '../core/playlistQueue.js';
-import { logInfo, logWarn, logError, logCatch } from '../services/log.js';
+import { logError, logCatch } from '../services/log.js';
 
 /* ========== 歌曲开播后的统一收尾任务 ========== */
 /* ★ 消除 95/135/130/125/180/175 六处重复的「AI 分析 + 高潮检测」触发块：

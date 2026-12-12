@@ -15,7 +15,7 @@ import { fadeOutVolume } from '../core/fadeController.js';
 import { calculateSongMatchScore, showToast } from './155-random-toast-match.js';
 import { detectScript, getIsrcCache, loadIsrcCacheFromBackend, localizeRecognizedName, rememberIsrcCache } from './160-text-normalize.js';
 import { loadOnlineSong } from './175-track-index-online.js';
-import { logWarn, logError } from '../services/log.js';
+import { logCatch, logWarn, logError } from '../services/log.js';
 import { esc } from '../utils/formatters.js';
 
 loadIsrcCacheFromBackend();
@@ -613,6 +613,22 @@ async function stopAudioRecording(triggerAnalyze = true) {
  * Gemini 多模态原生听音识曲（支持纯哼唱旋律 + 清唱歌词 + 现场翻唱）：
  * 自动将录音经 18089/snippet 压为轻量 16kHz MP3（或直传短 WebM）后交由用户已配置的 Gemini 识别。
  */
+let _resolvedShazamBase = '';
+async function _getShazamBase() {
+    if (_resolvedShazamBase) return _resolvedShazamBase;
+    try {
+        const r = await fetch('/api/version', { cache: 'no-store' });
+        if (r.ok) {
+            const d = await r.json();
+            if (d && Number(d.shazam_port) > 0) {
+                _resolvedShazamBase = `http://127.0.0.1:${Number(d.shazam_port)}`;
+                return _resolvedShazamBase;
+            }
+        }
+    } catch (e) { logCatch('audioRecognize', e); }
+    return 'http://127.0.0.1:18089';
+}
+
 async function recognizeWithGeminiAudio(base64Data, filename, mode) {
     const cfg = _getGeminiAudioConfig();
     if (!cfg) return null;
@@ -620,7 +636,8 @@ async function recognizeWithGeminiAudio(base64Data, filename, mode) {
     let mimeType = 'audio/mp3';
     let pureBase64 = '';
     try {
-        const snResp = await fetch('http://127.0.0.1:18089/snippet', {
+        const shazamBase = await _getShazamBase();
+        const snResp = await fetch(`${shazamBase}/snippet`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ audioBase64: base64Data, filename: filename || 'sample.webm', durationSec: 15 }),
@@ -759,7 +776,8 @@ async function sendAudioToRecognize(audioBlob, filename) {
         /* 0. 多引擎 Node 侧车 (网易云 afp.wasm 3s 多窗 + Shazam + ACRCloud)
            若 18089 仍在冷启动，先等后端唤醒再重试一次，避免误报"未命中"后一秒又命中 */
         const callNodeRecognize = async () => {
-            const nodeResp = await fetch('http://127.0.0.1:18089/recognize', {
+            const shazamBase = await _getShazamBase();
+            const nodeResp = await fetch(`${shazamBase}/recognize`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({

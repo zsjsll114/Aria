@@ -502,6 +502,7 @@ function srcSize(img, fallbackW, fallbackH) {
  * @param {string} [opts.footer]
  * @param {string} [opts.badge]
  * @param {string} [opts.fontFamily]
+ * @param {boolean} [opts.lightStage]
  * @returns {{drewView:boolean, drewBackdrop:boolean, drewLogo:boolean, titleLines:number}}
  */
 export function drawPoster(ctx, opts) {

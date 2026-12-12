@@ -2327,21 +2327,35 @@ export async function openPosterStudio() {
 	const originalMode = modeKey();
 	const initialRawIdx = (defaultIdx >= 0 && allLines[defaultIdx]) ? allLines[defaultIdx].rawIdx : undefined;
 
-	/* 预览 LRU 缓存（按 模式|画幅|适配|句号|本模式设置签名 缓存，修改模式设置后自动失效不读旧图） */
+	/* 预览 LRU 缓存（按 模式|画幅|适配|句号|本模式设置签名 缓存，修改模式设置后自动失效不读旧图；
+	   淘汰与关闭时同步清零 Canvas 尺寸，立即归还 Chromium GPU 纹理显存） */
 	const previewCache = new Map();
-	const PREVIEW_CACHE_MAX = 18;
+	const PREVIEW_CACHE_MAX = 12;
+	const releaseCachedCanvas = (cv) => {
+		if (!cv || cv === state.view) return;
+		try {
+			cv.width = 0;
+			cv.height = 0;
+		} catch (e) { logCatch(TAG, e); }
+	};
 	const cacheKeyOf = (mode, frame, fit, rawIdx, showTrans) => {
 		const sig = settingsSignature(mode, resolveEffectiveModeSettings(mode, showTrans));
 		return `${mode}|${frame}|${fit}|${rawIdx ?? 'cur'}|${sig}`;
 	};
 	const putCache = (key, canvas) => {
 		if (!canvas) return;
-		if (previewCache.has(key)) previewCache.delete(key);
+		if (previewCache.has(key)) {
+			const prev = previewCache.get(key);
+			previewCache.delete(key);
+			if (prev && prev !== canvas) releaseCachedCanvas(prev);
+		}
 		previewCache.set(key, canvas);
 		while (previewCache.size > PREVIEW_CACHE_MAX) {
 			const oldest = previewCache.keys().next().value;
 			if (oldest === undefined) break;
+			const evicted = previewCache.get(oldest);
 			previewCache.delete(oldest);
+			releaseCachedCanvas(evicted);
 		}
 	};
 
@@ -2792,7 +2806,19 @@ export async function openPosterStudio() {
 		removeOnClose: true,
 		onClose: () => {
 			disposed = true;
+			const prevView = state.view;
+			state.view = null;
+			for (const cv of previewCache.values()) {
+				try { if (cv) { cv.width = 0; cv.height = 0; } } catch (e) { logCatch(TAG, e); }
+			}
 			previewCache.clear();
+			if (prevView) {
+				try { prevView.width = 0; prevView.height = 0; } catch (e) { logCatch(TAG, e); }
+			}
+			const previewEl = overlay.querySelector('#lpPreviewCanvas');
+			if (previewEl) {
+				try { previewEl.width = 0; previewEl.height = 0; } catch (e) { logCatch(TAG, e); }
+			}
 			overlay.classList.remove('visible');
 			window.removeEventListener('aria:languagechange', onLangChange);
 			destroyOffscreenStage();

@@ -798,8 +798,14 @@
   });
   tClose.addEventListener('click', function (e) {
     e.stopPropagation();
+    stopDragPoll();
+    if (hasUserPositioned) savePos(true);
     localStorage.setItem('aria_dtk_closed', String(Date.now()));
-    if (invoke) invoke('desktop_lyrics_show', { show: false, x: null, y: null }).catch(function () {});
+    if (invoke) {
+      setTimeout(function () {
+        invoke('desktop_lyrics_show', { show: false, x: null, y: null }).catch(function () {});
+      }, 60);
+    }
   });
 
   /* ---------- 拖动：OS 原生 start_dragging，彻底无抖动 ---------- */
@@ -807,6 +813,16 @@
   var dragPollTimer = 0;
   var lastPersistedPosKey = '';
   var lastPersistedCenterKey = '';
+  var hasUserPositioned = false;
+  try {
+    var _initPosRaw = localStorage.getItem('aria_dtk_pos');
+    if (_initPosRaw) {
+      lastPersistedPosKey = _initPosRaw;
+      hasUserPositioned = true;
+    }
+    var _initCtrRaw = localStorage.getItem('aria_dtk_center');
+    if (_initCtrRaw) lastPersistedCenterKey = _initCtrRaw;
+  } catch (_) {}
   function stopDragPoll() {
     if (dragPollTimer) {
       clearInterval(dragPollTimer);
@@ -828,28 +844,34 @@
         if (invoke) {
           invoke('desktop_lyrics_start_drag').then(function () {
             bar.classList.remove('dragging');
-            /* ★ 位置持久化（save-on-change，自动收尾防泄漏）：
-               此前每次拖动都新建永不清除的 setInterval(400) 导致定时器持续累积；
-               现复用单一 dragPollTimer，连续 6 次无位移（~2.4s）即自动停止。 */
+            hasUserPositioned = true;
+            /* ★ Windows 原生 start_dragging() 为模态拖拽循环，松开鼠标后 .then 才触发：
+               此时窗口已停在全新目标位置，必须立即捕获锚点并强制落盘（此前仅记录 lastSavedX/Y
+               等待后续 delta>1 才存，导致拖拽结束后永远 delta==0、从未落盘，重启必回左下角！） */
+            captureAnchor();
+            savePos(true);
             stopDragPoll();
             var lastSavedX = null, lastSavedY = null, stableTicks = 0;
             invoke('desktop_lyrics_pos').then(function (p) {
-                lastSavedX = p[0]; lastSavedY = p[1];
+                if (Array.isArray(p) && p.length === 2) {
+                    lastSavedX = p[0]; lastSavedY = p[1];
+                }
             }).catch(function () {});
             dragPollTimer = setInterval(function () {
                 if (document.hidden) { stopDragPoll(); return; }
                 invoke('desktop_lyrics_pos').then(function (p) {
-                    if (lastSavedX === null) { lastSavedX = p[0]; lastSavedY = p[1]; return; }
+                    if (!Array.isArray(p) || p.length < 2) { stopDragPoll(); return; }
+                    if (lastSavedX === null) { lastSavedX = p[0]; lastSavedY = p[1]; savePos(true); return; }
                     if (Math.abs(p[0] - lastSavedX) > 1 || Math.abs(p[1] - lastSavedY) > 1) {
                         lastSavedX = p[0]; lastSavedY = p[1];
                         stableTicks = 0;
                         captureAnchor();
-                        savePos();
-                    } else if (++stableTicks >= 6) {
+                        savePos(true);
+                    } else if (++stableTicks >= 4) {
                         stopDragPoll();
                     }
                 }).catch(function () { stopDragPoll(); });
-            }, 400);
+            }, 300);
           }).catch(function () {
             bar.classList.remove('dragging');
           });
@@ -865,22 +887,33 @@
   }
   bar.addEventListener('pointerdown', onBarDown);
 
-  function savePos() {
-    /* ★ 窗口不可见（启动期尚未被 showWin 显示/定位）时不保存：
-       此时读取的是创建位（0,0）+ 启动 autoResize 的临时位，持久化会覆盖
-       用户上次保存的正确位置（配合 Rust resize「冷启动不挪位」双保险）。 */
-    if (document.hidden) return;
+  var bootStartedAt = Date.now();
+  function savePos(force) {
+    /* ★ 窗口尚未定位完成前的冷启动期（前 1200ms 且非用户拖拽）不覆写已保存坐标，防止初始位置盖掉用户上次拖动位置 */
+    if (!force && (document.hidden || (Date.now() - bootStartedAt < 1200 && !hasUserPositioned))) return;
     if (!invoke) return;
     invoke('desktop_lyrics_pos').then(function (p) {
-      var posKey = JSON.stringify([p[0], p[1]]);
-      if (posKey !== lastPersistedPosKey) {
+      if (!Array.isArray(p) || p.length < 2 || !isFinite(p[0]) || !isFinite(p[1])) return;
+      if (p[0] < -8000 || p[1] < -8000) return;
+      var rx = Math.round(p[0]);
+      var ry = Math.round(p[1]);
+      var posKey = JSON.stringify([rx, ry]);
+      if (force || posKey !== lastPersistedPosKey) {
         lastPersistedPosKey = posKey;
         try { localStorage.setItem('aria_dtk_pos', posKey); } catch (_) {}
+        /* 同步通过 BroadcastChannel 通知主窗口立即写入 settings 与 user_config.json，不依赖 storage 事件延迟 */
+        try {
+          if (typeof BroadcastChannel !== 'undefined') {
+            var posBc = new BroadcastChannel('aria_dtk_sync');
+            posBc.postMessage(JSON.stringify({ __dtkPos: [rx, ry] }));
+            posBc.close();
+          }
+        } catch (_) {}
       }
       /* 同时落盘锚点中点：重启后按「中点 − 新宽/2」恢复，跨会话也不漂 */
-      if (anchorCenterX !== null) {
-        var centerKey = String(anchorCenterX);
-        if (centerKey !== lastPersistedCenterKey) {
+      if (anchorCenterX !== null && isFinite(anchorCenterX)) {
+        var centerKey = String(Math.round(anchorCenterX));
+        if (force || centerKey !== lastPersistedCenterKey) {
           lastPersistedCenterKey = centerKey;
           try { localStorage.setItem('aria_dtk_center', centerKey); } catch (_) {}
         }
@@ -890,11 +923,11 @@
   /* 窗口大小变化（切歌）后再存一次位置，避免偏移 */
   window.addEventListener('resize', function () {
     clearTimeout(window._dtk_posT);
-    window._dtk_posT = setTimeout(savePos, 400);
+    window._dtk_posT = setTimeout(function () { savePos(false); }, 400);
   });
-  /* ★ 拖动结束已 savePos，仅在窗口隐藏/退出时补存兜底，避免每 3s 无意义 IPC 轮询 */
-  document.addEventListener('visibilitychange', function () { if (document.hidden) { stopDragPoll(); savePos(); } });
-  window.addEventListener('pagehide', function () { stopDragPoll(); savePos(); });
+  /* ★ 拖动结束已 savePos(true)，仅在窗口隐藏/退出时补存兜底 */
+  document.addEventListener('visibilitychange', function () { if (document.hidden) { stopDragPoll(); if (hasUserPositioned) savePos(true); } });
+  window.addEventListener('pagehide', function () { stopDragPoll(); if (hasUserPositioned) savePos(true); });
 
   applyLockedUI();
   requestAnimationFrame(autoResize);

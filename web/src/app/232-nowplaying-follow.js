@@ -304,7 +304,7 @@ async function fetchJsonOnce(fetchUrl) {
         const res = await fetch(fetchUrl, { signal: ctl.signal, headers: { Accept: 'application/json' } });
         if (!res.ok) return null;
         return await res.json();
-    } catch (e) {
+    } catch {
         /* 服务未启动/端口占用/网络失败等常态，静默留痕即可 */
         return null;
     } finally {
@@ -341,7 +341,7 @@ async function fetchNowPlayingJson() {
         if (hit) {
             if (normalizeNowPlayingPayload(hit)) {
                 c.url = origin + p;
-                try { saveSettings(); } catch (e) { /* 静默 */ }
+                try { saveSettings(); } catch { /* 静默 */ }
                 logInfo('nowPlaying', `[接管] 探测到可用路径 ${c.url} 并已写回配置`);
             }
             return { reachable: true, raw: hit };
@@ -665,7 +665,7 @@ function disconnectWs() {
     if (wsReconnectTimer) { clearTimeout(wsReconnectTimer); wsReconnectTimer = null; }
     if (ws) {
         ws.onopen = ws.onmessage = ws.onclose = ws.onerror = null;
-        try { ws.close(); } catch (e) { /* 静默 */ }
+        try { ws.close(); } catch { /* 静默 */ }
         ws = null;
     }
     wsConnected = false;
@@ -703,7 +703,7 @@ function connectWs() {
         if (payload && typeof payload === 'object' && typeof payload.text === 'function') {
             payload.text().then(txt => {
                 let data = null;
-                try { data = JSON.parse(txt); } catch (e) { /* 非 JSON 文本帧，跳过 */ }
+                try { data = JSON.parse(txt); } catch { /* 非 JSON 文本帧，跳过 */ }
                 const info = extractWsSong(data);
                 if (info) processNowPlayingUpdate(info);
                 /* ★ 歌词提取对「每个帧」都尝试（不限于 !info）：
@@ -717,7 +717,7 @@ function connectWs() {
             return;
         }
         let data = null;
-        try { data = JSON.parse(ev.data); } catch (e) { /* 非 JSON 文本帧，跳过 */ }
+        try { data = JSON.parse(ev.data); } catch { /* 非 JSON 文本帧，跳过 */ }
         const info = extractWsSong(data);
         if (info) processNowPlayingUpdate(info);
         /* ★ 同上：歌词提取对所有帧尝试；无歌名无歌词的帧才走状态/进度镜像 */
@@ -737,7 +737,7 @@ function connectWs() {
         scheduleWsReconnect();
     };
     socket.onerror = () => {
-        try { socket.close(); } catch (e) { /* 静默 */ }
+        try { socket.close(); } catch { /* 静默 */ }
     };
 }
 

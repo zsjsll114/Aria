@@ -143,9 +143,10 @@ export async function proxyFetch(targetUrl, options = {}) {
 
     if (typeof window !== 'undefined' && window.location && window.location.protocol.startsWith('http')) {
         endpoints.push(`/proxy?url=${encodeURIComponent(targetUrl)}`);
+    } else {
+        endpoints.push(`http://127.0.0.1:8001/proxy?url=${encodeURIComponent(targetUrl)}`);
+        endpoints.push(`http://127.0.0.1:18089/proxy?url=${encodeURIComponent(targetUrl)}`);
     }
-    endpoints.push(`http://127.0.0.1:8001/proxy?url=${encodeURIComponent(targetUrl)}`);
-    endpoints.push(`http://127.0.0.1:18089/proxy?url=${encodeURIComponent(targetUrl)}`);
     endpoints.push(targetUrl);
 
     for (const ep of endpoints) {
@@ -255,7 +256,7 @@ export async function searchKugouSongs(keyword, page = 1, pagesize = 40) {
                    artistApi.fetchArtist 走「名字 → id」解析补上（见 resolveArtistByName）。
                    以前这里直接不写 artists，卡片退化成纯文本，点不动，
                    表现就是「不能获取酷狗的歌手页」。 */
-                artists: String(singerName).split(/[\/、,&;]+/).map(n => n.trim())
+                artists: String(singerName).split(/[/、,&;]+/).map(n => n.trim())
                     .filter(Boolean).map(n => ({ id: '', mid: '', name: n })),
                 album: item.album_name || '',
                 duration: item.duration || 0,
@@ -315,7 +316,7 @@ export async function fetchKugouVendorSearch(keyword, page = 1, pagesize = 40) {
             const cover = String(item.Image || (item.trans_param && item.trans_param.union_cover) || item.album_img || '').replace('{size}', '400');
             const artists = Array.isArray(item.Singers) && item.Singers.length
                 ? item.Singers.map((/** @type {any} */ s) => ({ id: String((s && s.id) || ''), mid: '', name: (s && s.name) || '' })).filter((/** @type {any} */ a) => a.name)
-                : String(singer).split(/[\/、,&;]+/).map(n => n.trim()).filter(Boolean).map(n => ({ id: '', mid: '', name: n }));
+                : String(singer).split(/[/、,&;]+/).map(n => n.trim()).filter(Boolean).map(n => ({ id: '', mid: '', name: n }));
             return {
                 id: hash,
                 mid: hash,
@@ -684,11 +685,11 @@ export async function fetchKuwoLyric(songInfo, opts = {}) {
         try {
             const list = await fetchKuwoSearch(`${title} ${singer}`.trim(), 8, 1);
             if (list && list.length > 0) {
-                const wantTitle = toSimplified(title).toLowerCase().replace(/[\(\[（【][^)\]）】]*[\)\]）】]/g, '').replace(/\s+/g, '');
+                const wantTitle = toSimplified(title).toLowerCase().replace(/[([（【][^)\]）】]*[)\]）】]/g, '').replace(/\s+/g, '');
                 const wantSinger = toSimplified(singer).toLowerCase();
                 const origJunk = JUNK_SONG_PATTERN.test(title) || INSTRUMENTAL_TAG.test(title);
                 const scored = list.map((/** @type {any} */ it, /** @type {number} */ idx) => {
-                    const gotTitle = toSimplified(it.song || '').toLowerCase().replace(/[\(\[（【][^)\]）】]*[\)\]）】]/g, '').replace(/\s+/g, '');
+                    const gotTitle = toSimplified(it.song || '').toLowerCase().replace(/[([（【][^)\]）】]*[)\]）】]/g, '').replace(/\s+/g, '');
                     const gotSinger = toSimplified(it.singer || '').toLowerCase();
                     let sc = 0;
                     if (gotTitle && gotTitle === wantTitle) sc += 50;
@@ -1614,7 +1615,7 @@ export async function fetchLyricFromOiapi(songId) {
 export async function fetchKugouLyric(songInfo, opts = {}) {
     const title = songInfo.song || songInfo.title || songInfo.name || '';
     const singer = songInfo.singer || songInfo.artist || '';
-    const cleanBaseTitle = String(title).replace(/[\(\[（【][^)\]）】]*[\)\]）】]/g, '').replace(/\s+/g, ' ').trim();
+    const cleanBaseTitle = String(title).replace(/[([（【][^)\]）】]*[)\]）】]/g, '').replace(/\s+/g, ' ').trim();
     const primarySinger = (String(singer).split(/[/、,&]/)[0] || '').trim();
     let hash = songInfo.hash || (songInfo.source === 'kugou' && songInfo.id ? songInfo.id : '') || '';
     const rawDur = Number(songInfo.duration);
@@ -1630,7 +1631,7 @@ export async function fetchKugouLyric(songInfo, opts = {}) {
     };
 
     const normTitle = (/** @type {any} */ t) => toSimplified(String(t || '')).toLowerCase()
-        .replace(/[\(\[（【][^)\]）】]*[\)\]）】]/g, '')
+        .replace(/[([（【][^)\]）】]*[)\]）】]/g, '')
         .replace(/[\p{P}\p{S}\s\u3000]/gu, '')
         .trim();
     const wantNorm = normTitle(title);

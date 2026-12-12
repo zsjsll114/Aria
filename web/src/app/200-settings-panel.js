@@ -5,23 +5,17 @@
  * ============================================================ */
 import { AI_PROVIDERS, EQ_STORAGE_KEY, FAV_STORAGE_KEY, FONT_DB_NAME, PLAYLIST_STORAGE_KEY, SETTINGS_STORAGE_KEY } from '../config/constants.js';
 import { DEFAULT_SETTINGS, DEFAULT_SHORTCUTS } from '../config/defaults.js';
-import { getBlurBgLayers } from '../infrastructure/dom.js';
-import { formatTime } from '../utils/formatters.js';
 import PreviewEngine from '../core/previewEngine.js';
 import ChorusDetector from '../core/chorusDetector.js';
-import { GEMINI_DEFAULT_BASE, GEMINI_DEFAULT_MODEL, cleanApiBase, extractGeminiText, formatGeminiError, testGeminiConnection } from '../services/aiClient.js';
-import { aiCacheBulkSet, aiCacheClear, aiCacheCount, aiCacheGet, aiCacheGetAll, aiCacheSet, chorusCacheClear, chorusCacheCount, chorusCacheGet, chorusCacheSet } from '../services/aiCache.js';
-import { buildEmotionSystemPrompt, buildAIRequest } from '../core/aiAnalyzer.js'; // ★ 情绪分析提示词与请求构建；排版分页已改程序化本地生成（proceduralLayout.js），LLM 只出情绪一路
 import { audio, renderLyrics } from './20-lyrics-render.js';
 import { searchResultsEl } from './30-dom-refs.js';
-import { aiThemeCache } from './40-playback-state.js';
 import { wcApplyLerpToTween, wcLerpToDuration } from './55-wc-tuning.js';
 import { layoutWordCloud } from './56-playback-misc.js';
 import { applyPreservesPitch, practiceRateOf, setPracticeMode, setPracticeRate } from './85-rate-download.js';
 import { PRACTICE_MAX, PRACTICE_MIN, PRACTICE_STEP, formatPracticeRate } from '../core/practiceRate.js';
 import { applyAutoEqText, applyChannelMode, applySpatialAudio, applyVirtualStage, ensureAudioGraph, initEqAudioGraph, openEqPanel } from './90-eq.js';
 import { getFavorites } from './120-search-results.js';
-import { getPlaylists, playlistsHintEl } from './130-playlists.js';
+import { getPlaylists } from './130-playlists.js';
 import { saveSettings } from './180-boot-config.js';
 import { perCharSynthesisWanted } from '../config/wordPerChar.js';
 import { stripSyntheticWords } from '../parsers/wordTiming.js';
@@ -31,7 +25,7 @@ import { buildAdvancedFontUI, initFontUploadBindings, refreshFontDropdown, rende
 import { downloadJSON, importData, initCustomDropdowns, initPerformanceSettings, initShortcutRecording, refreshSettingsUI, refreshShortcutUI, showSettingsHint } from './220-shortcuts-viewmode.js';
 import { initSelfhostSection } from './selfhost-settings.js';
 import { logInfo, logWarn, logCatch } from '../services/log.js';
-import { applyLyricSetting, applySharedSetting, buildAppearanceControls, showModeSection, bindAppearanceEvents, syncGlobalThemeSwatches, syncModeSectionValues, loadAiCacheFromDB } from './202-settings-appearance.js';
+import { applyLyricSetting, buildAppearanceControls, syncGlobalThemeSwatches, syncModeSectionValues, loadAiCacheFromDB } from './202-settings-appearance.js';
 import { initSettingsAI } from './201-settings-ai.js'; // AI 域平铺绑定入口（initSettingsPanel 调用）
 import { initNowPlayingSettings } from './232-nowplaying-follow.js'; // Now Playing 接管配置绑定（initSettingsMisc 调用；232→175→180→200 属既有分片环，运行时才解引用）
 import { renderSettingsNav, refreshSectionAnchors, resolveSettingsTab } from '../config/settingsNav.js'; // 设置声明式导航（分组侧栏唯一事实源）+ 节内锚点 + 历史别名映射
@@ -1395,7 +1389,7 @@ document.getElementById('setImportFile')?.addEventListener('change', (e) => {
                     try {
                         const data = JSON.parse(ev.target.result);
                         importData(data);
-                    } catch (err) {
+                    } catch {
                         window.showGlassAlert({ title: '导入失败', desc: 'JSON 格式错误', });
                     }
                 };
@@ -1479,8 +1473,8 @@ function openExternalUrl(url) {
             TA.shell.open(url);
             return;
         }
-    } catch (e) { /* 忽略：桌面 API 不可用时走网页回退 */ }
-    try { window.open(url, '_blank', 'noopener'); } catch (e) { /* 忽略 */ }
+    } catch { /* 忽略：桌面 API 不可用时走网页回退 */ }
+    try { window.open(url, '_blank', 'noopener'); } catch { /* 忽略 */ }
 }
 
 function initAboutLinks() {
@@ -1513,7 +1507,7 @@ function initAboutLinks() {
                 if (navigator.clipboard && navigator.clipboard.writeText) {
                     navigator.clipboard.writeText(`Aria ${ver}`).then(done, done);
                 } else { done(); }
-            } catch (e) { done(); }
+            } catch { done(); }
         });
     }
 }

@@ -252,7 +252,7 @@ export function extractCoverPalette(img) {
         const accent = toHex(r3, g3, b3, c3, '#ffbe0b');
 
         return { primary, secondary, accent };
-    } catch (e) {
+    } catch {
         return { primary: '#3a86ff', secondary: '#ff006e', accent: '#ffbe0b' };
     }
 }

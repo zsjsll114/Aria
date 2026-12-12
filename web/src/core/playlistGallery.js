@@ -969,8 +969,11 @@ export function syncStageRailScroll(railEl, floatPos, activeIdx, cachedDots, upd
   if (updateActiveClass) {
     if (metrics && metrics.len === dots.length && metrics.lastActive >= 0 && metrics.lastActive < dots.length) {
       if (metrics.lastActive !== activeIdx) {
-        dots[metrics.lastActive].classList.remove('is-active');
-        dots[metrics.lastActive].setAttribute('aria-selected', 'false');
+        const prevDot = dots[metrics.lastActive];
+        if (prevDot) {
+          prevDot.classList.remove('is-active');
+          prevDot.setAttribute('aria-selected', 'false');
+        }
       }
       const nextDot = dots[activeIdx];
       if (nextDot) {
@@ -979,9 +982,11 @@ export function syncStageRailScroll(railEl, floatPos, activeIdx, cachedDots, upd
       }
     } else {
       for (let i = 0; i < dots.length; i++) {
+        const d = dots[i];
+        if (!d) continue;
         const isAct = i === activeIdx;
-        dots[i].classList.toggle('is-active', isAct);
-        dots[i].setAttribute('aria-selected', isAct ? 'true' : 'false');
+        d.classList.toggle('is-active', isAct);
+        d.setAttribute('aria-selected', isAct ? 'true' : 'false');
       }
     }
   }
@@ -993,7 +998,8 @@ export function syncStageRailScroll(railEl, floatPos, activeIdx, cachedDots, upd
     const maxScroll = Math.max(0, scrollW - clientW);
     const centers = new Array(dots.length);
     for (let i = 0; i < dots.length; i++) {
-      centers[i] = dots[i].offsetLeft + dots[i].offsetWidth * 0.5;
+      const d = dots[i];
+      centers[i] = d ? (d.offsetLeft + d.offsetWidth * 0.5) : 0;
     }
     metrics = { len: dots.length, clientW, maxScroll, centers, lastActive: activeIdx };
     _railMetricsCache.set(railEl, metrics);
@@ -1445,7 +1451,7 @@ export function syncSegmentedThumb(groupEl, opts = {}) {
   );
   const animate = opts.animate !== false && moved;
 
-  if (animate && (newlyMounted || fromPersisted)) {
+  if (animate && prev && (newlyMounted || fromPersisted)) {
     thumb.classList.add('is-no-anim');
     commit(prev);
     groupEl.classList.add('is-thumb-ready');

@@ -14,7 +14,7 @@ updatePlayModeIcon();
 /* ========== 通用右键/更多菜单系统 ========== */
 const ctxMenu = typeof document !== 'undefined' ? document.getElementById('ctxMenu') : null;
 
-globalThis.ctxSubmenuEl = null;
+let ctxSubmenuEl = null;
 
 /* ★ 2026-10-05（P3-a）：静态确认框 #ctxConfirm 及其 .ctx-confirm-* 节点、
    dom 缓存与 globalThis.ctxConfirmCallback 全部退役 —— 那是本仓第三份
@@ -42,7 +42,7 @@ const CTX_ICONS = {
             radio: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2.2"></circle><path d="M16.24 7.76a6 6 0 0 1 0 8.48"></path><path d="M7.76 16.24a6 6 0 0 1 0-8.48"></path></svg>'
         };
 
-globalThis.submenuHideTimer = null;
+let submenuHideTimer = null;
 
 /* 显示一级菜单
    opts.columns：>1 时排成多列网格。「更多」菜单在默认模式下已经堆到 10 项，
@@ -211,8 +211,12 @@ if (typeof document !== "undefined") document.addEventListener('click', (e) => {
 
 if (typeof document !== "undefined") document.addEventListener('keydown', (e) => {
             /* 确认框的 ESC 交给 ui/overlay.js 的浮层契约（只关最顶层），
-               这里只收右键菜单 —— 否则同一次 ESC 会把菜单和对话框一起关掉 */
-            if (e.key === 'Escape') hideCtxMenu();
+               仅当右键菜单实际可见且未被更高层消费时才收起，避免一次 ESC 级联关闭底层弹窗 */
+            if (e.key === 'Escape' && !e.defaultPrevented && ctxMenu && ctxMenu.classList.contains('visible')) {
+                e.preventDefault();
+                e.stopPropagation();
+                hideCtxMenu();
+            }
         });
 
 if (typeof window !== "undefined") window.addEventListener('blur', hideCtxMenu);

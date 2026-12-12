@@ -59,6 +59,8 @@
             "allow-desktop-wallpaper-status",
             "allow-reset-mic-permission",
             "allow-open-mic-settings",
+            "allow-get-window-occlusion-state",
+            "allow-set-game-auto-hide-overlays",
             "allow-native-audio-status",
             "allow-native-audio-devices",
             "allow-native-audio-check-exclusive",
@@ -79,7 +81,7 @@
           "identifier": "server-remote",
           "windows": ["main", "desktop_lyrics", "widget_island", "widget_vinyl", "widget_card", "widget_spectrum"],
           "remote": {
-            "urls": ["http://localhost:8001", "http://127.0.0.1:8001"]
+            "urls": ["http://localhost:*/*", "http://127.0.0.1:*/*"]
           },
           "permissions": [
             "core:default",
@@ -114,6 +116,8 @@
             "allow-desktop-wallpaper-status",
             "allow-reset-mic-permission",
             "allow-open-mic-settings",
+            "allow-get-window-occlusion-state",
+            "allow-set-game-auto-hide-overlays",
             "allow-native-audio-status",
             "allow-native-audio-devices",
             "allow-native-audio-check-exclusive",

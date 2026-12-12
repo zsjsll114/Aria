@@ -41,7 +41,7 @@ async function fetchNeteasePlaylist(id) {
                         json = await res.json();
                         if (json.code === 200 && json.data) break;
                         json = null;
-                    } catch(e) {
+                    } catch {
                         /* 网络错误，重试 */
                     }
                     if (retry < 2) await new Promise(r => setTimeout(r, 1000 * (retry + 1)));
@@ -163,7 +163,7 @@ async function fetchQQPlaylist(id) {
                         json = await res.json();
                         if (json.code === 200 && json.data) break;
                         json = null;
-                    } catch(e) {
+                    } catch {
                         /* 网络错误，重试 */
                     }
                     if (retry < 2) await new Promise(r => setTimeout(r, 1000 * (retry + 1)));
@@ -574,7 +574,7 @@ playlistsListEl?.addEventListener('click', async (e) => {
                 const sidx = parseInt(addPlNpBtn.dataset.sidx);
                 if (sidx >= 0 && sidx < playlist.length) {
                     const track = playlist[sidx];
-                    currentSongData = {
+                    const targetSong = {
                         title: track.title || '未知歌曲',
                         artist: track.artist || '未知歌手',
                         cover: track.cover || '',
@@ -582,8 +582,7 @@ playlistsListEl?.addEventListener('click', async (e) => {
                         id: track.id || '',
                         mid: track.mid || ''
                     };
-                    currentSongKey = track.key || makeSongKey(currentSongData);
-                    openAddToPlaylist();
+                    openAddToPlaylist(targetSong, track.key || makeSongKey(targetSong));
                 }
                 return;
             }

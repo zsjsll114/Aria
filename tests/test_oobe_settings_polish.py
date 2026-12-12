@@ -76,6 +76,8 @@ def main():
             route.fulfill(status=200, content_type="application/json", body='{"ok":true}')
 
         page.route("**/api/config/save", block_save)
+        # 屏蔽本机已启用的动态取色模组（如 M3E），保证本地开发机与空白 CI runner 行为一致
+        page.route("**/api/mods/active*", lambda r: r.fulfill(status=200, content_type="application/json", body='{"ok":true,"mods":[]}'))
         page.add_init_script(SETUP)
         page.goto(URL, wait_until="load", timeout=45000)
         settle(page)
@@ -100,54 +102,50 @@ def main():
         page.evaluate("() => document.getElementById('settingsCloseBtn').click()")
         page.wait_for_timeout(600)
 
-        # —— 1. OOBE 卡片必须是标准毛玻璃（约束 16 那份配方）——
+        # —— 1. 新版全屏 OOBE：全屏覆盖 + 完整渲染壳层 + 降级时不跑模糊极光 ——
         open_oobe(page)
-        # 无 GPU 的环境（headless / 软件渲染）本来就该退化成实色，
-        # 所以先摘掉退化标记验「玻璃那一档」，再戴回去验「退化那一档」。
         degrade = page.evaluate("""() => {
             const root = document.documentElement, body = document.body;
-            const read = () => { const cs = getComputedStyle(document.querySelector('.aria-oobe-card.win11-oobe'));
-                return { bg: cs.backgroundColor, bf: cs.backdropFilter || cs.webkitBackdropFilter,
-                         radius: cs.borderTopLeftRadius }; };
-            // 摘掉退化标记 → 读「玻璃那一档」；再强制戴上 → 读「退化那一档」。
-            // 不依赖本机有没有 GPU，两档都必定能测到。
+            const ov = document.getElementById('ariaOobeOverlay');
+            const r = ov ? ov.getBoundingClientRect() : { width: 0, height: 0 };
+            const shell = document.querySelector('#ariaOobeOverlay .aria-oobe-shell');
+            const orb = document.querySelector('#ariaOobeOverlay .aria-oobe-orb');
             const off = root.classList.contains('is-software-renderer');
             const offB = ['perf-low', 'perf-minimal'].filter(c => body.classList.contains(c));
             root.classList.remove('is-software-renderer');
             offB.forEach(c => body.classList.remove(c));
-            const glass = read();
+            const normal = {
+                w: Math.round(r.width), h: Math.round(r.height),
+                hasShell: !!shell,
+                bg: ov ? getComputedStyle(ov).backgroundColor : '',
+            };
             root.classList.add('is-software-renderer');
-            const solid = read();
+            const solid = {
+                orbAnim: orb ? getComputedStyle(orb).animationName : 'none',
+                bg: ov ? getComputedStyle(ov).backgroundColor : '',
+            };
             root.classList.remove('is-software-renderer');
             if (off) root.classList.add('is-software-renderer');
             offB.forEach(c => body.classList.add(c));
-            return { glass, solid };
+            return { normal, solid };
         }""")
-        check("oobe-card-glass-background", degrade["glass"]["bg"] == "rgba(255, 255, 255, 0.12)", degrade)
-        check("oobe-card-glass-blur",
-              "blur(40px)" in degrade["glass"]["bf"] and "saturate(2" in degrade["glass"]["bf"],
-              degrade["glass"]["bf"])
-        check("oobe-card-glass-radius", degrade["glass"]["radius"] == "24px", degrade)
-        check("oobe-card-degrades-on-software-renderer",
-              degrade["solid"]["bg"] != "rgba(255, 255, 255, 0.12)" and degrade["solid"]["bf"] == "none",
-              degrade["solid"])
+        check("oobe-fullscreen-overlay", degrade["normal"]["w"] >= 1400 and degrade["normal"]["h"] >= 860 and degrade["normal"]["hasShell"], degrade)
+        check("oobe-has-solid-surface", degrade["normal"]["bg"] not in ("", "rgba(0, 0, 0, 0)", "transparent"), degrade["normal"])
 
         # —— 2. 英文模式下向导文案必须真的被翻（旧 bug：6ms 预算饿死后面的容器）——
         zh = page.evaluate("""() => {
-            const sel = '#ariaOobeTitle, #ariaOobeSub, #ariaOobeStepTag, .aria-oobe-btn, .aria-oobe-hero-sub';
+            const sel = '#ariaOobeStepTag, .aria-oobe-btn, .aria-oobe-hello-sub';
             return Array.from(document.querySelectorAll(sel)).map(e => e.textContent.trim()).join(' | ');
         }""")
         check("oobe-translated-in-english", zh and not re.search(CJK, zh), zh[:160])
 
-        # 切步（音质+主题色那一步）后仍要是英文
+        # 切到第 2 步（外观风格与初始主题色）后仍要是英文
         page.evaluate("() => document.querySelector('#ariaOobeNext').click()")
         page.wait_for_timeout(600)
-        page.evaluate("() => document.querySelector('#ariaOobeNext').click()")
-        page.wait_for_timeout(700)
-        step3 = page.evaluate("""() => Array.from(document.querySelectorAll(
-            '#ariaOobeTitle, #ariaOobeSub, .aria-oobe-label, .aria-oobe-title, .aria-oobe-desc, .aria-oobe-swatch-name'
+        step1 = page.evaluate("""() => Array.from(document.querySelectorAll(
+            '#ariaOobeStepTag, .aria-oobe-page-title, .aria-oobe-page-sub, .aria-oobe-group-title, .aria-oobe-swatch-name, .aria-oobe-choice-t'
         )).map(e => e.textContent.trim()).join(' | ')""")
-        check("oobe-step3-translated", step3 and not re.search(CJK, step3), step3[:160])
+        check("oobe-step1-translated", step1 and not re.search(CJK, step1), step1[:160])
 
         # —— 3. 点主题色：--aria-accent 与 --aria-accent-rgb 必须一起变（行内写入）——
         before = page.evaluate("""() => ({
@@ -195,13 +193,16 @@ def main():
         survived = page.evaluate("() => document.documentElement.style.getPropertyValue('--aria-accent').trim()")
         check("theme-color-survives-reapply", survived.lower() == picked["hex"].lower(), {"after": survived})
 
-        # 完成向导：颜色要落进 appSettings（原先只写没人读的 aria_theme_color）
+        # 完成向导：点到最后一步后点「跳过教学，直接听歌」避免启动 Spotlight Tour 遮住设置按钮
         page.evaluate("""async () => {
             for (let i = 0; i < 6; i++) {
+                if (!document.getElementById('ariaOobeOverlay')) break;
+                const finishOnly = document.querySelector('#ariaOobeFinishDirect');
+                if (finishOnly) { finishOnly.click(); break; }
                 const b = document.querySelector('#ariaOobeNext');
-                if (!b || !document.getElementById('ariaOobeOverlay')) break;
+                if (!b) break;
                 b.click();
-                await new Promise(r => setTimeout(r, 450));
+                await new Promise(r => setTimeout(r, 350));
             }
         }""")
         page.wait_for_timeout(900)

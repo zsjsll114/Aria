@@ -3,14 +3,14 @@
  * 来源区间: 原第 13015-13952 行 | 单元数: 28
  * 参照源 web/src/app.js 已删除（拆分完成，勿按旧行号定位）；仅改分片
  * ============================================================ */
-import { FONT_DB_NAME, FONT_STORE } from '../config/constants.js';
 import { DROPDOWN_OPTIONS, FONT_FAMILY_MAP, FONT_LOCAL_NAMES, LANG_INFO, langFamilyName } from './10-config-state.js';
 import { saveSettings } from './180-boot-config.js';
 import { setSettingValue } from './190-settings-fontsize.js';
 import { applyFontFamily, applyModeFontFamily, writeFontFamilyStyle } from './210-color-multilang.js';
-import { resolveDtkFontFamily, syncDesktopLyricsFont } from './250-desktop-lyrics.js';
+import { syncDesktopLyricsFont } from './250-desktop-lyrics.js';
 import { showSettingsHint } from './220-shortcuts-viewmode.js';
 import { normalizeFontKey } from '../core/settingsStore.js';
+import { deleteFontFromDB, getAllFontsFromDB, getFontFromDB, isVariableFontFace, loadFontFace, openFontDB, saveFontToDB } from '../services/fontService.js';
 import { mountDropdown } from '../ui/settingsPrimitives.js';
 import { syncModeOverrideBadges } from '../ui/settingsRenderer.js';
 import { logInfo, logWarn, logError, logCatch } from '../services/log.js';
@@ -306,50 +306,7 @@ function refreshAdvancedFontDropdowns() {
             }
         }
 
-/* ========== 自定义字体导入与全生命周期管理（IndexedDB + 本地磁盘持久化 + FontFace API） ========== */
-globalThis.fontDB = null;
-
-function openFontDB() {
-            return new Promise((resolve, reject) => {
-                const req = indexedDB.open(FONT_DB_NAME, 1);
-                req.onupgradeneeded = (e) => {
-                    const db = e.target.result;
-                    if (!db.objectStoreNames.contains(FONT_STORE)) {
-                        db.createObjectStore(FONT_STORE, { keyPath: 'key' });
-                    }
-                };
-                req.onsuccess = (e) => { fontDB = e.target.result; resolve(fontDB); };
-                req.onerror = () => reject(req.error);
-            });
-        }
-
-function saveFontToDB(key, family, label, buffer, fileName, size) {
-            return new Promise((resolve, reject) => {
-                const tx = fontDB.transaction([FONT_STORE], 'readwrite');
-                tx.objectStore(FONT_STORE).put({ key, family, label, buffer, fileName, size });
-                tx.oncomplete = () => resolve();
-                tx.onerror = () => reject(tx.error);
-            });
-        }
-
-function getAllFontsFromDB() {
-            return new Promise((resolve, reject) => {
-                const tx = fontDB.transaction([FONT_STORE], 'readonly');
-                const req = tx.objectStore(FONT_STORE).getAll();
-                req.onsuccess = () => resolve(req.result || []);
-                req.onerror = () => reject(req.error);
-            });
-        }
-
-function getFontFromDB(key) {
-            return new Promise((resolve, reject) => {
-                if (!fontDB) { resolve(null); return; }
-                const tx = fontDB.transaction([FONT_STORE], 'readonly');
-                const req = tx.objectStore(FONT_STORE).get(key);
-                req.onsuccess = () => resolve(req.result || null);
-                req.onerror = () => reject(req.error);
-            });
-        }
+/* ========== 自定义字体导入与全生命周期管理（IndexedDB + FontFace 已抽离至 services/fontService.js） ========== */
 
 function stableDiskFontKey(fileName) {
             let h = 2166136261;
@@ -517,14 +474,7 @@ async function ensureFontLoaded(fontKey) {
             return cf._loadPromise;
         }
 
-function deleteFontFromDB(key) {
-            return new Promise((resolve, reject) => {
-                const tx = fontDB.transaction([FONT_STORE], 'readwrite');
-                tx.objectStore(FONT_STORE).delete(key);
-                tx.oncomplete = () => resolve();
-                tx.onerror = () => reject(tx.error);
-            });
-        }
+/* deleteFontFromDB 已抽离至 services/fontService.js */
 
 async function saveFontToBackend(fileName, base64Data) {
             try {
@@ -595,33 +545,7 @@ function base64ToBuffer(base64) {
    weight range 注册，否则停在默认字重 400：界面 900 字重全靠合成仿粗
    （synthetic bold），文本光栅化成本翻倍 → 全局掉帧 + 观感糊（用户实测
    「思源宋体-VF 显示成黑体观感 + 全页面 1% low 3~5 帧」的联合根因） */
-function isVariableFontFace(label, family, fileName) {
-    return /(^|[-_.\s])vf([-_.\s]|$)|variable/i.test(`${label || ''} ${family || ''} ${fileName || ''}`);
-}
-
-async function loadFontFace(key, family, buffer, label = '', descriptors = null) {
-            if (!descriptors && isVariableFontFace(label, family)) {
-                descriptors = { weight: '100 900' };
-            }
-            try {
-                /* ★ descriptors：可变字体传 { weight: '100 900' } 后，CSS 的 font-weight
-                   会从可变轴取真实字重——否则停在默认字重，900 只能靠浏览器仿粗 */
-                const fontFace = descriptors ? new FontFace(family, buffer, descriptors) : new FontFace(family, buffer);
-                await fontFace.load();
-                document.fonts.add(fontFace);
-                if (label && label !== family) {
-                    try {
-                        const lFace = descriptors ? new FontFace(label, buffer, descriptors) : new FontFace(label, buffer);
-                        await lFace.load();
-                        document.fonts.add(lFace);
-                    } catch (e) { logCatch('multilangFonts', e); }
-                }
-                return true;
-            } catch (e) {
-                logError('multilangFonts', '字体加载失败:', e);
-                return false;
-            }
-        }
+/* isVariableFontFace / loadFontFace 已抽离至 services/fontService.js */
 
 /* 保存新字体：保存到 IndexedDB + 本地 src/font/ 磁盘 + FontFace 激活 */
 async function saveCustomFont(file) {
@@ -784,7 +708,7 @@ function renderFontManagerUI() {
                 other:  { label: '其他' },
             };
             let collapsed = {};
-            try { collapsed = JSON.parse(localStorage.getItem('aria_fontcat_collapsed') || '{}'); } catch (e) { collapsed = {}; }
+            try { collapsed = JSON.parse(localStorage.getItem('aria_fontcat_collapsed') || '{}'); } catch { collapsed = {}; }
 
             const groups = new Map();
             fontEntries.forEach(cf => {

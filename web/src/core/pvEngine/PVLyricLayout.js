@@ -78,7 +78,7 @@ export class PVLyricLayout {
     {
       const seen = new Set();
       rawLyrics.forEach(line => {
-        const t = String(line.original || line.text || '').replace(/[（\(\[][^）\)\]]+[）\)\]]/g, ' ').trim();
+        const t = String(line.original || line.text || '').replace(/[（([][^）)\]]+[）)\]]/g, ' ').trim();
         if (!t) return;
         try {
           const st = (typeof line.start === 'number' ? line.start : (line.time || 0));
@@ -90,7 +90,7 @@ export class PVLyricLayout {
               songWordPool.push(w);
             }
           });
-        } catch (e) {
+        } catch {
           // 分词器异常时退化为标点切分
           t.split(/[\s\u3000,，。.．!！?？;；:：、·\-—…]+/).forEach(w => {
             if (w && w.length >= 2 && !seen.has(w)) {
@@ -170,7 +170,7 @@ export class PVLyricLayout {
         // 提取副歌括号标签 (如 (Chorus))
         let mainText = rawText;
         let bracketText = '';
-        const bracketMatch = rawText.match(/[\(（]([^\)）]+)[\)）]/);
+        const bracketMatch = rawText.match(/[(（]([^)）]+)[)）]/);
         if (bracketMatch) {
           bracketText = bracketMatch[0];
           mainText = rawText.replace(bracketMatch[0], '').trim();

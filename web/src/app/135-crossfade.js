@@ -15,7 +15,7 @@ import { applyPreservesPitch } from './85-rate-download.js';
 import { setBlurBackground, setCoverImage } from './100-cover-background.js';
 import { makeSongKey, setHint, updateFavoriteBtn } from './120-search-results.js';
 import { dayRecommend, selfhostEnabled } from './selfhost-runtime.js';
-import { addToPlaylistOverlay, playlistsOverlay, renderAddToPlaylistList, renderPlaylistsView } from './130-playlists.js';
+import { addToPlaylistOverlay, clearPendingAddToPlaylistSong, playlistsOverlay, renderAddToPlaylistList, renderPlaylistsView, setPendingAddToPlaylistSong } from './130-playlists.js';
 import { loadOnlineSong } from './175-track-index-online.js';
 import { getStreamCachedAudioUrl } from './180-boot-config.js';
 import { logCatch, logInfo, logWarn, logError } from '../services/log.js';
@@ -23,8 +23,6 @@ import { invalidateResolvedPlayByTrack } from '../core/resolveCache.js';
 import { initFadeController, fadeInVolume, fadeOutVolume } from '../core/fadeController.js';
 import { sleepFadeOwnsVolume, sleepTimerSongChanged } from '../core/sleepTimer.js';
 import { formatTime } from '../utils/formatters.js';
-
-globalThis.lastLoadedSongInfo = null;
 
 /* 音量淡入淡出本体已迁到 core/fadeController.js（core 层接管第 2 个模块，2026-09-25）。
    逻辑逐行照搬自本分片（含双向取消、setTimeout 兜底、正弦缓动与 1000ms 上限），行为不变。
@@ -196,7 +194,7 @@ async function loadPlaylistTrack(index, preloadOnly) {
                         logInfo('crossfade', '[Preload] 命中预加载，使用缓存URL:', track.title);
                     }
                     if (nextSongPreload.lyricData) {
-                        _preloadedLyricData = nextSongPreload.lyricData;  /* 传递预加载的歌词 */
+                        _preloadedLyricData = { ...nextSongPreload.lyricData, key: nextSongPreload.key };  /* 传递预加载的歌词并带 key 校验 */
                         logInfo('crossfade', '[Preload] 命中预加载，使用缓存歌词:', track.title);
                     }
                 }
@@ -385,12 +383,19 @@ function closePlaylists() {
             playlistsOverlay.classList.remove('visible');
         }
 
-/* 打开/关闭添加到歌单弹窗（与搜索弹窗一致的弹出动画） */
-function openAddToPlaylist() {
-if (!currentSongData) return;
-searchOverlay.classList.remove('visible');
-favoritesOverlay.classList.remove('visible');
-playlistsOverlay.classList.remove('visible');
+/* 打开/关闭添加到歌单弹窗（支持传入显式 targetSong，避免污染全局 currentSongData；Hub 模式下保持底层页面不退回舞台） */
+function openAddToPlaylist(targetSong = null, targetKey = '') {
+if (targetSong && typeof targetSong === 'object') {
+    setPendingAddToPlaylistSong(targetSong, targetKey || makeSongKey(targetSong));
+} else {
+    clearPendingAddToPlaylistSong();
+    if (!currentSongData) return;
+}
+if (typeof document === 'undefined' || !document.body.classList.contains('aria-hub-open')) {
+    searchOverlay.classList.remove('visible');
+    favoritesOverlay.classList.remove('visible');
+    playlistsOverlay.classList.remove('visible');
+}
 addToPlaylistOverlay.classList.add('visible');
 renderAddToPlaylistList();
 }

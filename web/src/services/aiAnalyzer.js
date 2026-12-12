@@ -9,7 +9,7 @@
 import { AI_PROVIDERS } from '../config/constants.js';
 import { getBlurBgLayers } from '../infrastructure/dom.js';
 import { state } from '../infrastructure/state.js';
-import { formatTime, esc } from '../utils/formatters.js';
+import { formatTime } from '../utils/formatters.js';
 import { normalizeEmotionColor } from '../utils/colorUtils.js';
 import ChorusDetector from '../core/chorusDetector.js';
 import { detectChorusFromLyrics, fuseChorusSources } from '../core/chorusFusion.js';
@@ -264,7 +264,7 @@ function _setPlaylistsHint(text) {
                                     if (fr === 'length' || fr === 'max_tokens') streamError = 'length';
                                 }
                                 if (chunk.error) streamError = chunk.error.message || JSON.stringify(chunk.error);
-                            } catch (e) { /* 单块解析失败跳过 */ }
+                            } catch { /* 单块解析失败跳过 */ }
                         }
                     }
                     return { content, streamError };
@@ -687,7 +687,7 @@ function _setPlaylistsHint(text) {
                                     if (chunk.error) {
                                         streamError = chunk.error.message || JSON.stringify(chunk.error);
                                     }
-                                } catch (e) {
+                                } catch {
                                     /* 单行 JSON 解析失败，跳过 */
                                 }
                             }
@@ -802,7 +802,7 @@ function _setPlaylistsHint(text) {
                                     themeObj = JSON.parse(jsonStr);
                                     setAiPanelProgress(100);
                                     logInfo('settingsPanel', '续传拼接成功，得到完整分析结果。');
-                                } catch (e2) {
+                                } catch {
                                     themeObj = null;
                                 }
                             }

@@ -1568,21 +1568,25 @@ function initWorkspaceHub() {
                 e.stopPropagation();
                 closeSearchDrop();
                 globalSearchInput.blur();
-            } else if (key === 'arrowdown' && currentDropActions.length) {
+            } else if (key === 'arrowdown' && dropOpen && currentDropActions.length) {
                 e.preventDefault();
                 dropSelectedIdx = (dropSelectedIdx + 1) % currentDropActions.length;
                 globalSearchDrop?.querySelectorAll('[data-drop-idx]').forEach((el) => {
-                    el.classList.toggle('is-selected', Number(el.getAttribute('data-drop-idx')) === dropSelectedIdx);
+                    const sel = Number(el.getAttribute('data-drop-idx')) === dropSelectedIdx;
+                    el.classList.toggle('is-selected', sel);
+                    if (sel && typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'nearest' });
                 });
-            } else if (key === 'arrowup' && currentDropActions.length) {
+            } else if (key === 'arrowup' && dropOpen && currentDropActions.length) {
                 e.preventDefault();
                 dropSelectedIdx = (dropSelectedIdx - 1 + currentDropActions.length) % currentDropActions.length;
                 globalSearchDrop?.querySelectorAll('[data-drop-idx]').forEach((el) => {
-                    el.classList.toggle('is-selected', Number(el.getAttribute('data-drop-idx')) === dropSelectedIdx);
+                    const sel = Number(el.getAttribute('data-drop-idx')) === dropSelectedIdx;
+                    el.classList.toggle('is-selected', sel);
+                    if (sel && typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'nearest' });
                 });
             } else if (key === 'enter' && !e.isComposing) {
                 e.preventDefault();
-                if (dropSelectedIdx >= 0 && currentDropActions[dropSelectedIdx]) {
+                if (dropOpen && dropSelectedIdx >= 0 && currentDropActions[dropSelectedIdx]) {
                     currentDropActions[dropSelectedIdx].run();
                 } else {
                     executeGlobalSearch(globalSearchInput.value);
@@ -1591,6 +1595,8 @@ function initWorkspaceHub() {
         });
     }
 
+    /* 阻止点击清空按钮时输入框先 blur 造成下拉短暂闪烁 */
+    globalSearchClear?.addEventListener('mousedown', (e) => { e.preventDefault(); });
     globalSearchClear?.addEventListener('click', () => {
         if (!globalSearchInput) return;
         globalSearchInput.value = '';
@@ -1991,7 +1997,14 @@ function initWorkspaceHub() {
         if (!artistName || artistName === '--') return;
         captureCurrentScroll();
         if (typeof Aria !== 'undefined' && typeof Aria.openArtist === 'function') {
-            Aria.openArtist(artistName, { source: (window.currentSongData && window.currentSongData.source) || '' });
+            const cur = window.currentSongData || {};
+            const firstArtist = Array.isArray(cur.artists) && cur.artists[0] ? cur.artists[0] : null;
+            Aria.openArtist({
+                name: (firstArtist && firstArtist.name) || artistName,
+                artistId: (firstArtist && firstArtist.id) || cur.artistId || '',
+                artistMid: (firstArtist && firstArtist.mid) || cur.artistMid || '',
+                source: cur.source || '',
+            });
         }
     });
 
@@ -2008,7 +2021,7 @@ function initWorkspaceHub() {
         byId('volumeIcon')?.click();
         setTimeout(syncBottomBarVolume, 20);
     });
-    const applyWsVolume = (nextVal) => {
+    const applyWsVolume = (nextVal, showOsd = false) => {
         const val = Math.max(0, Math.min(100, Math.round(nextVal)));
         if (typeof globalThis.updateVolume === 'function') {
             globalThis.updateVolume(val);
@@ -2022,18 +2035,21 @@ function initWorkspaceHub() {
             if (vb) vb.style.width = `${val}%`;
         }
         syncBottomBarVolume();
+        if (showOsd && typeof globalThis.showVolume === 'function') {
+            globalThis.showVolume(val);
+        }
     };
     byId('ariaWsVolSlider')?.addEventListener('input', (e) => {
-        applyWsVolume(Number(/** @type {HTMLInputElement} */ (e.target).value) || 0);
+        applyWsVolume(Number(/** @type {HTMLInputElement} */ (e.target).value) || 0, true);
     });
-    /* 底栏音量区支持鼠标滚轮顺滑微调（±5%），免拖拽单手控音 */
+    /* 底栏音量区支持鼠标滚轮顺滑微调（±5%），并显示实时音量百分比 OSD */
     const wsVolWrap = byId('ariaWsVolSlider')?.closest('.aria-ws-vol-wrap') || byId('ariaWsVolSlider')?.parentElement;
     wsVolWrap?.addEventListener('wheel', (e) => {
         e.preventDefault();
         const slider = /** @type {HTMLInputElement|null} */ (byId('ariaWsVolSlider'));
         const cur = slider ? (Number(slider.value) || 0) : (typeof volume === 'number' ? volume : 80);
         const step = e.deltaY < 0 ? 5 : -5;
-        applyWsVolume(cur + step);
+        applyWsVolume(cur + step, true);
     }, { passive: false });
     {
         const progTrack = byId('ariaWsProgTrack');
@@ -2455,6 +2471,18 @@ function initWorkspaceHub() {
             if (key === '5') { e.preventDefault(); navigateTo('search'); return; }
             if (key === '6') { e.preventDefault(); navigateTo('settings'); return; }
         }
+        if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.key === '/') {
+            const ae = /** @type {HTMLElement|null} */ (document.activeElement);
+            const inEditable = Boolean(ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || ae.isContentEditable));
+            if (!inEditable && !hasBlockingModalOpen() && overlayDepth() === 0 && globalSearchInput) {
+                e.preventDefault();
+                e.stopPropagation();
+                globalSearchInput.focus();
+                globalSearchInput.select();
+                openSearchDrop();
+                return;
+            }
+        }
         if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === '?' || (e.shiftKey && e.code === 'Slash'))) {
             const ae = /** @type {HTMLElement|null} */ (document.activeElement);
             const inEditable = Boolean(ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable));
@@ -2466,6 +2494,25 @@ function initWorkspaceHub() {
             }
         }
         if (key === 'escape') {
+            /* 1. 由 ui/overlay.js 托管的模态确认/输入弹窗优先自己消费 Escape，不向下穿透 */
+            if (overlayDepth() > 0) return;
+
+            /* 2. 顶部浮动菜单 / 弹出气泡（单次 Escape 只收起最顶层） */
+            const openCtx = byId('ctxMenu');
+            if (openCtx && openCtx.classList.contains('visible')) {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                openCtx.classList.remove('visible');
+                document.querySelectorAll('.ctx-submenu.visible').forEach((n) => n.classList.remove('visible'));
+                return;
+            }
+            const openBottomPop = document.querySelector('#speedSubmenu.open, #volumeSliderPopup.open, #moreSubmenu.open');
+            if (openBottomPop) {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                document.querySelectorAll('#speedSubmenu.open, #volumeSliderPopup.open, #moreSubmenu.open').forEach((n) => n.classList.remove('open'));
+                return;
+            }
             if (isShortcutGuideOpen()) {
                 e.preventDefault();
                 e.stopImmediatePropagation();
@@ -2474,19 +2521,50 @@ function initWorkspaceHub() {
             }
             if (stageMenuOpen) {
                 e.preventDefault();
-                e.stopPropagation();
+                e.stopImmediatePropagation();
                 closeStageMenu();
                 return;
             }
             if (dropOpen) {
                 e.preventDefault();
-                e.stopPropagation();
+                e.stopImmediatePropagation();
                 closeSearchDrop();
                 globalSearchInput?.blur();
                 return;
             }
+
+            /* 3. 补齐原先缺失 Escape 闭环的 5 个高频弹层 / 队列抽屉（单层收起且不穿透背景页） */
+            const plmPanelEl = byId('plmPanel');
+            if (plmPanelEl && plmPanelEl.classList.contains('visible')) {
+                const plmInput = /** @type {HTMLInputElement|null} */ (byId('plmFilterInput'));
+                /* 队列内筛词框聚焦且有文字时，交由 245 自己的 Escape 先清空筛选词 */
+                if (!(plmInput && document.activeElement === plmInput && plmInput.value)) {
+                    e.preventDefault();
+                    e.stopImmediatePropagation();
+                    byId('plmClose')?.click();
+                }
+                return;
+            }
+            const escClosePairs = [
+                ['sleepTimerOverlay', 'stClose'],
+                ['viewModeOverlay', 'viewModeClose'],
+                ['lyricSourceOverlay', 'lyricSourceClose'],
+                ['playSourceOverlay', 'playSourceClose'],
+            ];
+            for (const [ovId, closeBtnId] of escClosePairs) {
+                const ovEl = byId(ovId);
+                if (ovEl && ovEl.classList.contains('visible')) {
+                    e.preventDefault();
+                    e.stopImmediatePropagation();
+                    const btn = byId(closeBtnId);
+                    if (btn) btn.click();
+                    else ovEl.classList.remove('visible');
+                    return;
+                }
+            }
+
             const hasTopModal = overlayDepth() > 0
-                || Boolean(document.querySelector('.aria-dialog-overlay, .aria-modal-backdrop.visible, #viewModeOverlay.visible, #colorPickerOverlay.visible, #eqPanel.visible, #ariaStemMixerPanel.visible, #ctxMenu.visible, #aiModelsOverlay.visible, #aiTestResultOverlay.visible, #lyricSourceOverlay.visible, #playSourceOverlay.visible, #lyricDownloadOverlay.visible, #sleepTimerOverlay.visible, #selfhostQrOverlay.visible, #diagnosticsOverlay.visible, #addToPlaylistOverlay.visible, #importPlaylistOverlay.visible, #createPlaylistModalOverlay.visible, #desktopWidgetsOverlay.visible, #ariaMvExportOverlay.visible, #ariaLyricNotesOverlay.visible, #ariaRoomOverlay.visible'));
+                || Boolean(document.querySelector('.aria-dialog-overlay, .aria-modal-backdrop.visible, #viewModeOverlay.visible, #colorPickerOverlay.visible, #eqOverlay.visible, #eqPanel.visible, #ariaStemMixerPanel.visible, #ctxMenu.visible, #plmPanel.visible, #vfxRecipeOverlay.visible, #lyricSearchOverlay.visible, #lyricPosterOverlay.visible, #aiModelsOverlay.visible, #aiTestResultOverlay.visible, #lyricSourceOverlay.visible, #playSourceOverlay.visible, #lyricDownloadOverlay.visible, #sleepTimerOverlay.visible, #selfhostQrOverlay.visible, #diagnosticsOverlay.visible, #addToPlaylistOverlay.visible, #importPlaylistOverlay.visible, #createPlaylistModalOverlay.visible, #desktopWidgetsOverlay.visible, #ariaMvExportOverlay.visible, #ariaLyricNotesOverlay.visible, #ariaRoomOverlay.visible'));
             if (router.snapshot().inHub && !hasBlockingModalOpen() && !hasTopModal) {
                 e.preventDefault();
                 e.stopImmediatePropagation();

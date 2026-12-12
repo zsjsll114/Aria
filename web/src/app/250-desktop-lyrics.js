@@ -54,12 +54,13 @@ import { registerSettingsHook } from '../core/settingsRegistry.js';
   }
 
   function readSavedPos() {
-    const p = readPosFromSettings();
-    if (p && p[0] > -2000 && p[1] > -2000) return p;
+    /* ★ 优先读取歌词窗口松手瞬间直写的 LS_POS（最新真实坐标），再回退到 settings 档（user_config.json 跨重装恢复） */
     try {
       const q = JSON.parse(localStorage.getItem(LS_POS) || 'null');
-      if (Array.isArray(q) && q.length === 2 && isFinite(q[0]) && isFinite(q[1]) && q[0] > -2000 && q[1] > -2000) return [q[0], q[1]];
+      if (Array.isArray(q) && q.length === 2 && isFinite(q[0]) && isFinite(q[1]) && q[0] > -8000 && q[1] > -8000) return [q[0], q[1]];
     } catch (_e) { logCatch('desktopLyrics', _e); }
+    const p = readPosFromSettings();
+    if (p && p[0] > -8000 && p[1] > -8000) return p;
     return null;
   }
 
@@ -167,7 +168,18 @@ import { registerSettingsHook } from '../core/settingsRegistry.js';
   const STYLE_PROBE_TTL = 5000;
   let _dtkBc = null;
   try {
-    if (typeof BroadcastChannel !== 'undefined') _dtkBc = new BroadcastChannel('aria_dtk_sync');
+    if (typeof BroadcastChannel !== 'undefined') {
+      _dtkBc = new BroadcastChannel('aria_dtk_sync');
+      _dtkBc.onmessage = (ev) => {
+        if (!ev || typeof ev.data !== 'string' || ev.data.indexOf('__dtkPos') === -1) return;
+        try {
+          const msg = JSON.parse(ev.data);
+          if (msg && Array.isArray(msg.__dtkPos) && msg.__dtkPos.length === 2) {
+            persistPosToSettings(msg.__dtkPos);
+          }
+        } catch (_e) { logCatch('desktopLyrics', _e); }
+      };
+    }
   } catch (_e) { _dtkBc = null; }
   function buildEmColorMap() {
     const map = {};

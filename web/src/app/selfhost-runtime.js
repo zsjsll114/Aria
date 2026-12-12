@@ -6,7 +6,7 @@
  * 依赖 server.py /api/selfhost/* 与自建副进程。任何异常都安全返回 null/false。
  * ============================================================ */
 import { API_BASE } from '../config/constants.js';
-import { logCatch, logInfo, logWarn, logError } from '../services/log.js';
+import { logCatch, logInfo, logWarn } from '../services/log.js';
 import { registerSelfhostPlayHooks } from '../services/selfhostPlayHooks.js';
 import { cleanKugouSongMeta } from '../utils/formatters.js';
 
@@ -73,7 +73,7 @@ function loadPrefs() {
   try {
     const raw = JSON.parse(localStorage.getItem(SH_KEY));
     if (raw && typeof raw === 'object') return raw;
-  } catch (e) { /* 读本地配置失败走默认值 */ }
+  } catch { /* 读本地配置失败走默认值 */ }
   return { enabled: { kugou: false, qq: false, netease: false }, dailySource: 'netease', options: {} };
 }
 
@@ -439,7 +439,7 @@ export async function selfhostQQPlayUrl(songmid, quality = '320', mediaId = '') 
         if (raw.enabled.qq === false) qqExplicitOff = true;
       }
     }
-  } catch (e) { /* ignore */ }
+  } catch { /* ignore */ }
   if (qqExplicitOff) {
     logWarn('selfhost', '[QQ] 自建取链被跳过：平台开关已关闭（设置 → 自建服务 → QQ）；已改用在线源池');
     return null;
@@ -482,7 +482,7 @@ export async function selfhostQQPlayUrl(songmid, quality = '320', mediaId = '') 
         /* 带上响应体：代理失败时会回 {'error': '...'}，只报状态码没法定位。
            ★ 走到这一步说明不是「音质不对」而是链路本身坏了，继续下探没有意义，直接交棒。 */
         let detail = '';
-        try { const j = await res.json(); detail = (j && (j.error || j.err)) || ''; } catch (e) { /* 非 JSON */ }
+        try { const j = await res.json(); detail = (j && (j.error || j.err)) || ''; } catch { /* 非 JSON */ }
         lastErr = `HTTP ${res.status}${detail ? '：' + detail : ''}`;
         break;
       }
@@ -515,7 +515,7 @@ export async function dayRecommend(source = null) {
     const s = st && st[from];
     /* 日推接口通常无需登录（网易云/酷狗实测可匿名拉取）；仅需副进程在线。QQ 需登录时自然返回空/错误 */
     if (!s || !s.alive) return { ok: false, err: '服务离线' };
-  } catch (e) {
+  } catch {
     return { ok: false, err: '状态查询失败' };
   }
   try {
@@ -556,7 +556,7 @@ export async function dayRecommend(source = null) {
               if (s && s.id && !seen.has(s.id)) { seen.add(s.id); merged.push(s); }
             }
             if (merged.length >= 40) break;
-          } catch (e) { /* 该单失败继续下一个 */ }
+          } catch { /* 该单失败继续下一个 */ }
         }
         return merged.slice(0, 60);
       };
@@ -564,7 +564,7 @@ export async function dayRecommend(source = null) {
         try {
           const got = await qqDailyPool();
           if (got && got.length) return { ok: true, title: '每日推荐 · QQ音乐', list: got };
-        } catch (e) { /* 聚合失败继续走日推原接口 */ }
+        } catch { /* 聚合失败继续走日推原接口 */ }
       }
       const res = await fetch('/api/selfhost/qq/proxy?path=' + encodeURIComponent('/getDailyRecommend'));
       if (!res.ok) return { ok: false, err: `HTTP ${res.status}` };
@@ -574,7 +574,7 @@ export async function dayRecommend(source = null) {
         try {
           const got = await qqDailyPool();
           if (got && got.length) return { ok: true, title: '每日推荐 · QQ音乐', list: got };
-        } catch (e) { /* 兜底池亦失败则返回原解析结果 */ }
+        } catch { /* 兜底池亦失败则返回原解析结果 */ }
       }
       return parsed;
     }
@@ -625,13 +625,13 @@ export function updateSelfHostBadge() {
 export function autoKugouCheckinOnce() {
   try {
     if (localStorage.getItem(KG_CI_STORAGE) === kugouTodayStr()) return;
-  } catch (e) { /* ignore */ }
+  } catch { /* ignore */ }
   if (!selfhostEnabled('kugou')) return;
   /* 受设置页「酷狗自动签到」开关控制；默认开启 */
   try {
     const p = JSON.parse(localStorage.getItem(SH_KEY) || '{}');
     if (p.kugouAutoCheckin === false) return;
-  } catch (e) { /* ignore */ }
+  } catch { /* ignore */ }
   /* 启动签到（后台线程）+ 仅做日志记录，不打扰用户 */
   (async () => {
     try {
@@ -857,7 +857,7 @@ async function shProxy(source, path, opts) {
       try {
         const j = await res.json();
         detail = (j && (j.error || j.err)) || '';
-      } catch (e) { /* 非 JSON 响应体：忽略 */ }
+      } catch { /* 非 JSON 响应体：忽略 */ }
       throw new Error('HTTP ' + res.status + (detail ? '：' + detail : ''));
     }
     const data = await res.json();

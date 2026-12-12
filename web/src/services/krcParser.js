@@ -47,7 +47,7 @@ export async function decryptKrc(base64Str) {
                 writer.close();
                 const response = new Response(ds.readable);
                 return await response.text();
-            } catch (e) {
+            } catch {
                 const dsRaw = new DecompressionStream('deflate-raw');
                 const writer = dsRaw.writable.getWriter();
                 writer.write(decrypted);

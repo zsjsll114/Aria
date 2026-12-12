@@ -53,7 +53,7 @@ export function assignGlobal(key, value) {
                     logWarn('globalRegistry', `多写键 ${key} 由 ${rec.writers.join(' ← ')} 写入`);
                 }
             }
-        } catch (e) { /* 堆栈不可用时跳过记录 */ }
+        } catch { /* 堆栈不可用时跳过记录 */ }
     }
     /** @type {any} */ (globalThis)[key] = value;
     return value;

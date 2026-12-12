@@ -164,10 +164,10 @@ import { pickInk, relativeLuminance } from '../utils/colorUtils.js'; // 感知�
     if (!IS_TAURI) return;
     try {
       if (typeof window.__TAURI__.window.getCurrentWindow !== 'function') return;
-    } catch (e) { return; }
+    } catch { return; }
 
     let appWindow = null;
-    try { appWindow = window.__TAURI__.window.getCurrentWindow(); } catch (e) { appWindow = null; }
+    try { appWindow = window.__TAURI__.window.getCurrentWindow(); } catch { appWindow = null; }
     if (!appWindow) return;
 
     tb.style.display = '';

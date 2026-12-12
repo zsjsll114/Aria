@@ -27,6 +27,8 @@ fn main() {
             "desktop_wallpaper_status",
             "reset_mic_permission",
             "open_mic_settings",
+            "get_window_occlusion_state",
+            "set_game_auto_hide_overlays",
             /* 原生音频引擎（Phase 2b）。★ 这个清单必须与 lib.rs 的
                generate_handler! 严格一致 —— 漏一个不会编译失败，而是
                运行期 invoke 报 "not allowed"，只有真机点到那个功能才会发现。 */

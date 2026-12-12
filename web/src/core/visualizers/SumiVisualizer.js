@@ -20,7 +20,7 @@ const SEAL_TEXTS = ['浮墨', '雅音', '松烟', '清韵', '云声', '知音'];
 const PUNCT_BREAK_RE = /^[，,。；;！？!?、·—\s]+$/;
 const CJK_RE = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]/;
 const LATIN_WORD_RE = /[A-Za-zÀ-ÖØ-öø-ÿ0-9]/;
-const BILINGUAL_TOKEN_RE = /(\s+|[A-Za-zÀ-ÖØ-öø-ÿ0-9]+(?:['’\-][A-Za-zÀ-ÖØ-öø-ÿ0-9]+)*|[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]|[^\sA-Za-zÀ-ÖØ-öø-ÿ0-9\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]+)/g;
+const BILINGUAL_TOKEN_RE = /(\s+|[A-Za-zÀ-ÖØ-öø-ÿ0-9]+(?:['’-][A-Za-zÀ-ÖØ-öø-ÿ0-9]+)*|[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]|[^\sA-Za-zÀ-ÖØ-öø-ÿ0-9\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]+)/g;
 
 let _sumiInstanceSeq = 0;
 

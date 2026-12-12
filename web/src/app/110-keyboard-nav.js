@@ -84,7 +84,7 @@ function kbIsVisible(el) {
                    与 visibility:hidden 的弹出子菜单 */
                 try {
                     if (!el.checkVisibility({ checkVisibilityCSS: true, visibilityProperty: true })) return false;
-                } catch (err) {
+                } catch {
                     if (el.offsetParent === null && el.tagName !== 'INPUT') return false;
                 }
             } else if (el.offsetParent === null && el.tagName !== 'INPUT') {
@@ -466,10 +466,15 @@ if (typeof document !== "undefined") document.addEventListener('keydown', functi
             }
 
             /* === 非导航模式：快捷键派发已迁到 core/shortcutManager.js（core 层接管第 3 个模块）。
-               逻辑逐行照搬自本分片，行为不变；DOM 引用与 updateVolume 由这里注入，
-               core 不反向 import 分片。返回 true 表示按键已被消费。 === */
+               打开模态弹窗/对话框/队列抽屉/右键菜单时不透传全局播放快捷键；按钮聚焦时 Space 留给原生激活。 === */
+            const modalOpen = typeof document !== 'undefined' && Boolean(document.querySelector(
+                '.aria-dialog-overlay, .aria-modal-backdrop.visible, #settingsOverlay.visible, #viewModeOverlay.visible, #colorPickerOverlay.visible, #eqOverlay.visible, #eqPanel.visible, #ariaStemMixerPanel.visible, #ctxMenu.visible, #plmPanel.visible, #aiModelsOverlay.visible, #aiTestResultOverlay.visible, #lyricSourceOverlay.visible, #playSourceOverlay.visible, #lyricDownloadOverlay.visible, #sleepTimerOverlay.visible, #selfhostQrOverlay.visible, #diagnosticsOverlay.visible, #addToPlaylistOverlay.visible, #importPlaylistOverlay.visible, #createPlaylistModalOverlay.visible, #vfxRecipeOverlay.visible, #lyricSearchOverlay.visible, #lyricPosterOverlay.visible, #ariaScGuideOverlay.visible, #ariaRoomOverlay.visible, #ariaOobeOverlay.visible, #desktopWidgetsOverlay.visible, #ariaMvExportOverlay.visible, #ariaLyricNotesOverlay.visible'
+            ));
+            const inInteractive = Boolean(activeEl && activeEl.matches && activeEl.matches('button, a[href], [role="button"], summary'));
             handleShortcutKeys(event, {
                 inInput,
+                inInteractive,
+                modalOpen,
                 audio,
                 playBtn,
                 prevBtn,

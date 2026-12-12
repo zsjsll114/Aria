@@ -53,7 +53,7 @@ const tagOf = (line) => {
   if (line.flag && String(line.flag).trim()) return String(line.flag).trim().toLowerCase();
   if (line.songPart && String(line.songPart).trim()) return String(line.songPart).trim().toLowerCase();
   const text = String(line.original || line.text || '');
-  const m = text.match(/[\(（\[]\s*([^\)）\]]+)\s*[\)）\]]/);
+  const m = text.match(/[(（[]\s*([^)）\]]+)\s*[)）\]]/);
   if (m) {
     const t = (/** @type {string} */ (m[1])).trim().toLowerCase();
     return /chorus|副歌|hook|间奏|bridge|break|主歌|verse|前奏|intro|尾声|outro|尾奏/i.test(t) ? t : '';

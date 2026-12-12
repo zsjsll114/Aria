@@ -74,7 +74,8 @@ function _extractTrackVocals(track) {
 
 async function _decodeLoopBuffer(url) {
     if (!url || typeof fetch !== 'function') return null;
-    if (!(url.startsWith('blob:') || url.startsWith('/') || url.includes('localhost:8001') || url.includes('127.0.0.1:8001'))) return null;
+    const _origin = (typeof window !== 'undefined' && window.location && window.location.origin) || '';
+    if (!(url.startsWith('blob:') || url.startsWith('/') || (_origin && url.startsWith(_origin)) || /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//i.test(url))) return null;
     if (_loopBufCache.has(url)) return _loopBufCache.get(url);
     const ctx = getEqAudioContext();
     if (!ctx || typeof ctx.decodeAudioData !== 'function') return null;
