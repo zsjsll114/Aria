@@ -1,242 +1,109 @@
-<div align="center">
-
-<img src="src-tauri/icons/icon.png" width="110" alt="Aria">
-
 # Aria Lyric Player
 
-[简体中文](README.md) | **English**
+[简体中文](README.md) · [Download for Windows](https://github.com/zsjsll114/Aria/releases/latest) · [Report a problem](.github/ISSUE_TEMPLATE/bug_report.md)
 
-[![Release](https://img.shields.io/github/v/release/zsjsll114/Aria)](https://github.com/zsjsll114/Aria/releases/latest)
-[![Download](https://img.shields.io/badge/download-portable%20zip-2ea44f)](https://github.com/zsjsll114/Aria/releases/latest)
-[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
-[![CI](https://img.shields.io/github/actions/workflow/status/zsjsll114/Aria/ci.yml?branch=main&label=CI)](https://github.com/zsjsll114/Aria/actions/workflows/ci.yml)
-[![Platform](https://img.shields.io/badge/platform-Windows-blue)]()
-[![Node](https://img.shields.io/badge/node-20.19%2B%20or%2022.13%2B-green)]()
-[![Python](https://img.shields.io/badge/python-3.10%2B-green)]()
+Aria is a music player for people who read along. The default view puts the cover next to the lyrics. The style button in the top right changes the way the words appear without starting the song over.
 
-**A multi-source online music player: QQ / KuGou / Netease / Kuwo search, 14 lyric visual modes, Visual Workshop, desktop lyrics overlay, phone remote, and AI mood analysis**
+![Sumi in the player: a boat rests beneath misty hills; a vertical column of lyrics runs down the paper.](docs/screenshots/readme-sumi.webp)
 
-Web app + Tauri 2 desktop shell — a player built for long, immersive listening sessions.
+*Sumi. The ink has just reached the words for “evening breeze.” The small italic line to the left is the translation.*
 
-[14 Lyric Visuals](#14-lyric-visuals) ·
-[What's New in v3.0](#whats-new-in-v30) ·
-[Core Features](#core-features) ·
-[Quick Start](#quick-start) ·
-[FAQ](#faq) ·
-[Architecture](#architecture) ·
-[License](#license)
+## Play your first track
 
-</div>
+**On Windows:** download the portable ZIP from [Releases](https://github.com/zsjsll114/Aria/releases/latest) and extract the whole archive to a short path such as `D:\Aria`. Open `Aria.exe` for the desktop player or `StartAria.bat` for the browser version. Pick one. The portable build doesn't need a separate Python or Node.js installation.
 
----
+Search at the top of the player, or open Local Music to import your own files. When a track has word timestamps, the highlight follows the singer. An ordinary LRC works line by line. You don't need an AI key to get started.
 
-For personal use only. This repository contains no audio, lyrics, or cover art; online music-source APIs are provided at runtime by third-party open-source projects running locally — see the [Disclaimer](#third-party-sources-and-disclaimer) at the bottom.
+### How the lyrics follow the track
 
-## 14 Lyric Visuals
+- **Word timing when the source actually has it.** The player handles word timestamps such as NetEase YRC, QQ Music QRC and KuGou KRC. Ordinary LRC usually times whole lines, and works without word highlighting.
+- **Translations and readings are separate.** Both depend on what the file or provider supplies. Use the stage's timing controls if every line is consistently ahead or behind. If just a few lines are wrong, or the words come from a different cut of the song, choosing matching lyrics will help more than moving the offset.
+- **Local tracks don't need online lyrics.** Import the recording in Local Music and add your own LRC if you have one. Timed files stay in sync without a provider account or an AI key.
 
-Fourteen modes organized into four visual families (Classic Lyrics / Spatial & Particles / Kinetic & MV / Editorial & Craft), switchable from the style picker or customized live in **Settings → Visual Modes**:
+## One track, different ways to read it
 
-| Family | Mode | Description |
-|---|---|---|
-| Classic Lyrics | Default | Cover art and lyrics side by side, frosted-glass controls, automatic dual-page mobile layout |
-| Classic Lyrics | Lyrics | Full-screen word-sync lyrics with coupled spring-wave scrolling, frosted bottom bar, and trilingual (original / translation / romaji) display |
-| Classic Lyrics | Fly-In | Hero poster-scale word-by-word entrance, emotion-word highlights, and song-seeded geometric background field |
-| Spatial & Particles | WordCloud | Golden-angle constellation spiral with orbital rings, curved starlight threads, 4-tier optical depth-of-field bokeh, and pure GPU camera tracking |
-| Spatial & Particles | Mondrian | De Stijl color-block collage: blocks split by line meaning across 8 geometric compositions with collision-aware word placement |
-| Spatial & Particles | Dimension | 3D particle fluid mist and floating dot-matrix cubes with mood-reactive depth and parallax |
-| Spatial & Particles | Prism | Multi-camera optical crystal facets: 36 geometric refraction layouts, cross-facet inverted typography, and chromatic dispersion |
-| Kinetic & MV | Verse | Multi-shot lyric film: giant close-ups, magazine spreads, collage fragments, per-word dispersion, and timeline-driven camera choreography |
-| Kinetic & MV | Folio | Swiss editorial celestial posters: 54 break-frame arcs and Bauhaus solid planes, 8 typographic topologies, and positive/negative inversion |
-| Kinetic & MV | FocalCut | 2.5D architectural exhibition-wall studio: darkroom & gallery-paper dual polarities, split-lens cuts, and dual-layer `clip-path` optical word sweeps |
-| Editorial & Craft | Letterpress | Adaptive lead-type glyph matrix (responsive to window resizing) + cotton-paper inking + vermilion seal with mood-driven paper palettes |
-| Editorial & Craft | Jizura | Japanese text-PV engine ([JIZURA](https://github.com/852wa/JIZURA) port, MIT): 27 layouts × 860 parts auto-storyboard synchronized to lyrics |
-| Editorial & Craft | Vitrail | Native WebGL2 3D optical cathedral: 8 architectural sanctuary prototypes touring by song chapter, double-buffered transitions, and carved word glow |
-| Editorial & Craft | Tempera | Halftone-print lyric PV: color-block cut-out windows, dynamic lyric inversion, and 121 camera variants |
+![FocalCut in the player: the same line now spans two rows of white and teal lettering on dark halftone paper.](docs/screenshots/readme-focalcut.webp)
 
-<table>
-  <tr>
-    <td align="center" width="33%"><img src="docs/screenshots/vitrail.jpg" width="100%" alt="Vitrail"><br><sub><b>Vitrail</b></sub></td>
-    <td align="center" width="33%"><img src="docs/screenshots/focalcut.jpg" width="100%" alt="FocalCut"><br><sub><b>FocalCut</b></sub></td>
-    <td align="center" width="33%"><img src="docs/screenshots/prism.jpg" width="100%" alt="Prism"><br><sub><b>Prism</b></sub></td>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/screenshots/folio.jpg" width="100%" alt="Folio"><br><sub><b>Folio</b></sub></td>
-    <td align="center"><img src="docs/screenshots/letterpress.jpg" width="100%" alt="Letterpress"><br><sub><b>Letterpress</b></sub></td>
-    <td align="center"><img src="docs/screenshots/jizura.jpg" width="100%" alt="Jizura"><br><sub><b>Jizura</b></sub></td>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/screenshots/tempera.jpg" width="100%" alt="Tempera"><br><sub><b>Tempera</b></sub></td>
-    <td align="center"><img src="docs/screenshots/verse.jpg" width="100%" alt="Verse"><br><sub><b>Verse</b></sub></td>
-    <td align="center"><img src="docs/screenshots/dimension.jpg" width="100%" alt="Dimension"><br><sub><b>Dimension</b></sub></td>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/screenshots/wordcloud.jpg" width="100%" alt="WordCloud"><br><sub><b>WordCloud</b></sub></td>
-    <td align="center"><img src="docs/screenshots/mondrian.jpg" width="100%" alt="Mondrian"><br><sub><b>Mondrian</b></sub></td>
-    <td align="center"><img src="docs/screenshots/flyin.jpg" width="100%" alt="Fly-In"><br><sub><b>Fly-In</b></sub></td>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/screenshots/lyrics.jpg" width="100%" alt="Lyrics"><br><sub><b>Lyrics</b></sub></td>
-    <td align="center"><img src="docs/screenshots/cover.jpg" width="100%" alt="Default"><br><sub><b>Default</b></sub></td>
-    <td align="center"></td>
-  </tr>
-</table>
+**FocalCut.** This is the same line as above: “Fold the evening breeze into an old ticket.” Instead of a column of ink, you get two lines of type and a halftone texture at the trailing edge.
 
-AI mood analysis improves the result: per-line emotion tags and chorus detection drive mood-aware palettes and compositions. All modes also work without it, falling back to purely timeline-driven behavior.
+![Shadowplay in the player: a crane, a flowering branch and a lantern-bearing puppet frame two lines of lyrics on a paper stage.](docs/screenshots/readme-shadowplay.webp)
 
-RTL lyrics (Arabic / Hebrew etc.) light up right-to-left automatically in every visual mode, no configuration needed.
+**Shadowplay (development preview).** The next line reads “Leave the river at the window.” The words stay at center stage while the paper figures take the wings. This capture is from a local development build; Shadowplay is not included in v3.1.0.
 
-## What's New in v3.0
+All three are actual lyric-stage captures with the player controls hidden. The font is Source Han Serif. The lyrics, translation and cover for the demo track, *Evening Ferry*, were made for these screenshots. The [screenshot gallery](docs/screenshots/README.md) has more styles. Use the Visual Workshop to try typefaces, size and motion settings while a track plays.
 
-- **Four New Flagship Visual Modes**: Native WebGL2 3D cathedral **Vitrail**, optical crystal-refraction **Prism**, Swiss editorial **Folio**, and redesigned 2.5D exhibition-wall **FocalCut**; plus refactored constellation **WordCloud**, nocturnal De Stijl **Mondrian**, movable-type **Letterpress**, and redesigned mode preview cards across all 14 visual styles.
-- **Visual Workshop & Unified Frosted Glass**: Declarative Settings & Visual Workshop (4 families × 14 modes popover grid + 3-tier controls + live preview); eliminated nested Chromium Backdrop Roots so top bars, bottom bars, workshop popovers, and dropdown menus render true translucent Gaussian blur with automatic degradation on low-end / software GPUs.
-- **Frame-Pacing & Background Resume Overhaul**: Eliminated 60fps `:root` CSS variable full-DOM recalc, paused hidden fullscreen blur layers behind opaque visualizers, switched to single-rAF PLL frame pacing, restored smooth continuous camera tracking and zero-blur pass skipping in **Verse**, moved desktop lyrics to non-blocking `BroadcastChannel` sync, and hardened foreground recovery (including Fly-In font scaling and responsive Letterpress matrix reflow).
-- **Listening Experience Upgrades**: Mode-aware lyric posters, listening stats reports, dedicated Artist Page, MV backdrop with real-time Anime4K upscaling, self-hosted API parameter customization (QQ / KuGou / Netease), non-destructive Focus/Zen bar collapse, and comprehensive Chinese / English i18n coverage.
+### Which style should I try?
 
-## Core Features
+| What you want to see | Where to start in v3.1.0 |
+| --- | --- |
+| A cover and a page you can read ahead | **Default**, or **Lyrics** for an immersive word-by-word view |
+| Letters that form the picture | **Fly-In** for large type, **Letterpress** for print texture, **Sumi** for ink |
+| Changes in camera, texture or shape | **FocalCut**, **Prism**, **Verse**, **Tempera** |
+| Lyrics inside a little world | **Vitrail**, **Automaton**, **Hakoniwa** |
 
-| Module | Description |
-|---|---|
-| Word-by-word lyrics | YRC / KRC / QRC full-format word timelines, original / translation / romaji three-line layout; automatic alignment fallback and background line-level upgrade when word timing is missing |
-| Multi-source search | QQ Music / KuGou / Netease / Kuwo with local self-hosted priority and multi-tier public fallback; self-hosted services provide hi-fi audio, daily mixes, cloud playlists, and API parameter controls |
-| AI mood analysis | Gemini (direct or proxy Worker) or OpenAI-compatible APIs: per-line emotion tagging + chorus detection, driving layout & palette changes in visual modes |
-| Desktop lyrics | Standalone transparent window, free drag, click-through, non-blocking `BroadcastChannel` + same-origin sync, and local per-word interpolation |
-| Phone remote | Scan or type the address on your phone (same LAN) to control playback / track / volume (requires `--lan`) |
-| Local music | Local library scan + Enhanced LRC word-timeline generation + song recognition (Shazam acoustic fingerprinting / Vosk) |
-| Playlists & stats | Favorites / playlists / public playlist import from Netease, QQ & KuGou / smart playlists / artist pages / listening reports |
-| Audio | 10-band equalizer (with AutoEQ PEQ import & share codes), spatial audio (HRTF) / virtual soundstage, native WASAPI output (desktop), Automix transitions, speed control (pitch preserved), long-press 2× fast-forward, A-B loop, sleep timer |
-| Experience details | Mode-matched lyric posters, MV backdrop & real-time Anime4K upscaling, in-lyrics search, bilingual toggle, next-song preview, OSD hints, zen / focus mode, VFX recipes, theme palette, VFX intensity slider, toolbar customization |
+The style picker also has Folio, WordCloud, Dimension, Tunnel and Jizura, among others. **Shadowplay, Echo Map and Voxelium** are still local development experiments, not part of the v3.1.0 portable build. Check the picker in your own build to see what it includes.
 
-## Quick Start
+### Visual Workshop and posters
 
-### Portable build (regular users)
+Choose a style, then open the Visual Workshop to try type, size and intensity. Some styles have their own controls: Sumi, for example, lets you change the paper color. Use per-style overrides when you want to leave everything else alone. When a line is worth keeping, save it as a lyric poster instead of taking a screenshot with the search box and transport bar in it.
 
-Grab `Aria-Portable.zip` from [Releases](../../releases), extract to a path with **ASCII characters only**, then:
+## Away from the player window
 
-- `Aria.exe` — desktop window version (recommended)
-- `StartAria.bat` — browser web version
+- **Keep just the words.** Open the desktop lyrics overlay and drag it to the edge of the screen. Turn on click-through if you want to use the window underneath.
+- **Bring your own recordings.** Import local audio and lyric files, then organize them into favorites and playlists. Sound Journal uses listening history to show the songs you return to.
+- **Skip a track from your phone.** Run `python server.py --lan`, join the same trusted Wi-Fi and open the computer's `/remote.html` address shown in the terminal. Return to the default local-only launch when you're done. Don't expose the service to the public internet.
+- **Save a lyric as a picture.** Open the lyric poster while a song is playing to save a frame in its current style. For listening rather than looking, there's also an equalizer, A–B repeat and a sleep timer.
 
-No Python / Node installation needed; all dependencies are bundled.
+### Where the music comes from
 
-### Running from source
+Use search to switch between online sources such as QQ Music, NetEase Cloud Music, KuGou and Kuwo. Playback and quality depend on the provider. Signed-in, self-hosted services may also bring in a provider's personal playlists, favorites and daily recommendations. **Aria's own playlists and favorites still work without signing in, including with local files.**
 
-Prerequisites: Python 3.10+ (backend uses stdlib only), Node.js 20.19+ or 22.13+ (22 LTS recommended), Git. The desktop shell needs the Rust toolchain.
-The Node floor comes from two dependencies: the QQ music-source mirror requires `^20.17.0 || >=22.9.0`, and this repo's ESLint 10 requires `^20.19.0 || ^22.13.0 || >=24`.
+Sound Journal looks at the local player's listening record to show when you listen and which songs and artists keep turning up. It can make a PNG keepsake, but the image is not an importable history. Before changing machines, export the favorites or playlists you want to keep. A full settings backup may contain AI keys; don't treat it like a playlist you can share. Browsers also keep separate data by site address, so keep using the same `localhost` URL if that's where you started.
 
-```bat
-:: 1. Fetch music-source services into _eval\ (not committed; required once after a fresh clone)
-scripts\setup-vendors.bat
+## Run from source
 
-:: 2. Start the local server (listens on localhost only by default)
+The web player listens only on your computer by default. Install Python 3.10+. For self-hosted online music sources, also install Git and Node.js (22.x, version 22.13 or later, is a good choice for development). From the repository root on Windows:
+
+```powershell
+# One-time setup for the self-hosted sources; skip for local playback
+.\scripts\setup-vendors.bat
+
 python server.py
-
-:: 3a. Web: open http://localhost:8001 in your browser
-:: 3b. Desktop: double-click restart-aria.bat (restart + incremental cargo build, first run compiles)
 ```
 
-macOS / Linux have no .bat files — run the equivalent commands manually.
+Open [http://localhost:8001](http://localhost:8001) and leave the terminal running. Building the Tauri 2 desktop shell on Windows also needs Rust and the Visual Studio C++ build tools. The development launcher, `restart-aria.bat`, stops the running development instance before it rebuilds and starts the player.
 
-## Before You Start
+### If something looks wrong
 
-1. **Mainland users behind a Cloudflare Worker proxy: the page URL must be `http://localhost:8001`**, not `127.0.0.1` — the Worker validates the page Origin and returns `403 Forbidden` otherwise. Calling the API directly (no Worker) has no such restriction.
-2. **The server listens on localhost only by default.** To use it from your phone (including the phone remote), run `python server.py --lan`. This exposes search, proxy and config APIs (including AI keys) to your LAN — home WiFi only, turn it off afterwards.
-3. **Self-hosted music-source services need separate logins.** Without login it automatically falls back to the free source pool: search and playback still work, but no hi-fi, daily mixes or playlist sync. Login and upstream parameter settings live in **Settings → Self-Hosted**.
+| Symptom | Where to start |
+| --- | --- |
+| Blank page or connection refused | Check the server terminal and whether something else is using port 8001. For the desktop build, look at `server_debug.log`. |
+| A search result won't play, or a quality level is unavailable | Try another source, then play a local file to check the player itself. Access and sign-in requirements differ between QQ Music, KuGou, NetEase and the other providers. |
+| Animation stutters | Lower the performance setting. For large lyrics, a static font weight can also be easier to render than a variable font. |
+| Want AI mood analysis? | Configure Gemini or an OpenAI-compatible endpoint in AI Analysis under Settings. This is optional and uses an online service. An origin-restricted proxy treats `localhost` and `127.0.0.1` as different origins. |
+| The phone remote won't connect | Use `--lan`, and open the computer's LAN address on the phone, not the phone's own `localhost`. |
 
-## Feature Guide
+For bug reports, include the music source, lyric style and steps to reproduce. Leave out API keys, links containing tokens and full configuration backups.
 
-### Desktop Lyrics
+## Development, credits and license
 
-Toggle via the "Desktop Lyrics" button at the top right. Drag the lyric bar to move it, ✕ to close, the lock button toggles click-through. Position is saved automatically after dragging. Font size, color, stroke and fonts are in **Settings → Lyrics**.
+The player and lyric renderers live in `web/`; `server.py` is the local backend and `src-tauri/` contains the desktop shell. Start with the [code guide](CODE_WIKI.md) or [development notes](AGENTS.md). There are also guides to [lyric design](docs/歌词模式视觉规范.md) and [portable builds](docs/打包分发方案.md) in Chinese. The author directs the product, architecture and code review, with AI assistance on implementation, testing and documentation.
 
-### Phone Remote
+### Checks and development
 
-Start with `python server.py --lan`, then open `http://<your-LAN-IP>:8001/remote.html` in your phone browser (the server prints the usable address on startup). Play / pause / skip / volume work remotely, with live lyric progress sync.
+- The packaged release is for Windows. On other systems you can try the web player with `python server.py`, but the Windows batch launchers and desktop-only integrations do not carry over.
+- For development checks, run `npm ci`, `npm run lint` and `npm run typecheck`. Browser regressions also use Playwright and Chromium; some Python tests expect a running local server.
+- [The GitHub CI workflow](.github/workflows/ci.yml) lists the full checks for version consistency, JS tests and browser regressions. For visual and theme MODs, see the [MOD guide](docs/MOD开发规范.md); for Windows-native audio, see the [WASAPI notes](docs/原生输出-WASAPI独占.md), both in Chinese.
 
-### Fonts
+Aria doesn't host a music catalog or distribute platform recordings, lyrics or cover art. Online sources supply their content at runtime and may change or stop working. Separately installed source projects under `_eval/` retain their own licenses. Use recordings you have permission to play and respect the providers' terms. The author asks that you not distribute the player or portable build commercially.
 
-- Pick the global font in **Settings → Fonts**; each visual mode can override it under **Settings → Visual Modes → Per-Mode Background & Font Override**.
-- **Drop files into the font folder**: put `.ttf / .otf / .woff / .woff2` files into `web/src/font/`, refresh, and they appear in every font dropdown.
-- The font manager auto-categorizes into Serif / Hei / Kai / Pixel / Monospace with collapsible groups.
-- Recommended fonts (large glyph coverage, free for commercial use): Noto Sans SC, Noto Serif SC, MiSans, HarmonyOS Sans, LXGW WenKai.
-- **Prefer static-weight versions**: variable fonts (VF, often `-VF` in the filename) are expensive to render at full-screen sizes and may cause frame drops on low-end devices.
+The repository and its builds are licensed under [GNU AGPL-3.0](LICENSE). The Verse and Tempera renderers were ported from [folia-major](https://github.com/chthollyphile/folia-major); some word animations were adapted from [JPV Lyrics Motion Kit](https://github.com/donbeeshyvt-jpg/jpv-lyrics-motion-kit). Aria also draws on [JIZURA](https://github.com/852wa/JIZURA), [Anime4K](https://github.com/bloc97/Anime4K), third-party fonts and other projects. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for per-file credits and licenses.
 
-### Playlists & Favorites
+<details>
+<summary>Music sources, tools and typefaces</summary>
 
-Favorites: the heart button at the end of any row. Playlists: create / rename / delete on the "Playlists" page, with import from public Netease / QQ / KuGou playlist links and synced cloud playlists / Liked Songs after signing in.
+- Providers: [KuGouMusicApi](https://github.com/MakcRe/KuGouMusicApi), [NeteaseCloudMusicApiBackup](https://github.com/nooblong/NeteaseCloudMusicApiBackup) (based on Binaryify/NeteaseCloudMusicApi) and [qq-music-api](https://github.com/sansenjian/qq-music-api).
+- Application and text tools: [Tauri](https://tauri.app/), [segmentit](https://github.com/nekobato/segmentit) and [kuromoji.js](https://github.com/takuyaa/kuromoji.js).
+- Typefaces include Noto Sans CJK, Noto Serif CJK, the LXGW family, Ark Pixel and Cubic 11.
 
-### AI Mood Analysis
-
-Fill in an API key under **Settings → AI Analysis** (Gemini official and OpenAI-compatible endpoints both supported). For mainland networks a Cloudflare Worker proxy is recommended (`docs/cf-gemini-auth-worker.js` has a ready-made script); direct API URLs work too. Keys are stored only in your local `user_config.json` and never uploaded.
-
-## Known Limitations
-
-- Multi-monitor / mixed-DPI setups are not fully tested; external screens may show cursor or positioning offsets.
-- WebGL2 3D visual modes (e.g. Vitrail) automatically disable frosted glass and heavy post-processing on software GPUs; performance tiers can also be tuned manually in **Settings → Performance**.
-- Variable fonts (VF) as the global font are expensive to interpolate at full-screen sizes — low-end devices should use static-weight fonts (e.g. Noto Sans SC Bold) or lower the performance tier.
-- Embedded lyrics (USLT / multi-track AWLRC) may pick the wrong track on some files.
-
-## About How This Is Built
-
-Product shape, architecture decisions and code review are the author's work; implementation, tests and documentation are produced with AI assistance. When filing issues, just describe the problem — there is no need to distinguish who wrote what.
-
-## FAQ
-
-- **Blank page / can't connect**: make sure the server window is still open and port 8001 isn't taken; on desktop check `server_debug.log`.
-- **Search returns nothing**: try another source; if all fail it's most likely a temporary third-party API outage — retry later.
-- **Hi-fi options are greyed out**: login to that platform's self-hosted service is required.
-- **AI always returns 403**: your page URL isn't `localhost` — see note 1 above.
-- **Desktop lyrics in the wrong place after restart**: wait a moment after dragging before closing; if it still misbehaves, lock → unlock once.
-- **Phone remote won't connect**: make sure the server was started with `--lan` and your phone is on the same WiFi.
-
-Please report issues with the [ISSUE template](.github/ISSUE_TEMPLATE/bug_report.md) — attaching console errors and system info speeds things up a lot.
-
-## Architecture
-
-```
-Tauri 2 shell (src-tauri, Rust) ── loads http://localhost:8001, launches backend, recognition & WASAPI native audio engine
-        │
-Python backend (server.py :8001, stdlib-only http.server)
-  ├ serves web/ statically + /proxy + /api/* (resolvers / local library / charts / remote bus / config persistence)
-  ├ selfhost_service.py: three Node music-source services (3100 KuGou / 3200 QQ / 3201 Netease, loopback-only)
-  └ scripts/shazam-server.mjs: Shazam acoustic recognition sidecar (18089)
-```
-
-The frontend is a framework-free sharded module system (`web/src/app/*.js`, 89 files loaded in numbered order), with declarative settings & Visual Workshop in `web/src/config/` and `web/src/ui/`, lyric / visual / audio / Automix engines in `web/src/core/` (`pvEngine` / `tunnelEngine` / `visualizers` / `automix`), and APIs & parsers in `web/src/services/` and `web/src/parsers/`. See [AGENTS.md](AGENTS.md) and [CODE_WIKI.md](CODE_WIKI.md) for details.
-
-## Third-Party Sources and Disclaimer
-
-The `_eval/` directory holds local mirrors of third-party music-source API projects (KuGouMusicApi / NeteaseCloudMusicApi / qq-music-api-node), cloned and installed by `scripts/setup-vendors.bat`. They are **not part of this repository**, follow their original licenses, and are maintained independently upstream. This project merely calls them on 127.0.0.1 and does not modify their upstream logic (`patches/` contains local fixes for the QQ mirror, used by this project only).
-
-On top of that:
-
-1. This repository contains and distributes no audio, lyrics, or cover art. Media content either comes from files already on your machine or is returned at runtime by the third-party APIs above.
-2. Third-party APIs may change or break at any time; no availability is guaranteed.
-3. This project is a personal-learning, personal-use player frontend. Please check the terms of service and copyright rules that apply in your region, and support official releases where you can. Do not use this project or its packaged builds for commercial distribution.
-
-## Acknowledgements
-
-- [folia-major](https://github.com/chthollyphile/folia-major) (AGPL-3.0) — **source of the code for the "Verse" (`sonnet/`) and "Tempera" (`tempera/`) visual engines** (faithful line-by-line port across 96 files); see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the full file list
-- [JPV Lyrics Motion Kit](https://github.com/donbeeshyvt-jpg/jpv-lyrics-motion-kit) (AGPL-3.0) — source of the tunnel mode's per-word entrance themes, the PV background shape field and the Cadenza per-word light sweep (adapted)
-- [JIZURA](https://github.com/852wa/JIZURA) (MIT) — source of the "Jizura" Japanese text-PV engine (`web/src/vendor/jizura/engine/`, 39 engine modules, MIT © 2026 hakoniwa)
-- [Anime4K](https://github.com/bloc97/Anime4K) (MIT) — source of the real-time MV upscaling shaders
-- [KuGouMusicApi](https://github.com/MakcRe/KuGouMusicApi) / [NeteaseCloudMusicApiBackup](https://github.com/nooblong/NeteaseCloudMusicApiBackup) (based on Binaryify/NeteaseCloudMusicApi) / [qq-music-api](https://github.com/sansenjian/qq-music-api) (`qq-music-api-node`) — music-source APIs
-- [Tauri](https://tauri.app/) · [segmentit](https://github.com/nekobato/segmentit) · [kuromoji.js](https://github.com/takuyaa/kuromoji.js)
-- Fonts: Noto Sans SC / Noto Serif SC (Noto CJK, SIL OFL) · LXGW family · Ark Pixel · Cubic 11
-
-## License
-
-[AGPL-3.0](LICENSE). The project as a whole is released under the GNU Affero General Public License v3.0.
-
-**Why AGPL**: the "Verse" (`web/src/core/visualizers/sonnet/`) and "Tempera" (`web/src/core/visualizers/tempera/`) visual engines, plus several utility modules (`pixiTextureBudget.js`, `utils/lyrics/*`, …), are **line-by-line ports** of [chthollyphile/folia-major](https://github.com/chthollyphile/folia-major) (**AGPL-3.0**); some per-word entrance themes in the tunnel mode are adapted from JPV Lyrics Motion Kit (AGPL-3.0). AGPL's copyleft nature means the combined work must be released under AGPL-3.0.
-
-- Third-party licenses and a **per-file origin list**: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
-- Code that is original to this project may still be licensed separately by its copyright holder (e.g. under MIT), but this repository and its builds are an AGPL-3.0 combined work.
-- The music-source API projects under `_eval/` are fetched separately at runtime and are not covered by this repository's license.
-
-## Related Docs
-
-- [AGENTS.md](AGENTS.md) — runtime architecture & hard constraints
-- [CODE_WIKI.md](CODE_WIKI.md) — module evolution history
-- [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) — third-party licenses & file inventory
-- [docs/打包分发方案.md](docs/打包分发方案.md) — portable packaging (Chinese)
-- [docs/歌词模式视觉规范.md](docs/歌词模式视觉规范.md) — per-mode layout & visual rules (Chinese)
-- [docs/screenshots/README.md](docs/screenshots/README.md) — screenshot catalog (Chinese)
+</details>

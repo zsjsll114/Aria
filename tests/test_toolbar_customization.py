@@ -7,8 +7,7 @@
   · 「不在了」用 getBoundingClientRect()/computed display 判，不用「还是不是孩子」判：
     292 刻意把隐藏的按钮留在原父节点上只加 display:none（搬走会留在 Tab 序列里，
     而 cloneNode 会静默丢掉别的分片绑的监听器）。所以断言写的是「看不见」+「不在可见序列里」。
-  · 「更多」菜单有两面，cover 模式下只有 #moreBtn 那张动态 ctx 菜单够得着，
-    底栏的静态 .more-submenu 只在歌词/PV 那几面可见 —— 两面都得有条目。
+  · 已有独立入口的按钮不重复出现在溢出区；其余隐藏按钮由舞台「更多」菜单的「工具」页承载。
 """
 import os
 import sys
@@ -20,7 +19,7 @@ URL = f"http://localhost:{_PORT}/index.html"
 LYRICS_URL = f"http://localhost:{_PORT}/lyrics.html"
 RESULTS = []
 
-TARGET = "openStatsBtn"        # 播放统计：点击后 #statsOverlay 变 visible，判据干净
+TARGET = "openViewModeBtn"    # 切换样式：没有独立的舞台菜单入口，隐藏后走通用溢出区
 SWAPPED = "openRankingsBtn"    # 音乐榜单：用来验证「挪位置之后监听器还活着」→ #rankingsOverlay
 
 
@@ -107,7 +106,7 @@ def reset_stale_pref(page):
 
 def bar_state(page):
     """顶栏与各按钮的可见性快照（全部按 rect 判，不按「在不在 DOM 里」判）"""
-    return page.evaluate("""() => {
+    return page.evaluate("""target => {
         const host = document.querySelector('.top-action-buttons');
         const hr = host.getBoundingClientRect();
         const kids = Array.from(host.children);
@@ -121,11 +120,11 @@ def bar_state(page):
             zeroSized: kids.filter(e => e.classList.contains('tb-ctl-hidden'))
                            .map(e => [e.id, Math.round(e.getBoundingClientRect().width),
                                       getComputedStyle(e).display]),
-            targetDisplay: getComputedStyle(document.getElementById('openStatsBtn')).display,
-            targetRect: (() => { const r = document.getElementById('openStatsBtn').getBoundingClientRect();
+            targetDisplay: getComputedStyle(document.getElementById(target)).display,
+            targetRect: (() => { const r = document.getElementById(target).getBoundingClientRect();
                                  return {w: Math.round(r.width), h: Math.round(r.height)}; })(),
         };
-    }""")
+    }""", TARGET)
 
 
 def pref(page):
@@ -136,30 +135,23 @@ def pref(page):
 def ctx_entries(page):
     return page.evaluate("""() => {
         const menu = document.getElementById('ariaStageMoreMenu');
-        if (!menu) return { visible: false, ids: [], labels: [], byId: {}, inside: [] };
+        if (!menu) return { visible: false, ids: [], labels: [], inside: [] };
         const items = Array.from(menu.querySelectorAll('.tb-overflow-item'));
         return {
             visible: menu.classList.contains('visible'),
             ids: items.map(e => e.dataset.toolbarId),
             labels: items.filter(e => e.dataset.toolbarId !== '@separator')
                          .map(e => (e.querySelector('.tb-overflow-label')?.textContent || e.textContent).trim()),
-            /* 短名 / 悬停长说明 / 选中态三件事，按条目 id 一起取回来 */
-            byId: items.filter(e => e.dataset.toolbarId !== '@separator')
-                       .reduce((acc, e) => {
-                            const label = e.querySelector('.tb-overflow-label');
-                            acc[e.dataset.toolbarId] = {
-                                label: label ? label.textContent.trim() : '',
-                                tip: e.getAttribute('data-tooltip') || '',
-                                on: e.dataset.on,
-                                checked: !!e.querySelector('.tb-overflow-check svg'),
-                                bg: getComputedStyle(e).backgroundColor,
-                            };
-                            return acc; }, {}),
             inside: items.map(e => { const b = e.getBoundingClientRect();
                 return b.width > 0 && b.top >= -0.5 && b.bottom <= innerHeight + 0.5
                     && b.left >= -0.5 && b.right <= innerWidth + 0.5; }),
         };
     }""")
+
+
+def open_tools(page):
+    page.locator("#ariaStageMoreBtn").click()
+    page.locator('#ariaStageMoreMenu [data-stage-tab="tools"]').click()
 
 
 def open_interface_settings(page):
@@ -269,33 +261,31 @@ def main():
               "隐藏=display:none，节点留在原父节点（搬走会留在 Tab 序列里）")
         check("pref-persisted-shape", (pref(page) or {}).get("bars", {}).get("top", {}).get("hidden")
               == [TARGET], pref(page))
-        row_state = page.evaluate("""() => {
-            const row = document.querySelector('#toolbarCtlRows [data-toolbar-id="openStatsBtn"]');
+        row_state = page.evaluate("""target => {
+            const row = document.querySelector(`#toolbarCtlRows [data-toolbar-id="${target}"]`);
             return {isHidden: row.classList.contains('is-hidden'),
                     toggleOn: !!row.querySelector('.setting-toggle.on')};
-        }""")
+        }""", TARGET)
         check("settings-row-reflects-hidden", row_state["isHidden"] and not row_state["toggleOn"],
               row_state)
 
         # —— 4. 右上角「⋯」舞台菜单承载工具栏溢出条目 ——
         close_settings(page)
-        page.click("#ariaStageMoreBtn")
-        page.wait_for_timeout(400)
+        open_tools(page)
         menu = ctx_entries(page)
         check("stage-menu-open", menu["visible"], menu)
         check("stage-menu-has-entry", TARGET in menu["ids"], menu["ids"])
-        check("stage-entry-uses-button-label", menu["labels"] == ["播放统计"], menu["labels"])
+        label = page.locator(f"#{TARGET}").get_attribute("aria-label")
+        check("stage-entry-uses-button-label", menu["labels"] == [label], menu["labels"])
         check("stage-entry-on-screen", all(menu["inside"]), menu["inside"])
         page.click('#ariaStageMoreMenu .tb-overflow-item[data-toolbar-id="%s"]' % TARGET)
-        page.wait_for_timeout(700)
-        opened = page.evaluate("""() => ({
-            stats: document.getElementById('statsOverlay')?.classList.contains('visible'),
-            menuClosed: !document.getElementById('ariaStageMoreMenu').classList.contains('visible'),
-        })""")
-        check("menu-entry-fires-original-handler", opened["stats"], opened)
-        check("menu-entry-closes-menu", opened["menuClosed"], opened)
-        page.evaluate("Aria.workspaceHub ? Aria.workspaceHub.toStage() : document.getElementById('statsOverlay')?.classList.remove('visible')")
-        page.wait_for_timeout(250)
+        view_mode = page.locator("#viewModeOverlay.visible")
+        view_mode.wait_for(state="visible", timeout=5000)
+        check("menu-entry-fires-original-handler", view_mode.is_visible())
+        page.locator("#ariaStageMoreMenu").wait_for(state="hidden", timeout=5000)
+        check("menu-entry-closes-menu", not page.locator("#ariaStageMoreMenu").is_visible())
+        page.locator("#viewModeCloseBtn").click()
+        view_mode.wait_for(state="hidden", timeout=5000)
 
         # —— 5. 验证 #bottomMoreBtn 与旧底栏菜单已精简移除，避免双「更多」冗余 ——
         no_dup_more = page.evaluate("""() => ({
@@ -309,30 +299,26 @@ def main():
               and not no_dup_more["oldCoverMoreBtn"] and no_dup_more["coverEqBtn"],
               no_dup_more)
 
-        # —— 6. 溢出条目的名字与「开没开」——
+        # —— 6. Now Playing 有独立的「工具」入口；隐藏按钮时不能出现重复条目 ——
         page.evaluate("Aria.__toolbar.hide('npQuickToggle')")
         settle(page, ms=600)
-        page.evaluate("Aria.closeStageMenu && Aria.closeStageMenu()")
-        page.click("#ariaStageMoreBtn")
-        page.wait_for_timeout(400)
-        m1 = ctx_entries(page)
-        np = m1["byId"].get("npQuickToggle", {})
-        check("overflow-label-is-short", np.get("label") == "本机 Now Playing 接管", np)
-        check("overflow-long-text-moves-to-hover", "跟播其它播放器" in np.get("tip", ""), np.get("tip"))
-        check("overflow-off-has-no-check",
-              np.get("on") == "0" and not np.get("checked"), np)
+        open_tools(page)
+        np = page.locator('#ariaStageMoreMenu [data-stage-target="npQuickToggle"]')
+        check("now-playing-dedicated-entry-visible", np.is_visible())
+        check("now-playing-not-duplicated-in-overflow", "npQuickToggle" not in ctx_entries(page)["ids"])
+        check("now-playing-entry-label", np.locator(".aria-stage-menu-lbl").inner_text()
+              == "本机 Now Playing 接管")
+        off = np.evaluate("e => ({ on: e.classList.contains('is-on'), bg: getComputedStyle(e).backgroundColor })")
+        check("now-playing-off-not-selected", not off["on"], off)
         page.evaluate("document.getElementById('npQuickToggle').classList.add('on')")
-        page.evaluate("Aria.closeStageMenu && Aria.closeStageMenu()")
-        page.click("#ariaStageMoreBtn")
-        page.wait_for_timeout(400)
-        np2 = ctx_entries(page)["byId"].get("npQuickToggle", {})
-        check("overflow-on-marks-selected", np2.get("on") == "1" and np2.get("checked"), np2)
-        check("overflow-on-tinted-like-speed-item",
-              np2.get("bg") != np.get("bg") and np2.get("bg", "").startswith("rgba("),
-              {"on": np2.get("bg"), "off": np.get("bg")})
+        page.evaluate("Aria.closeStageMenu()")
+        open_tools(page)
+        on = np.evaluate("e => ({ on: e.classList.contains('is-on'), bg: getComputedStyle(e).backgroundColor })")
+        check("now-playing-on-marks-selected", on["on"], on)
+        check("now-playing-on-has-tint", on["bg"] != off["bg"], {"on": on, "off": off})
         page.evaluate("""() => {
             document.getElementById('npQuickToggle').classList.remove('on');
-            Aria.closeStageMenu && Aria.closeStageMenu();
+            Aria.closeStageMenu();
             Aria.__toolbar.show('npQuickToggle');
         }""")
         settle(page, ms=600)
@@ -371,8 +357,7 @@ def main():
               reloaded["ids"][:5])
         check("pref-still-there-after-reload",
               (pref(page) or {}).get("bars", {}).get("top", {}).get("hidden") == [TARGET], pref(page))
-        page.click("#ariaStageMoreBtn")
-        page.wait_for_timeout(400)
+        open_tools(page)
         check("menu-entry-after-reload", TARGET in ctx_entries(page)["ids"], ctx_entries(page)["ids"])
         page.evaluate("Aria.closeStageMenu && Aria.closeStageMenu()")
 
@@ -385,8 +370,7 @@ def main():
               and len(restored["shownIds"]) == len(restored["ids"]), restored["hiddenClass"])
         check("restore-clears-pref", pref(page) is None, pref(page))
         close_settings(page)
-        page.click("#ariaStageMoreBtn")
-        page.wait_for_timeout(400)
+        open_tools(page)
         check("restore-drops-ctx-entries", ctx_entries(page)["ids"] == [], ctx_entries(page))
         page.evaluate("Aria.closeStageMenu && Aria.closeStageMenu()")
         check("bar-back-to-default-geometry", bar_state(page)["barRect"] == base["barRect"],

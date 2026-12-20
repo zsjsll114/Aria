@@ -48,48 +48,50 @@ def sanitize_filename(name):
 def list_local_songs():
     """扫描 local_music 目录，返回所有结构化单曲"""
     songs = []
-    if not os.path.exists(LOCAL_MUSIC_DIR):
+    try:
+        with os.scandir(LOCAL_MUSIC_DIR) as directory:
+            folders = sorted(directory, key=lambda entry: entry.name)
+    except (FileNotFoundError, NotADirectoryError):
         return songs
 
     audio_exts = {'.mp3', '.flac', '.wav', '.m4a', '.ogg', '.aac'}
+    cover_names = {'cover.jpg', 'cover.png', 'cover.jpeg', 'cover.webp'}
 
-    for folder_name in sorted(os.listdir(LOCAL_MUSIC_DIR)):
-        folder_path = os.path.join(LOCAL_MUSIC_DIR, folder_name)
-        if not os.path.isdir(folder_path):
+    for folder in folders:
+        folder_name = folder.name
+        audio_file = cover_file = elrc_file = lrc_file = meta_path = None
+        try:
+            if not folder.is_dir():
+                continue
+            # 复用目录项类型；每首歌只扫一遍目录，不再逐个探测固定文件。
+            with os.scandir(folder.path) as directory:
+                for entry in directory:
+                    name = entry.name
+                    if name == 'lyrics.elrc':
+                        elrc_file = name
+                    elif name == 'lyrics.lrc':
+                        lrc_file = name
+                    elif name == 'metadata.json' or (meta_path is None and os.path.normcase(name) == 'metadata.json'):
+                        meta_path = entry.path
+                    elif cover_file is None and name.lower() in cover_names:
+                        cover_file = name
+                    elif audio_file is None and os.path.splitext(name)[1].lower() in audio_exts and entry.is_file():
+                        audio_file = name
+            if audio_file is None:
+                continue
+            updated_at = os.path.getmtime(folder.path)
+        except OSError:
+            # 扫描与文件搬移/删除并发时，只跳过这个已无法读取的目录。
             continue
 
-        files = os.listdir(folder_path)
-        
-        # 查找音频文件
-        audio_file = None
-        for f in files:
-            ext = os.path.splitext(f)[1].lower()
-            if ext in audio_exts:
-                audio_file = f
-                break
-
-        if not audio_file:
-            continue
-
-        # 查找封面文件
-        cover_file = None
-        for f in files:
-            if f.lower() in ('cover.jpg', 'cover.png', 'cover.jpeg', 'cover.webp'):
-                cover_file = f
-                break
-
-        # 查找歌词文件
-        elrc_file = 'lyrics.elrc' if 'lyrics.elrc' in files else None
-        lrc_file = 'lyrics.lrc' if 'lyrics.lrc' in files else None
-
-        # 读取 metadata.json
-        meta_path = os.path.join(folder_path, 'metadata.json')
         metadata = {}
-        if os.path.exists(meta_path):
+        if meta_path is not None:
             try:
                 with open(meta_path, 'r', encoding='utf-8') as mf:
-                    metadata = json.load(mf)
-            except Exception:
+                    loaded = json.load(mf)
+                    if isinstance(loaded, dict):
+                        metadata = loaded
+            except (OSError, ValueError):
                 pass
 
         # 解析歌手与歌名
@@ -125,7 +127,7 @@ def list_local_songs():
             'hasWordLevel': has_word_level,
             'matchScore': match_score,
             'source': metadata.get('source', 'local'),
-            'updatedAt': os.path.getmtime(folder_path)
+            'updatedAt': updated_at
         }
         songs.append(song_info)
 

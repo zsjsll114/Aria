@@ -76,41 +76,33 @@ def main():
               streamlined)
         check("bottom-more-removed", not streamlined["hasBottomMoreBtn"] and streamlined["hasStageMoreBtn"], streamlined)
 
-        # —— 2. 打开右上角「⋯」舞台菜单，三个入口必须在场 ——
-        page.evaluate("document.getElementById('ariaStageMoreBtn').click()")
-        page.wait_for_timeout(350)
-        menu = page.evaluate("""() => {
-            const m = document.getElementById('ariaStageMoreMenu');
-            return {
-                visible: !!m && m.classList.contains('visible'),
-                keys: m ? Array.from(m.querySelectorAll('.aria-stage-menu-item')).map(e => e.dataset.stageKey || e.dataset.stageTarget || '') : [],
-            };
-        }""")
-        check("stage-menu-open", menu["visible"])
-        for k in ("bilingual", "play-source", "diagnostics"):
-            check("menu-has-" + k, k in menu["keys"], menu["keys"])
+        # —— 2. 舞台菜单从「常用」打开，取链详情和应用诊断位于「工具」 ——
+        menu = page.locator("#ariaStageMoreMenu")
+        more = page.locator("#ariaStageMoreBtn")
+        quick = menu.locator('[data-stage-tab="quick"]')
+        tools = menu.locator('[data-stage-tab="tools"]')
+        bilingual = menu.locator('[data-stage-key="bilingual"]')
+        # 启动提示可能遮住指针，但不影响这里检查的菜单事件和面板。
+        more.dispatch_event("click")
+        check("stage-menu-open", menu.is_visible())
+        check("menu-defaults-to-quick", quick.get_attribute("aria-selected") == "true")
+        check("menu-has-bilingual", bilingual.is_visible())
 
-        # 逐项点击：面板真的打开（而不是「存在但点了没反应」）。
+        # —— 3. 每次重开都会回到「常用」，再切到「工具」实际打开面板 ——
         for key, overlay in (("play-source", "playSourceOverlay"), ("diagnostics", "diagnosticsOverlay")):
-            page.evaluate("""() => document.querySelectorAll('.lyric-source-overlay.visible')
-                .forEach(e => e.classList.remove('visible'))""")
-            page.evaluate("Aria.closeStageMenu && Aria.closeStageMenu()")
-            page.wait_for_timeout(150)
-            page.evaluate("document.getElementById('ariaStageMoreBtn').click()")
-            page.wait_for_timeout(250)
-            page.evaluate("""(k) => document.querySelector('#ariaStageMoreMenu .aria-stage-menu-item[data-stage-key="' + k + '"]').click()""", key)
-            page.wait_for_timeout(600)
-            vis = page.evaluate(
-                "(id) => { const e = document.getElementById(id);"
-                " return !!e && e.classList.contains('visible')"
-                " && getComputedStyle(e).visibility === 'visible'; }", overlay)
-            check("opens-" + key, vis, overlay)
-        page.evaluate("""() => document.querySelectorAll('.lyric-source-overlay.visible')
-            .forEach(e => e.classList.remove('visible'))""")
+            page.evaluate("Aria.closeStageMenu()")
+            more.dispatch_event("click")
+            tools.dispatch_event("click")
+            entry = menu.locator(f'[data-stage-key="{key}"]')
+            check("menu-tools-has-" + key, entry.is_visible())
+            entry.dispatch_event("click")
+            panel = page.locator(f"#{overlay}.visible")
+            panel.wait_for(state="visible", timeout=5000)
+            check("opens-" + key, panel.is_visible(), overlay)
+            page.evaluate("(id) => document.getElementById(id).classList.remove('visible')", overlay)
 
         # —— 4. 双语排版：点击后确实换了排版状态 ——
-        page.evaluate("document.getElementById('ariaStageMoreBtn').click()")
-        page.wait_for_timeout(250)
+        more.dispatch_event("click")
         bi = page.evaluate("""() => {
             globalThis.lyrics = [
                 { time: 0, text: 'hello my friend', translation: '你好，朋友' },
@@ -168,29 +160,24 @@ def main():
         console_errs = page.evaluate("window.__bootErrors || []")
         check("no-boot-error-bag", not console_errs, console_errs)
 
-        # —— 7. 菜单不许溢出屏幕：补到多项后两列排版在小窗口也不得顶出底边 ——
+        # —— 7. 小窗口里三个分页的菜单和每一行都必须完整留在视口内 ——
         page.set_viewport_size({"width": 900, "height": 520})
-        page.wait_for_timeout(300)
-        page.evaluate("Aria.closeStageMenu && Aria.closeStageMenu()")
-        page.wait_for_timeout(150)
-        page.evaluate("document.getElementById('ariaStageMoreBtn').click()")
-        page.wait_for_timeout(450)
-        fit = page.evaluate("""() => {
-            const m = document.getElementById('ariaStageMoreMenu');
-            const items = Array.from(m.querySelectorAll('.aria-stage-menu-item'));
-            const cols = [...new Set(items.map(e => Math.round(e.getBoundingClientRect().x)))];
-            const mr = m.getBoundingClientRect();
-            return {
-                multi: m.classList.contains('is-multi'),
-                cols: cols.length,
-                boxInside: mr.top >= -0.5 && mr.bottom <= innerHeight + 0.5
-                    && mr.left >= -0.5 && mr.right <= innerWidth + 0.5,
-                box: { top: Math.round(mr.top), bottom: Math.round(mr.bottom),
-                       right: Math.round(mr.right), vh: innerHeight, vw: innerWidth },
-            };
-        }""")
-        check("more-menu-two-columns", fit["multi"] and fit["cols"] == 2, fit["cols"])
-        check("more-menu-box-on-screen", fit["boxInside"], fit)
+        page.evaluate("Aria.closeStageMenu()")
+        more.dispatch_event("click")
+        for tab in ("quick", "create", "tools"):
+            menu.locator(f'[data-stage-tab="{tab}"]').dispatch_event("click")
+            fit = menu.evaluate("""m => {
+                const inside = e => {
+                    const r = e.getBoundingClientRect();
+                    return r.width > 0 && r.height > 0 && r.top >= -0.5 && r.bottom <= innerHeight + 0.5
+                        && r.left >= -0.5 && r.right <= innerWidth + 0.5;
+                };
+                const rows = [...m.querySelectorAll('.aria-stage-menu-item')];
+                return { menu: inside(m), rows: rows.length, clipped: rows.filter(e => !inside(e))
+                    .map(e => e.dataset.stageKey || e.dataset.stageTarget || e.dataset.toolbarId) };
+            }""")
+            check("more-menu-" + tab + "-on-screen", fit["menu"] and fit["rows"] > 0
+                  and not fit["clipped"], fit)
 
         browser.close()
 
