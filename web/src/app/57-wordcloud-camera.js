@@ -2027,13 +2027,16 @@ function updateLyricsHighlight() {
                            lastWordProgress 以 NaN 作键永不命中 → 每帧重写 mask → 英文歌整行卡顿 */
                         pct = 100;
                     }
+                    const previousPct = lastWordProgress.get(wordEl);
+                    /* 不变且已点亮的词无需再跨 DOM 查 class；0% 可能刚跨过开唱点，仍允许上浮。 */
+                    if (pct > 0 && previousPct === pct) continue;
                     /* 一旦开始演唱就上浮并保持（Apple Music 风格，不再回落） */
                     if (t >= start && !wordEl.classList.contains('active')) {
                         wordEl.classList.add('active');
                         /* 情感词也逐字符上浮，不整组同时激活 */
                     }
                     /* 跳过未变化的目标值，避免无谓的样式写入与重绘 */
-                    if (lastWordProgress.get(wordEl) === pct) continue;
+                    if (previousPct === pct) continue;
                     if (highlightEl.classList.contains('rtl-highlight')) {
                         /* ★ 上下负 inset 外扩（2026-09-20 首修 0.4em；2026-09-26 按实测墨迹
                            改为上 0.7em / 下 0.5em，与 base.css .word-highlight 同步）：

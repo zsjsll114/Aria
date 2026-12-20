@@ -19,6 +19,8 @@ import shutil
 import sys
 import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 PROJECT_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, PROJECT_DIR)
@@ -254,6 +256,64 @@ class TestHttp11AndEtagCaching(unittest.TestCase):
             self.assertIsNone(r4.getheader('ETag'))
         finally:
             conn.close()
+
+
+class LocalMusicLibraryTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        directory = patch.object(server.local_music_server, 'LOCAL_MUSIC_DIR', str(self.root))
+        directory.start()
+        self.addCleanup(directory.stop)
+
+    def song(self, folder, files):
+        path = self.root / folder
+        path.mkdir()
+        for name, text in files.items():
+            (path / name).write_text(text, encoding='utf-8')
+        return path
+
+    def test_lists_valid_songs_with_same_order_metadata_and_urls(self):
+        fallback = self.song('B - 水声', {'audio.WAV': '', 'metadata.json': '[]'})
+        exact = self.song('A - 夜与光', {'track #1.FLAC': '', 'COVER.WEBP': '',
+            'lyrics.elrc': '', 'lyrics.lrc': '', 'metadata.json': json.dumps({
+                'title': '夜的光', 'artist': '甲', 'album': '小样', 'duration': 81,
+                'matchScore': 92, 'hasWordLevel': False, 'source': 'netease'})})
+        (self.root / 'not a directory.mp3').touch()
+        (self.root / 'Not a song').mkdir()
+        (self.root / 'Not a song' / 'fake audio.mp3').mkdir()
+        rows = server.local_music_server.list_local_songs()
+        self.assertEqual([row['folder'] for row in rows], [exact.name, fallback.name])
+        first, second = rows
+        self.assertEqual((first['title'], first['artist'], first['album'], first['duration']),
+                         ('夜的光', '甲', '小样', 81))
+        self.assertEqual((first['matchScore'], first['hasWordLevel'], first['source']), (92, False, 'netease'))
+        self.assertTrue(first['audioUrl'].endswith('/track%20%231.FLAC'))
+        self.assertTrue(first['coverUrl'].endswith('/COVER.WEBP'))
+        self.assertTrue(first['elrcUrl'].endswith('/lyrics.elrc'))
+        self.assertTrue(first['lrcUrl'].endswith('/lyrics.lrc'))
+        self.assertAlmostEqual(first['updatedAt'], exact.stat().st_mtime, places=4)
+        self.assertEqual((second['title'], second['artist']), ('水声', 'B'))
+
+    def test_missing_music_directory_returns_empty(self):
+        with patch.object(server.local_music_server, 'LOCAL_MUSIC_DIR', str(self.root / 'absent')):
+            self.assertEqual(server.local_music_server.list_local_songs(), [])
+
+    def test_deleted_folder_during_scan_does_not_break_other_songs(self):
+        gone = self.song('A', {'song.mp3': ''})
+        self.song('B', {'song.mp3': '', 'metadata.json': '{'})
+        scandir = os.scandir
+
+        def disappearing(path):
+            if Path(path) == gone:
+                raise FileNotFoundError(path)
+            return scandir(path)
+
+        with patch.object(server.local_music_server.os, 'scandir', side_effect=disappearing) as scan:
+            rows = server.local_music_server.list_local_songs()
+        self.assertEqual([row['folder'] for row in rows], ['B'])
+        self.assertEqual(scan.call_count, 3)
 
 
 if __name__ == '__main__':
