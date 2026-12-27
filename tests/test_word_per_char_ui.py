@@ -429,13 +429,25 @@ def main():
             rearmed = page.evaluate("""async (linesJson) => {
                 const u = await import('/src/app/293-word-upgrade.js');
                 appSettings.lyrics.autoUpgradeWordLyrics = true;
+                globalThis.lyricSourceOverride = null;
+                globalThis.initSongStarted = true;
+                if (!globalThis.currentSongData || !globalThis.currentSongData.id) {
+                    globalThis.currentSongData = { id: 'rearm-seed', source: 'netease', title: 'Rearm Seed', artist: 'Aria' };
+                }
+                const beforeCount = (globalThis.__applied || []).length;
                 u.resetWordUpgradeTracker();
                 globalThis.lyrics = (globalThis.__wordSeed || JSON.parse(linesJson))
                     .map(l => Object.assign({}, l));
                 u.maybeUpgradeToWordLyrics(globalThis.lyrics);
-                await new Promise(res => setTimeout(res, 4200));
+                const deadline = Date.now() + 9000;
+                while (Date.now() < deadline && (globalThis.__applied || []).length <= beforeCount) {
+                    await new Promise(res => setTimeout(res, 200));
+                }
                 return { applied: globalThis.__applied.slice(),
-                         lines: (globalThis.lyrics || []).length };
+                         lines: (globalThis.lyrics || []).length,
+                         song: (globalThis.currentSongData || {}).id,
+                         override: globalThis.lyricSourceOverride || null,
+                         gen: globalThis.playbackGeneration };
             }""", WORD_SEED)
             rearmed_n = len([a for a in (rearmed.get("applied") or [])
                              if a.get("n") == guard.get("seedN")])
