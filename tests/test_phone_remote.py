@@ -497,8 +497,26 @@ try:
         pp.evaluate("() => document.getElementById('rmQueueClose').click()")
 
         # ---------- ⑤ 横屏第二屏歌词 ----------
+        # 上一步切到了队列第 3 首（无歌词）；横屏第二屏断言前重新灌入测试歌词并触发状态推送
+        pm.evaluate("""async () => {
+            const lyr = [
+                { start: 0,    original: '第一行歌词', words: [{ text: '第一行歌词', start: 0, end: 2400 }] },
+                { start: 3000, original: '第二行歌词' },
+                { start: 6000, original: '第三行歌词' },
+                { start: 9000, original: '第四行歌词' }
+            ];
+            globalThis.lyrics = lyr;
+            globalThis.activeLineIndex = 0;
+            try {
+                const st = (await import('/src/infrastructure/state.js')).state;
+                if (st) st.lyrics = lyr;
+            } catch (e) {}
+            const a = document.getElementById('audioPlayer');
+            if (a) a.dispatchEvent(new Event('seeked'));
+        }""")
         pp.set_viewport_size({"width": 844, "height": 390})
-        pp.wait_for_timeout(1000)
+        wait_until(lambda: pp.evaluate("() => !!document.querySelector('.rm-line.is-active')"), timeout=10)
+        pp.wait_for_timeout(400)
         font_px = pp.evaluate(
             "() => { const e = document.querySelector('.rm-line.is-active'); return e ? parseFloat(getComputedStyle(e).fontSize) : 0; }")
         check("landscape-becomes-lyric-second-screen", font_px > 24, f"活动行字号 {font_px}px（竖屏 17px）")
