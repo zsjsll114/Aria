@@ -58,7 +58,7 @@ with sync_playwright() as p:
         return result;
     }""")
     check("switch-settings-tab-defined", page.evaluate("typeof window.switchSettingsTab === 'function'"))
-    check("tabs-10", len(ev["tabs"]) == 10, f"tabs={len(ev['tabs'])} {ev['tabs']}")
+    check("tabs-9", len(ev["tabs"]) == 9, f"tabs={len(ev['tabs'])} {ev['tabs']}")
     for name, st in ev["perTab"].items():
         is_ok = (st["visible"] == [name]) and (st["active"] == name)
         check(f"tab-{name}-solo-active", is_ok, f"visible={st['visible']} active={st['active']}")

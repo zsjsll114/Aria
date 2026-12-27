@@ -49,6 +49,8 @@ def check(name, ok, detail=""):
 
 
 SETUP = """async (args) => {
+    globalThis.initSongStarted = true;
+    globalThis.playbackGeneration = (globalThis.playbackGeneration || 0) + 1;
     appSettings.playback.automix = { enabled: true };
     globalThis.playlist = [
         { title: '甲', url: args.wavA },

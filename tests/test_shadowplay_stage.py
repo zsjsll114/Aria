@@ -227,7 +227,7 @@ def run():
         pg.wait_for_function("mainVisManager.activeInstance.current?.text==='潮退了'")
         renderer_kind=pg.locator('.visualizer-stage-shadowplay').get_attribute('data-renderer')
         pg.evaluate("Aria.switchViewMode('lyrics')")
-        pg.wait_for_function("!document.querySelector('.player-container .visualizer-stage-shadowplay') && !document.querySelector('.player-container.view-shadowplay')")
+        pg.wait_for_function("()=>{const s=document.querySelector('.player-container .visualizer-stage-shadowplay');return !document.querySelector('.player-container.view-shadowplay') && (!s || getComputedStyle(s).display==='none') && mainVisManager.currentMode===null;}")
         assert not any('shadowplay' in e.lower() for e in errors),errors
         print(json.dumps(dict(result='PASS', renderer=renderer_kind, modes=['bough','ferry','wings']+[a[2] for a in acts], poster=poster[:4],
                               preview=preview, otherPageErrors=errors),ensure_ascii=False))

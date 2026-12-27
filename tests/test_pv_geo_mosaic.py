@@ -117,25 +117,28 @@ with sync_playwright() as p:
       const tun = new TunnelEngine(tcont);
       const built = tun.init(tcont);
       out.engineBuilt = !!built && !!tun.mosaicLayer;
-      // 逐 pattern 校验：任一 pattern 渲染后必现栅格方块
+      // 逐 pattern 校验：任一 pattern 渲染后必现栅格方块（v3.2 迁至 TunnelMosaicCanvas）
       let gridAlways = true, allPatterns = 0, maxGrids = 0;
+      const hasMosaicCanvas = !!tun.mosaicLayer.querySelector('canvas.t-m-mosaic-canvas');
       for (let s = 0; s < 32; s++) {
         tun._lastBgCacheKey = null;              // 强制重渲染
         tun._updateMosaicBackground({ sectionId: s, groupId: 0, params: { alignment: 'center' } });
-        const grids = tun.mosaicLayer.querySelectorAll('.t-m-block.is-grid-block');
-        const withBg = tun.mosaicLayer.querySelectorAll('.t-m-block.is-grid-block .t-m-grid-inner');
+        const slots = tun._mosaicCanvas ? tun._mosaicCanvas.slots.filter(sl => sl.active) : [];
+        const grids = slots.filter(sl => sl.isGrid);
         allPatterns++;
         maxGrids = Math.max(maxGrids, grids.length);
-        const hasGridImg = [...withBg].some(el => (el.style.backgroundImage || '').includes('repeating-linear-gradient'));
-        if (grids.length === 0 || !hasGridImg) gridAlways = false;
+        if (!hasMosaicCanvas || slots.length === 0 || grids.length === 0) gridAlways = false;
       }
       out.gridAlways = gridAlways;
       out.maxGrids = maxGrids;
       out.allPatterns = allPatterns;
-      // 块透明度已烘焙进背景色（opacity:1，背景 8 位 hex）
-      const anyBlock = tun.mosaicLayer.querySelector('.t-m-block');
-      out.blockOpacity = anyBlock ? anyBlock.style.opacity : '';
-      out.bgColorSample = anyBlock ? anyBlock.style.backgroundColor : '';
+      // 块透明度已烘焙进背景色（slot.to.opacity === 1，slot.to.bg 为 [r,g,b,a] 且 a > 0）
+      const activeSlots = tun._mosaicCanvas ? tun._mosaicCanvas.slots.filter(sl => sl.active && sl.to) : [];
+      const anySlot = activeSlots[0] || null;
+      out.blockOpacity = anySlot ? String(anySlot.to.opacity) : '';
+      out.bgColorSample = anySlot
+        ? `rgba(${Math.round(anySlot.to.bg[0])}, ${Math.round(anySlot.to.bg[1])}, ${Math.round(anySlot.to.bg[2])}, ${anySlot.to.bg[3].toFixed(3)})`
+        : '';
       // _hexWithAlpha 单元校验
       out.hexA = tun._hexWithAlpha('#ffcc33', 0.5);
       out.hexNeutral = tun._hexWithAlpha('#ffffff12', 0.5);
@@ -143,13 +146,17 @@ with sync_playwright() as p:
       out.lightTone1 = tun._isLightColor('#9db9dd');   // 湖蓝 tone2 × 0.78 → 亮
       out.darkTone4 = tun._isLightColor('#3f5178');    // 湖蓝 tone4 → 暗
       // ★ 色板轮换：同 section 不同 groupId → 块颜色应变化
+      const slotBgSig = () => {
+        const s0 = tun._mosaicCanvas && tun._mosaicCanvas.slots.find(sl => sl.active && sl.to);
+        return s0 ? s0.to.bg.map(v => Math.round(v * 100)).join(',') : '';
+      };
       tun._lastBgCacheKey = null;
       tun._updateMosaicBackground({ sectionId: 2, groupId: 0, params: { alignment: 'center' } });
-      const c1 = tun.mosaicLayer.querySelector('.t-m-block') ? tun.mosaicLayer.querySelector('.t-m-block').style.backgroundColor : '';
+      const c1 = slotBgSig();
       tun._lastBgCacheKey = null;
       tun._updateMosaicBackground({ sectionId: 2, groupId: 5, params: { alignment: 'center' } });
-      const c2 = tun.mosaicLayer.querySelector('.t-m-block') ? tun.mosaicLayer.querySelector('.t-m-block').style.backgroundColor : '';
-      out.paletteRotates = c1 !== c2;
+      const c2 = slotBgSig();
+      out.paletteRotates = !!c1 && !!c2 && c1 !== c2;
       return out;
     }""")
 
