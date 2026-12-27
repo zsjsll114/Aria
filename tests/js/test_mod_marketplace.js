@@ -11,7 +11,7 @@ import {
 } from '../../web/src/core/modRuntime.js';
 import { buildSandboxedSrcdoc } from '../../web/src/core/visualizers/SandboxedModVisualizer.js';
 import {
-    DISCOVER_TABS,
+    STUDIO_TABS,
     HUB_OVERLAY_IDS,
     PERSISTABLE_ROUTES,
     ROUTE_META,
@@ -401,7 +401,8 @@ test('google-material-ui v4.0 mounts Material 3 Expressive springs, wavy bars, s
 
 test('workspaceRouter registers mods marketplace route cleanly', () => {
     assert.ok(HUB_OVERLAY_IDS.includes('modMarketplaceOverlay'));
-    assert.ok(DISCOVER_TABS.some((t) => t.id === 'mods' && t.overlayId === 'modMarketplaceOverlay'));
+    assert.equal(ROUTE_META.mods.workspace, 'studio');
+    assert.ok(STUDIO_TABS.some((t) => t.id === 'mods' && t.overlayId === 'modMarketplaceOverlay'));
     assert.ok(PERSISTABLE_ROUTES.includes('mods'));
     assert.equal(ROUTE_META.mods.overlayId, 'modMarketplaceOverlay');
     assert.equal(routeForOverlay('modMarketplaceOverlay'), 'mods');

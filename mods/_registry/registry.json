@@ -40,6 +40,32 @@
       "tags": ["原生", "默认外观", "一键还原", "液态玻璃"],
       "previewGradient": "linear-gradient(135deg, #0c101b 0%, #1b2a4a 48%, #7093e6 100%)",
       "bundled": true
+    },
+    {
+      "id": "folia-tempera",
+      "name": "版画 · Tempera（Folia 提取）",
+      "version": "1.0.0",
+      "author": "Folia (folia-major) · Aria 社区移植",
+      "kind": "visualizer",
+      "tier": "L3-N",
+      "defaultEnabled": true,
+      "description": "从开源歌词引擎 Folia (folia-major, AGPL-3.0) 提取并移植的版画拼贴动态舞台：基于 PixiJS 渲染 30 套几何构图、连续流向角推镜交棒、14 套艺术画派色板与全屏大字排版，适合张力充沛的视觉演出。默认开启，可随时在模组市场启停。",
+      "tags": ["Folia 提取", "AGPL-3.0", "版画分镜", "PixiJS", "默认开启"],
+      "previewGradient": "linear-gradient(135deg, #2b1810 0%, #c84b31 38%, #ecdbba 72%, #2d4263 100%)",
+      "bundled": true
+    },
+    {
+      "id": "folia-verse",
+      "name": "诗境 · Verse（Folia 提取）",
+      "version": "1.0.0",
+      "author": "Folia (folia-major) · Aria 社区移植",
+      "kind": "visualizer",
+      "tier": "L3-N",
+      "defaultEnabled": true,
+      "description": "从开源歌词引擎 Folia (folia-major, AGPL-3.0) 提取并移植的诗意动态文字 PV 舞台（Sonnet 引擎）：多段场景分组、逐字光韵粒子与电影级镜头摇移，在文学留白与丝滑节奏间取得平衡。默认开启，可随时在模组市场启停。",
+      "tags": ["Folia 提取", "AGPL-3.0", "诗境 PV", "Sonnet", "默认开启"],
+      "previewGradient": "linear-gradient(135deg, #0f172a 0%, #312e81 42%, #7c3aed 76%, #f0abfc 100%)",
+      "bundled": true
     }
   ]
 }

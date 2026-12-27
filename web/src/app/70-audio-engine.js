@@ -371,6 +371,9 @@ function lyricsAnimationLoop(ts) {
                     if (!isDraggingProg && nowTs - _lastStagePosAt >= 50) {
                         _lastStagePosAt = nowTs;
                         updatePlaybackPosition();
+                        if (currentViewMode !== 'cover' && typeof window !== 'undefined' && window.Aria && typeof window.Aria.__syncBottomProgress === 'function') {
+                            window.Aria.__syncBottomProgress();
+                        }
                     }
                     if (pvEngineInstance && currentViewMode === 'pv') {
                         pvEngineInstance.update((currentTime + lyricOffset) / 1000);
@@ -582,12 +585,20 @@ function updateVolume(newVolume) {
                 }
             } catch (e) { logCatch('audioEngine', e); }
             if (volumeBar) volumeBar.style.width = `${volume}%`;
+            if (volumeIcon) {
+                volumeIcon.classList.toggle('is-muted', volume <= 0);
+                volumeIcon.classList.toggle('is-low', volume > 0 && volume <= 50);
+            }
             if (typeof window !== 'undefined' && window.Aria && typeof window.Aria.__syncBottomBarVolume === 'function') {
                 try { window.Aria.__syncBottomBarVolume(); } catch (e) { logCatch('audioEngine', e); }
             }
-            persistVolume(volume);
+            if (!_isDraggingVolume) persistVolume(volume);
         }
 globalThis.updateVolume = updateVolume;
+if (volumeIcon && typeof volume === 'number') {
+    volumeIcon.classList.toggle('is-muted', volume <= 0);
+    volumeIcon.classList.toggle('is-low', volume > 0 && volume <= 50);
+}
 
 /* ---- 音量条 tooltip（跟随鼠标 X 坐标显示当前音量） ---- */
 let _volumeTip = null;
@@ -630,25 +641,30 @@ function _setVolumeFromPointer(e) {
             _showVolumeTip(e.clientX, percent);
         }
 
-/* 按住拖动调音量（含点击），tooltip 跟随鼠标 X 显示当前音量与分贝 */
+/* 按住拖动调音量（含点击），tooltip 跟随鼠标 X 显示当前音量与分贝；拖动期间推迟同步写盘避免卡顿 */
 let _isDraggingVolume = false;
+function _finishVolumeDrag() {
+            if (!_isDraggingVolume) return;
+            _isDraggingVolume = false;
+            volumeTrack?.classList.remove('is-dragging');
+            _hideVolumeTip();
+            persistVolume(volume);
+        }
 volumeTrack?.addEventListener('mousedown', (e) => {
             _isDraggingVolume = true;
+            volumeTrack?.classList.add('is-dragging');
             _setVolumeFromPointer(e);
             e.preventDefault();
         });
 document.addEventListener('mousemove', (e) => {
             if (_isDraggingVolume) _setVolumeFromPointer(e);
         });
-document.addEventListener('mouseup', () => {
-            if (_isDraggingVolume) {
-                _isDraggingVolume = false;
-                _hideVolumeTip();
-            }
-        });
+document.addEventListener('mouseup', _finishVolumeDrag);
+window.addEventListener('blur', _finishVolumeDrag);
 /* 触屏兼容：触摸拖动也走同一逻辑 */
 volumeTrack?.addEventListener('touchstart', (e) => {
             _isDraggingVolume = true;
+            volumeTrack?.classList.add('is-dragging');
             _setVolumeFromPointer(e.touches[0]);
             e.preventDefault();
         }, { passive: false });
@@ -658,12 +674,8 @@ volumeTrack?.addEventListener('touchmove', (e) => {
                 e.preventDefault();
             }
         }, { passive: false });
-document.addEventListener('touchend', () => {
-            if (_isDraggingVolume) {
-                _isDraggingVolume = false;
-                _hideVolumeTip();
-            }
-        });
+document.addEventListener('touchend', _finishVolumeDrag);
+document.addEventListener('touchcancel', _finishVolumeDrag);
 
 volumeIcon?.addEventListener('click', () => {
             if (volume > 0) {

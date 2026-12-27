@@ -16,7 +16,7 @@
 import { escapeHtml as esc } from '../utils/formatters.js';
 import { hueOfName } from '../utils/colorUtils.js';
 import { logCatch } from '../services/log.js';
-import { fetchArtist } from '../services/artistApi.js';
+import { fetchAlbumTracks, fetchArtist } from '../services/artistApi.js';
 import { buildCollectionQueue, enqueueTrack } from '../core/playlistQueue.js';
 import { getFavorites, setHint, toggleFavCore } from './120-search-results.js';
 import { loadPlaylistTrack, openAddToPlaylist } from './135-crossfade.js';
@@ -36,8 +36,10 @@ function keyOf(song) {
 }
 
 let _seq = 0;
+let _albumSeq = 0;
 let _current = null;      /* 当前歌手描述符 */
 let _data = null;         /* 最近一次拉到的详情 */
+let _activeAlbum = null;  /* 当前展开的专辑详情：{ meta, loading, data } */
 let _tab = 'songs';
 
 /* ---------------- 打开 / 关闭 ---------------- */
@@ -45,6 +47,7 @@ let _tab = 'songs';
 const EXCLUSIVE = [
     'rankingsOverlay', 'playlistsOverlay', 'searchOverlay', 'favoritesOverlay',
     'addToPlaylistOverlay', 'selfFavOverlay', 'recentOverlay', 'statsOverlay',
+    'ariaHomeOverlay',
 ];
 
 /* ★ 返回上下文（2026-10-03 真机实测复现）：从歌曲卡片的歌手名点进来时，
@@ -90,8 +93,10 @@ export async function openArtist(artist, opts = {}) {
     });
 
     const my = ++_seq;
+    _albumSeq++;
     _current = artist;
     _data = null;
+    _activeAlbum = null;
     _tab = 'songs';
 
     const title = el('artistPageTitle');
@@ -99,7 +104,10 @@ export async function openArtist(artist, opts = {}) {
     renderHead(artist);
     renderTabs();
     setBodySkeleton();
+    ov.classList.add('is-artist-loading');
     ov.classList.add('visible');
+    const avEl = el('artistAvatar');
+    if (avEl) globalThis.Aria?.sharedTransition?.play('artist-avatar', avEl);
     const scroller = el('artistList');
     if (scroller) scroller.scrollTop = 0;
 
@@ -107,6 +115,7 @@ export async function openArtist(artist, opts = {}) {
     if (my !== _seq) return;      /* 期间又开了别的歌手 → 丢弃本次响应 */
 
     _data = data;
+    ov.classList.remove('is-artist-loading');
     if (data && data.name) {
         _current = Object.assign({}, artist, {
             name: data.name,
@@ -120,7 +129,9 @@ export async function openArtist(artist, opts = {}) {
 }
 
 export function closeArtist() {
-    el('artistOverlay')?.classList.remove('visible');
+    const ov = el('artistOverlay');
+    if (!ov || !ov.classList.contains('visible')) return;
+    ov.classList.remove('visible');
     /* 还原进入前的浮层（见 _returnCtx 注释）。ctx 一次性消费：重复调用 closeArtist
        不会把已经还原的层再翻出来。 */
     const ctx = _returnCtx;
@@ -223,6 +234,27 @@ function renderTab() {
     if (!list) return;
     list.scrollTop = 0;
     if (!_data) { setBodySkeleton(); return; }
+    if (_tab === 'albums' && _activeAlbum) {
+        const html = albumDetailHtml(_activeAlbum);
+        const afterAlbumRender = () => {
+            list.classList.remove('aria-ws-pane-enter');
+            requestAnimationFrame(() => list.classList.add('aria-ws-pane-enter'));
+            const heroCov = list.querySelector('.artist-album-hero-cover');
+            if (heroCov instanceof HTMLElement) globalThis.Aria?.sharedTransition?.play('album-hero', heroCov);
+        };
+        if (globalThis.Aria && globalThis.Aria.skeleton) globalThis.Aria.skeleton.settle(list, html, afterAlbumRender);
+        else { list.innerHTML = html; afterAlbumRender(); }
+        list.classList.remove('pl-detail-enhanced', 'pl-uni-aura-host');
+        if (_activeAlbum.data && _activeAlbum.data.songs && _activeAlbum.data.songs.length) {
+            enhanceTracklistOnly(list, {
+                songs: _activeAlbum.data.songs,
+                cover: (_activeAlbum.data.cover || _activeAlbum.meta.cover || _data.avatar || ''),
+                seed: (_activeAlbum.data.name || _activeAlbum.meta.name || 'album'),
+                skipFilterBar: true,
+            });
+        }
+        return;
+    }
     const html = (_tab === 'albums') ? albumsHtml(_data) : songsHtml(_data);
     if (globalThis.Aria && globalThis.Aria.skeleton) globalThis.Aria.skeleton.settle(list, html);
     else list.innerHTML = html;
@@ -263,8 +295,15 @@ function renderTab() {
 function setBodySkeleton() {
     const list = el('artistList');
     if (!list) return;
-    if (globalThis.Aria && globalThis.Aria.skeleton) globalThis.Aria.skeleton.load(list, 'list', 6);
-    else list.innerHTML = '';
+    if (globalThis.Aria && globalThis.Aria.skeleton) {
+        if (_tab === 'albums') {
+            globalThis.Aria.skeleton.load(list, 'sleeve-cards', 8, { showUniBar: true });
+        } else {
+            globalThis.Aria.skeleton.load(list, 'detail-songs', 6, { skipHero: true, showIndex: false });
+        }
+    } else {
+        list.innerHTML = '';
+    }
 }
 
 /* ---------------- 视图 ---------------- */
@@ -340,8 +379,114 @@ function albumsHtml(d) {
 
 /* ---------------- 交互 ---------------- */
 
+function activeSongList() {
+    if (_tab === 'albums' && _activeAlbum && _activeAlbum.data && Array.isArray(_activeAlbum.data.songs)) {
+        return _activeAlbum.data.songs;
+    }
+    return (_data && _data.songs) || [];
+}
+
 function songAt(i) {
-    return (_data && _data.songs && _data.songs[i]) || null;
+    return activeSongList()[i] || null;
+}
+
+function albumDetailHtml(alState) {
+    const meta = (alState && alState.meta) || {};
+    const d = (alState && alState.data) || null;
+    const title = (d && d.name) || meta.name || '未知专辑';
+    const cover = (d && d.cover) || meta.cover || '';
+    const year = (d && d.year) || meta.year || '';
+    const songs = (d && Array.isArray(d.songs)) ? d.songs : [];
+    const subParts = [(_current && _current.name) || '', year, songs.length ? `${songs.length} 首歌曲` : ''].filter(Boolean);
+
+    let html = `<div class="artist-album-detail-bar">
+        <button type="button" class="artist-album-back-btn" id="artistAlbumBackBtn">← 返回专辑列表</button>
+    </div>`;
+    html += `<div class="artist-album-hero">
+        ${cover ? `<img class="artist-album-hero-cover" src="${esc(cover)}" alt="" onerror="this.style.visibility='hidden'">` : '<div class="artist-album-hero-cover"></div>'}
+        <div class="artist-album-hero-meta">
+            <div class="artist-album-hero-title">${esc(title)}</div>
+            <div class="artist-album-hero-sub">${esc(subParts.join(' · '))}</div>
+        </div>
+    </div>`;
+
+    if (alState.loading) {
+        const sk = (globalThis.Aria && typeof globalThis.Aria.__skeleton === 'function')
+            ? globalThis.Aria.__skeleton('album-tracks', 6)
+            : emptyHtml('正在加载专辑曲目…');
+        return html + sk;
+    }
+    if (!songs.length) {
+        return html + emptyHtml('当前音源暂未返回该专辑曲目')
+            + `<div class="artist-album-empty-actions"><button type="button" class="artist-album-back-btn" id="artistAlbumFallbackSearchBtn">去搜索页查找该专辑</button></div>`;
+    }
+
+    const favs = getFavorites();
+    html += `<div class="play-all-btn" id="artistAlbumPlayAllBtn">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M8 6.82v10.36c0 .79.87 1.27 1.54.84l8.14-5.18a1 1 0 0 0 0-1.69L9.54 5.98A.998.998 0 0 0 8 6.82z"></path></svg>
+        <span>播放整张专辑（${songs.length}）</span>
+    </div>`;
+    songs.forEach((s, i) => {
+        const isFav = favs.some(f => f.key === keyOf(s));
+        html += `<div class="result-item artist-song" data-idx="${i}">
+            <span class="artist-album-track-num">${i + 1}</span>
+            <img class="result-cover" src="${esc(s.cover || cover)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">
+            <div class="result-info">
+                <div class="result-title">${esc(s.song || '未知歌曲')}</div>
+                <div class="result-artist">${esc(s.singer || (_current && _current.name) || '')}</div>
+            </div>
+            <div class="result-actions">
+                <button class="result-action-btn" data-act="playnext" data-idx="${i}" title="下一首播放">
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4l8 5-8 5V4z"></path><line x1="15" y1="6" x2="21" y2="6"></line><line x1="15" y1="12" x2="21" y2="12"></line><line x1="5" y1="18" x2="21" y2="18"></line></svg>
+                </button>
+                <button class="result-action-btn" data-act="addnow" data-idx="${i}" title="加入当前播放">
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 5v14l11-7z"></path></svg>
+                </button>
+                <button class="result-action-btn ${isFav ? 'active-fav' : ''}" data-act="fav" data-idx="${i}" title="${isFav ? '取消收藏' : '收藏'}">
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="${isFav ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"></path></svg>
+                </button>
+                <button class="result-action-btn" data-act="addpl" data-idx="${i}" title="添加到歌单">
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+                </button>
+            </div>
+        </div>`;
+    });
+    return html;
+}
+
+async function openAlbumDetail(album, opts = {}) {
+    if (!album) return;
+    if (!opts.fromHistory) {
+        const aKey = album.id || album.mid || album.name || '';
+        globalThis.Aria?.workspaceHub?.pushDetail?.('artist', {
+            detailKey: `album:${aKey}`,
+            detailData: { album: { ...album } },
+            subTitle: album.name || '',
+        });
+    }
+    const mySeq = ++_albumSeq;
+    const src = (_data && _data.source) || (_current && _current.source) || '';
+    _activeAlbum = { meta: album, loading: true, data: null };
+    renderTab();
+    const res = await fetchAlbumTracks(src, {
+        ...album,
+        artistName: (_current && _current.name) || '',
+    });
+    if (mySeq !== _albumSeq || !_activeAlbum) return;
+    _activeAlbum = { meta: album, loading: false, data: res };
+    renderTab();
+}
+
+async function playAllFromList(songs) {
+    if (!Array.isArray(songs) || !songs.length) return;
+    const fallbackSrc = (_current && _current.source) || '';
+    const q = buildCollectionQueue(songs, 0, fallbackSrc);
+    if (!q.playlist.length) return;
+    playlist = q.playlist;
+    currentTrackIndex = q.currentTrackIndex;
+    await loadPlaylistTrack(currentTrackIndex);
+    if (typeof window.recordRecentPlay === 'function') window.recordRecentPlay(q.playlist[currentTrackIndex]);
+    if (typeof setHint === 'function') setHint(`播放全部：${q.playlist.length} 首已加入播放队列`);
 }
 
 function playSongAt(i) {
@@ -376,14 +521,7 @@ function addSongToNowPlaying(i) {
 
 async function playAllArtistSongs() {
     if (!_data || !_data.songs || !_data.songs.length) return;
-    const fallbackSrc = (_current && _current.source) || '';
-    const q = buildCollectionQueue(_data.songs, 0, fallbackSrc);
-    if (!q.playlist.length) return;
-    playlist = q.playlist;
-    currentTrackIndex = q.currentTrackIndex;
-    await loadPlaylistTrack(currentTrackIndex);
-    if (typeof window.recordRecentPlay === 'function') window.recordRecentPlay(q.playlist[currentTrackIndex]);
-    if (typeof setHint === 'function') setHint(`播放全部：${q.playlist.length} 首已加入播放队列`);
+    await playAllFromList(_data.songs);
 }
 
 function toggleSongFav(i) {
@@ -424,10 +562,51 @@ if (typeof document !== 'undefined') {
         const btn = e.target.closest('.artist-tab');
         if (!btn) return;
         const tab = btn.dataset.atab;
-        if (!tab || tab === _tab) return;
+        if (!tab) return;
+        if (tab === _tab && !_activeAlbum) return;
+        _albumSeq++;
+        _activeAlbum = null;
         _tab = tab;
         renderTabs();
         renderTab();
+        const l = el('artistList');
+        if (l) {
+            l.classList.remove('aria-ws-pane-enter');
+            requestAnimationFrame(() => l.classList.add('aria-ws-pane-enter'));
+        }
+    });
+
+    /* ★ 播放器主界面歌手名（#songArtist / #bottomSongArtist）点击直达歌手页 */
+    const openPlayerArtist = (rawEl) => {
+        const rawText = ((rawEl && rawEl.textContent) || '').trim();
+        const cur = (typeof globalThis !== 'undefined' && globalThis.currentSongData) || {};
+        const firstArtist = Array.isArray(cur.artists) && cur.artists[0] ? cur.artists[0] : null;
+        const primaryRaw = rawText.split(/\s*[/、,&]\s*/)[0].trim();
+        const name = (firstArtist && firstArtist.name) || primaryRaw || String(cur.artist || cur.singer || '').split(/\s*[/、,&]\s*/)[0].trim();
+        if (!name || name === '--' || name === '未知歌手' || name === 'Unknown Artist') return;
+        openArtist({
+            name,
+            artistId: (firstArtist && firstArtist.id) || cur.artistId || '',
+            artistMid: (firstArtist && firstArtist.mid) || cur.artistMid || '',
+            source: cur.source || '',
+        });
+    };
+    ['songArtist', 'bottomSongArtist'].forEach((id) => {
+        const node = el(id);
+        if (!node) return;
+        node.setAttribute('role', 'button');
+        node.setAttribute('tabindex', '0');
+        node.addEventListener('click', (e) => {
+            e.stopPropagation();
+            openPlayerArtist(node);
+        });
+        node.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                e.stopPropagation();
+                openPlayerArtist(node);
+            }
+        });
     });
 
     /* ★ 事件委托：列表 innerHTML 每次渲染都被重建，逐个绑定必然失效。
@@ -444,6 +623,27 @@ if (typeof document !== 'undefined') {
             else if (act.dataset.act === 'addnow') addSongToNowPlaying(i);
             return;
         }
+        if (e.target.closest('#artistAlbumBackBtn')) {
+            if (globalThis.Aria?.workspaceHub?.popDetail?.('artist')) return;
+            _albumSeq++;
+            _activeAlbum = null;
+            renderTab();
+            return;
+        }
+        if (e.target.closest('#artistAlbumPlayAllBtn')) {
+            playAllFromList(activeSongList());
+            return;
+        }
+        if (e.target.closest('#artistAlbumFallbackSearchBtn')) {
+            const meta = _activeAlbum && _activeAlbum.meta;
+            const kw = `${_current?.name || ''} ${(meta && meta.name) || ''}`.trim();
+            if (!kw) return;
+            closeArtist();
+            if (globalThis.Aria && typeof globalThis.Aria.__openSearchWithKeyword === 'function') {
+                globalThis.Aria.__openSearchWithKeyword(kw);
+            }
+            return;
+        }
         if (e.target.closest('#artistPlayAllBtn')) {
             playAllArtistSongs();
             return;
@@ -453,13 +653,8 @@ if (typeof document !== 'undefined') {
             const i = parseInt(album.dataset.albumIdx, 10);
             const a = _data && _data.albums && _data.albums[i];
             if (!a) return;
-            /* 专辑页还没做：先用「歌手 + 专辑名」发起一次搜索，比点了没反应好 */
-            const kw = `${_current?.name || ''} ${a.name || ''}`.trim();
-            if (!kw) return;
-            closeArtist();
-            if (globalThis.Aria && typeof globalThis.Aria.__openSearchWithKeyword === 'function') {
-                globalThis.Aria.__openSearchWithKeyword(kw);
-            }
+            globalThis.Aria?.sharedTransition?.capture('album-hero', album.querySelector('.pl-sleeve-art') || album);
+            void openAlbumDetail(a);
             return;
         }
         const row = e.target.closest('.artist-song');
@@ -478,5 +673,18 @@ if (typeof document !== 'undefined') {
 if (typeof Aria !== 'undefined') {
     Aria.openArtist = openArtist;
     Aria.closeArtist = closeArtist;
+    (Aria.__wsDetailRestorers ||= new Map()).set('artist', ({ detailKey, detailData }) => {
+        if (!detailKey) {
+            if (_activeAlbum) {
+                _albumSeq++;
+                _activeAlbum = null;
+                renderTab();
+            }
+            return;
+        }
+        if (detailData && detailData.album) {
+            void openAlbumDetail(detailData.album, { fromHistory: true });
+        }
+    });
     Aria.isArtistPageOpen = isArtistPageOpen;
 }

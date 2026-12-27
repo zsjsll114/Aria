@@ -1,0 +1,313 @@
+/* 箱庭和方庭的歌词共用舞台尺寸、五行滚动和中轴字幕。 */
+.vox-stage {
+    --diorama-scale: var(--vox-scale);
+    --diorama-rail-offset: var(--vox-rail-offset);
+    --diorama-shadow: var(--vox-shadow);
+    --diorama-prev: var(--vox-prev);
+    --diorama-sub: var(--vox-sub);
+}
+
+.hako-stage {
+    --diorama-scale: var(--hako-scale);
+    --diorama-rail-offset: var(--hako-rail-offset);
+    --diorama-shadow: var(--hako-shadow);
+    --diorama-prev: var(--hako-prev);
+    --diorama-sub: var(--hako-sub);
+}
+
+:is(.vox-stage, .hako-stage) {
+    container: diorama / size;
+    --diorama-top: var(--titlebar-top-offset, 0px);
+    --diorama-controls: 118px;
+}
+
+.preview-player :is(.vox-stage, .hako-stage) {
+    --diorama-top: 0px;
+    --diorama-controls: 0px;
+}
+
+/* 以舞台为参照，工坊预览也使用自己的宽高。场景信息独立，不占歌词行高。 */
+.diorama-lyrics,
+:is(.vox-scene-badge, .hako-scene-pill) {
+    position: absolute;
+    z-index: 12;
+    pointer-events: none;
+    --diorama-left: calc(var(--diorama-rail-offset) + clamp(22px, 3.6cqw, 82px));
+}
+
+.diorama-lyrics {
+    --diorama-size: clamp(20px, min(2.45cqw, 4.8cqh), 50px);
+    font-size: calc(var(--diorama-size) * var(--diorama-scale));
+    line-height: 1.42;
+    text-shadow: var(--diorama-shadow);
+    overflow-wrap: anywhere;
+    line-break: strict;
+    text-wrap: balance;
+}
+
+:is(.vox-pos-top-left, .hako-pos-top-left) .diorama-lyrics {
+    left: var(--diorama-left);
+    top: calc(var(--diorama-top) + max(56px, 7cqh));
+    bottom: calc(var(--diorama-controls) + 5cqh);
+    width: min(15em, calc(37cqw - var(--diorama-left) + max(0px, 25cqw - 38cqh)));
+    display: grid;
+    grid-template-rows: minmax(0, 1fr) auto minmax(0, 1fr);
+    row-gap: clamp(12px, 3cqh, 40px);
+    text-align: left;
+}
+
+.diorama-context {
+    container: diorama-neighbors / size;
+    display: flex;
+    flex-direction: column;
+    gap: clamp(12px, 2.8cqh, 36px);
+    font-size: max(15px, 0.67em);
+    letter-spacing: 0.026em;
+    color: var(--diorama-prev);
+    min-width: 0;
+}
+
+.diorama-before { justify-content: flex-end; }
+
+.diorama-context > div {
+    font-weight: 450;
+    line-height: 1.5;
+    min-height: 1.5em;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+}
+
+.diorama-context .diorama-far {
+    opacity: 0.56;
+    -webkit-line-clamp: 1;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+}
+
+.diorama-scrolling :is(.diorama-context > div, .diorama-current) {
+    animation: diorama-advance var(--d-layer) var(--e-enter-soft);
+}
+
+.diorama-scrolling .diorama-after .diorama-far {
+    animation-name: diorama-arrive;
+}
+
+@keyframes diorama-advance {
+    from { transform: translateY(var(--diorama-rise)); }
+}
+
+@keyframes diorama-arrive {
+    from { transform: translateY(var(--diorama-rise)); opacity: 0; }
+}
+
+.diorama-current {
+    display: grid;
+    min-width: 0;
+    gap: 0.18em;
+}
+
+.diorama-current > :empty {
+    display: none;
+}
+
+:is(.vox-pos-top-center, .vox-pos-minimal, .hako-pos-top-center, .hako-pos-minimal) .diorama-lyrics {
+    left: 50%;
+    transform: translateX(-50%);
+    width: min(calc(84cqw - var(--diorama-rail-offset)), 28em);
+    text-align: center;
+}
+
+:is(.vox-pos-top-center, .hako-pos-top-center) .diorama-lyrics {
+    top: calc(var(--diorama-top) + clamp(58px, 8cqh, 90px));
+}
+
+:is(.vox-pos-minimal, .hako-pos-minimal) .diorama-lyrics {
+    --diorama-size: clamp(19px, min(2.45cqw, 4.2cqh), 44px);
+    bottom: calc(var(--diorama-controls) + 1.6cqh);
+}
+
+:is(.vox-pos-top-center, .vox-pos-minimal, .hako-pos-top-center, .hako-pos-minimal) .diorama-context,
+:is(.vox-pos-minimal, .hako-pos-minimal) .diorama-roma {
+    display: none;
+}
+
+:is(.vox-pos-minimal, .hako-pos-minimal) .diorama-active {
+    letter-spacing: 0.055em;
+}
+
+:is(.vox-pos-minimal, .hako-pos-minimal) :is(.vox-hint, .hako-orbit-hint) {
+    display: none;
+}
+
+:is(.vox-scene-badge, .hako-scene-pill) {
+    top: calc(var(--diorama-top) + clamp(14px, 2.8cqh, 32px));
+    left: var(--diorama-left);
+}
+
+.diorama-active {
+    font-weight: 580;
+    letter-spacing: 0.035em;
+}
+
+.diorama-trans, .diorama-roma {
+    font-weight: 400;
+}
+
+.diorama-trans {
+    font-size: max(13px, 0.55em);
+    color: var(--diorama-sub);
+    line-height: 1.55;
+    letter-spacing: 0.018em;
+}
+
+.diorama-roma {
+    font-size: max(12px, 0.45em);
+    color: var(--diorama-prev);
+    letter-spacing: 0.035em;
+    line-height: 1.45;
+}
+
+@container diorama (aspect-ratio < 6/5) or (width < 760px) {
+    :is(.vox-pos-top-left, .hako-pos-top-left) .diorama-lyrics {
+        top: calc(var(--diorama-top) + 66px);
+        bottom: auto;
+        width: calc(92cqw - var(--diorama-left));
+        display: block;
+    }
+
+    .diorama-context, .vox-hint, .hako-orbit-hint {
+        display: none;
+    }
+}
+
+/* 当前句换行或放大字号时，按上下各自的净余高收起远端歌词。 */
+@container diorama-neighbors (height < 6em) {
+    .diorama-context .diorama-far { display: none; }
+}
+
+@container diorama-neighbors (height < 3.1em) {
+    .diorama-context > div { -webkit-line-clamp: 1; }
+}
+
+@container diorama-neighbors (height < 1.55em) {
+    .diorama-context > div { display: none; }
+}
+
+@container diorama (height < 500px) {
+    .diorama-lyrics {
+        --diorama-size: clamp(13px, 4.6cqh, 20px);
+    }
+
+    :is(.vox-scene-badge, .hako-scene-pill), .diorama-context, .vox-hint, .hako-orbit-hint {
+        display: none;
+    }
+
+    .diorama-current {
+        grid-row: 2;
+    }
+
+    :is(.vox-pos-top-center, .vox-pos-top-left, .hako-pos-top-center, .hako-pos-top-left) .diorama-lyrics {
+        top: calc(var(--diorama-top) + 4cqh);
+    }
+}
+
+/* Separate the lettering from the actual pixels underneath, not just the scene's
+   day/night tag. A dark portal, bright sky or external video can cross a caption. */
+.diorama-lyrics {
+    --caption-paper: 15 22 31;
+    --caption-ink: #fff9eb;
+    --caption-rest: #b5c0cc;
+    --caption-near: #dae1e8;
+    --caption-far: #c1cbd7;
+    --caption-sub: #e6e9ed;
+    --caption-glint: #f8e3ba;
+    --caption-wash: rgb(var(--caption-paper) / 85%);
+    --vox-lit: var(--caption-ink);
+    --vox-base: var(--caption-rest);
+    --hako-lit: var(--caption-ink);
+    --hako-base: var(--caption-rest);
+    text-shadow: 0 1px 2px var(--caption-wash), 0 2px 8px rgb(var(--caption-paper) / 48%);
+}
+
+.is-light-scene .diorama-lyrics {
+    --caption-paper: 244 247 249;
+    --caption-ink: #111a25;
+    --caption-rest: #4a5764;
+    --caption-near: #374756;
+    --caption-far: #4a5967;
+    --caption-sub: #283a49;
+    --caption-glint: #261d0f;
+}
+
+/* Keep the measured line widths, but let the scenery show between glyphs. */
+.diorama-current:has(.diorama-active:not(:empty)),
+.diorama-context > div:not(:empty) {
+    box-sizing: border-box;
+    width: fit-content;
+    max-width: 100%;
+}
+
+/* Apply the shadow after the text gradient, once per active line. */
+.diorama-active {
+    text-shadow: none;
+    filter: drop-shadow(0 1px 1px var(--caption-wash)) drop-shadow(0 2px 5px rgb(var(--caption-paper) / 46%));
+}
+
+html#ariaRoot.is-software-renderer .diorama-active,
+html#ariaRoot body:is(.perf-low, .perf-minimal) .diorama-active {
+    filter: none;
+    text-shadow: 0 1.5px 1px rgb(var(--caption-paper) / 50%);
+}
+
+:is(.vox-pos-top-center, .vox-pos-minimal, .hako-pos-top-center, .hako-pos-minimal) .diorama-current {
+    margin-inline: auto;
+}
+
+.diorama-context, .diorama-roma { color: var(--caption-near); }
+.diorama-trans { color: var(--caption-sub); }
+.diorama-context .diorama-far { color: var(--caption-far); opacity: 1; }
+
+/* Keep the selected hue but anchor its luminance to the local paper. Words
+   that have not been sung keep the same neutral base as their neighbours. */
+.diorama-active .vox-unit.is-emo {
+    --caption-emphasis: color-mix(in srgb, var(--vox-emo-c, var(--vox-emotion)) 25%, var(--caption-glint));
+    background-image: linear-gradient(90deg, var(--caption-emphasis) var(--vox-p), var(--caption-rest) var(--vox-p));
+}
+.diorama-active .vox-unit:not(.is-emo, .is-title) {
+    --caption-fill: color-mix(in srgb, var(--vox-user-hl, var(--caption-ink)) 25%, var(--caption-ink));
+    background-image: linear-gradient(90deg, var(--caption-fill) var(--vox-p), var(--caption-rest) var(--vox-p));
+}
+.diorama-active .hako-u.is-emotion {
+    --hako-fill: color-mix(in srgb, var(--hako-emotion) 25%, var(--caption-glint));
+}
+.diorama-active .vox-unit.is-emo:is(.is-singing, .is-lit),
+.diorama-active .hako-u.is-emotion.is-sung {
+    /* No filter over the glyph face. Limit glow to a fine, translucent edge. */
+    filter: none;
+    text-shadow: 0 0 min(1.5px, var(--vox-emo-glow, var(--emotion-glow, 0px)))
+        color-mix(in srgb, var(--caption-glint) 18%, transparent);
+}
+
+/* Newer WebViews can keep the chosen hue/saturation instead of mixing it
+   toward grey. The lightness limits keep saturated blue/yellow legible too. */
+@supports (color: hsl(from red h s l)) {
+    .diorama-lyrics {
+        --caption-min-l: 82;
+        --caption-max-l: 100;
+    }
+    .is-light-scene .diorama-lyrics {
+        --caption-min-l: 0;
+        --caption-max-l: 17;
+    }
+    .diorama-active .vox-unit:not(.is-emo, .is-title) {
+        --caption-fill: hsl(from var(--vox-user-hl, var(--caption-ink)) h s clamp(var(--caption-min-l), l, var(--caption-max-l)) / 1);
+    }
+    .diorama-active .vox-unit.is-emo {
+        --caption-emphasis: hsl(from var(--vox-emo-c, var(--vox-emotion)) h s clamp(var(--caption-min-l), l, var(--caption-max-l)) / 1);
+    }
+    .diorama-active .hako-u.is-emotion {
+        --hako-fill: hsl(from var(--hako-emotion) h s clamp(var(--caption-min-l), l, var(--caption-max-l)) / 1);
+    }
+}

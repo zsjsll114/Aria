@@ -1,0 +1,2817 @@
+/* ============================================================
+ * aria4-shell.css — Aria 4.0 统一三空间样式表
+ *   1. 正在播放舞台右侧控制面板（#ariaStagePanel：样式/队列/歌词/声音/详情）
+ *   2. 视觉工坊一级工作区（#ariaStudioOverlay：23 模式画廊 + 三栏工坊 + 作用域预设）
+ *   3. 首页工作区（#ariaHomeOverlay：上次听到这里 + 最近播放 + 最近样式 + 听歌概览）
+ *   4. 顶栏搜索框内听歌识曲按钮（.aria-tb-search-mic）
+ *
+ * 主题令牌兼容：全部背景、边框、文字、强调色均优先消费 M3E `--md-sys-color-*`，
+ * 回退到 Obsidian Glass `--aria-*`，确保原生玻璃 / M3E 深浅色 / Liquid Glass 视觉一致。
+ * ============================================================ */
+
+/* ==================== 0. 顶栏统一搜索麦克风（听歌识曲） ==================== */
+.aria-tb-search-mic {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    border: none;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--md-sys-color-on-surface-variant, rgba(255, 255, 255, 0.7));
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 0.16s ease, color 0.16s ease;
+}
+.aria-tb-search-mic:hover {
+    background: rgba(var(--aria-accent-rgb, 104, 199, 159), 0.18);
+    color: var(--md-sys-color-primary, var(--aria-accent, #68c79f));
+}
+
+/* ==================== 1. 正在播放右侧统一控制面板（原生毛玻璃 + M3E Expressive 适配 + 丝滑弹簧进出） ==================== */
+.a4-panel-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 1990;
+    background: transparent;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition: visibility 0s linear 0.24s;
+}
+.a4-panel-backdrop.visible {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transition: visibility 0s linear 0s;
+}
+.a4-panel-backdrop.is-pinned {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+}
+body.a4-panel-open .lyric-offset-control {
+    opacity: 0 !important;
+    pointer-events: none !important;
+    transition: opacity 160ms ease !important;
+}
+
+.a4-stage-panel {
+    position: fixed;
+    right: 20px;
+    bottom: 84px;
+    width: min(404px, calc(100vw - 32px));
+    height: min(612px, calc(100vh - 148px));
+    max-height: calc(100vh - 136px);
+    z-index: 2000;
+    display: flex;
+    flex-direction: column;
+    border-radius: var(--md-shape-sheet, var(--aria-radius-xl, 26px));
+    background: var(--md-sys-color-surface-container-low, var(--aria-glass-bg, rgba(16, 19, 28, 0.86)));
+    border: 1px solid var(--md-sys-color-outline-variant, var(--aria-glass-border, rgba(255, 255, 255, 0.16)));
+    box-shadow: 0 24px 62px rgba(0, 0, 0, 0.44), 0 4px 18px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+    backdrop-filter: saturate(var(--aria-glass-saturate, 180%)) blur(var(--aria-glass-blur, 18px));
+    -webkit-backdrop-filter: saturate(var(--aria-glass-saturate, 180%)) blur(var(--aria-glass-blur, 18px));
+    color: var(--md-sys-color-on-surface, rgba(246, 248, 252, 0.94));
+    transform-origin: bottom right;
+    transform: translate3d(0, 18px, 0) scale(0.92);
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition:
+        transform 240ms var(--e-exit),
+        opacity 180ms var(--e-exit),
+        visibility 0s linear 240ms;
+    overflow: hidden;
+}
+.a4-stage-panel.visible {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transition:
+        transform 340ms var(--e-enter),
+        opacity 220ms var(--e-enter-soft),
+        visibility 0s linear 0s;
+}
+
+.a4-panel-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 12px 14px 10px;
+    border-bottom: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.08));
+    flex-shrink: 0;
+}
+.a4-panel-tabs {
+    position: relative;
+    isolation: isolate;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 3px;
+    border-radius: 999px;
+    background: var(--md-sys-color-surface-container, rgba(255, 255, 255, 0.065));
+    flex: 1;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+}
+.a4-panel-tabs::-webkit-scrollbar { display: none; }
+.a4-panel-tab-indicator {
+    position: absolute;
+    top: 3px;
+    bottom: 3px;
+    left: 0;
+    z-index: 0;
+    border-radius: 999px;
+    background: var(--md-sys-color-secondary-container, rgba(var(--aria-accent-rgb, 104, 199, 159), 0.24));
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14);
+    opacity: 0;
+    pointer-events: none;
+    transition:
+        transform var(--d-base, 260ms) var(--e-enter),
+        width var(--d-base, 260ms) var(--e-enter),
+        opacity var(--d-instant, 140ms) var(--e-enter-soft);
+}
+.a4-panel-tab {
+    position: relative;
+    z-index: 1;
+    border: none;
+    background: transparent;
+    color: var(--md-sys-color-on-surface-variant, rgba(255, 255, 255, 0.68));
+    font-size: 12.5px;
+    font-weight: 600;
+    line-height: 1.35;
+    padding: 6px 8px;
+    border-radius: 999px;
+    cursor: pointer;
+    white-space: nowrap;
+    flex: 1 0 auto;
+    text-align: center;
+    transition: color 0.18s var(--e-enter-soft);
+}
+.a4-panel-tab:hover {
+    color: var(--md-sys-color-on-surface, #fff);
+}
+.a4-panel-tab.active {
+    color: var(--md-sys-color-on-secondary-container, var(--aria-accent, #68c79f));
+    font-weight: 700;
+}
+.a4-panel-head-acts {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+}
+.a4-icon-btn {
+    width: 32px;
+    height: 32px;
+    border: 1px solid transparent;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--md-sys-color-on-surface-variant, rgba(255, 255, 255, 0.74));
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition:
+        background-color 0.16s var(--e-enter-soft),
+        color 0.16s var(--e-enter-soft),
+        transform 0.16s var(--e-enter-soft),
+        border-color 0.16s var(--e-enter-soft);
+}
+.a4-icon-btn:hover {
+    background: var(--md-state-hover, rgba(255, 255, 255, 0.1));
+    color: var(--md-sys-color-on-surface, #fff);
+}
+.a4-icon-btn:active {
+    transform: scale(0.92);
+}
+.a4-icon-btn.active {
+    background: var(--md-sys-color-primary-container, rgba(var(--aria-accent-rgb, 104, 199, 159), 0.22));
+    color: var(--md-sys-color-on-primary-container, var(--aria-accent, #68c79f));
+    border-color: transparent;
+}
+
+@keyframes a4PaneSlideRight {
+    from { opacity: 0; transform: translate3d(18px, 0, 0); }
+    to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+@keyframes a4PaneSlideLeft {
+    from { opacity: 0; transform: translate3d(-18px, 0, 0); }
+    to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+.a4-panel-body {
+    flex: 1 1 0;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 10px 12px 14px;
+    display: flex;
+    flex-direction: column;
+    contain: layout style;
+    scrollbar-width: none;
+}
+.a4-panel-body::-webkit-scrollbar { display: none; }
+.a4-pane-stage {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-height: 0;
+}
+.a4-pane-stage > .a4-card { flex-shrink: 0; }
+.a4-pane-stage.a4-pane-enter-right {
+    animation: a4PaneSlideRight 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.a4-pane-stage.a4-pane-enter-left {
+    animation: a4PaneSlideLeft 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.a4-card {
+    padding: 14px;
+    border-radius: var(--md-shape-lg, 18px);
+    background: var(--md-sys-color-surface-container, rgba(255, 255, 255, 0.052));
+    border: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.08));
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+    transition: background-color 0.18s var(--e-enter-soft), border-color 0.18s var(--e-enter-soft);
+}
+.a4-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+.a4-card-head > .a4-val {
+    min-width: 0;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: rgba(128, 128, 128, 0.14);
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.4;
+}
+.a4-card-title {
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: -0.005em;
+    color: var(--md-sys-color-on-surface, rgba(255, 255, 255, 0.94));
+}
+.a4-card-sub {
+    font-size: 11.5px;
+    line-height: 1.45;
+    color: var(--md-sys-color-on-surface-variant, rgba(255, 255, 255, 0.62));
+}
+
+.a4-pill-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.a4-pill-row:has(> [data-a4-offset]) {
+    flex-wrap: nowrap;
+    gap: 3px;
+}
+.a4-pill-row:has(> [data-a4-offset]) > .a4-pill {
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 7px 4px;
+    border-radius: 8px;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+    white-space: nowrap;
+}
+.a4-pill-row:has(> [data-a4-offset]) > .a4-pill:first-child {
+    border-top-left-radius: 999px;
+    border-bottom-left-radius: 999px;
+}
+.a4-pill-row:has(> [data-a4-offset]) > .a4-pill:last-child {
+    border-top-right-radius: 999px;
+    border-bottom-right-radius: 999px;
+}
+.a4-pill-row:has(> [data-a4-act="cycle-bilingual"]) {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+}
+.a4-pill-row:has(> [data-a4-act="cycle-bilingual"]) > .a4-pill {
+    padding: 7px 8px;
+    text-align: center;
+    white-space: nowrap;
+}
+.a4-pill {
+    border: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.14));
+    background: var(--md-sys-color-surface-container-high, rgba(255, 255, 255, 0.07));
+    color: var(--md-sys-color-on-surface, rgba(255, 255, 255, 0.9));
+    font-size: 12px;
+    font-weight: 500;
+    padding: 6px 12px;
+    border-radius: 999px;
+    cursor: pointer;
+    transition:
+        background-color 0.16s var(--e-enter-soft),
+        border-color 0.16s var(--e-enter-soft),
+        color 0.16s var(--e-enter-soft),
+        transform 0.14s var(--e-enter-soft);
+}
+.a4-pill:hover {
+    background: var(--md-state-hover, rgba(255, 255, 255, 0.13));
+    border-color: var(--md-sys-color-primary, rgba(var(--aria-accent-rgb, 104, 199, 159), 0.55));
+}
+.a4-pill:active {
+    transform: scale(0.96);
+}
+.a4-pill.active,
+.a4-pill.primary {
+    background: var(--md-sys-color-primary-container, rgba(var(--aria-accent-rgb, 104, 199, 159), 0.22));
+    border-color: transparent;
+    color: var(--md-sys-color-on-primary-container, var(--aria-accent, #68c79f));
+    font-weight: 700;
+}
+
+.a4-ctrl-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 12.5px;
+}
+.a4-ctrl-label {
+    color: var(--md-sys-color-on-surface, rgba(255, 255, 255, 0.88));
+    min-width: 0;
+}
+.a4-ctrl-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+}
+.a4-ctrl-right:has(> .a4-range) {
+    flex: 0 0 182px;
+    justify-content: flex-end;
+}
+.a4-select {
+    max-width: 184px;
+    padding: 5px 10px;
+    border-radius: 12px;
+    border: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.16));
+    background: var(--md-sys-color-surface-container-high, rgba(16, 20, 30, 0.85));
+    color: var(--md-sys-color-on-surface, #fff);
+    font-size: 12px;
+    cursor: pointer;
+}
+/* 控制面板自定义圆角下拉菜单（替代原生方形 <select> 弹窗） */
+.a4-dd {
+    position: relative;
+    display: inline-flex;
+    min-width: 112px;
+    max-width: 196px;
+}
+.a4-dd-native {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+    width: 1px;
+    height: 1px;
+}
+.a4-dd-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    padding: 6px 10px 6px 12px;
+    border-radius: 12px;
+    border: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.16));
+    background: var(--md-sys-color-surface-container-high, rgba(255, 255, 255, 0.08));
+    color: var(--md-sys-color-on-surface, #fff);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    text-align: left;
+    transition: background-color 0.16s ease, border-color 0.16s ease;
+}
+.a4-dd-btn:hover,
+.a4-dd.is-open .a4-dd-btn {
+    border-color: var(--md-sys-color-primary, var(--aria-accent, #68c79f));
+    background: var(--md-sys-color-surface-container-highest, rgba(255, 255, 255, 0.13));
+}
+.a4-dd-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.a4-dd-chev {
+    flex: none;
+    opacity: 0.72;
+    transition: transform 0.18s var(--e-enter-soft);
+}
+.a4-dd.is-open .a4-dd-chev {
+    transform: rotate(180deg);
+}
+.a4-dd-menu {
+    position: fixed;
+    z-index: 100500;
+    min-width: 156px;
+    max-width: min(320px, calc(100vw - 16px));
+    max-height: 240px;
+    overflow-y: auto;
+    padding: 6px;
+    border-radius: 16px;
+    background: var(--md-sys-color-surface-container-high, rgba(18, 22, 32, 0.97));
+    border: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.14));
+    box-shadow: 0 18px 42px rgba(0, 0, 0, 0.5), 0 4px 12px rgba(0, 0, 0, 0.24);
+    backdrop-filter: blur(22px) saturate(160%);
+    -webkit-backdrop-filter: blur(22px) saturate(160%);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    opacity: 0;
+    transform: translate3d(0, -6px, 0) scale(0.96);
+    pointer-events: none;
+    scrollbar-width: none;
+    transition: opacity 0.16s var(--e-enter-soft), transform 0.2s var(--e-enter);
+}
+.a4-dd-menu::-webkit-scrollbar { display: none; }
+.a4-dd-menu.is-open {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    pointer-events: auto;
+}
+.a4-dd-opt {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    padding: 7px 11px;
+    border: none;
+    border-radius: 10px;
+    background: transparent;
+    color: var(--md-sys-color-on-surface, rgba(255, 255, 255, 0.92));
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+    text-align: left;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    transition: background-color 0.14s ease, color 0.14s ease;
+}
+.a4-dd-opt:hover {
+    background: var(--md-state-hover, rgba(255, 255, 255, 0.1));
+}
+.a4-dd-opt.is-selected {
+    background: var(--md-sys-color-secondary-container, rgba(var(--aria-accent-rgb, 104, 199, 159), 0.22));
+    color: var(--md-sys-color-on-secondary-container, var(--aria-accent, #68c79f));
+    font-weight: 700;
+}
+.a4-range {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 124px;
+    height: 8px;
+    border-radius: 999px;
+    background: linear-gradient(
+        90deg,
+        var(--md-sys-color-primary, var(--aria-accent, #68c79f)) var(--a4-pct, 50%),
+        var(--md-sys-color-secondary-container, rgba(255, 255, 255, 0.16)) var(--a4-pct, 50%)
+    );
+    cursor: pointer;
+    outline: none;
+}
+.a4-range::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 5px;
+    height: 18px;
+    border-radius: 999px;
+    background: var(--md-sys-color-primary, var(--aria-accent, #68c79f));
+    box-shadow: 0 0 0 2.5px var(--md-sys-color-surface-container, rgba(22, 26, 36, 0.96));
+    cursor: pointer;
+    transition: transform 140ms var(--e-enter-soft);
+}
+.a4-range::-webkit-slider-thumb:hover {
+    transform: scaleY(1.12);
+}
+.a4-range::-moz-range-thumb {
+    width: 5px;
+    height: 18px;
+    border: none;
+    border-radius: 999px;
+    background: var(--md-sys-color-primary, var(--aria-accent, #68c79f));
+    box-shadow: 0 0 0 2.5px var(--md-sys-color-surface-container, rgba(22, 26, 36, 0.96));
+    cursor: pointer;
+}
+.a4-val {
+    min-width: 38px;
+    text-align: right;
+    font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
+    color: var(--md-sys-color-on-surface-variant, rgba(255, 255, 255, 0.68));
+}
+
+.a4-mode-grid-mini {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+}
+.a4-mode-chip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 7px 10px;
+    border-radius: 11px;
+    border: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.1));
+    background: rgba(128, 128, 128, 0.08);
+    color: var(--md-sys-color-on-surface, rgba(255, 255, 255, 0.9));
+    font-size: 12px;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 0.16s ease, background-color 0.16s ease;
+}
+.a4-mode-chip:hover {
+    border-color: rgba(var(--aria-accent-rgb, 104, 199, 159), 0.5);
+}
+.a4-mode-chip.active {
+    background: var(--md-sys-color-primary-container, rgba(var(--aria-accent-rgb, 104, 199, 159), 0.22));
+    border-color: var(--md-sys-color-primary, var(--aria-accent, #68c79f));
+    color: var(--md-sys-color-on-primary-container, #fff);
+    font-weight: 600;
+}
+
+.a4-queue-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+.a4-queue-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 8px;
+    border-radius: 12px;
+    cursor: pointer;
+    transition: background-color 0.16s var(--e-enter-soft);
+}
+.a4-queue-item:hover {
+    background: rgba(128, 128, 128, 0.12);
+}
+.a4-queue-item.is-current {
+    background: var(--md-sys-color-primary-container, rgba(var(--aria-accent-rgb, 104, 199, 159), 0.18));
+}
+/* 队列行操作按钮平时隐去让标题舒展，悬停/聚焦时平滑浮现 */
+.a4-queue-item [data-a4-q-next],
+.a4-queue-item [data-a4-q-del] {
+    opacity: 0;
+    transition: opacity 0.15s ease, background-color 0.15s ease, transform 0.15s ease;
+}
+.a4-queue-item:hover [data-a4-q-next],
+.a4-queue-item:hover [data-a4-q-del],
+.a4-queue-item:focus-within [data-a4-q-next],
+.a4-queue-item:focus-within [data-a4-q-del],
+.a4-queue-item.is-current [data-a4-q-del] {
+    opacity: 1;
+}
+.a4-queue-cover {
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
+    object-fit: cover;
+    flex-shrink: 0;
+    background: rgba(128, 128, 128, 0.16);
+}
+.a4-queue-meta {
+    flex: 1;
+    min-width: 0;
+}
+.a4-queue-title {
+    font-size: 12.5px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.a4-queue-artist {
+    font-size: 11.5px;
+    color: var(--md-sys-color-on-surface-variant, rgba(255, 255, 255, 0.6));
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.a4-track-hero {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+.a4-track-cover {
+    width: 68px;
+    height: 68px;
+    border-radius: 12px;
+    object-fit: cover;
+    flex-shrink: 0;
+    background: rgba(128, 128, 128, 0.16);
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.3);
+}
+
+/* ==================== 2. 一级工作区通用壳（首页 & 视觉工坊） ==================== */
+.a4-hub-page {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+    color: var(--md-sys-color-on-surface, rgba(246, 248, 252, 0.94));
+}
+.a4-hub-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 20px 28px 34px;
+    display: flex;
+    flex-direction: column;
+    gap: 22px;
+}
+.a4-page-header {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+}
+.a4-page-title {
+    font-size: 26px;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    margin: 0;
+}
+.a4-page-sub {
+    margin-top: 4px;
+    font-size: 13px;
+    color: var(--md-sys-color-on-surface-variant, rgba(255, 255, 255, 0.62));
+}
+
+/* ==================== 3. 首页工作区 ==================== */
+.a4-eyebrow {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--md-sys-color-primary, var(--aria-accent, #68c79f));
+    margin-bottom: 4px;
+}
+.a4-resume-title {
+    font-size: 17px;
+    font-weight: 700;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.a4-resume-artist {
+    font-size: 12.5px;
+    color: var(--md-sys-color-on-surface-variant, rgba(255, 255, 255, 0.65));
+    margin-top: 2px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.a4-section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 10px;
+}
+.a4-section-title {
+    font-size: 16px;
+    font-weight: 700;
+    margin: 0;
+}
+.a4-link-btn {
+    border: none;
+    background: transparent;
+    color: var(--md-sys-color-primary, var(--aria-accent, #68c79f));
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    padding: 4px 8px;
+    border-radius: 8px;
+}
+.a4-link-btn:hover {
+    background: rgba(var(--aria-accent-rgb, 104, 199, 159), 0.14);
+}
+
+.a4-shelf {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(144px, 1fr));
+    gap: 14px;
+}
+.a4-media-card {
+    padding: 10px;
+    border-radius: 14px;
+    background: var(--md-sys-color-surface-container, rgba(255, 255, 255, 0.05));
+    border: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.07));
+    cursor: pointer;
+    transition: transform 0.18s var(--e-enter-soft), border-color 0.16s ease, background-color 0.16s ease;
+}
+.a4-media-card:hover {
+    transform: translateY(-2px);
+    border-color: rgba(var(--aria-accent-rgb, 104, 199, 159), 0.45);
+    background: var(--md-sys-color-surface-container-high, rgba(255, 255, 255, 0.09));
+}
+.a4-media-cover {
+    width: 100%;
+    aspect-ratio: 1 / 1;
+    border-radius: 10px;
+    object-fit: cover;
+    display: block;
+    background: rgba(128, 128, 128, 0.18);
+}
+.a4-media-name {
+    margin-top: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.a4-media-sub {
+    margin-top: 2px;
+    font-size: 11.5px;
+    color: var(--md-sys-color-on-surface-variant, rgba(255, 255, 255, 0.58));
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* ==================== 4. 视觉工坊一级工作区 ==================== */
+.a4-studio-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+    gap: 14px;
+}
+.a4-studio-card {
+    display: flex;
+    flex-direction: column;
+    border-radius: 16px;
+    overflow: hidden;
+    background: var(--md-sys-color-surface-container, rgba(255, 255, 255, 0.05));
+    border: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.09));
+    transition: transform 0.2s var(--e-enter-soft), border-color 0.18s ease;
+}
+.a4-studio-card:hover {
+    transform: translateY(-2px);
+    border-color: rgba(var(--aria-accent-rgb, 104, 199, 159), 0.55);
+}
+.a4-studio-card.is-active {
+    border-color: var(--md-sys-color-primary, var(--aria-accent, #68c79f));
+    box-shadow: 0 0 0 1px rgba(var(--aria-accent-rgb, 104, 199, 159), 0.35);
+}
+.a4-studio-thumb {
+    position: relative;
+    height: 112px;
+    display: flex;
+    align-items: flex-end;
+    padding: 10px 12px;
+    background-size: cover;
+    background-position: center;
+    overflow: hidden;
+}
+.a4-studio-thumb img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    opacity: 0.9;
+}
+.a4-studio-thumb-badge {
+    position: relative;
+    z-index: 1;
+    font-size: 10.5px;
+    font-weight: 700;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: rgba(10, 14, 22, 0.68);
+    color: #fff;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+}
+.a4-studio-card-body {
+    padding: 11px 12px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    flex: 1;
+}
+.a4-studio-card-title {
+    font-size: 14px;
+    font-weight: 700;
+}
+.a4-studio-card-desc {
+    font-size: 12px;
+    color: var(--md-sys-color-on-surface-variant, rgba(255, 255, 255, 0.62));
+    line-height: 1.45;
+    flex: 1;
+}
+.a4-studio-card-acts {
+    display: flex;
+    gap: 6px;
+    margin-top: 4px;
+}
+
+.a4-studio-editor {
+    display: grid;
+    grid-template-columns: 220px minmax(0, 1fr) 340px;
+    gap: 16px;
+    min-height: 460px;
+}
+@media (max-width: 1040px) {
+    .a4-studio-editor {
+        grid-template-columns: 1fr;
+    }
+}
+.a4-studio-col {
+    padding: 14px;
+    border-radius: 16px;
+    background: var(--md-sys-color-surface-container, rgba(255, 255, 255, 0.05));
+    border: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.08));
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    max-height: 62vh;
+    overflow-y: auto;
+}
+.a4-studio-stage-preview {
+    position: relative;
+    border-radius: 16px;
+    min-height: 300px;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    text-align: center;
+    overflow: hidden;
+    background: radial-gradient(75% 75% at 50% 35%, rgba(var(--aria-accent-rgb, 104, 199, 159), 0.28), rgba(12, 16, 24, 0.92));
+    border: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.1));
+}
+.a4-preset-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 14px;
+    border-radius: 14px;
+    background: var(--md-sys-color-surface-container, rgba(255, 255, 255, 0.05));
+    border: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.08));
+    flex-wrap: wrap;
+}
+
+/* Stage 5 & 6: 元数据匹配候选、内联表单、标签与设备中心 */
+.a4-mini-tag {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 600;
+    background: rgba(128, 128, 128, 0.16);
+    color: var(--md-sys-color-on-surface-variant, rgba(255, 255, 255, 0.76));
+    border: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.1));
+}
+.a4-mini-tag.is-accent {
+    background: var(--md-sys-color-primary-container, rgba(var(--aria-accent-rgb, 104, 199, 159), 0.2));
+    color: var(--md-sys-color-on-primary-container, var(--aria-accent, #68c79f));
+    border-color: rgba(var(--aria-accent-rgb, 104, 199, 159), 0.4);
+}
+.a4-inline-form {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+.a4-input {
+    flex: 1;
+    min-width: 0;
+    padding: 6px 10px;
+    border-radius: 10px;
+    border: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.16));
+    background: var(--md-sys-color-surface-container-high, rgba(12, 16, 24, 0.7));
+    color: var(--md-sys-color-on-surface, #fff);
+    font-size: 12px;
+    outline: none;
+    transition: border-color 0.16s ease;
+}
+.a4-input:focus {
+    border-color: var(--md-sys-color-primary, var(--aria-accent, #68c79f));
+}
+.a4-match-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-height: 240px;
+    overflow-y: auto;
+}
+.a4-match-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 8px;
+    border-radius: 11px;
+    background: rgba(128, 128, 128, 0.08);
+    border: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.08));
+}
+.a4-details {
+    font-size: 12px;
+    color: var(--md-sys-color-on-surface-variant, rgba(255, 255, 255, 0.72));
+}
+.a4-details summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    list-style: none;
+    cursor: pointer;
+    font-weight: 600;
+    padding: 6px 2px;
+    user-select: none;
+}
+.a4-details summary::-webkit-details-marker { display: none; }
+.a4-details summary::after {
+    content: '';
+    width: 7px;
+    height: 7px;
+    border-right: 1.8px solid currentColor;
+    border-bottom: 1.8px solid currentColor;
+    border-radius: 1px;
+    opacity: 0.68;
+    transform: translateY(-2px) rotate(45deg);
+    transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease;
+    flex-shrink: 0;
+}
+.a4-details[open] summary::after {
+    transform: translateY(1px) rotate(225deg);
+    opacity: 1;
+}
+/* 控制面板丝滑折叠区（线性圆角箭头 + 0fr↔1fr 展开/收起双程动画） */
+.a4-accordion {
+    border-top: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.08));
+    padding-top: 4px;
+}
+.a4-accordion-trigger {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    border: none;
+    border-radius: 10px;
+    background: transparent;
+    color: var(--md-sys-color-on-surface-variant, rgba(255, 255, 255, 0.78));
+    font: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 7px 6px;
+    cursor: pointer;
+    transition: background-color 160ms ease, color 160ms ease;
+}
+.a4-accordion-trigger:hover {
+    background: rgba(128, 128, 128, 0.1);
+    color: var(--md-sys-color-on-surface, rgba(255, 255, 255, 0.94));
+}
+.a4-accordion-chev {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    opacity: 0.72;
+    transform: rotate(0deg);
+    transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
+    flex-shrink: 0;
+}
+.a4-accordion.is-open .a4-accordion-chev {
+    transform: rotate(180deg);
+    opacity: 1;
+}
+.a4-accordion-body {
+    display: grid;
+    grid-template-rows: 0fr;
+    opacity: 0;
+    transition:
+        grid-template-rows 280ms cubic-bezier(0.22, 1, 0.36, 1),
+        opacity 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.a4-accordion.is-open .a4-accordion-body {
+    grid-template-rows: 1fr;
+    opacity: 1;
+}
+.a4-accordion-inner {
+    overflow: hidden;
+    transform: translateY(-6px);
+    transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.a4-accordion.is-open .a4-accordion-inner {
+    transform: translateY(0);
+}
+.a4-manual-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    padding: 4px 0 2px;
+}
+.a4-mono-box {
+    padding: 8px 10px;
+    border-radius: 10px;
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-size: 11.5px;
+    word-break: break-all;
+    background: rgba(0, 0, 0, 0.24);
+    border: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.1));
+    color: var(--md-sys-color-on-surface, rgba(255, 255, 255, 0.88));
+}
+
+/* ==================== 5. 唯一统一视觉工坊（保留侧栏与顶栏，原生适配毛玻璃与 M3E） ==================== */
+.a4-studio-topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 20px;
+    border-bottom: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.08));
+    flex-shrink: 0;
+    flex-wrap: wrap;
+}
+.a4-studio-topbar-left,
+.a4-studio-topbar-right {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+.a4-studio-topbar-title {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    color: var(--md-sys-color-on-surface, rgba(255, 255, 255, 0.94));
+}
+.a4-studio-seg {
+    position: relative;
+    isolation: isolate;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 4px;
+    border-radius: 999px;
+    background: var(--md-sys-color-surface-container, rgba(255, 255, 255, 0.07));
+    border: none;
+}
+.a4-studio-seg-btn {
+    position: relative;
+    z-index: 1;
+    border: none;
+    background: transparent;
+    color: var(--md-sys-color-on-surface-variant, rgba(255, 255, 255, 0.72));
+    font-size: 13px;
+    font-weight: 600;
+    padding: 6px 14px;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: color 0.16s ease;
+}
+.a4-studio-seg-btn:hover {
+    color: var(--md-sys-color-on-surface, #fff);
+}
+.a4-studio-seg:not(.aria-seg-ready) > .a4-studio-seg-btn.active {
+    background: var(--md-sys-color-secondary-container, rgba(var(--aria-accent-rgb, 104, 199, 159), 0.24));
+    color: var(--md-sys-color-on-secondary-container, var(--aria-accent, #68c79f));
+}
+.a4-studio-seg.aria-seg-ready > .a4-studio-seg-btn.active {
+    color: var(--md-sys-color-on-secondary-container, var(--aria-accent, #68c79f));
+}
+.a4-studio-body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+.a4-studio-workshop-wrap {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+.a4-studio-workshop-mount {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    overflow: hidden;
+}
+.a4-studio-workshop-mount > #appearancePanel {
+    display: flex !important;
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    height: 100%;
+}
+/* 预览只占工作区的一部分，封面和字号按预览区域缩放。 */
+#ariaStudioWorkshopMount #lyricPreviewContainer { container-type: inline-size; }
+/* 软件渲染时保留底色，避免未模糊的封面直接落在歌词后面。 */
+html#ariaRoot.is-software-renderer #ariaStudioWorkshopMount .preview-blur-bg,
+html#ariaRoot body.perf-low #ariaStudioWorkshopMount .preview-blur-bg {
+    background-image: none !important;
+    background-color: var(--md-sys-color-surface-container, #18232c);
+    filter: none !important;
+    animation: none !important;
+}
+#ariaStudioWorkshopMount .preview-player:is(.view-cover,.view-lyrics) {
+    min-width: 0;
+    padding: 12px 4cqw 52px;
+    gap: 3cqw;
+    --sample-size: calc(var(--preview-font-size, 36px) * .68);
+}
+#ariaStudioWorkshopMount .view-cover .preview-cover-area {
+    width: 30cqw;
+    height: 30cqw;
+    min-width: 0;
+    margin: 0;
+}
+#ariaStudioWorkshopMount :is(.view-cover,.view-lyrics) .preview-lyrics-container {
+    min-width: 0;
+    padding: 0;
+    margin: 0;
+}
+#ariaStudioWorkshopMount :is(.view-cover,.view-lyrics) .preview-line { padding: 7px 2cqw; }
+#ariaStudioWorkshopMount :is(.view-cover,.view-lyrics) .preview-lrc-original { font-size: var(--sample-size); }
+#ariaStudioWorkshopMount :is(.view-cover,.view-lyrics) :is(.preview-lrc-romaji,.preview-lrc-translation) { font-size: calc(var(--sample-size) * .62); }
+@container (max-width: 450px) {
+    #ariaStudioWorkshopMount .preview-player:is(.view-cover,.view-lyrics) {
+        --sample-size: calc(var(--preview-font-size, 36px) * .5);
+    }
+}
+.a4-studio-scope-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 18px;
+    border-top: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.08));
+    background: var(--md-sys-color-surface-container-low, rgba(255, 255, 255, 0.03));
+    flex-shrink: 0;
+    flex-wrap: wrap;
+}
+.a4-studio-scope-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+.a4-studio-scope-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--md-sys-color-on-surface-variant, rgba(255, 255, 255, 0.65));
+    margin-right: 2px;
+}
+.a4-studio-pl-sel {
+    max-width: 160px;
+}
+
+/* 画廊筛选条与星标收藏 */
+.a4-studio-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+.a4-studio-search {
+    flex: 0 1 260px;
+}
+.a4-studio-star {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    z-index: 3;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    background: rgba(14, 18, 28, 0.56);
+    backdrop-filter: blur(12px) saturate(150%);
+    -webkit-backdrop-filter: blur(12px) saturate(150%);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
+    color: rgba(255, 255, 255, 0.92);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: transform 180ms var(--e-enter-soft), background-color 160ms ease, border-color 160ms ease, color 160ms ease;
+}
+.a4-studio-star:hover {
+    transform: scale(1.08);
+    background: rgba(18, 22, 34, 0.78);
+    border-color: rgba(255, 255, 255, 0.42);
+}
+.a4-studio-star:active {
+    transform: scale(0.94);
+}
+.a4-studio-star.is-fav {
+    color: #fbbf24;
+    background: rgba(34, 24, 10, 0.74);
+    border-color: rgba(251, 191, 36, 0.62);
+}
+.a4-studio-badges {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+.a4-studio-thumb-badge.is-live {
+    background: rgba(16, 185, 129, 0.84);
+    border-color: rgba(167, 243, 208, 0.6);
+}
+.a4-studio-thumb-badge.is-perf-gpu3d {
+    background: rgba(124, 58, 237, 0.76);
+}
+
+/* ==================== 6. 右侧控制面板进阶控件（拖拽队列 / 内联歌词 / 10段EQ / 封面对比） ==================== */
+.a4-drag-handle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 8px 5px;
+    margin: -8px -2px;
+    color: var(--md-sys-color-on-surface-variant, rgba(255, 255, 255, 0.45));
+    cursor: grab;
+    flex-shrink: 0;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+}
+.a4-drag-handle:active {
+    cursor: grabbing;
+}
+.a4-queue-list.is-reordering {
+    user-select: none;
+    -webkit-user-select: none;
+}
+.a4-queue-list.is-reordering .a4-queue-item {
+    transition: transform 140ms var(--e-enter-soft);
+}
+.a4-queue-item.is-dragging {
+    opacity: 0.96;
+    position: relative;
+    z-index: 6;
+    transition: none !important;
+    background: var(--md-sys-color-surface-container-high, rgba(44, 48, 64, 0.96));
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.28);
+    pointer-events: none;
+}
+.a4-queue-item.is-drop-over {
+    outline: 1.5px dashed var(--md-sys-color-primary, var(--aria-accent, #68c79f));
+}
+.a4-pill-xs {
+    padding: 3px 8px;
+    font-size: 11px;
+}
+.a4-lrc-src-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+.a4-lrc-src-row {
+    width: 100%;
+    text-align: left;
+    padding: 9px 12px;
+    border-radius: 12px;
+    border: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.1));
+    background: rgba(128, 128, 128, 0.08);
+    color: var(--md-sys-color-on-surface, rgba(255, 255, 255, 0.92));
+    cursor: pointer;
+    transition: border-color 0.16s ease, background-color 0.16s ease;
+}
+.a4-lrc-src-row.active {
+    border-color: var(--md-sys-color-primary, var(--aria-accent, #68c79f));
+    background: var(--md-sys-color-primary-container, rgba(var(--aria-accent-rgb, 104, 199, 159), 0.18));
+}
+.a4-lrc-src-row.unavailable .a4-lrc-src-name {
+    opacity: 0.62;
+}
+.a4-lrc-src-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: nowrap;
+    min-width: 0;
+}
+.a4-lrc-src-name {
+    font-size: 12.5px;
+    font-weight: 600;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.a4-lrc-src-badges {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+    white-space: nowrap;
+}
+.a4-lrc-jump-list {
+    max-height: 220px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    scrollbar-width: none;
+}
+.a4-lrc-jump-list::-webkit-scrollbar { display: none; }
+.a4-lrc-line-jump {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    width: 100%;
+    border: none;
+    border-radius: 8px;
+    padding: 5px 7px;
+    background: transparent;
+    color: var(--md-sys-color-on-surface-variant, rgba(255, 255, 255, 0.74));
+    text-align: left;
+    cursor: pointer;
+    font-size: 12px;
+    transition: background-color 0.14s ease, color 0.14s ease;
+}
+.a4-lrc-line-jump:hover {
+    background: rgba(128, 128, 128, 0.14);
+    color: var(--md-sys-color-on-surface, #fff);
+}
+.a4-lrc-line-jump.is-active {
+    background: var(--md-sys-color-primary-container, rgba(var(--aria-accent-rgb, 104, 199, 159), 0.2));
+    color: var(--md-sys-color-on-primary-container, var(--aria-accent, #68c79f));
+    font-weight: 600;
+}
+.a4-lrc-jump-time {
+    font-size: 10.5px;
+    font-variant-numeric: tabular-nums;
+    opacity: 0.65;
+    flex-shrink: 0;
+    margin-top: 2px;
+}
+.a4-lrc-jump-txt {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+}
+.a4-lrc-jump-txt small {
+    font-size: 11px;
+    opacity: 0.72;
+}
+
+/* 10 段内联均衡器 */
+.a4-eq-grid {
+    display: grid;
+    grid-template-columns: repeat(10, minmax(0, 1fr));
+    gap: 4px;
+    padding: 8px 4px 2px;
+}
+.a4-eq-col {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 5px;
+}
+.a4-eq-db,
+.a4-eq-hz {
+    font-size: 9.5px;
+    font-variant-numeric: tabular-nums;
+    color: var(--md-sys-color-on-surface-variant, rgba(255, 255, 255, 0.65));
+}
+.a4-eq-vrange {
+    writing-mode: vertical-lr;
+    direction: rtl;
+    height: 92px;
+    width: 18px;
+    accent-color: var(--md-sys-color-primary, var(--aria-accent, #68c79f));
+    cursor: pointer;
+}
+.a4-clickable-cov {
+    cursor: zoom-in;
+}
+.a4-cover-compare {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    padding: 8px;
+    border-radius: 11px;
+    background: rgba(0, 0, 0, 0.2);
+}
+.a4-cover-compare img {
+    width: 100%;
+    aspect-ratio: 1 / 1;
+    border-radius: 9px;
+    object-fit: cover;
+    margin-top: 4px;
+}
+
+/* ==================== 7. 丰满首页、五维本地音乐库、侧栏歌单与统一搜索 ==================== */
+.a4-media-cover-wrap,
+.a4-resume-cover-wrap {
+    position: relative;
+    flex-shrink: 0;
+}
+.a4-play-fab {
+    position: absolute;
+    right: 8px;
+    bottom: 8px;
+    width: 34px;
+    height: 34px;
+    border-radius: 999px;
+    background: var(--md-sys-color-primary, var(--aria-accent, #68c79f));
+    color: var(--md-sys-color-on-primary, #0b1410);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
+    opacity: 0;
+    transform: translateY(4px);
+    transition: opacity 0.18s ease, transform 0.18s ease;
+}
+.a4-media-card:hover .a4-play-fab,
+.a4-resume-card:hover .a4-play-fab {
+    opacity: 1;
+    transform: translateY(0);
+}
+.a4-artist-link {
+    color: inherit;
+    font: inherit;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    border: none;
+    background: transparent;
+    padding: 0;
+    text-align: left;
+    cursor: pointer;
+    max-width: 100%;
+}
+.a4-artist-link:hover {
+    text-decoration: underline;
+    color: var(--md-sys-color-primary, var(--aria-accent, #68c79f));
+}
+.a4-artist-wall {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+    gap: 14px;
+}
+.a4-artist-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    padding: 12px 10px;
+    border-radius: 14px;
+    border: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.08));
+    background: var(--md-sys-color-surface-container, rgba(255, 255, 255, 0.05));
+    color: var(--md-sys-color-on-surface, #fff);
+    cursor: pointer;
+    text-align: center;
+    transition: transform 0.18s var(--e-enter-soft), border-color 0.16s ease;
+}
+.a4-artist-card:hover {
+    transform: translateY(-2px);
+    border-color: rgba(var(--aria-accent-rgb, 104, 199, 159), 0.5);
+}
+.a4-artist-avatar {
+    width: 74px;
+    height: 74px;
+    border-radius: 999px;
+    object-fit: cover;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(128, 128, 128, 0.2);
+}
+.a4-artist-avatar.is-monogram {
+    font-size: 26px;
+    font-weight: 800;
+    background: linear-gradient(135deg, rgba(var(--aria-accent-rgb, 104, 199, 159), 0.55), rgba(99, 102, 241, 0.45));
+}
+.a4-lib-table {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+.a4-lib-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 9px 12px;
+    border-radius: 12px;
+    background: var(--md-sys-color-surface-container, rgba(255, 255, 255, 0.04));
+    border: 1px solid transparent;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+.a4-lib-row:hover {
+    background: var(--md-sys-color-surface-container-high, rgba(255, 255, 255, 0.09));
+    border-color: rgba(var(--aria-accent-rgb, 104, 199, 159), 0.35);
+}
+.a4-lib-idx {
+    width: 24px;
+    text-align: center;
+    font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
+    color: var(--md-sys-color-on-surface-variant, rgba(255, 255, 255, 0.5));
+    flex-shrink: 0;
+}
+.a4-lib-row-acts {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+}
+.a4-empty-box {
+    align-items: center;
+    text-align: center;
+    padding: 36px 20px;
+}
+
+/* 统一搜索分类栏与最佳匹配卡 */
+.a4-search-cats {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 18px 6px;
+    flex-wrap: wrap;
+}
+.a4-search-unified-pane {
+    padding: 8px 18px 24px;
+    overflow-y: auto;
+    flex: 1;
+}
+.a4-best-match-wrap {
+    margin-bottom: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+.a4-best-match-card {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 14px;
+    border-radius: 16px;
+    background: var(--md-sys-color-surface-container-high, rgba(255, 255, 255, 0.08));
+    border: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.12));
+}
+.a4-best-match-cover {
+    width: 72px;
+    height: 72px;
+    border-radius: 12px;
+    object-fit: cover;
+    flex-shrink: 0;
+    background: rgba(128, 128, 128, 0.2);
+}
+.a4-alt-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-top: 6px;
+}
+.a4-alt-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 6px 9px;
+    border-radius: 9px;
+    border: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.08));
+    background: rgba(128, 128, 128, 0.08);
+    color: var(--md-sys-color-on-surface, #fff);
+    cursor: pointer;
+    text-align: left;
+}
+.a4-alt-row:hover {
+    border-color: rgba(var(--aria-accent-rgb, 104, 199, 159), 0.45);
+}
+
+/* 低性能与软件渲染降级锚点（AGENTS.md 规则 12） */
+html#ariaRoot.is-software-renderer .a4-stage-panel,
+html#ariaRoot body.perf-low .a4-stage-panel,
+html#ariaRoot body.perf-minimal .a4-stage-panel {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+}
+
+/* 控制面板浮于歌词偏移胶囊之上并自带边缘阴影，无需隐藏任何舞台控件 */
+html#ariaRoot #playlistManagerToggle.active {
+    transform: scale(1.06);
+}
+.a4-mode-grid-mini .a4-mode-chip {
+    flex: none;
+    justify-content: flex-start;
+    min-width: 0;
+    padding: 6px;
+    background: transparent;
+    border-color: transparent;
+}
+.a4-mode-chip img { border-radius: 5px; flex: none; object-fit: cover; }
+.a4-mode-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.a4-mode-chip:is(:hover,.active) { background: var(--md-sys-color-primary-container, color-mix(in srgb,var(--aria-accent) 18%,transparent)); }
+.a4-mode-chip.active { border-color: var(--md-sys-color-primary,var(--aria-accent)); }
+.a4-panel-body > .a4-card { flex-shrink: 0; }
+.a4-hub-scroll > * { flex-shrink: 0; }
+.a4-page-header { align-items: center; }
+/* ==================== 8. 首页唱片架 ==================== */
+#ariaHomeContent .a4-hub-scroll {
+    container-type: size;
+    padding: 0;
+    display: block;
+    overflow-x: hidden;
+}
+@property --a4-wash {
+    syntax: '<color>';
+    inherits: false;
+    initial-value: #68c79f;
+}
+@property --a4-light {
+    syntax: '<color>';
+    inherits: false;
+    initial-value: #89b4fa;
+}
+.a4-record-room {
+    --wash: #68c79f;
+    --light: #89b4fa;
+    --a4-wash: #68c79f;
+    --a4-light: #89b4fa;
+    --size: min(36cqw, 49cqh, 560px);
+    --accent: var(--md-sys-color-primary, rgb(var(--aria-accent-rgb, 104, 199, 159)));
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    box-sizing: border-box;
+    height: 100%;
+    min-height: 384px;
+    display: grid;
+    grid-template-rows: auto 1fr auto auto;
+    padding: clamp(12px, 3.8cqh, 38px) 0 clamp(22px, 6cqh, 76px);
+    background:
+        radial-gradient(ellipse 56% 68% at 37% 32%, color-mix(in srgb, var(--wash) 24%, transparent), transparent),
+        radial-gradient(ellipse 54% 58% at 66% 48%, color-mix(in srgb, var(--light) 22%, transparent), transparent);
+}
+.a4-record-room.has-room-masks { background: none; }
+.a4-record-room.has-room-masks::before,
+.a4-record-room.has-room-masks::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background: var(--wash);
+    mask: var(--record-tint) 158.33333% 100% / 112% 136% no-repeat;
+    opacity: .24;
+}
+.a4-record-room.has-room-masks::after {
+    z-index: -2;
+    background: var(--light);
+    mask-position: -150% 62.5%;
+    mask-size: 108% 116%;
+    opacity: .22;
+}
+.has-room-masks .a4-record-floor {
+    background: color-mix(in srgb, var(--wash) 28%, rgba(0, 0, 0, .2));
+    mask: var(--record-floor) center / 100% 100% no-repeat;
+}
+.has-room-masks .a4-record::before {
+    background: var(--record-sheen) center / 100% 100% no-repeat;
+}
+.has-room-masks .a4-record-print::before {
+    background: var(--record-grooves) center / 100% 100% no-repeat;
+}
+.a4-record-room button {
+    background: none;
+    color: inherit;
+    border: none;
+    padding: 0;
+    font: inherit;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+.a4-record-room button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.a4-record-room button[hidden] { display: none; }
+.a4-record-nav, .a4-record-tabs {
+    display: flex;
+    align-items: center;
+    white-space: nowrap;
+    gap: clamp(10px, 1.5cqw, 22px);
+}
+.a4-record-nav {
+    margin-inline: clamp(16px, 3.8cqw, 60px);
+    color: inherit;
+    font-size: 13px;
+}
+.a4-record-tabs {
+    position: relative;
+    flex: 1;
+    overflow-x: auto;
+    scrollbar-width: none;
+    font-size: clamp(14px, 1.55cqw, 19px);
+    gap: clamp(18px, 2.4cqw, 38px);
+}
+.a4-record-tabs.has-ink [aria-pressed=true]::after {
+    opacity: 0;
+}
+.a4-record-tab-ink {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    height: 3px;
+    border-radius: 2px;
+    background: var(--accent);
+    pointer-events: none;
+    transform: translate3d(0, 0, 0);
+    transition: transform 260ms var(--e-enter-soft), width 260ms var(--e-enter-soft);
+}
+.a4-record-tab-ink.is-no-anim {
+    transition: none;
+}
+.a4-record-nav button {
+    display: grid;
+    position: relative;
+    place-items: center;
+    height: 38px;
+    min-width: 24px;
+    flex-shrink: 0;
+    opacity: .65;
+    transition: opacity var(--t-fast);
+}
+.a4-record-tabs button:focus-visible { outline-offset: -2px; }
+.a4-record-nav button:is(:hover, :focus-visible, [aria-pressed=true]) { opacity: 1; }
+.a4-record-tabs [aria-pressed=true] { font-weight: 700; }
+.a4-record-tabs [aria-pressed=true]::after {
+    content: "";
+    position: absolute;
+    bottom: 0;
+    inset-inline: 25%;
+    height: 3px;
+    border-radius: 2px;
+    background: var(--accent);
+}
+.a4-record-stage {
+    position: relative;
+    user-select: none;
+    touch-action: pan-y;
+    cursor: grab;
+    /* 外侧 ±3 唱片已由 JS 按距离渐隐到 opacity:0，去掉整屏 mask-image 避免 3D 子层强制走 Skia 软件离屏遮罩 */
+}
+.a4-record-stage.is-dragging { cursor: grabbing; }
+.a4-record-floor {
+    position: absolute;
+    left: 50%;
+    top: calc(50% + var(--size) * 0.56);
+    width: calc(var(--size) * 1.45);
+    height: clamp(22px, 5cqh, 46px);
+    transform: translate(-50%, -50%);
+    border-radius: 50%;
+    pointer-events: none;
+    background: radial-gradient(ellipse closest-side, color-mix(in srgb, var(--wash) 28%, rgba(0, 0, 0, 0.2)) 0%, color-mix(in srgb, var(--wash) 10%, rgba(0, 0, 0, 0.08)) 52%, transparent 82%);
+    opacity: 0.78;
+}
+.a4-record-stage .a4-record {
+    --x: 0%;
+    --angle: 0deg;
+    --scale: 1;
+    --shade: 0;
+    --sheen: 0%;
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: var(--size);
+    aspect-ratio: 1;
+    border-radius: 3.3%;
+    overflow: hidden;
+    background: hsl(var(--ink) 32% 30%);
+    box-shadow: 0 18px 36px -12px rgba(0, 0, 0, 0.36), 0 4px 10px rgba(0, 0, 0, 0.14);
+    transform: translate(-50%,-50%) translateX(var(--x)) perspective(calc(var(--size) * 2.5)) rotateY(var(--angle)) scale(var(--scale));
+    touch-action: pan-y;
+    z-index: 4;
+}
+.a4-record::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    pointer-events: none;
+    background: linear-gradient(112deg, transparent 22%, rgba(255, 255, 255, 0.16) 46%, transparent 66%);
+    transform: translateX(var(--sheen));
+    opacity: 0.55;
+}
+.a4-crown-dial {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    margin: 2px auto clamp(8px, 1.8cqh, 16px);
+    width: min(320px, 68vw);
+    pointer-events: none;
+    opacity: 0.85;
+}
+.a4-crown-dial[hidden] { display: none; }
+.a4-crown-track {
+    position: relative;
+    flex: 1;
+    height: 16px;
+    overflow: hidden;
+    mask-image: linear-gradient(to right, transparent, black 20%, black 80%, transparent);
+}
+.a4-crown-ticks {
+    position: absolute;
+    inset: 3px -240px;
+    --crown-x: 0px;
+    background-image:
+        linear-gradient(to right, currentColor 0 1px, transparent 1px),
+        linear-gradient(to right, color-mix(in srgb, currentColor 42%, transparent) 0 1px, transparent 1px);
+    background-size: 24px 100%, 6px 55%;
+    background-repeat: repeat-x;
+    background-position: 0 center, 0 bottom;
+    opacity: 0.42;
+    transform: translate3d(var(--crown-x), 0, 0);
+}
+.a4-crown-needle {
+    position: absolute;
+    left: 50%;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    border-radius: 2px;
+    transform: translateX(-50%);
+    background: var(--accent);
+}
+.a4-crown-count {
+    font-size: 11px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.06em;
+    opacity: 0.58;
+    min-width: 44px;
+    text-align: right;
+}
+.a4-record-stage .a4-record .a4-record-underlay {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    border-radius: inherit;
+    overflow: hidden;
+    background-size: cover;
+    background-position: center;
+    background-repeat: no-repeat;
+    pointer-events: none;
+    contain: paint;
+}
+.a4-record-stage .a4-record .a4-record-underlay::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    background: radial-gradient(circle at 50% 50%, rgba(10, 14, 22, 0.56) 0%, rgba(14, 18, 28, 0.28) 46%, transparent 74%);
+    opacity: 0;
+    transform: scale(0.35);
+    animation: ink-drop-ripple var(--a4-swap-dur, 290ms) var(--e-enter-soft) var(--a4-swap-delay, 0ms) both;
+}
+.a4-record.is-shelf-swap > img,
+.a4-record.is-shelf-swap > .a4-record-print {
+    z-index: 2;
+    animation: a4SleeveInkIn var(--a4-swap-dur, 290ms) var(--e-enter) var(--a4-swap-delay, 0ms) both;
+}
+@keyframes a4SleeveInkIn {
+    0%   { opacity: 0; transform: scale(1.045); }
+    40%  { opacity: 0.86; transform: scale(1.012); }
+    100% { opacity: 1; transform: scale(1); }
+}
+.a4-record-copy.is-meta-swap {
+    animation: a4MetaSwapIn 220ms var(--e-enter-soft) both;
+}
+@keyframes a4MetaSwapIn {
+    0%   { opacity: 0.28; transform: translate3d(0, 4px, 0); }
+    100% { opacity: 1; transform: none; }
+}
+/* 首页性能降级与减弱动效锚点（AGENTS.md 规则 12） */
+html#ariaRoot.is-software-renderer .a4-record.is-shelf-swap > img,
+html#ariaRoot.is-software-renderer .a4-record.is-shelf-swap > .a4-record-print,
+html#ariaRoot.is-software-renderer .a4-record-copy.is-meta-swap,
+html#ariaRoot body.perf-low .a4-record.is-shelf-swap > img,
+html#ariaRoot body.perf-low .a4-record.is-shelf-swap > .a4-record-print,
+html#ariaRoot body.perf-low .a4-record-copy.is-meta-swap,
+html#ariaRoot body.perf-minimal .a4-record.is-shelf-swap > img,
+html#ariaRoot body.perf-minimal .a4-record.is-shelf-swap > .a4-record-print,
+html#ariaRoot body.perf-minimal .a4-record-copy.is-meta-swap,
+html#ariaRoot.aria-reduced-motion .a4-record.is-shelf-swap > img,
+html#ariaRoot.aria-reduced-motion .a4-record.is-shelf-swap > .a4-record-print,
+html#ariaRoot.aria-reduced-motion .a4-record-copy.is-meta-swap {
+    animation: none !important;
+    transform: none !important;
+}
+html#ariaRoot body.perf-minimal .a4-record-tab-ink,
+html#ariaRoot.aria-reduced-motion .a4-record-tab-ink {
+    transition: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+    .a4-record.is-shelf-swap > img,
+    .a4-record.is-shelf-swap > .a4-record-print,
+    .a4-record-copy.is-meta-swap,
+    .a4-record-underlay::after {
+        animation: none !important;
+        transform: none !important;
+    }
+    .a4-record-tab-ink {
+        transition: none !important;
+    }
+}
+.a4-record-eyebrow {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    margin-bottom: 6px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: color-mix(in srgb, currentColor 7%, transparent);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    opacity: 0.82;
+}
+.a4-record-eyebrow[hidden] { display: none; }
+.a4-record-dot {
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--accent);
+    animation: none;
+    contain: layout style;
+}
+body.aria-ws-playing #ariaHomeOverlay.visible .a4-record-dot:not([hidden]) {
+    animation: a4PulseDot 1.6s ease-in-out infinite;
+}
+.a4-record-dot[hidden] { display: none; }
+@keyframes a4PulseDot {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.45; transform: scale(0.75); }
+}
+.a4-record-prog {
+    display: inline-block;
+    width: 36px;
+    height: 3px;
+    border-radius: 999px;
+    background: color-mix(in srgb, currentColor 18%, transparent);
+    overflow: hidden;
+}
+.a4-record-prog[hidden] { display: none; }
+.a4-record-prog i {
+    display: block;
+    height: 100%;
+    width: 0%;
+    border-radius: 999px;
+    background: var(--accent);
+}
+.a4-record-info > button:disabled {
+    opacity: 0.22;
+    cursor: default;
+    pointer-events: none;
+}
+.a4-record img, .a4-record-print, .a4-record::after {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    pointer-events: none;
+}
+.a4-record::after {
+    content: "";
+    border-radius: inherit;
+    box-shadow: inset 0 0 0 1px #ffffff24;
+    background: rgb(6 9 17 / var(--shade));
+    transition: background-color var(--t-base);
+}
+.a4-record:is(:hover,:focus-visible)::after { background-color: transparent; }
+.a4-record[data-offset^="-"] { --side: -1; }
+.a4-record[data-offset$="1"] { --spread: 94%; --turn: 38deg; --scale: .78; --shade: .16; z-index: 3; }
+.a4-record[data-offset$="2"] { --spread: 149%; --turn: 48deg; --scale: .64; --shade: .30; z-index: 2; }
+.a4-record[data-offset$="3"] { --spread: 188%; --turn: 55deg; --scale: .54; --shade: .45; z-index: 1; }
+.a4-record[data-offset]:not([data-offset="0"]) {
+    --x: calc(var(--side, 1) * var(--spread));
+    --angle: calc(var(--side, 1) * var(--turn));
+}
+.a4-record-print {
+    display: block;
+    box-sizing: border-box;
+    text-align: left;
+    padding: 7%;
+    color: #fff6dc;
+    font: italic 500 calc(var(--size) * .097)/1.05 Georgia, serif;
+    overflow-wrap: anywhere;
+    background: linear-gradient(var(--tilt), hsl(calc(var(--ink) + 38) 65% 61%), hsl(var(--ink) 40% 23%) 86%);
+}
+.a4-record-print::before {
+    content: "";
+    position: absolute;
+    inset: 32% -20% -30% 7%;
+    transform: rotate(var(--tilt));
+    background: repeating-radial-gradient(ellipse closest-side, #fff3cf 0 1.3%, transparent 1.55% 4.8%);
+    border-radius: 50%;
+}
+.is-empty .a4-record-print {
+    font: italic 500 calc(var(--size) * .22)/1 Georgia, serif;
+    letter-spacing: -.07em;
+    background: linear-gradient(150deg,#153d48 15%,#478a82 54%,#ef995d 87%);
+}
+.is-empty .a4-record-print::before { inset: 34% -55% -22% -40%; transform: rotate(-24deg); }
+.a4-record-info {
+    display: grid;
+    grid-template-columns: 40px minmax(0, 1fr) 40px;
+    align-items: center;
+    width: min(90%, max(460px, var(--size) * 1.36));
+    justify-self: center;
+    text-align: center;
+}
+.a4-record-info > button {
+    display: grid;
+    place-items: center;
+    height: 40px;
+    opacity: .68;
+    border-radius: 50%;
+    transition: background-color var(--t-fast), opacity var(--t-fast);
+}
+.a4-record-info > button:hover { background: color-mix(in srgb, currentColor 10%, transparent); opacity: 1; }
+.a4-record-info [data-hm-act=prev] svg { transform: rotate(180deg); }
+.is-single .a4-record-info > button { visibility: hidden; }
+.a4-record-copy h2, .a4-record-credit > * {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.a4-record-copy h2 {
+    margin: 0;
+    font-size: clamp(22px, min(4cqw, 5.2cqh), 42px);
+    letter-spacing: -.025em;
+    line-height: 1.25;
+    font-weight: 700;
+}
+.a4-record-credit {
+    display: flex;
+    align-items: baseline;
+    justify-content: center;
+    margin-top: 6px;
+    font-size: clamp(13px, 2.4cqh, 18px);
+    line-height: 1.45;
+}
+.a4-record-credit button:not([hidden]) + span:not(:empty)::before { content: "·"; margin: 0 .62em; }
+.a4-record-credit span { opacity: .63; }
+.a4-record-credit button:hover { text-decoration: underline; text-underline-offset: 3px; }
+.a4-record-actions {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 20px;
+    grid-column: 1 / -1;
+    margin-top: clamp(14px, 3.2cqh, 32px);
+    font-size: 14px;
+}
+.a4-record-actions [data-hm-act=resume] {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 9px;
+    min-height: clamp(36px, 6.4cqh, 48px);
+    padding: 0 26px;
+    border-radius: 30px;
+    color: var(--md-sys-color-on-primary, #0a1716);
+    background: var(--accent);
+    font-weight: 650;
+    transition: transform var(--t-base);
+}
+.a4-record-actions button:hover { transform: translateY(-2px); }
+#a4HomeTime { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+@container (max-width: 660px) {
+    .a4-record-room { --size: min(58cqw, 48cqh); }
+    .a4-record-nav [data-hm-act=all] { display: none; }
+}
+@container (max-height: 440px) {
+    .a4-record-room { --size: min(48cqw, 175px); padding-block: 8px 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .a4-record-room, .a4-record-stage .a4-record, .a4-record::after, .a4-record-actions button { transition: none; }
+}
+
+#ariaLibraryContent { container-type: inline-size; }
+.a4-media-cover.is-placeholder {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--md-sys-color-on-surface-variant, rgba(255, 255, 255, 0.5));
+}
+#ariaLibraryContent :is(.a4-media-card, .a4-artist-card) {
+    padding: 0;
+    border: none;
+    background: transparent;
+    min-width: 0;
+    scroll-snap-align: start;
+    transform: none;
+}
+#ariaLibraryContent .a4-media-cover {
+    border-radius: 14px;
+    box-shadow: var(--md-elev-1, 0 6px 18px rgba(0, 0, 0, 0.22));
+    background: var(--md-sys-color-surface-container-high, linear-gradient(145deg, rgba(var(--aria-accent-rgb, 104, 199, 159), 0.24), rgba(128, 128, 128, 0.14)));
+    transition: transform 0.24s var(--e-enter-soft), box-shadow 0.24s var(--e-enter-soft);
+}
+#ariaLibraryContent .a4-media-card:hover .a4-media-cover {
+    transform: translateY(-2px);
+    box-shadow: var(--md-elev-2, 0 10px 24px rgba(0, 0, 0, 0.3));
+}
+#ariaLibraryContent .a4-media-name { display: block; font-size: 14px; font-weight: 600; margin-top: 10px; }
+#ariaLibraryContent .a4-media-sub { display: block; max-width: 100%; font-size: 12.5px; margin-top: 3px; }
+.a4-studio-grid { grid-template-columns: repeat(auto-fill,minmax(min(270px,100%),1fr)); gap: 22px 18px; }
+.a4-studio-thumb { padding: 0; height: auto; aspect-ratio: 16 / 9; }
+.a4-preview-open { position: absolute; inset: 0; cursor: pointer; padding: 0; border: 0; background: transparent; }
+.a4-preview-open:focus-visible { outline-offset: -4px; outline: 3px solid var(--aria-accent); }
+.a4-studio-thumb img { opacity: 1; }
+.a4-studio-thumb .is-live { margin: 10px; pointer-events: none; }
+.a4-studio-card-body { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 3px 8px; align-items: center; }
+.a4-studio-card-desc { grid-column: 1/-1; }
+.a4-studio-card-title { font-size: 16px; }
+.a4-studio-card:hover .a4-studio-card-body button { border-color: var(--md-sys-color-primary,var(--aria-accent)); }
+.a4-mode-picker.a4-accordion { border-top: none; padding-top: 0; }
+.a4-mode-picker-trigger {
+    width: calc(100% + 8px);
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 4px;
+    margin: -4px;
+    border: none;
+    border-radius: 14px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color 160ms ease;
+}
+.a4-mode-picker-trigger:hover { background: rgba(128, 128, 128, 0.09); }
+.a4-mode-picker-trigger img { width: 38%; aspect-ratio: 16/9; border-radius: 10px; object-fit: cover; flex-shrink: 0; }
+.a4-mode-picker-meta { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.a4-mode-picker-meta strong { font-size: 14px; font-weight: 600; line-height: 1.25; }
+.a4-mode-picker-meta small { display: block; margin-top: 4px; font-size: 12px; opacity: 0.7; }
+.a4-mode-picker .a4-accordion-chev { margin-right: 4px; }
+.a4-mode-picker .a4-pill-row { margin: 12px 0 8px; }
+.a4-mode-grid-mini { max-height: min(32vh,280px); overflow-y: auto; gap: 4px; padding-bottom: 2px; }
+.a4-panel-head { gap: 6px; padding: 12px 12px 10px; }
+.a4-panel-tabs { gap: 2px; }
+.a4-panel-tab { padding: 7px 6px; flex: 1 0 auto; }
+.a4-panel-body { overscroll-behavior: contain; }
+.a4-queue-item { contain: layout style; }
+@media (max-width: 410px) {
+    .a4-panel-head { flex-wrap: wrap-reverse; }
+    .a4-panel-tabs { min-width: 100%; }
+}
+#ariaLibraryContent button.a4-media-card { font: inherit; color: inherit; text-align:left; }
+#ariaLibraryContent button.a4-media-card:hover img { opacity:.86; }
+.aria-ws-now-left.is-empty .aria-ws-now-sub,
+#ariaWsNowLeft:has(#ariaWsNowLyric:empty) :is(.aria-ws-now-lyric-wrap,.aria-ws-now-sep) { display: none; }
+@media (min-width:821px) {
+    html#ariaRoot body.aria-hub-open #ariaWsRail .aria-ws-rail-scroll { gap: 7px; scrollbar-width: none !important; -ms-overflow-style: none; }
+    html#ariaRoot body.aria-hub-open #ariaWsRail .aria-ws-rail-scroll::-webkit-scrollbar { width: 0 !important; height: 0 !important; display: none !important; }
+    html#ariaRoot body.aria-hub-open #ariaWsRail .aria-ws-rail-group { gap: 1px; }
+    html#ariaRoot body.aria-hub-open #ariaWsRail .aria-ws-rail-item { height: clamp(32px,4.15vh,40px); }
+}
+@media (min-width:821px) and (max-width:1160px) {
+    html#ariaRoot body.aria-hub-open #ariaWsBottomBar .aria-ws-bottom-inner {
+        grid-template-columns: minmax(0,1fr) minmax(164px,28vw) auto !important;
+        gap: 8px !important;
+    }
+    html#ariaRoot body.aria-hub-open #ariaWsBottomBar .aria-ws-vol-slider { display: none !important; }
+    #ariaWsBottomBar :is(.aria-ws-now-lyric-wrap,.aria-ws-now-sep) { display:none; }
+}
+#ariaLibraryContent .a4-hub-scroll { gap: 18px; padding: 30px clamp(18px,3.6cqw,60px); }
+#ariaLibraryContent .a4-studio-toolbar { border-bottom: 1px solid color-mix(in srgb,currentColor 10%,transparent); padding-bottom: 10px; }
+.a4-library-tabs { display:flex; gap: clamp(10px,2cqw,26px); flex-wrap: wrap; }
+.a4-library-tabs .a4-pill {
+    padding: 8px 0;
+    border: none;
+    background:none;
+    color: inherit;
+    font-size: 15px;
+    opacity: .65;
+    border-radius:0;
+}
+.a4-library-tabs .a4-pill.active,.a4-library-tabs .a4-pill:hover { opacity:1; }
+.a4-library-tabs .a4-pill.active { box-shadow: inset 0 -2px currentColor; font-weight: 650; }
+#a4ImportStatus:empty { display:none; }
+#a4ImportStatus { font-size:13px; overflow-wrap:anywhere; }
+#ariaLibraryContent .a4-lib-table { gap:0; }
+#ariaLibraryContent .a4-lib-row {
+    background:transparent;
+    padding: 8px 10px;
+    gap: 14px;
+    border: 0;
+    border-radius: 8px;
+}
+#ariaLibraryContent .a4-lib-row:is(:hover,:focus-within) { background:color-mix(in srgb,currentColor 7%,transparent); }
+.a4-lib-row .a4-queue-title { font-size: 14px; font-weight:550; }
+.a4-lib-row .a4-queue-artist { font-size: 12px; margin-top: 4px; }
+.a4-lib-row .a4-queue-cover { height:44px; width:44px; border-radius:6px; }
+button.a4-lib-idx { background:transparent; padding:0; border:none; cursor:pointer; }
+button.a4-lib-idx svg,.a4-lib-row:is(:hover,:focus-within) button.a4-lib-idx span { display:none; }
+.a4-lib-row:is(:hover,:focus-within) button.a4-lib-idx svg { display:inline; }
+.a4-lib-row-acts { order:1; }
+.a4-lib-row .a4-val { order:2; width:48px; }
+@media (hover:hover) {
+    .a4-lib-row:not(:hover,:focus-within) .a4-lib-row-acts { opacity:0; }
+}
+.a4-collection { display:flex; align-items:center; gap: 20px; }
+.a4-collection h2 { margin:0 0 6px; overflow-wrap:anywhere; }
+.a4-collection img { width:90px; height:90px; object-fit: cover; border-radius:8px; }
+.a4-collection span { opacity:.65; font-size:14px; }
+@container (max-width:560px) {
+    #ariaLibraryContent .a4-lib-row { gap: 7px; padding:7px 0; }
+    .a4-lib-row .a4-val { display:none; }
+    .a4-lib-row .a4-lib-row-acts { gap:0; }
+    .a4-lib-row-acts .a4-icon-btn { width:28px; }
+    .a4-collection img { width:58px; height:58px; }
+}
+
+/* ==================== AI 全域歌词导演卡片 ==================== */
+.a4-director-card { display:flex; flex-direction:column; gap:10px; }
+.a4-dir-badge {
+    display:inline-flex; align-items:center; margin-left:6px; padding:1px 7px;
+    border-radius:999px; font-size:11px; font-weight:500;
+    background:color-mix(in srgb, currentColor 10%, transparent);
+    color:inherit; opacity:.82;
+}
+.a4-dir-badge.is-applied { background:color-mix(in srgb, var(--aria-accent, #68c79f) 22%, transparent); color:var(--aria-accent, #68c79f); opacity:1; }
+.a4-dir-badge.is-waiting_gap { background:rgba(245,158,11,.18); color:#f59e0b; opacity:1; }
+.a4-dir-badge.is-error { background:rgba(239,68,68,.18); color:#f87171; opacity:1; }
+.a4-dir-error { font-size:12px; color:#f87171; padding:6px 9px; border-radius:8px; background:rgba(239,68,68,.1); overflow-wrap:anywhere; }
+.a4-dir-plan { padding:8px 10px; border-radius:10px; background:color-mix(in srgb, currentColor 6%, transparent); display:flex; flex-direction:column; gap:4px; }
+.a4-dir-plan-head { display:flex; align-items:center; gap:6px; flex-wrap:wrap; font-size:13px; }
+.a4-dir-tag { font-size:10px; padding:1px 6px; border-radius:999px; background:color-mix(in srgb, var(--aria-accent, #68c79f) 18%, transparent); color:var(--aria-accent, #68c79f); }
+.a4-dir-reason, .a4-dir-summary { font-size:12px; line-height:1.45; opacity:.82; }
+.a4-dir-brief { display:flex; flex-direction:column; gap:6px; }
+.a4-dir-tags { display:flex; flex-wrap:wrap; gap:4px; }
+.a4-dir-tags span { font-size:10px; padding:1px 7px; border-radius:999px; background:color-mix(in srgb, currentColor 8%, transparent); opacity:.78; }
+.a4-dir-axes { display:grid; grid-template-columns:repeat(5, minmax(0, 1fr)); gap:6px; }
+.a4-dir-axis { display:flex; flex-direction:column; gap:3px; font-size:10px; opacity:.8; }
+.a4-dir-axis b { font-weight:600; font-variant-numeric:tabular-nums; }
+.a4-dir-axis-track { height:4px; border-radius:999px; background:color-mix(in srgb, currentColor 12%, transparent); overflow:hidden; }
+.a4-dir-axis-track i { display:block; height:100%; border-radius:inherit; background:var(--aria-accent, #68c79f); }
+.a4-dir-cands { display:flex; flex-wrap:wrap; gap:6px; }
+.a4-dir-cands .a4-pill small { opacity:.68; font-variant-numeric:tabular-nums; }
+.a4-dir-accordion { border-top:1px solid color-mix(in srgb, currentColor 10%, transparent); padding-top:6px; }
+.a4-dir-body-pad { padding-top:8px; display:flex; flex-direction:column; gap:10px; }
+.a4-dir-opts { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:8px 10px; }
+.a4-dir-check {
+    position:relative;
+    display:inline-flex;
+    align-items:center;
+    gap:7px;
+    font-size:12px;
+    line-height:1.35;
+    opacity:.92;
+    cursor:pointer;
+    user-select:none;
+    padding:2px 0;
+}
+.a4-dir-check input[type="checkbox"] {
+    position:absolute;
+    opacity:0;
+    width:16px;
+    height:16px;
+    margin:0;
+    pointer-events:none;
+}
+.a4-dir-check-box {
+    flex:0 0 16px;
+    width:16px;
+    height:16px;
+    border-radius:5px;
+    border:1.5px solid color-mix(in srgb, currentColor 28%, transparent);
+    background:color-mix(in srgb, currentColor 4%, transparent);
+    display:inline-flex;
+    align-items:center;
+    justify-content:center;
+    transition:background-color 160ms ease, border-color 160ms ease, transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.a4-dir-check-box::after {
+    content:"";
+    width:8px;
+    height:4.5px;
+    border-left:1.9px solid var(--md-sys-color-on-primary, #fff);
+    border-bottom:1.9px solid var(--md-sys-color-on-primary, #fff);
+    transform:translateY(-1px) rotate(-45deg) scale(0.4);
+    opacity:0;
+    transition:transform 180ms cubic-bezier(0.22, 1, 0.36, 1), opacity 140ms ease;
+}
+.a4-dir-check:hover .a4-dir-check-box { border-color:var(--md-sys-color-primary, var(--aria-accent, #68c79f)); }
+.a4-dir-check input[type="checkbox"]:checked + .a4-dir-check-box {
+    background:var(--md-sys-color-primary, var(--aria-accent, #68c79f));
+    border-color:var(--md-sys-color-primary, var(--aria-accent, #68c79f));
+}
+.a4-dir-check input[type="checkbox"]:checked + .a4-dir-check-box::after {
+    transform:translateY(-1px) rotate(-45deg) scale(1);
+    opacity:1;
+}
+.a4-dir-check input[type="checkbox"]:focus-visible + .a4-dir-check-box {
+    outline:2px solid var(--md-sys-color-primary, var(--aria-accent, #68c79f));
+    outline-offset:2px;
+}
+.a4-dir-ep-summary {
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    gap:8px;
+    padding:7px 10px;
+    border-radius:12px;
+    background:color-mix(in srgb, currentColor 6%, transparent);
+}
+.a4-dir-ep-summary-text {
+    font-size:11.5px;
+    opacity:.78;
+    min-width:0;
+    overflow:hidden;
+    text-overflow:ellipsis;
+    white-space:nowrap;
+}
+.a4-dir-ep-summary .a4-pill { flex-shrink:0; font-size:11.5px; padding:4px 10px; }
+.a4-dir-ep-accordion { border-top:none; padding-top:0; }
+.a4-dir-ep { display:flex; flex-direction:column; gap:9px; padding-top:10px; }
+.a4-dir-field { display:flex; flex-direction:column; gap:4px; }
+.a4-dir-field label { font-size:11.5px; font-weight:600; opacity:.74; }
+.a4-dir-field .a4-dd { width:100%; max-width:none; }
+.a4-dir-field .a4-input { width:100%; box-sizing:border-box; padding:8px 12px; border-radius:12px; font-size:12.5px; }
+.a4-dir-think-row {
+    display:flex;
+    align-items:center;
+    gap:8px;
+}
+.a4-dir-think-row .a4-ctrl-label {
+    font-size:12px;
+    font-weight:600;
+    white-space:nowrap;
+    flex-shrink:0;
+}
+.a4-dir-think-row .a4-dd {
+    flex:1 1 auto;
+    max-width:none;
+    min-width:0;
+}
+.a4-dir-think-row .a4-pill { flex-shrink:0; }
+.a4-dir-global-hint {
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    gap:10px;
+    padding:9px 12px;
+    border-radius:12px;
+    background:color-mix(in srgb, currentColor 6%, transparent);
+    font-size:12px;
+    opacity:.88;
+}
+.a4-dir-global-hint span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.a4-dir-global-hint .a4-pill { flex-shrink:0; }
+.a4-dir-test { font-size:12px; opacity:.88; margin-top:6px; }
+.a4-dir-test.ok { color:var(--aria-accent, #68c79f); }
+.a4-dir-test.err { color:#f87171; }
+.a4-dir-taste { font-size:11px; opacity:.78; line-height:1.45; }
+
+/* AI 全域导演独立设置弹窗 */
+.a4-dir-modal-overlay {
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    padding:20px;
+    z-index:100120;
+}
+.a4-dir-modal {
+    width:min(480px, 100%);
+    max-height:min(84vh, 720px);
+    display:flex;
+    flex-direction:column;
+    border-radius:24px;
+    background:var(--md-sys-color-surface-container-low, rgba(22, 26, 36, 0.94));
+    border:1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.14));
+    color:var(--md-sys-color-on-surface, rgba(255, 255, 255, 0.94));
+    box-shadow:0 28px 70px rgba(0, 0, 0, 0.42);
+    backdrop-filter:blur(28px) saturate(160%);
+    -webkit-backdrop-filter:blur(28px) saturate(160%);
+    overflow:hidden;
+    transform:translateY(12px) scale(0.97);
+    opacity:0;
+    transition:transform 260ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease;
+}
+.a4-dir-modal-overlay.visible .a4-dir-modal { transform:translateY(0) scale(1); opacity:1; }
+.a4-dir-modal-head {
+    display:flex;
+    align-items:flex-start;
+    justify-content:space-between;
+    gap:12px;
+    padding:18px 20px 14px;
+    border-bottom:1px solid color-mix(in srgb, currentColor 9%, transparent);
+}
+.a4-dir-modal-title { margin:0; font-size:16px; font-weight:700; line-height:1.3; }
+.a4-dir-modal-sub { margin:4px 0 0; font-size:12px; opacity:.72; line-height:1.45; }
+.a4-dir-modal-close {
+    flex:0 0 32px;
+    width:32px;
+    height:32px;
+    border:none;
+    border-radius:999px;
+    background:color-mix(in srgb, currentColor 8%, transparent);
+    color:inherit;
+    display:inline-flex;
+    align-items:center;
+    justify-content:center;
+    cursor:pointer;
+    transition:background-color 160ms ease;
+}
+.a4-dir-modal-close:hover { background:color-mix(in srgb, currentColor 16%, transparent); }
+.a4-dir-modal-body {
+    padding:16px 20px;
+    overflow-y:auto;
+    display:flex;
+    flex-direction:column;
+    gap:14px;
+}
+.a4-dir-modal-sec {
+    padding:12px 14px;
+    border-radius:16px;
+    background:color-mix(in srgb, currentColor 5%, transparent);
+    border:1px solid color-mix(in srgb, currentColor 8%, transparent);
+    display:flex;
+    flex-direction:column;
+    gap:10px;
+}
+.a4-dir-modal-label-row {
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    gap:8px;
+}
+.a4-dir-modal-sec-title { font-size:12.5px; font-weight:600; opacity:.88; }
+.a4-dir-source-switch { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:6px; }
+.a4-dir-source-switch .a4-pill { justify-content:center; text-align:center; padding:7px 10px; }
+.a4-dir-modal-foot {
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    gap:10px;
+    padding:12px 20px 16px;
+    border-top:1px solid color-mix(in srgb, currentColor 9%, transparent);
+}
+
+/* ==================== 6. 右侧控制面板进阶控件、本地逐字解析进度条 & 浅色原生适配 ==================== */
+.a4-pill-grid-2 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+}
+.a4-pill-grid-2 > .a4-pill {
+    text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.a4-pill:disabled {
+    opacity: 0.46;
+    cursor: not-allowed;
+    transform: none !important;
+}
+
+/* 歌词页签解析中底部细进度指示 */
+.a4-panel-tab.is-aligning::after {
+    content: '';
+    position: absolute;
+    left: 10px;
+    right: 10px;
+    bottom: 2px;
+    height: 2px;
+    border-radius: 999px;
+    background: linear-gradient(
+        90deg,
+        var(--md-sys-color-primary, var(--aria-accent, #68c79f)) var(--a4-align-pct, 12%),
+        rgba(255, 255, 255, 0.16) var(--a4-align-pct, 12%)
+    );
+    pointer-events: none;
+}
+
+/* 右下角控制面板触发钮在后台解析逐字时显示柔和进度底线（严禁覆盖 position: fixed！） */
+#playlistManagerToggle[data-align-busy] {
+    overflow: hidden;
+}
+#playlistManagerToggle[data-align-busy]::after {
+    content: '';
+    position: absolute;
+    left: 8px;
+    right: 8px;
+    bottom: 3px;
+    height: 2.5px;
+    border-radius: 999px;
+    background: linear-gradient(
+        90deg,
+        var(--md-sys-color-primary, var(--aria-accent, #68c79f)) var(--a4-align-pct, 12%),
+        rgba(255, 255, 255, 0.2) var(--a4-align-pct, 12%)
+    );
+    pointer-events: none;
+}
+
+/* 本地逐字歌词解析卡片 + 醒目进度条 + 三阶段步进器 */
+.a4-align-card.is-busy {
+    border-color: color-mix(in srgb, var(--md-sys-color-primary, var(--aria-accent, #68c79f)) 52%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--md-sys-color-primary, var(--aria-accent, #68c79f)) 16%, transparent);
+}
+.a4-align-seg {
+    display: inline-flex;
+    align-items: center;
+    align-self: flex-start;
+    padding: 3px;
+    border-radius: 999px;
+    background: rgba(128, 128, 128, 0.16);
+    gap: 2px;
+}
+.a4-align-seg-btn {
+    border: none;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--md-sys-color-on-surface-variant, rgba(255, 255, 255, 0.72));
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 5px 11px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color 0.16s ease, color 0.16s ease;
+}
+.a4-align-seg-btn.active {
+    background: var(--md-sys-color-primary, var(--aria-accent, #68c79f));
+    color: var(--md-sys-color-on-primary, #0b1410);
+}
+.a4-align-prog {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 12px;
+    border-radius: 14px;
+    background: color-mix(in srgb, var(--md-sys-color-primary, var(--aria-accent, #68c79f)) 9%, rgba(255, 255, 255, 0.04));
+    border: 1px solid color-mix(in srgb, var(--md-sys-color-primary, var(--aria-accent, #68c79f)) 28%, transparent);
+}
+.a4-align-prog-head {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+}
+.a4-align-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    background: var(--md-sys-color-primary, var(--aria-accent, #68c79f));
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--md-sys-color-primary, var(--aria-accent, #68c79f)) 55%, transparent);
+    animation: a4AlignDotPulse 1.5s ease-in-out infinite;
+}
+.a4-align-prog-txt {
+    flex: 1;
+    min-width: 0;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--md-sys-color-on-surface, rgba(255, 255, 255, 0.94));
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.a4-align-pct {
+    flex-shrink: 0;
+    font-size: 12px;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    color: var(--md-sys-color-primary, var(--aria-accent, #68c79f));
+}
+.a4-align-prog-track {
+    position: relative;
+    width: 100%;
+    height: 9px;
+    border-radius: 999px;
+    background: rgba(128, 128, 128, 0.24);
+    overflow: hidden;
+}
+.a4-align-prog-fill {
+    position: relative;
+    height: 100%;
+    min-width: 6%;
+    border-radius: 999px;
+    background: linear-gradient(
+        90deg,
+        color-mix(in srgb, var(--md-sys-color-primary, var(--aria-accent, #68c79f)) 82%, #ffffff),
+        var(--md-sys-color-primary, var(--aria-accent, #68c79f))
+    );
+    box-shadow: 0 0 12px color-mix(in srgb, var(--md-sys-color-primary, var(--aria-accent, #68c79f)) 46%, transparent);
+    transition: width 260ms cubic-bezier(0.22, 1, 0.36, 1);
+    overflow: hidden;
+}
+.a4-align-prog-fill::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+        110deg,
+        transparent 0%,
+        rgba(255, 255, 255, 0.38) 45%,
+        transparent 90%
+    );
+    transform: translateX(-100%);
+    animation: a4AlignShimmer 1.6s linear infinite;
+}
+.a4-align-prog.is-indeterminate .a4-align-prog-fill {
+    min-width: 34%;
+    animation: a4AlignIndeterminate 1.5s ease-in-out infinite;
+}
+.a4-align-steps {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+}
+.a4-align-step {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    font-size: 10.5px;
+    font-weight: 600;
+    padding: 3px 6px;
+    border-radius: 999px;
+    background: rgba(128, 128, 128, 0.14);
+    color: var(--md-sys-color-on-surface-variant, rgba(255, 255, 255, 0.56));
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.a4-align-step.is-active {
+    background: var(--md-sys-color-primary, var(--aria-accent, #68c79f));
+    color: var(--md-sys-color-on-primary, #0b1410);
+    font-weight: 700;
+}
+.a4-align-step.is-done {
+    background: color-mix(in srgb, var(--md-sys-color-primary, var(--aria-accent, #68c79f)) 16%, transparent);
+    color: var(--md-sys-color-primary, var(--aria-accent, #68c79f));
+}
+@keyframes a4AlignDotPulse {
+    0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--md-sys-color-primary, var(--aria-accent, #68c79f)) 55%, transparent); }
+    50% { box-shadow: 0 0 0 5px transparent; }
+}
+@keyframes a4AlignShimmer {
+    to { transform: translateX(140%); }
+}
+@keyframes a4AlignIndeterminate {
+    0% { transform: translateX(-25%); }
+    50% { transform: translateX(185%); }
+    100% { transform: translateX(-25%); }
+}
+
+/* 自定义 10 段 EQ 竖向滑块（替代浏览器默认简陋样式） */
+.a4-eq-vrange {
+    -webkit-appearance: none;
+    appearance: none;
+    writing-mode: vertical-lr;
+    direction: rtl;
+    height: 92px;
+    width: 18px;
+    background: transparent;
+    cursor: pointer;
+}
+.a4-eq-vrange::-webkit-slider-runnable-track {
+    width: 6px;
+    border-radius: 999px;
+    background: rgba(128, 128, 128, 0.28);
+}
+.a4-eq-vrange::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 14px;
+    height: 14px;
+    margin-left: -4px;
+    border-radius: 50%;
+    background: var(--md-sys-color-primary, var(--aria-accent, #68c79f));
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.34), 0 0 0 2px rgba(255, 255, 255, 0.18);
+    transition: transform 0.12s ease;
+}
+.a4-eq-vrange::-webkit-slider-thumb:hover {
+    transform: scale(1.16);
+}
+.a4-eq-vrange::-moz-range-track {
+    width: 6px;
+    border-radius: 999px;
+    background: rgba(128, 128, 128, 0.28);
+}
+.a4-eq-vrange::-moz-range-thumb {
+    width: 14px;
+    height: 14px;
+    border: none;
+    border-radius: 50%;
+    background: var(--md-sys-color-primary, var(--aria-accent, #68c79f));
+}
+
+/* 原生外观深色模式兜底（避免 --aria-glass-bg 的浅白透明叠加在亮封面上发白） */
+html#ariaRoot:not([data-aria-mod-id]):not([data-aria-mod-mode="light"]) #ariaStagePanel.a4-stage-panel {
+    background: var(--md-sys-color-surface-container-low, rgba(16, 20, 30, 0.86));
+    border-color: var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.16));
+    color: var(--md-sys-color-on-surface, rgba(246, 248, 252, 0.94));
+}
+html#ariaRoot:not([data-aria-mod-id]):not([data-aria-mod-mode="light"]) #ariaStagePanel .a4-card {
+    background: var(--md-sys-color-surface-container, rgba(255, 255, 255, 0.058));
+    border-color: var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.09));
+}
+/* 原生外观浅色模式兜底 */
+html#ariaRoot[data-aria-mod-mode="light"] #ariaStagePanel.a4-stage-panel {
+    background: var(--md-sys-color-surface-container-low, rgba(246, 247, 251, 0.9));
+    border-color: var(--md-sys-color-outline-variant, rgba(20, 24, 38, 0.12));
+    color: var(--md-sys-color-on-surface, rgba(20, 22, 30, 0.92));
+    box-shadow: 0 22px 54px rgba(18, 22, 34, 0.18), 0 4px 16px rgba(18, 22, 34, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.86);
+}
+html#ariaRoot[data-aria-mod-mode="light"] #ariaStagePanel .a4-card {
+    background: var(--md-sys-color-surface-container, rgba(255, 255, 255, 0.72));
+    border-color: var(--md-sys-color-outline-variant, rgba(20, 24, 38, 0.09));
+}
+html#ariaRoot[data-aria-mod-mode="light"] #ariaStagePanel .a4-align-prog-track {
+    background: rgba(20, 24, 38, 0.14);
+}
+html#ariaRoot[data-aria-mod-mode="light"] #ariaStagePanel .a4-align-step {
+    background: rgba(20, 24, 38, 0.08);
+    color: rgba(20, 24, 38, 0.62);
+}
+html#ariaRoot[data-aria-mod-mode="light"] #ariaStagePanel .a4-accordion-trigger,
+html#ariaRoot[data-aria-mod-mode="light"] #ariaStagePanel .a4-mode-picker-trigger {
+    color: var(--md-sys-color-on-surface, rgba(20, 22, 30, 0.88));
+}
+html#ariaRoot[data-aria-mod-mode="light"] .a4-dd-menu {
+    background: var(--md-sys-color-surface-container-high, rgba(248, 249, 252, 0.97));
+    border-color: var(--md-sys-color-outline-variant, rgba(20, 24, 38, 0.14));
+    box-shadow: 0 16px 38px rgba(18, 22, 34, 0.2), 0 2px 10px rgba(18, 22, 34, 0.08);
+}
+html#ariaRoot[data-aria-mod-mode="light"] .a4-dir-modal {
+    background: var(--md-sys-color-surface-container-low, rgba(246, 247, 251, 0.96));
+    border-color: var(--md-sys-color-outline-variant, rgba(20, 24, 38, 0.12));
+    color: var(--md-sys-color-on-surface, rgba(20, 22, 30, 0.92));
+    box-shadow: 0 24px 60px rgba(18, 22, 34, 0.22);
+}
+
+/* 低性能 / 软件渲染降级（严格锚定 html#ariaRoot） */
+html#ariaRoot.is-software-renderer #ariaStagePanel.a4-stage-panel,
+html#ariaRoot body.perf-low #ariaStagePanel.a4-stage-panel,
+html#ariaRoot body.perf-minimal #ariaStagePanel.a4-stage-panel,
+html#ariaRoot.is-software-renderer .a4-dir-modal,
+html#ariaRoot body.perf-low .a4-dir-modal,
+html#ariaRoot body.perf-minimal .a4-dir-modal {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+}
+html#ariaRoot.is-software-renderer .a4-align-prog-fill::after,
+html#ariaRoot body.perf-minimal .a4-align-prog-fill::after,
+html#ariaRoot.is-software-renderer .a4-align-dot,
+html#ariaRoot body.perf-minimal .a4-align-dot {
+    animation: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+    .a4-accordion-body,
+    .a4-accordion-inner,
+    .a4-accordion-chev,
+    .a4-dir-modal,
+    .a4-dir-check-box,
+    .a4-dir-check-box::after {
+        transition: none !important;
+    }
+    .a4-align-dot,
+    .a4-align-prog-fill::after,
+    .a4-align-prog.is-indeterminate .a4-align-prog-fill {
+        animation: none !important;
+    }
+}

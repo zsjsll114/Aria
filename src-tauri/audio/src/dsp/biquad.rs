@@ -58,12 +58,13 @@ fn clamp_freq(freq: f64, sample_rate: f64) -> f64 {
 
 /// 设计一个双二阶段。`gain_db` 为 0 且类型是 peaking/shelf 时返回严格直通。
 pub fn design(kind: FilterKind, freq: f64, q: f64, gain_db: f64, sample_rate: f64) -> Coefficients {
-    if gain_db.abs() < 1e-9 && kind != FilterKind::Peaking {
-        /* shelf 在 0dB 时理论上也是直通，但浮点会算出 b0=1.0000000000000002 这类值，
-           显式短路既省计算也避免任何残留色染。 */
-        return Coefficients::PASS;
-    }
-    if kind == FilterKind::Peaking && gain_db.abs() < 1e-9 {
+    if !(3.0..=crate::MAX_SAMPLE_RATE as f64).contains(&sample_rate)
+        || !freq.is_finite()
+        || !q.is_finite()
+        || !gain_db.is_finite()
+        || gain_db.abs() < 1e-9
+        || gain_db.abs() > 120.0
+    {
         return Coefficients::PASS;
     }
 
@@ -113,12 +114,18 @@ pub fn design(kind: FilterKind, freq: f64, q: f64, gain_db: f64, sample_rate: f6
         }
     };
 
-    Coefficients {
+    let c = Coefficients {
         b0: b0 / a0,
         b1: b1 / a0,
         b2: b2 / a0,
         a1: a1 / a0,
         a2: a2 / a0,
+    };
+    // Reject marginal poles if extreme Q or rounding defeats the design.
+    if c.a2.abs() < 1.0 && c.a1.abs() < 1.0 + c.a2 {
+        c
+    } else {
+        Coefficients::PASS
     }
 }
 
@@ -132,10 +139,32 @@ pub struct BiquadState {
 impl BiquadState {
     #[inline]
     pub fn process(&mut self, x: f64, c: &Coefficients) -> f64 {
+        if !x.is_finite() {
+            self.reset();
+            return 0.0;
+        }
+        if c.is_pass() {
+            self.reset();
+            return x;
+        }
         let y = c.b0 * x + self.z1;
         self.z1 = c.b1 * x - c.a1 * y + self.z2;
         self.z2 = c.b2 * x - c.a2 * y;
-        y
+        if !y.is_finite() || !self.z1.is_finite() || !self.z2.is_finite() {
+            self.reset();
+            return 0.0;
+        }
+        if self.z1.abs() < 1e-30 {
+            self.z1 = 0.0;
+        }
+        if self.z2.abs() < 1e-30 {
+            self.z2 = 0.0;
+        }
+        if y.is_subnormal() {
+            0.0
+        } else {
+            y
+        }
     }
 
     pub fn reset(&mut self) {
@@ -256,5 +285,21 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn malformed_design_or_sample_cannot_poison_history() {
+        for rate in [0., -1., 2., f64::NAN, f64::INFINITY, f64::MAX] {
+            assert!(design(FilterKind::LowShelf, 30., 1., 6., rate).is_pass());
+        }
+        for bad in [f64::NAN, f64::INFINITY, f64::MAX] {
+            assert!(design(FilterKind::Peaking, 30., 1., bad, 48000.).is_pass());
+        }
+        let mut st = BiquadState::default();
+        let c = design(FilterKind::Peaking, 1000., 1., 6., 48000.);
+        assert_eq!(st.process(f64::NAN, &c), 0.);
+        assert_eq!(st.process(f64::MAX, &c), 0.);
+        assert_eq!(st.process(f64::from_bits(1), &c), 0.);
+        assert_eq!(st.process(1., &c), c.b0);
     }
 }

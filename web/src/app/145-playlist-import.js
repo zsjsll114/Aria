@@ -427,7 +427,6 @@ async function importPlaylistFromUrl(url) {
                     importProgressWrap.style.display = 'flex';
                     importProgressFill.style.width = '0%';
                     importProgressText.textContent = '';
-                    let successCount = 0;
                     const startTime = Date.now();
                     for (let i = 0; i < tracks.length; i++) {
                         const t = tracks[i];
@@ -448,7 +447,6 @@ async function importPlaylistFromUrl(url) {
                             if (matched) {
                                 newPlaylist.songs.push(matched);
                                 if (!newPlaylist.cover && matched.cover) newPlaylist.cover = matched.cover;
-                                successCount++;
                             } else {
                                 /* 所有音源都没找到可用版本 */
                                 unmatched.push({ title: t.title, artist: t.artist, reason: 'no-match' });

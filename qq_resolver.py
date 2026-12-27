@@ -206,6 +206,9 @@ def validate_url(url, expect_dur=None, timeout=2.8):
             if is_short_trial:
                 return {'ok': False, 'ext': ext, 'dur': dur,
                         'err': f'trial({dur}s vs {expect_dur}s)'}
+            # FLAC 的采样总数是可靠时长；MP3 首帧估算对 VBR 不可靠，不能据此误杀。
+            if ext == 'flac' and abs(exp - dur) > max(6, exp * 0.035):
+                return {'ok': False, 'ext': ext, 'dur': dur, 'err': 'duration_mismatch'}
         # 无头部时长的兜底：整体码率过低视为试听/残片
         if total and expect_dur and not dur:
             kbps = total * 8.0 / max(float(expect_dur), 1.0) / 1000.0
@@ -350,7 +353,11 @@ def _p_official(mid, prefix, ext, label):
         'Referer': 'https://y.qq.com/', 'Origin': 'https://y.qq.com'})
     with urllib.request.urlopen(req, timeout=3.5) as r:
         j = json.loads(r.read().decode('utf-8'))
-    purl = ((((j.get('req_0') or {}).get('data') or {}).get('midurlinfo') or [{}])[0]).get('purl') or ''
+    rows = ((j.get('req_0') or {}).get('data') or {}).get('midurlinfo') or []
+    row = next((it for it in rows if str(it.get('songmid') or it.get('songMid') or '') == mid), None)
+    if not row and len(rows) == 1 and not (rows[0].get('songmid') or rows[0].get('songMid')):
+        row = rows[0]  # 兼容只返回一条且未回显 MID 的旧格式
+    purl = (row or {}).get('purl') or ''
     if not purl:
         raise _NotFoundError(f'official no purl ({prefix or "auto"})')
     u = purl if purl.startswith('http') else 'https://isure.stream.qqmusic.qq.com/' + purl.lstrip('/')
@@ -408,7 +415,7 @@ def stats():
 # 已失效链接导致"随机播放不了"。因此命中时间超过 _FRESH_AGE 的缓存先做一次
 # 2s 快速 Range 预检再返回，失败即弃缓存重新解析。
 
-_CACHE = OrderedDict()          # mid -> (expire_ts, fetched_ts, result_dict)
+_CACHE = OrderedDict()          # mid|quality -> (expire_ts, fetched_ts, result_dict)
 _CACHE_LOCK = threading.Lock()
 _CACHE_TTL = 900                # 15 分钟
 _CACHE_MAX = 256
@@ -429,6 +436,35 @@ def _probe_light(url, timeout=2.5):
 
 # ==================== 主流程 ====================
 
+_RESOLVE_INFLIGHT = {}  # cache_key -> {'event': Event, 'result': dict|None}
+_TOTAL_TIMEOUT = 4.8
+# 所有请求共用上限。慢源占满取链线程时，预检仍能独立完成。
+_FETCH_POOL = ThreadPoolExecutor(max_workers=12, thread_name_prefix='qq-fetch')
+_CHECK_POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix='qq-check')
+
+
+def _check_before(end, fn, *args):
+    """socket 超时不能限制整个读取过程。只在调用线程提交结果，超时后丢弃。"""
+    def run():
+        remaining = end - time.monotonic()
+        if remaining <= 0:
+            return None
+        if fn is _probe_light and remaining >= 2.5:
+            return fn(*args)
+        return fn(*args, timeout=min(2.8, remaining))
+
+    if time.monotonic() >= end:
+        return None
+    future = _CHECK_POOL.submit(run)
+    try:
+        done, _ = wait([future], timeout=max(0, end - time.monotonic()))
+        if done and time.monotonic() < end:
+            return future.result()
+        return None
+    finally:
+        future.cancel()
+
+
 def _race(tasks, expect_dur, deadline_s=3.5):
     """并发竞速：所有任务同时发，第一个通过预检的结果胜出。
     tasks: [(name, fn)]，fn() -> (url, quality_label)
@@ -436,28 +472,51 @@ def _race(tasks, expect_dur, deadline_s=3.5):
     tried = []
     winner = None
     trial_url = None
-    ex = ThreadPoolExecutor(max_workers=max(1, len(tasks)))
+    now = time.monotonic()
+    end = now + deadline_s
+    futs = {}
+
+    def fetch(fn):
+        if time.monotonic() >= end:
+            raise TimeoutError('deadline_exceeded')
+        return fn()
+
     try:
-        futs = {}
-        now = time.monotonic()
         for name, fn in tasks:
-            futs[ex.submit(fn)] = name
-        t_submit = {f: now for f in futs}
+            if time.monotonic() >= end:
+                break
+            futs[_FETCH_POOL.submit(fetch, fn)] = name
         pending = set(futs.keys())
-        end = now + deadline_s
         while pending and winner is None:
-            done, pending = wait(pending, timeout=max(0.05, end - time.monotonic()),
-                                 return_when=FIRST_COMPLETED)
-            if not done and time.monotonic() >= end:
+            remaining = end - time.monotonic()
+            if remaining <= 0:
+                break
+            done, pending = wait(pending, timeout=remaining, return_when=FIRST_COMPLETED)
+            if not done:
                 break
             for f in done:
                 name = futs[f]
-                ms = int((time.monotonic() - t_submit[f]) * 1000)
+                t_fetched = time.monotonic()
+                fetch_ms = int((t_fetched - now) * 1000)
+                if t_fetched >= end:
+                    tried.append({'provider': name, 'ok': False, 'ms': fetch_ms,
+                                  'fetch_ms': fetch_ms, 'validate_ms': 0, 'err': 'deadline_exceeded'})
+                    return None, tried, trial_url
                 try:
                     url, qlabel = f.result()
-                    chk = validate_url(url, expect_dur)
+                    t_val0 = time.monotonic()
+                    chk = _check_before(end, validate_url, url, expect_dur)
+                    finished = time.monotonic()
+                    validate_ms = int((finished - t_val0) * 1000)
+                    total_ms = fetch_ms + validate_ms
+                    if chk is None or finished >= end:
+                        tried.append({'provider': name, 'ok': False, 'ms': total_ms,
+                                      'fetch_ms': fetch_ms, 'validate_ms': validate_ms,
+                                      'err': 'deadline_exceeded'})
+                        return None, tried, trial_url
                     if chk['ok']:
-                        tried.append({'provider': name, 'ok': True, 'ms': ms,
+                        tried.append({'provider': name, 'ok': True, 'ms': total_ms,
+                                      'fetch_ms': fetch_ms, 'validate_ms': validate_ms,
                                       'quality': qlabel, 'ext': chk['ext']})
                         _health_record(name, True)
                         winner = {'url': url, 'provider': name.split(':')[0],
@@ -468,18 +527,22 @@ def _race(tasks, expect_dur, deadline_s=3.5):
                     if not trial_url and (err_s.startswith('trial(') or err_s.startswith('low_bitrate(')):
                         trial_url = url
                     _health_record(name, False, invalid=True)
-                    tried.append({'provider': name, 'ok': False, 'ms': ms,
+                    tried.append({'provider': name, 'ok': False, 'ms': total_ms,
+                                  'fetch_ms': fetch_ms, 'validate_ms': validate_ms,
                                   'err': f"invalid:{err_s}"})
                 except _NotFoundError as e:
                     # 业务无此音质档位（如 code=110001 / no purl）：接口本身健康，不拉黑该源
-                    tried.append({'provider': name, 'ok': False, 'ms': ms,
+                    tried.append({'provider': name, 'ok': False, 'ms': fetch_ms,
+                                  'fetch_ms': fetch_ms, 'validate_ms': 0,
                                   'err': str(e)[:80]})
                 except Exception as e:
                     _health_record(name, False)
-                    tried.append({'provider': name, 'ok': False, 'ms': ms,
+                    tried.append({'provider': name, 'ok': False, 'ms': fetch_ms,
+                                  'fetch_ms': fetch_ms, 'validate_ms': 0,
                                   'err': str(e)[:80]})
     finally:
-        ex.shutdown(wait=False, cancel_futures=True)
+        for future in futs:
+            future.cancel()
     return winner, tried, trial_url
 
 
@@ -531,12 +594,65 @@ def _plans_for(mid, quality):
     return [race_320, race_flac, race_master, race_128, race_m4a, tail_third]
 
 
+def _cached_result(res, freshened=False):
+    out = dict(res, cached=True)
+    if freshened:
+        out['freshened'] = True
+    out['tried'] = [{'provider': out.get('provider'), 'ok': True, 'ms': 0, 'cached': True}]
+    return out
+
+
+def _cached_link(cache_key, end):
+    """只在锁内取快照/提交；预检期间其他歌曲和强制刷新均可正常取链。"""
+    while True:
+        with _CACHE_LOCK:
+            if time.monotonic() >= end:
+                return None
+            hit = _CACHE.get(cache_key)
+            if not hit:
+                return None
+            expires, fetched, res = hit
+            now = time.time()
+            if expires <= now:
+                del _CACHE[cache_key]
+                return None
+            if now - fetched < _FRESH_AGE:
+                _CACHE.move_to_end(cache_key)
+                freshened = False
+                break
+
+        valid = _check_before(end, _probe_light, res.get('url'))
+        with _CACHE_LOCK:
+            if valid is None or time.monotonic() >= end:
+                return None
+            # 按记录身份而非 URL 比较：强刷即使返回同一地址也属于一条新记录。
+            if _CACHE.get(cache_key) is not hit:
+                continue
+            if not valid:
+                del _CACHE[cache_key]
+                return None
+            now = time.time()
+            _CACHE[cache_key] = (now + _CACHE_TTL, now, res)
+            _CACHE.move_to_end(cache_key)
+            freshened = True
+            break
+
+    return _cached_result(res, freshened)
+
+
+def _timeout(start, tried=None):
+    return {'ok': False, 'err': 'deadline_exceeded',
+            'elapsed_ms': int((time.monotonic() - start) * 1000), 'tried': tried or []}
+
+
 def resolve(mid, dur=None, quality=None, skip_cache=False):
     """主入口：为 mid 找一条可播直链。dur 为官方时长秒数（可选但强烈建议传）。
     quality 为用户播放音质偏好（可选）：master/atmos/hires/flac/320/128。
     skip_cache=True 时强制绕过缓存重新解析（前端播放失败重试用），成功后仍写回新缓存。
     缓存 key 含质量维度，不同音质互不污染。
     返回 {'ok':bool, 'url','provider','quality','ext','elapsed_ms','tried'|...}"""
+    start = time.monotonic()
+    end = start + _TOTAL_TIMEOUT
     mid = (mid or '').strip()
     if not re.fullmatch(r'[0-9A-Za-z]{10,16}', mid):
         return {'ok': False, 'err': 'invalid_mid'}
@@ -544,73 +660,91 @@ def resolve(mid, dur=None, quality=None, skip_cache=False):
     qkey = (quality or '').strip().lower() or 'auto'
     cache_key = f'{mid}|{qkey}'
 
+    inflight = None
+    is_owner = False
     if not skip_cache:
         with _CACHE_LOCK:
-            hit = _CACHE.get(cache_key)
-            if hit and hit[0] > time.time():
-                expire_ts, fetched_ts, res = hit
-                if time.time() - fetched_ts < _FRESH_AGE:
-                    # 新鲜命中：直接返回，秒回
-                    _CACHE.move_to_end(cache_key)
-                    out = dict(res)
-                    out['cached'] = True
-                    out['tried'] = [{'provider': out.get('provider'), 'ok': True, 'ms': 0, 'cached': True}]
-                    return out
-                # 较旧命中：快速预检，通过则续新返回；失败则弃缓存重新解析
-                if _probe_light(res.get('url')):
-                    with _CACHE_LOCK:
-                        _CACHE[cache_key] = (time.time() + _CACHE_TTL, time.time(), dict(res))
-                    out = dict(res)
-                    out['cached'] = True
-                    out['freshened'] = True
-                    out['tried'] = [{'provider': out.get('provider'), 'ok': True, 'ms': 0, 'cached': True}]
-                    return out
-                _CACHE.pop(cache_key, None)
-            elif hit:
-                _CACHE.pop(cache_key, None)
+            inflight = _RESOLVE_INFLIGHT.get(cache_key)
+            # 强刷可能已写入新记录，无需等待旧预检结束。
+            entry = _CACHE.get(cache_key)
+            now = time.time()
+            if time.monotonic() >= end:
+                return _timeout(start)
+            if entry and entry[0] > now and now - entry[1] < _FRESH_AGE:
+                _CACHE.move_to_end(cache_key)
+                return _cached_result(entry[2])
+            if inflight is None:
+                inflight = {'event': threading.Event(), 'result': None}
+                _RESOLVE_INFLIGHT[cache_key] = inflight
+                is_owner = True
+        if not is_owner:
+            remaining = end - time.monotonic()
+            if remaining <= 0 or not inflight['event'].wait(timeout=remaining):
+                return dict(_timeout(start), coalesced=True)
+            shared = inflight.get('result')
+            if time.monotonic() >= end or not isinstance(shared, dict):
+                return dict(_timeout(start), coalesced=True)
+            return dict(shared, coalesced=True)
 
-    t0 = time.time()
-    total_end = time.monotonic() + 4.8
+    try:
+        result = None if skip_cache else _cached_link(cache_key, end)
+        if result is None and time.monotonic() < end:
+            result = _resolve_uncached(mid, dur, quality, qkey, cache_key, skip_cache, start, end)
+        if result is None or time.monotonic() >= end:
+            result = _timeout(start, result and result.get('tried'))
+        if is_owner:
+            inflight['result'] = dict(result)
+        return result
+    finally:
+        if is_owner and inflight is not None:
+            with _CACHE_LOCK:
+                if _RESOLVE_INFLIGHT.get(cache_key) is inflight:
+                    _RESOLVE_INFLIGHT.pop(cache_key, None)
+                inflight['event'].set()
+
+
+def _resolve_uncached(mid, dur, quality, qkey, cache_key, skip_cache, t0, total_end):
     tried_all = []
     plans = _plans_for(mid, quality)
 
     winner = None
     trial_fallback = None
     for kind, items in plans:
-        remain = total_end - time.monotonic()
-        if remain <= 0.15:
+        if time.monotonic() >= total_end:
             break
         items = [(n, f) for n, f in items if _health_allow(n)]
         if not items:
             continue
-        if kind == 'race':
-            w, tr, t_url = _race(items, dur, deadline_s=min(3.2, remain))
+        groups = [items] if kind == 'race' else ([item] for item in items)
+        for group in groups:
+            now = time.monotonic()
+            round_end = min(total_end, now + (3.2 if kind == 'race' else 2.2))
+            if now >= round_end:
+                break
+            w, tr, t_url = _race(group, dur, deadline_s=round_end - now)
             tried_all.extend(tr)
+            if time.monotonic() >= round_end:
+                continue
             if t_url and not trial_fallback:
                 trial_fallback = t_url
             if w:
                 winner = w
                 break
-        else:
-            for name, fn in items:
-                rem2 = total_end - time.monotonic()
-                if rem2 <= 0.15:
-                    break
-                w, tr, t_url = _race([(name, fn)], dur, deadline_s=min(2.2, rem2))
-                tried_all.extend(tr)
-                if t_url and not trial_fallback:
-                    trial_fallback = t_url
-                if w:
-                    winner = w
-                    break
-            if winner:
-                break
+        if winner:
+            break
 
-    elapsed = int((time.time() - t0) * 1000)
+    elapsed = int((time.monotonic() - t0) * 1000)
     if winner:
         result = {'ok': True, **winner}
         with _CACHE_LOCK:
-            _CACHE[cache_key] = (time.time() + _CACHE_TTL, time.time(), dict(result))
+            if time.monotonic() >= total_end:
+                return _timeout(t0, tried_all)
+            # 旧预检未通过后重新取链期间，别用迟到的普通结果回写掉已完成的强刷。
+            now = time.time()
+            current = _CACHE.get(cache_key)
+            if skip_cache or not current or current[0] <= now:
+                _CACHE[cache_key] = (now + _CACHE_TTL, now, dict(result))
+                _CACHE.move_to_end(cache_key)
             while len(_CACHE) > _CACHE_MAX:
                 _CACHE.popitem(last=False)
         print(f"[QQResolve] OK {mid}(q={qkey}) <- {winner['provider']}({winner['quality']},{winner['ext']}) "

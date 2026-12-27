@@ -17,6 +17,7 @@ import { getPlaylists } from './130-playlists.js';
 import { loadPlaylistTrack } from './135-crossfade.js';
 import { localMusicManager } from './10-config-state.js';
 import { saveSettings } from './180-boot-config.js';
+import { rerankByFreshness } from '../utils/recencyWeight.js';
 import { getRecentHistory } from './258-rankings.js';
 import { loadStoredStats } from './256-listen-stats.js';
 import { registerAudioListener } from '../core/dualDeck.js';
@@ -250,7 +251,7 @@ async function collectLocalSeeds() {
             for (const s of (locals || []).slice(0, 30)) pushSeed({ ...s, source: s.source || 'local' });
         }
     } catch (e) { logCatch(TAG, e); }
-    return out.slice(0, 80);
+    return rerankByFreshness(out).slice(0, 80);
 }
 
 /* ==================== 3. 候选拉取与滚动缓冲队列管理 ==================== */

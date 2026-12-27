@@ -11,9 +11,10 @@
 //! 错误语义：解码中途遇到坏包（`DecodeError`）跳过继续，只有**结构性失败**
 //! （容器损坏 / IO 断开）才向上抛。在线流偶尔有坏帧，跳过是正确行为。
 
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 
-use symphonia::core::audio::SampleBuffer;
+use symphonia::core::audio::{SampleBuffer, SignalSpec};
 use symphonia::core::codecs::{Decoder as SymphoniaDecoder, DecoderOptions};
 use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo};
 use symphonia::core::io::{MediaSource, MediaSourceStream, MediaSourceStreamOptions};
@@ -72,11 +73,56 @@ pub struct Decoder {
     total_frames: Option<u64>,
     /// 解码器标识（诊断：确认走的是 mp3 还是 aac 分支）
     codec_name: String,
+    exact_length: bool,
+    frames_per_tick: f64,
+    seek_target: Option<u64>,
+    at_end: bool,
+    failed: bool,
+}
+
+fn interleave_buffer(
+    slot: &mut Option<SampleBuffer<f32>>,
+    frames: usize,
+    spec: SignalSpec,
+) -> Result<&mut SampleBuffer<f32>> {
+    // SampleBuffer capacity counts samples. Later packets may have more
+    // frames or channels than the packet that created the buffer.
+    let required = frames
+        .checked_mul(spec.channels.count())
+        .filter(|&n| (1..=16_777_216).contains(&n))
+        .ok_or_else(|| AudioError::SourceFailed("invalid PCM packet size".into()))?;
+    if slot.as_ref().is_some_and(|b| b.capacity() < required) {
+        *slot = None;
+    }
+    Ok(slot.get_or_insert_with(|| SampleBuffer::new(frames as u64, spec)))
 }
 
 impl Decoder {
     /// 打开一个音频源并完成探测。返回的 Decoder 已就绪，可以直接 `next_chunk`。
     pub fn open(stream: Box<dyn ByteStream>, hint_path: Option<&Path>) -> Result<Self> {
+        if stream.byte_len() == Some(0) {
+            return Err(AudioError::SourceFailed("empty audio stream".into()));
+        }
+        // Some malformed container headers trigger assertions in Symphonia.
+        catch_unwind(AssertUnwindSafe(|| Self::probe(stream, hint_path)))
+            .unwrap_or_else(|_| Err(AudioError::SourceFailed("invalid audio container".into())))
+    }
+
+    fn probe(mut stream: Box<dyn ByteStream>, hint_path: Option<&Path>) -> Result<Self> {
+        // The RIFF reader constructs TimeBase before exposing CodecParameters
+        // and asserts on zero rates. Reject bad canonical WAV headers first.
+        if stream.is_seekable() && stream.byte_len().is_some_and(|n| n >= 36) {
+            let mut header = [0; 36];
+            stream.read_exact(&mut header)?;
+            stream.rewind()?;
+            if &header[..4] == b"RIFF" && &header[8..16] == b"WAVEfmt " {
+                let rate = u32::from_le_bytes([header[24], header[25], header[26], header[27]]);
+                let channels = u16::from_le_bytes([header[22], header[23]]);
+                if !(1..=crate::MAX_SAMPLE_RATE).contains(&rate) || !(1..=32).contains(&channels) {
+                    return Err(AudioError::SourceFailed("invalid WAV geometry".into()));
+                }
+            }
+        }
         let mss = MediaSourceStream::new(
             Box::new(StreamAdapter(stream)),
             MediaSourceStreamOptions::default(),
@@ -117,7 +163,28 @@ impl Decoder {
             .sample_rate
             .ok_or_else(|| AudioError::SourceFailed("track declares no sample rate".into()))?;
         let channels = codec_params.channels.map(|c| c.count()).unwrap_or(2);
-        let total_frames = codec_params.n_frames;
+        if !(1..=crate::MAX_SAMPLE_RATE).contains(&sample_rate)
+            || !(1..=32).contains(&channels)
+            || codec_params
+                .max_frames_per_packet
+                .is_some_and(|n| n > 16_777_216 / channels as u64)
+        {
+            return Err(AudioError::SourceFailed("invalid audio geometry".into()));
+        }
+        let frames_per_tick = match codec_params.time_base {
+            Some(tb) if tb.numer == 0 || tb.denom == 0 => {
+                return Err(AudioError::SourceFailed("invalid time base".into()))
+            }
+            Some(tb) => tb.numer as f64 * sample_rate as f64 / tb.denom as f64,
+            None => 1.0,
+        };
+        let total_frames = codec_params
+            .n_frames
+            .filter(|&n| n > 0)
+            .map(|n| (n as f64 * frames_per_tick).round() as u64);
+        let exact_length = symphonia::default::get_codecs()
+            .get_codec(codec_params.codec)
+            .is_some_and(|c| c.short_name.starts_with("pcm_"));
 
         let decoder = symphonia::default::get_codecs()
             .make(&codec_params, &DecoderOptions::default())
@@ -135,6 +202,11 @@ impl Decoder {
             decoded_frames: 0,
             total_frames,
             codec_name,
+            exact_length,
+            frames_per_tick,
+            seek_target: None,
+            at_end: false,
+            failed: false,
         })
     }
 
@@ -148,7 +220,7 @@ impl Decoder {
                （原 JS 实现踩过的坑：duration=Infinity 时整个 ARM 判定失效）。 */
             duration_sec: self
                 .total_frames
-                .map(|n| n as f64 / self.sample_rate as f64),
+                .map(|n| n as f64 / self.sample_rate.max(1) as f64),
             codec: self.codec_name.clone(),
         }
     }
@@ -157,18 +229,47 @@ impl Decoder {
     /// 返回新增的样本数；返回 0 表示解码结束（正常 EOF）。
     pub fn next_chunk(&mut self, out: &mut Vec<f32>) -> Result<usize> {
         let before = out.len();
-        loop {
+        let result = self.guarded(|d| d.decode_packet(out));
+        if result.is_err() {
+            out.truncate(before);
+        }
+        result
+    }
+
+    // Never reuse a third-party decoder after it unwound mid-packet.
+    fn guarded<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        if !self.failed {
+            match catch_unwind(AssertUnwindSafe(|| f(self))) {
+                Ok(result) => return result,
+                Err(_) => self.failed = true,
+            }
+        }
+        Err(AudioError::SourceFailed("invalid decoder state".into()))
+    }
+
+    fn decode_packet(&mut self, out: &mut Vec<f32>) -> Result<usize> {
+        if self.at_end {
+            return Ok(0);
+        }
+        // Bound work on corrupt packets, empty pre-roll and unrelated tracks.
+        for _ in 0..1024 {
             let packet = match self.format.next_packet() {
                 Ok(p) => p,
                 Err(symphonia::core::errors::Error::IoError(ref e))
                     if e.kind() == std::io::ErrorKind::UnexpectedEof =>
                 {
-                    /* 正常的流末尾：symphonia 用 UnexpectedEof 表示"没有更多包了" */
+                    if self.exact_length
+                        && self.total_frames.is_some_and(|n| self.decoded_frames < n)
+                    {
+                        return Err(AudioError::SourceFailed("truncated PCM stream".into()));
+                    }
+                    self.at_end = true;
                     return Ok(0);
                 }
                 Err(symphonia::core::errors::Error::ResetRequired) => {
-                    /* 容器中途换参数（极少见于音乐文件）——当作结束，交给上层重新 open */
-                    return Ok(0);
+                    return Err(AudioError::SourceFailed(
+                        "audio format changed mid-stream".into(),
+                    ));
                 }
                 Err(e) => return Err(AudioError::from(e)),
             };
@@ -179,9 +280,8 @@ impl Decoder {
 
             let decoded = match self.decoder.decode(&packet) {
                 Ok(d) => d,
-                Err(symphonia::core::errors::Error::DecodeError(msg)) => {
+                Err(symphonia::core::errors::Error::DecodeError(_)) => {
                     /* 坏帧跳过：在线流偶发，跳过比整首失败正确得多 */
-                    eprintln!("[aria-audio] skip corrupt frame: {}", msg);
                     continue;
                 }
                 Err(e) => return Err(AudioError::from(e)),
@@ -191,33 +291,67 @@ impl Decoder {
                之后不能再读 decoded.spec()（AudioBufferRef 不是 Copy）。
                所以先把声道数取出来备用。 */
             let spec = *decoded.spec();
-            let src_channels = spec.channels.count().max(1);
-
-            if self.sample_buf.is_none() {
-                /* capacity 是上限：SampleBuffer 要求容量 ≥ 本次帧数 */
-                let cap = decoded.capacity() as u64;
-                self.sample_buf = Some(SampleBuffer::new(cap, spec));
+            let src_channels = spec.channels.count();
+            if src_channels == 0 || spec.rate == 0 || spec.rate != self.sample_rate {
+                return Err(AudioError::SourceFailed(
+                    "invalid or changed audio format".into(),
+                ));
             }
-            let frames;
+            let frames = decoded.frames();
+            if self.exact_length
+                && (packet.dur() as f64 * self.frames_per_tick).round() as usize > frames
             {
-                let sb = self.sample_buf.as_mut().unwrap();
-                sb.copy_interleaved_ref(decoded);
-                let src = sb.samples();
-                frames = src.len() / src_channels;
-                mixdown_to_stereo(src, src_channels, out);
+                return Err(AudioError::SourceFailed("truncated PCM packet".into()));
             }
-            self.decoded_frames += frames as u64;
+            if frames == 0 {
+                continue;
+            }
+            // Accurate seek lands on an earlier packet. Decode the pre-roll
+            // for codec state, but never expose it to the playback queue.
+            let skip = self.seek_target.map_or(0, |target| {
+                (target.saturating_sub(packet.ts()) as f64 * self.frames_per_tick).round() as usize
+            });
+            if skip >= frames {
+                continue;
+            }
+            self.seek_target = None;
+            let sb = interleave_buffer(&mut self.sample_buf, frames, spec)?;
+            sb.copy_interleaved_ref(decoded);
+            let before = out.len();
+            mixdown_to_stereo(&sb.samples()[skip * src_channels..], src_channels, out);
+            self.channels = src_channels;
+            self.decoded_frames = self.decoded_frames.saturating_add((frames - skip) as u64);
             return Ok(out.len() - before);
         }
+        Err(AudioError::SourceFailed(
+            "no decodable audio after 1024 packets".into(),
+        ))
     }
 
-    /// 跳到指定秒数。seek 后解码位置由容器负责对齐到最近的帧。
     pub fn seek(&mut self, sec: f64) -> Result<()> {
-        let sec = sec.max(0.0);
+        if !sec.is_finite() || self.sample_rate == 0 {
+            return Err(AudioError::SourceFailed("invalid seek".into()));
+        }
+        self.guarded(|d| d.seek_inner(sec.max(0.0)))
+    }
+
+    fn seek_inner(&mut self, sec: f64) -> Result<()> {
+        if let Some(end) = self.total_frames {
+            if sec >= end as f64 / self.sample_rate as f64 {
+                self.decoded_frames = end;
+                self.at_end = true;
+                self.seek_target = None;
+                return Ok(());
+            }
+        }
+        if sec > u32::MAX as f64 {
+            return Err(AudioError::SourceFailed("seek out of bounds".into()));
+        }
         /* Time::new(seconds, frac) —— frac 是 f64 的小数秒，
            这里传的是**秒**不是纳秒（别被 *_1e9 的乘子骗了）。 */
         let t = Time::new(sec as u64, sec.fract());
-        self.format
+        let seeked = self
+            .format
             .seek(
                 SeekMode::Accurate,
                 SeekTo::Time {
@@ -228,27 +362,31 @@ impl Decoder {
             .map_err(|e| AudioError::SourceFailed(format!("seek failed: {:?}", e)))?;
         /* 编码器内部有预测状态（如 MP3 的 bit reservoir），seek 必须重置 */
         self.decoder.reset();
-        self.decoded_frames = (sec.max(0.0) * self.sample_rate as f64) as u64;
+        self.at_end = false;
+        self.seek_target = Some(seeked.required_ts);
+        self.decoded_frames = (seeked.required_ts as f64 * self.frames_per_tick).round() as u64;
         Ok(())
     }
 
     /// 当前解码位置（秒）。注意这是**解码位置**，比扬声器实际出声要靠前
     /// （中间还隔着 ring buffer 与设备缓冲）——时钟补偿在 engine 层做。
     pub fn position_sec(&self) -> f64 {
-        self.decoded_frames as f64 / self.sample_rate as f64
+        self.decoded_frames as f64 / self.sample_rate.max(1) as f64
     }
 }
 
 /// 任意声道数 → 立体声交错。
 /// 单声道复制成左右；多声道取前两个（左右主声道）。
 fn mixdown_to_stereo(src: &[f32], src_channels: usize, out: &mut Vec<f32>) {
-    let frames = src.len() / src_channels.max(1);
+    if src_channels == 0 {
+        return;
+    }
+    let frames = src.len() / src_channels;
     out.reserve(frames * 2);
     match src_channels {
         0 => {}
         1 => {
-            for f in 0..frames {
-                let v = src[f];
+            for &v in src {
                 out.push(v);
                 out.push(v);
             }
@@ -262,6 +400,35 @@ fn mixdown_to_stereo(src: &[f32], src_channels: usize, out: &mut Vec<f32>) {
             }
         }
     }
+}
+
+#[cfg(test)]
+impl ByteStream for std::io::Cursor<Vec<u8>> {
+    fn byte_len(&self) -> Option<u64> {
+        Some(self.get_ref().len() as u64)
+    }
+    fn is_seekable(&self) -> bool {
+        true
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn test_wav(frames: u32, rate: u32) -> Box<dyn ByteStream> {
+    use std::io::Cursor;
+    let mut bytes = b"RIFF".to_vec();
+    bytes.extend((36 + frames * 2).to_le_bytes());
+    bytes.extend(b"WAVEfmt ");
+    bytes.extend(16u32.to_le_bytes());
+    bytes.extend([1, 0, 1, 0]);
+    bytes.extend(rate.to_le_bytes());
+    bytes.extend(rate.saturating_mul(2).to_le_bytes());
+    bytes.extend([2, 0, 16, 0]);
+    bytes.extend(b"data");
+    bytes.extend((frames * 2).to_le_bytes());
+    for i in 0..frames {
+        bytes.extend((i as i16).to_le_bytes());
+    }
+    Box::new(Cursor::new(bytes))
 }
 
 #[cfg(test)]
@@ -296,5 +463,63 @@ mod tests {
         let mut out = Vec::new();
         mixdown_to_stereo(&[1.0, 2.0, 3.0, 4.0, 5.0], 2, &mut out);
         assert_eq!(out, vec![1.0, 2.0, 3.0, 4.0]);
+    }
+
+    #[test]
+    fn seek_trims_packet_preroll_and_clamps_end() {
+        let mut d = Decoder::open(test_wav(4000, 8000), None).unwrap();
+        assert_eq!(d.info().duration_sec, Some(0.5));
+        assert!(d.seek(f64::NAN).is_err());
+        assert!(d.seek(f64::INFINITY).is_err());
+        d.seek(0.125).unwrap();
+        let mut samples = vec![];
+        while d.next_chunk(&mut samples).unwrap() > 0 {}
+        assert_eq!(samples.len(), 3000 * 2);
+        assert_eq!(samples[0], 1000.0 / 32768.0);
+        assert_eq!(d.position_sec(), 0.5);
+        d.seek(f64::MAX).unwrap();
+        assert_eq!(d.next_chunk(&mut samples).unwrap(), 0);
+        d.seek(-1.0).unwrap();
+        assert!(d.next_chunk(&mut samples).unwrap() > 0);
+    }
+
+    #[test]
+    fn rejects_invalid_geometry_empty_and_truncated_streams() {
+        use std::io::Cursor;
+        let mut output = vec![1.0];
+        mixdown_to_stereo(&[1., 2.], 0, &mut output);
+        mixdown_to_stereo(&[1., 2.], usize::MAX, &mut output);
+        assert_eq!(output, [1.0]);
+        assert!(Decoder::open(Box::new(Cursor::new(vec![])), None).is_err());
+        for rate in [0, u32::MAX] {
+            assert!(Decoder::open(test_wav(4, rate), None).is_err());
+        }
+        let mut wav = vec![];
+        test_wav(4000, 8000).read_to_end(&mut wav).unwrap();
+        wav.truncate(200);
+        if let Ok(mut d) = Decoder::open(Box::new(Cursor::new(wav)), None) {
+            assert!(d.next_chunk(&mut output).is_err());
+            assert_eq!(output, [1.0]);
+        }
+    }
+
+    #[test]
+    fn interleave_buffer_grows_for_larger_multichannel_packets() {
+        use symphonia::core::audio::Channels;
+        let mono = SignalSpec::new(48000, Channels::FRONT_LEFT);
+        let stereo = SignalSpec::new(48000, Channels::FRONT_LEFT | Channels::FRONT_RIGHT);
+        let mut buf = None;
+        assert_eq!(interleave_buffer(&mut buf, 1, mono).unwrap().capacity(), 1);
+        assert_eq!(
+            interleave_buffer(&mut buf, 1024, stereo)
+                .unwrap()
+                .capacity(),
+            2048
+        );
+        assert_eq!(
+            interleave_buffer(&mut buf, 32, mono).unwrap().capacity(),
+            2048
+        );
+        assert!(interleave_buffer(&mut buf, usize::MAX, stereo).is_err());
     }
 }

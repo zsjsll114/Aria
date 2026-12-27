@@ -44,14 +44,8 @@
 //!   web/src/core/nativeBridge.js、web/src/core/nativeDeck.js、web/src/app/298-native-output.js）
 //! - ⬜ Phase 2c：DSP（10 段 EQ 已接；响度压缩未做，参数对齐 core/equalizer.js）
 //! - ⬜ Phase 2d：Automix 双 deck 交叉混音（当前原生模式下 automix 显式让位）
-//! - ⚠ Phase 3：WASAPI 独占（见 output.rs）
-//!   格式协商已完成（本机实测：驱动只收整数格式，f32 全被拒 → 按 f32 → s24 → s16 协商）。
-//!   **但本机的独占端点不消费缓冲**：格式被接受、`Initialize` 返回 S_OK、
-//!   `Write` 不报错，`GetCurrentPadding` 却恒定不变（轮询/事件、2/4/8× 缓冲、
-//!   s16/s24 全试过）。共享模式一切正常 → 判定为设备/驱动/环境问题，不是代码问题。
-//!   代码的处理方式是**检测并如实报告**：`WasapiOutput::start()` 会做端点消费体检，
-//!   失败时返回 `AudioError::Busy` 并带上「接受了 N 帧但一帧未消费」的原因，
-//!   而不是静默播空气。设置面板在放行独占开关前会先问 `check_exclusive_usable()`。
+//! - Phase 3：WASAPI 独占（见 output.rs）。独占优先轮询。驱动接受格式但不消耗缓冲时，
+//!   释放旧端点，改用事件驱动整包写入。设置页探测和播放共用 open_started。
 
 pub mod decoder;
 pub mod dsp;
@@ -81,3 +75,6 @@ pub const TICK_INTERVAL_MS: u64 = 50;
 
 /// 本机后端基地址。在线流一律经过它（取链/防盗链/Range/缓存都在 Python 侧解决）。
 pub const DEFAULT_BACKEND_BASE: &str = "http://127.0.0.1:8001";
+
+/// Upper bound for PCM geometry and sample-rate-dependent DSP allocations.
+pub(crate) const MAX_SAMPLE_RATE: u32 = 768_000;

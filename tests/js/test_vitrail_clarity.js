@@ -26,7 +26,10 @@ test('VitrailVisualizer 保持高清 SDF 图集与高分屏 DPR 预算', () => {
     assert.match(VISUALIZER_JS, /cellSize:\s*isPreview\s*\?\s*96\s*:\s*128/);
     assert.match(VISUALIZER_JS, /cols:\s*isPreview\s*\?\s*10\s*:\s*12/);
     assert.match(VISUALIZER_JS, /spread:\s*isPreview\s*\?\s*11\s*:\s*14/);
-    assert.match(VISUALIZER_JS, /qualityTier === 'high'\s*\?\s*Math\.min\(rawDpr,\s*2\.0\)\s*:\s*\(qualityTier === 'balanced'\s*\?\s*Math\.min\(rawDpr,\s*1\.5\)\s*:\s*1\.0\)/);
+    assert.match(VISUALIZER_JS, /qualityTier === 'high'\s*\?\s*Math\.min\(rawDpr,\s*1\.5\)\s*:\s*\(qualityTier === 'balanced'\s*\?\s*Math\.min\(rawDpr,\s*1\.25\)\s*:\s*1\.0\)/);
+    for (const axis of ['W', 'H']) {
+        assert.ok(VISUALIZER_JS.includes('Math.round(css' + axis + ' * maxDpr * this._adaptiveScale)'));
+    }
 });
 
 test('vitrailRenderer 提高 Bloom 提取阈值并压低溢光强度以避免糊字', () => {

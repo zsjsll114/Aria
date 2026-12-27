@@ -83,6 +83,53 @@ const LAYOUTS = [
   { cls: 'lp-layout-half-r',      giantAnchor: 'bl' },
 ];
 
+const LAYOUT_BY_CLS = new Map(LAYOUTS.map((l) => [l.cls, l]));
+
+/* 乐段-语义版式族：告别盲目 gi % 30 轮盘，按对仗镜像 / 副歌海报 / 蓄力升腾 / 密句长条 / 桥段留白编排 */
+const LP_MIRROR_PAIRS = [
+  ['lp-layout-half-l', 'lp-layout-half-r'],
+  ['lp-layout-pillar-left', 'lp-layout-pillar-right'],
+  ['lp-layout-tilt-l', 'lp-layout-tilt-r'],
+  ['lp-layout-corner-tl', 'lp-layout-corner-br'],
+  ['lp-layout-corner-tr', 'lp-layout-corner-bl'],
+];
+const LP_CHORUS_POOL = ['lp-layout-poster', 'lp-layout-poster-wide', 'lp-layout-cinema-scope', 'lp-layout-banner', 'lp-layout-tilt-poster'];
+const LP_PRECHORUS_POOL = ['lp-layout-cinema-upper', 'lp-layout-banner-high', 'lp-layout-offset-band', 'lp-layout-pillar-center'];
+const LP_BRIDGE_POOL = ['lp-layout-note', 'lp-layout-note-left', 'lp-layout-corner-tl', 'lp-layout-corner-br', 'lp-layout-card'];
+const LP_DENSE_POOL = ['lp-layout-ribbon', 'lp-layout-strip', 'lp-layout-banner-low', 'lp-layout-cinema-lower'];
+const LP_VERSE_POOL = ['lp-layout-duo', 'lp-layout-card', 'lp-layout-ticket', 'lp-layout-canvas', 'lp-layout-poster-right'];
+
+function pickLetterpressLayout(cue, fallbackGi, roleOverride) {
+  if (cue) {
+    if ((cue.phraseRelation === 'parallel' || cue.phraseRelation === 'echo') && cue.pairGroupId >= 0) {
+      const pair = LP_MIRROR_PAIRS[cue.pairGroupId % LP_MIRROR_PAIRS.length];
+      const cls = pair[cue.pairSlot === 1 ? 1 : 0];
+      const found = LAYOUT_BY_CLS.get(cls);
+      if (found) return found;
+    }
+    const role = roleOverride || cue.sectionRole || 'verse';
+    let pool = LP_VERSE_POOL;
+    let seed = cue.sectionId;
+    if (role === 'chorus' || cue.motionVector === 'expand') {
+      pool = LP_CHORUS_POOL;
+      seed = cue.sectionId + fallbackGi;
+    } else if (role === 'prechorus' || cue.motionVector === 'rise') {
+      pool = LP_PRECHORUS_POOL;
+      seed = cue.sectionId + fallbackGi;
+    } else if (role === 'bridge' || role === 'outro' || cue.motionVector === 'still') {
+      pool = LP_BRIDGE_POOL;
+      seed = cue.sectionId;
+    } else if (cue.density === 'dense') {
+      pool = LP_DENSE_POOL;
+      seed = fallbackGi;
+    }
+    const cls = pool[Math.abs(seed) % pool.length];
+    const found = LAYOUT_BY_CLS.get(cls);
+    if (found) return found;
+  }
+  return LAYOUTS[fallbackGi % LAYOUTS.length];
+}
+
 const isCjkCh = (ch) => /[\u2e80-\u9fff\u3040-\u30ff\uac00-\ud7af]/.test(ch);
 
 /* 单元切分：CJK 每字一单元，拉丁整词一单元，空格独立（保词距，上游 §8.5） */
@@ -156,8 +203,8 @@ function buildUnits(line) {
   return units;
 }
 
-/* 一行里的 hero 词：AI 情感词命中优先，其次最长的 CJK 片段，纯拉丁行取最长词 */
-function heroOfLine(line, aiData) {
+/* 一行里的 hero 词：优先 AI 情感词与 MusicalDirector 语义锚词，其次最长 CJK 片段或拉丁词 */
+function heroOfLine(line, aiData, cue = null) {
   const text = String(line.original || line.text || '').trim();
   const emoWords = (aiData && Array.isArray(aiData.emotion_words))
     ? aiData.emotion_words.map(w => (typeof w === 'string' ? w : (w && w.word) || '')).filter(Boolean)
@@ -168,20 +215,29 @@ function heroOfLine(line, aiData) {
       return isCjkCh(w[0]) ? w.slice(0, 4) : w;
     }
   }
+  if (cue && cue.focalWord && text.includes(cue.focalWord)) {
+    return isCjkCh(cue.focalWord[0]) ? cue.focalWord.slice(0, 4) : cue.focalWord;
+  }
   let best = '';
   for (const seg of text.split(/\s+/)) {
     const cjk = Array.from(seg).filter(isCjkCh).join('');
     if (cjk.length > best.length) best = cjk;
   }
   if (best) return best.slice(0, 4);
-  /* ★ 纯拉丁行（英文歌等）：取最长词的前 6 字符做店招——此前返回空串，
-     英文歌整首没有店招巨物（用户反馈：活字英文歌观感单薄、纸色还白）。 */
+  /* ★ 纯拉丁行（英文歌等）：保留完整单词（不再硬截 6 字符把 "waiting" 腰斩成 "waitin"），
+     slot._giant 已有自适应字号收敛保证绝不溢出。 */
   let bestWord = '';
   for (const seg of text.split(/\s+/)) {
     const w = seg.replace(/[^\p{L}\p{N}]/gu, '');
-    if (w.length > bestWord.length) bestWord = w;
+    if (w.length > bestWord.length && w.length <= 12) bestWord = w;
   }
-  return bestWord.slice(0, 6);
+  if (!bestWord) {
+    for (const seg of text.split(/\s+/)) {
+      const w = seg.replace(/[^\p{L}\p{N}]/gu, '');
+      if (w.length > bestWord.length) bestWord = w;
+    }
+  }
+  return bestWord;
 }
 
 export class LetterpressVisualizer extends VisualizerBase {
@@ -216,14 +272,22 @@ export class LetterpressVisualizer extends VisualizerBase {
 
   onInit() {
     this.viewContainer.classList.add('lp-stage');
+    this._ensurePaperGrain();
     /* A/B 双张纸页：交叉淡入淡出，换段时中间不留空白
        ★ v4：纸页之下铺一面「字盘」——本曲用到的字全部铸成反字铅字排满舞台，
          唱到哪个字，字盘里对应的那枚就被「拣出」亮起（活字叙事的第一幕） */
     this.viewContainer.innerHTML = `
-      <div class="lp-case" aria-hidden="true"></div>
+      <div class="lp-case" aria-hidden="true"><canvas class="lp-case-canvas"></canvas></div>
       <div class="lp-paper lp-paper-a"></div>
       <div class="lp-paper lp-paper-b"></div>`;
     this._caseEl = this.viewContainer.querySelector('.lp-case');
+    this._caseCanvas = this.viewContainer.querySelector('.lp-case-canvas');
+    this._caseCtx = this._caseCanvas ? this._caseCanvas.getContext('2d') : null;
+    this._caseBaseCanvas = null;
+    this._caseCells = [];
+    this._activePicks = new Map();
+    this._caseDirtyCells = [];
+    this._caseFont = '';
     this._caseMap = new Map();
     this.slots = [
       this.viewContainer.querySelector('.lp-paper-a'),
@@ -244,11 +308,15 @@ export class LetterpressVisualizer extends VisualizerBase {
        且用回退字体量出的尺寸对宽字体必然偏小（溢出纸页）。
        监听 loadingdone + fonts.ready，对当前纸页重跑 fitBody。 */
     this._refit = () => {
+      if (this._destroyed) return;
       const slot = this.slots[this.activeSlot];
       if (slot) this.fitBody(slot);
     };
-    document.fonts.addEventListener?.('loadingdone', this._refit);
-    document.fonts.ready?.then(this._refit);
+    document.fonts?.addEventListener?.('loadingdone', this._refit);
+    /* 字体已就绪时不再重复执行一次 20ms 全量 fitBody 二分测量 */
+    if (document.fonts && document.fonts.status !== 'loaded') {
+      document.fonts.ready?.then(this._refit);
+    }
 
     /* ★ 2026-11-19：监听舞台尺寸变化（窗口缩放/最大化/还原），重算背景铅字字盘矩阵与版心适配 */
     const scheduleResize = () => {
@@ -273,6 +341,32 @@ export class LetterpressVisualizer extends VisualizerBase {
     this._onWinResize = () => scheduleResize();
     if (typeof window !== 'undefined') {
       window.addEventListener('resize', this._onWinResize);
+    }
+  }
+
+  /* 预烘焙一次 SVG feTurbulence 棉纸细颗粒为 140×140 静态 PNG（视觉像素 100% 一致，零实时 SVG 滤镜开销） */
+  _ensurePaperGrain() {
+    if (!this.viewContainer || typeof document === 'undefined') return;
+    if (!LetterpressVisualizer._grainDataUrl && !LetterpressVisualizer._grainLoading) {
+      LetterpressVisualizer._grainLoading = true;
+      const svg = "<svg xmlns='http://www.w3.org/2000/svg' width='140' height='140'><filter id='p'><feTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='2' stitchTiles='stitch'/></filter><rect width='100%' height='100%' opacity='0.11' filter='url(%23p)'/></svg>";
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const cv = document.createElement('canvas');
+          cv.width = 140;
+          cv.height = 140;
+          cv.getContext('2d').drawImage(img, 0, 0);
+          LetterpressVisualizer._grainDataUrl = `url("${cv.toDataURL('image/png')}")`;
+          if (this.viewContainer && this.viewContainer.isConnected) {
+            this.viewContainer.style.setProperty('--lp-grain-url', LetterpressVisualizer._grainDataUrl);
+          }
+        } catch (_e) { /* 降级保留默认 SVG 背景 */ }
+      };
+      img.onerror = () => { LetterpressVisualizer._grainLoading = false; };
+      img.src = `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+    } else if (LetterpressVisualizer._grainDataUrl) {
+      this.viewContainer.style.setProperty('--lp-grain-url', LetterpressVisualizer._grainDataUrl);
     }
   }
 
@@ -323,17 +417,30 @@ export class LetterpressVisualizer extends VisualizerBase {
     slot._specks.innerHTML = html;
   }
 
-  /* 字盘：本曲去重后的字铸成反字铅字，按当前舞台尺寸自适应铺满（repeat(N, 1fr) 拖动期零黑边） */
+  /* 字盘：本曲去重后的字铸成反字铅字，预烘焙至单层 Canvas2D（像素 100% 等价，消除 420 个 DOM 节点与 7600+ 动画失效） */
   buildCase(optW, optH) {
     const el = this._caseEl;
-    if (!el || !this.viewContainer) return;
+    const cv = this._caseCanvas;
+    const ctx = this._caseCtx;
+    if (!el || !cv || !ctx || !this.viewContainer) return;
     const w = (optW && optW >= 40) ? optW : (this.viewContainer.clientWidth || 1280);
     const h = (optH && optH >= 40) ? optH : (this.viewContainer.clientHeight || 720);
     if (w < 40 || h < 40) return;
     this._caseW = w;
     this._caseH = h;
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    this._caseDpr = dpr;
+    const pw = Math.max(1, Math.round((w + 4) * dpr));
+    const ph = Math.max(1, Math.round((h + 4) * dpr));
+    cv.width = pw;
+    cv.height = ph;
+    cv.style.width = `${w + 4}px`;
+    cv.style.height = `${h + 4}px`;
 
     this._caseMap = new Map();
+    this._caseCells = [];
+    this._activePicks = new Map();
+    this._caseDirtyCells = [];
     const seen = new Set();
     const chars = [];
     for (const ln of (this.lines || [])) {
@@ -351,22 +458,184 @@ export class LetterpressVisualizer extends VisualizerBase {
     const cols = Math.max(4, Math.round(w / targetCell));
     const rows = Math.max(4, Math.round(h / targetCell));
     const effCell = Math.min(w / cols, h / rows);
-    el.style.setProperty('--lp-case-cell', effCell.toFixed(1) + 'px');
-    el.style.gridTemplateColumns = `repeat(${cols}, 1fr)`;
-    el.style.gridTemplateRows = `repeat(${rows}, 1fr)`;
-    const frag = document.createDocumentFragment();
+    const cellW = (w + 4) / cols;
+    const cellH = (h + 4) / rows;
     const total = Math.min(cols * rows, 420);
-    for (let i = 0; i < total; i++) {
-      const ch = chars[(i * 7 + Math.floor(i / cols) * 3) % chars.length];
-      const sp = document.createElement('span');
-      sp.className = 'lp-sort';
-      sp.textContent = ch;
-      frag.appendChild(sp);
-      if (!this._caseMap.has(ch)) this._caseMap.set(ch, []);
-      this._caseMap.get(ch).push(sp);
+    let seed = (chars.length * 2654435761 ^ (cols * 40503) ^ (rows * 12289)) >>> 0;
+    for (let k = 0; k < Math.min(chars.length, 24); k++) {
+      seed = (Math.imul(seed ^ (chars[k].codePointAt(0) || 1), 1664525) + 1013904223) >>> 0;
     }
-    el.innerHTML = '';
-    el.appendChild(frag);
+    const nextRnd = () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 0x100000000;
+    };
+    const makeShuffledBag = () => {
+      const bag = chars.slice();
+      for (let k = bag.length - 1; k > 0; k--) {
+        const j = Math.floor(nextRnd() * (k + 1));
+        const tmp = bag[k];
+        bag[k] = bag[j];
+        bag[j] = tmp;
+      }
+      return bag;
+    };
+    let bag = makeShuffledBag();
+    let bagPos = 0;
+    const placed = new Array(total);
+    const fontFamily = (typeof getComputedStyle === 'function' ? getComputedStyle(this.viewContainer).fontFamily : '')
+      || '"PingFang SC", "Microsoft YaHei", sans-serif';
+    const fontPx = effCell * 0.52;
+    this._caseFont = `900 ${fontPx.toFixed(1)}px ${fontFamily}`;
+
+    const base = document.createElement('canvas');
+    base.width = pw;
+    base.height = ph;
+    const bctx = base.getContext('2d');
+    bctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    bctx.fillStyle = '#0a0a0b';
+    bctx.fillRect(0, 0, w + 4, h + 4);
+    bctx.font = this._caseFont;
+    bctx.textAlign = 'center';
+    bctx.textBaseline = 'middle';
+    ctx.font = this._caseFont;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    this._pickSpriteCache = new Map();
+
+    for (let i = 0; i < total; i++) {
+      if (bagPos >= bag.length) {
+        bag = makeShuffledBag();
+        bagPos = 0;
+      }
+      const col = i % cols;
+      const row = (i / cols) | 0;
+      const leftCh = col > 0 ? placed[i - 1] : '';
+      const upCh = i >= cols ? placed[i - cols] : '';
+      const upLeftCh = (i >= cols && col > 0) ? placed[i - cols - 1] : '';
+      const upRightCh = (i >= cols && col < cols - 1) ? placed[i - cols + 1] : '';
+      let pick = bagPos;
+      if (chars.length >= 5) {
+        for (let probe = bagPos; probe < Math.min(bag.length, bagPos + 12); probe++) {
+          const cand = bag[probe];
+          if (cand !== leftCh && cand !== upCh && cand !== upLeftCh && cand !== upRightCh) {
+            pick = probe;
+            break;
+          }
+        }
+        if (pick !== bagPos) {
+          const tmp = bag[bagPos];
+          bag[bagPos] = bag[pick];
+          bag[pick] = tmp;
+        }
+      }
+      const ch = bag[bagPos++];
+      placed[i] = ch;
+      const x = col * cellW;
+      const y = row * cellH;
+      const cell = { ch, x, y, w: cellW, h: cellH };
+      this._caseCells.push(cell);
+      let list = this._caseMap.get(ch);
+      if (!list) { list = []; this._caseMap.set(ch, list); }
+      list.push(i);
+
+      // 金属铅字底面（160deg #1b1b1f -> #141417 + 1px 暗缝 + 内高光 + 反字浮雕）
+      const grd = bctx.createLinearGradient(x, y, x + cellW * 0.36, y + cellH);
+      grd.addColorStop(0, '#1b1b1f');
+      grd.addColorStop(1, '#141417');
+      bctx.fillStyle = grd;
+      bctx.fillRect(x, y, cellW - 1, cellH - 1);
+      bctx.fillStyle = 'rgba(255,255,255,0.035)';
+      bctx.fillRect(x, y, cellW - 1, 1);
+      bctx.fillRect(x, y, 1, cellH - 1);
+
+      const cx = x + (cellW - 1) * 0.5;
+      const cy = y + (cellH - 1) * 0.5;
+      bctx.save();
+      bctx.translate(cx, cy);
+      bctx.scale(-1, 1);
+      bctx.fillStyle = 'rgba(255,255,255,0.06)';
+      bctx.fillText(ch, 0, -1);
+      bctx.fillStyle = 'rgba(0,0,0,0.8)';
+      bctx.fillText(ch, 0, 1);
+      bctx.fillStyle = '#34343a';
+      bctx.fillText(ch, 0, 0);
+      bctx.restore();
+    }
+    this._caseBaseCanvas = base;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, pw, ph);
+    ctx.drawImage(base, 0, 0);
+  }
+
+  _drawCasePicks(nowMs) {
+    const ctx = this._caseCtx;
+    const base = this._caseBaseCanvas;
+    if (!ctx || !base) return;
+    if (!this._activePicks.size && !this._caseDirtyCells.length) return;
+    const dpr = this._caseDpr || 1;
+    const cells = this._caseCells;
+    const dirty = this._caseDirtyCells;
+    // 先把上一帧高亮过的格子还原成静态底图（含上方抬升 14% 的外扩区域）
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    for (let k = 0; k < dirty.length; k++) {
+      const c = cells[dirty[k]];
+      if (!c) continue;
+      const pad = Math.ceil(Math.max(14, c.h * 0.24) * dpr) + 2;
+      const sx = Math.max(0, Math.floor(c.x * dpr) - pad);
+      const sy = Math.max(0, Math.floor(c.y * dpr) - pad);
+      const sw = Math.min(base.width - sx, Math.ceil(c.w * dpr) + pad * 2);
+      const sh = Math.min(base.height - sy, Math.ceil(c.h * dpr) + pad * 2);
+      if (sw > 0 && sh > 0) ctx.drawImage(base, sx, sy, sw, sh, sx, sy, sw, sh);
+    }
+    dirty.length = 0;
+    if (!this._activePicks.size) return;
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    // 绝不每帧重复设置 ctx.font（custom font 触发 Chromium 81ms 字体解析）且避免实时 ctx.shadowBlur 软件高斯模糊！
+    const DUR = 1600;
+    const pad = 12;
+    const cache = this._pickSpriteCache || (this._pickSpriteCache = new Map());
+    for (const [idx, startMs] of this._activePicks) {
+      const t = (nowMs - startMs) / DUR;
+      if (t >= 1) {
+        this._activePicks.delete(idx);
+        dirty.push(idx);
+        continue;
+      }
+      if (t < 0) continue;
+      const c = cells[idx];
+      if (!c) { this._activePicks.delete(idx); continue; }
+      const phase = t < 0.25 ? 0 : 1;
+      const spriteKey = `${c.ch}|${phase}`;
+      let sp = cache.get(spriteKey);
+      if (!sp) {
+        sp = document.createElement('canvas');
+        sp.width = Math.max(1, Math.ceil((c.w + pad * 2) * dpr));
+        sp.height = Math.max(1, Math.ceil((c.h + pad * 2) * dpr));
+        const sctx = sp.getContext('2d');
+        sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        sctx.fillStyle = '#3a2f1f';
+        sctx.fillRect(pad, pad, c.w - 1, c.h - 1);
+        sctx.font = this._caseFont;
+        sctx.textAlign = 'center';
+        sctx.textBaseline = 'middle';
+        sctx.translate(pad + (c.w - 1) * 0.5, pad + (c.h - 1) * 0.5);
+        sctx.scale(-1, 1);
+        sctx.shadowColor = 'rgba(255,190,90,0.9)';
+        sctx.shadowBlur = phase === 0 ? 10 : 6;
+        sctx.fillStyle = phase === 0 ? '#ffe2a8' : '#e8b866';
+        sctx.fillText(c.ch, 0, 0);
+        if (cache.size > 160) cache.clear();
+        cache.set(spriteKey, sp);
+      }
+      const glowAlpha = t < 0.25 ? 1 - (t / 0.25) * 0.28 : 0.72 * (1 - (t - 0.25) / 0.75);
+      const liftRatio = t < 0.25 ? -0.14 * (1 - t / 0.25) : 0;
+      const ty = c.h * liftRatio;
+      ctx.globalAlpha = Math.max(0, Math.min(1, glowAlpha));
+      ctx.drawImage(sp, c.x - pad, c.y + ty - pad, c.w + pad * 2, c.h + pad * 2);
+      dirty.push(idx);
+    }
+    ctx.globalAlpha = 1;
   }
 
   onResize(width, height) {
@@ -374,9 +643,11 @@ export class LetterpressVisualizer extends VisualizerBase {
     const w = width || this.viewContainer.clientWidth || 0;
     const h = height || this.viewContainer.clientHeight || 0;
     if (w < 40 || h < 40) return;
-    if (Math.abs(w - this._caseW) > 6 || Math.abs(h - this._caseH) > 6) {
-      try { this.buildCase(w, h); } catch (_e) { /* 字盘重排降级忽略 */ }
+    /* 尺寸未实际变化（如挂载后 ResizeObserver 首次回调）直接跳过，避免 90ms 后重复触发 28ms fitBody 重排 */
+    if (this._caseW > 0 && this._caseH > 0 && Math.abs(w - this._caseW) <= 6 && Math.abs(h - this._caseH) <= 6) {
+      return;
     }
+    try { this.buildCase(w, h); } catch (_e) { /* 字盘重排降级忽略 */ }
     this._preFit = null;
     const slot = this.slots && this.slots[this.activeSlot];
     if (slot && slot._main) {
@@ -384,20 +655,13 @@ export class LetterpressVisualizer extends VisualizerBase {
     }
   }
 
-  /* 唱到某字：字盘里拣出一枚同字铅字（零同步 offsetWidth 强排，异步 rAF 重启动画） */
+  /* 唱到某字：在 Canvas2D 字盘中标记拣出动画（零 DOM 重排、零 CSS 动画失效） */
   pickSort(ch) {
     const list = this._caseMap && this._caseMap.get(ch);
-    if (!list || !list.length) return;
+    if (!list || !list.length || !this._activePicks) return;
     list._k = ((list._k || 0) + 1) % list.length;
-    const sp = list[list._k];
-    if (sp.classList.contains('lp-picked')) {
-      sp.classList.remove('lp-picked');
-      requestAnimationFrame(() => {
-        if (sp.isConnected) sp.classList.add('lp-picked');
-      });
-    } else {
-      sp.classList.add('lp-picked');
-    }
+    const cellIdx = list[list._k];
+    this._activePicks.set(cellIdx, performance.now());
   }
 
   onLyricsLoaded() {
@@ -406,21 +670,64 @@ export class LetterpressVisualizer extends VisualizerBase {
       this.lines = [{ original: '纯音乐', start: 0, end: 3600000, translation: '请欣赏' }];
     }
     const groups = buildSceneGroups(this.lines, { maxLines: 6, maxSpanSec: 7 }) || [];
-    this.sections = groups.map((g, gi) => {
-      const kind = g.kind || 'verse';
+    const builtSections = [];
+    let pageSeq = 0;
+
+    for (let gi = 0; gi < groups.length; gi++) {
+      const g = groups[gi];
       const lineIdx = [];
       for (const ln of g.lines) {
         const i = this.lines.indexOf(ln);
         if (i >= 0) lineIdx.push(i);
       }
-      const papers = PAPER_BY_KIND[kind] || PAPER_BY_KIND.verse;
-      return {
-        gi, kind,
-        paper: papers[gi % papers.length],
-        layout: LAYOUTS[gi % LAYOUTS.length],
-        lineIdx,
-      };
-    });
+      if (!lineIdx.length) continue;
+
+      /* 若本组内存在成对排比/复沓句（pairSlot 0 → pairSlot 1），拆分为同纸色镜像左右双页呼应 */
+      const chunks = [];
+      let curChunk = [];
+      for (let k = 0; k < lineIdx.length; k++) {
+        const idx = lineIdx[k];
+        const cue = this.getLineDirection(idx);
+        const prevIdx = curChunk.length ? curChunk[curChunk.length - 1] : -1;
+        const prevCue = prevIdx >= 0 ? this.getLineDirection(prevIdx) : null;
+        const isMirrorAnswer = Boolean(
+          cue && prevCue && cue.pairGroupId >= 0
+          && cue.pairGroupId === prevCue.pairGroupId
+          && prevCue.pairSlot === 0 && cue.pairSlot === 1
+        );
+        if (isMirrorAnswer && curChunk.length > 0) {
+          chunks.push(curChunk);
+          curChunk = [idx];
+        } else {
+          curChunk.push(idx);
+        }
+      }
+      if (curChunk.length > 0) chunks.push(curChunk);
+
+      const groupLeadCue = this.getLineDirection(lineIdx[0]);
+      const roleKind = groupLeadCue
+        ? (groupLeadCue.sectionRole === 'prechorus' ? 'lift'
+          : (groupLeadCue.sectionRole === 'bridge' ? 'break' : groupLeadCue.sectionRole))
+        : (g.kind || 'verse');
+      const papers = PAPER_BY_KIND[roleKind] || PAPER_BY_KIND.verse;
+      const paperSeed = groupLeadCue ? groupLeadCue.sectionId : gi;
+      const sharedPaper = papers[Math.abs(paperSeed) % papers.length];
+
+      for (let ci = 0; ci < chunks.length; ci++) {
+        const chunkIndices = chunks[ci];
+        const leadCue = this.getLineDirection(chunkIndices[0]);
+        const pg = pageSeq++;
+        builtSections.push({
+          gi: pg,
+          kind: roleKind,
+          paper: sharedPaper,
+          layout: pickLetterpressLayout(leadCue, pg, groupLeadCue?.sectionRole),
+          lineIdx: chunkIndices,
+        });
+      }
+    }
+
+    this.sections = builtSections;
     this.lineSection = [];
     for (const s of this.sections) for (const i of s.lineIdx) this.lineSection[i] = s;
     this.currentPage = -1;
@@ -529,6 +836,7 @@ export class LetterpressVisualizer extends VisualizerBase {
       const isSpace = u.t === ' ';
       span.className = 'lp-char' + (isSpace ? ' lp-space' : '');
       span.textContent = u.t;
+      if (!isSpace) span.dataset.ch = u.t;
       const s = Math.round(u.s);
       const e = Math.round(u.e);
       span.dataset.start = String(s);
@@ -571,8 +879,9 @@ export class LetterpressVisualizer extends VisualizerBase {
       off += u.t.length;
     });
 
-    /* ③ 巨物：本行 hero 词（逐行更换）；span 一次建好，之后只切 class */
-    const hero = heroOfLine(line, this.aiData) || '';
+    /* ③ 巨物：本行 hero 词（逐行更换，融合 MusicalDirector 语义锚词）；span 一次建好，之后只切 class */
+    const curCue = this._activeIdx != null ? this.getLineDirection(this._activeIdx) : null;
+    const hero = heroOfLine(line, this.aiData, curCue) || '';
     slot._giant.dataset.hero = hero;
     slot._giant.innerHTML = '';
     this.giantChars = [];
@@ -673,51 +982,40 @@ export class LetterpressVisualizer extends VisualizerBase {
     }, 80);
   }
 
-  /* ★ 后台预计算下一页 fit 字号（仅切行后空闲触发一次，每帧零布局开销） */
+  /* ★ 后台预计算下一页 fit 字号（纯 Canvas2D measureText 估算，零 5 次同步 DOM scrollHeight 回流） */
   maybePreRenderNext() {
     if (!this._fontsReady || !this._curLine) return;
-    if (!this.lines || !this.lines.length || !this._meaEl) return;
+    if (!this.lines || !this.lines.length) return;
     const nextIdx = (this._activeIdx != null ? this._activeIdx : -1) + 1;
     const nextLine = this.lines[nextIdx];
     if (!nextLine) return;
     const nextSec = this.lineSection[nextIdx];
     if (!nextSec) return;
     if (this._preFit && this._preFit.gi === nextSec.gi) return;
-    const mea = this._meaEl;
-    mea.className = `lp-paper lp-mea ${nextSec.paper.cls} ${nextSec.layout.cls}`;
-    mea.style.fontSize = '';
-    const savedMain = mea.querySelector('.lp-main');
-    if (savedMain) savedMain.innerHTML = '';
-    const units = buildUnits(nextLine);
-    if (savedMain && units) {
-      const frag = document.createDocumentFragment();
-      for (const u of units) {
-        const sp = document.createElement('span');
-        sp.className = 'lp-char' + (u.t === ' ' ? ' lp-space' : '');
-        sp.textContent = u.t;
-        frag.appendChild(sp);
-      }
-      savedMain.appendChild(frag);
-      const trans = mea.querySelector('.lp-trans');
-      if (trans) trans.textContent = String(nextLine.trans || nextLine.translation || '');
-      const meaBody = mea.querySelector('.lp-body');
-      const maxH = mea.clientHeight * 0.60;
-      const maxW = mea.clientWidth;
-      if (meaBody && maxH > 0 && maxW > 0) {
-        let cur = 0;
-        for (let guard = 0; guard < 5; guard++) {
-          const bh = meaBody.scrollHeight;
-          const bw = meaBody.scrollWidth;
-          if (bh <= maxH && bw <= maxW) break;
-          if (!cur) cur = parseFloat(getComputedStyle(mea).fontSize) || 48;
-          const rH = bh > maxH ? Math.sqrt(maxH / bh) : 1;
-          const rW = bw > maxW ? (maxW / bw) : 1;
-          cur = cur * Math.max(0.32, Math.min(0.88, Math.min(rH, rW) * 0.96));
-          mea.style.fontSize = cur.toFixed(1) + 'px';
-        }
-      }
-      this._preFit = { gi: nextSec.gi, size: mea.style.fontSize };
+    const slot = this.slots[this.activeSlot];
+    const maxW = (slot && slot.clientWidth ? slot.clientWidth : (this.viewContainer?.clientWidth || 1000)) * 0.84;
+    const maxH = (slot && slot.clientHeight ? slot.clientHeight : (this.viewContainer?.clientHeight || 600)) * 0.60;
+    if (maxW <= 0 || maxH <= 0) return;
+    const text = String(nextLine.original || nextLine.text || '');
+    const trans = String(nextLine.trans || nextLine.translation || '');
+    if (!this._measureCtx && typeof document !== 'undefined') {
+      this._measureCtx = document.createElement('canvas').getContext('2d');
     }
+    const ctx = this._measureCtx;
+    if (!ctx) return;
+    const baseFs = parseFloat(slot ? getComputedStyle(slot).fontSize : '') || 48;
+    const ff = (slot ? getComputedStyle(slot).fontFamily : '') || 'serif';
+    let cur = baseFs;
+    for (let guard = 0; guard < 5; guard++) {
+      ctx.font = `700 ${cur}px ${ff}`;
+      const mainW = ctx.measureText(text).width;
+      const lines = Math.max(1, Math.ceil(mainW / Math.max(1, maxW)));
+      const estH = lines * cur * 1.28 + (trans ? cur * 0.62 : 0);
+      if (estH <= maxH && mainW <= maxW * lines) break;
+      const rH = estH > maxH ? Math.sqrt(maxH / estH) : 1;
+      cur = cur * Math.max(0.32, Math.min(0.88, rH * 0.96));
+    }
+    this._preFit = { gi: nextSec.gi, size: cur < baseFs - 0.5 ? cur.toFixed(1) + 'px' : '' };
   }
 
   /* 每帧只对状态真正变化的单字切 class（零回流、零 dataset 解析、零冗余样式失效） */
@@ -742,7 +1040,7 @@ export class LetterpressVisualizer extends VisualizerBase {
         }
       }
     }
-    /* 巨物跟着唱到哪一字上墨（仅 lit 数量变化时写 class） */
+    /* 巨物跟着唱到哪一字上墨 + 重拍/拖腔活字压印微脉冲（纯合成器 transform，零回流） */
     const line = this._curLine;
     if (line && this.giantChars.length) {
       const ls = line.start !== undefined ? line.start : line.time || 0;
@@ -756,6 +1054,21 @@ export class LetterpressVisualizer extends VisualizerBase {
         }
       }
     }
+    const activeSlot = this.slots && this.slots[this.activeSlot];
+    const mf = this.musicalFrame;
+    if (activeSlot && activeSlot._giant && mf) {
+      const kick = Math.min(1, Math.max(0, mf.beatKick || 0));
+      const sus = Math.min(1, Math.max(0, mf.vocalSustain || 0));
+      const cue = mf.cue;
+      const dy = cue && cue.motionVec2 ? (cue.motionVec2.dy || 0) * (sus * 10 + kick * 6) : 0;
+      const sc = 1 + kick * 0.055 + sus * 0.032;
+      const tr = `translate3d(0, ${dy.toFixed(1)}px, 0) scale(${sc.toFixed(4)})`;
+      if (this._lastGiantTr !== tr) {
+        this._lastGiantTr = tr;
+        activeSlot._giant.style.transform = tr;
+      }
+    }
+    this._drawCasePicks(performance.now());
   }
 
   /**

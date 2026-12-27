@@ -162,7 +162,9 @@ test('E8 MS Store 式全窗启动屏契约：原窗口尺寸秒开 + 刷新页�
     assert.ok(fs.existsSync(path.join(REPO, 'src-tauri/dist-stub/splash-icon.png')), 'splash-icon.png 必须存在');
 
     const libRs = read('src-tauri/src/lib.rs');
-    assert.match(libRs, /http:\/\/localhost:8001\/index\.html/, 'lib.rs 必须在后端就绪后导航主窗到 localhost:8001/index.html');
+    assert.match(read('src-tauri/src/server_port.rs'), /const DEFAULT:\s*u16\s*=\s*8001;/);
+    assert.match(libRs, /wait_for_server\(&state\)[\s\S]*?Url::parse\(&format!\("http:\/\/localhost:\{\}\/index\.html",\s*server_port\(\)\)\)/,
+        '主窗应在服务就绪后使用实际端口和 localhost 导航');
 
     const indexHtml = read('web/index.html');
     assert.match(indexHtml, /id="ariaSplashScreen"/, 'web/index.html 必须内置同款全窗启动屏，保证刷新页面同样展示');
@@ -222,4 +224,85 @@ test('E10 双态工作区路由与景深休眠契约：支持栈回退、滚动�
 
     const css = read('web/src/styles/workspace-hub.css');
     assert.match(css, /#ariaWsBottomBar\.aria-ws-bottombar[\s\S]*bottom:\s*(?:0|14px);/, '迷你播控与实时歌词条必须固定在底部');
+});
+
+test('E11 子详情历史栈契约：推入详情后返回保留前进分支，updateCurrent 不截断前进，home 直达详情单步可往返', async () => {
+    const { createWorkspaceRouter } = await import('../../web/src/core/workspaceRouter.js');
+    const router = createWorkspaceRouter();
+
+    // 模拟启动恢复上次页面：保留 stage 在索引 0，返回后前进仍可用
+    router.navigate('home');
+    assert.equal(router.snapshot().canGoBack, true);
+    assert.equal(router.back().route, null);
+    assert.equal(router.snapshot().activeKey, 'stage');
+    assert.equal(router.snapshot().canGoForward, true);
+    assert.equal(router.forward().route, 'home');
+
+    // playlists -> selfplat-list -> selfplat-songs 逐级入栈，后退后前进完整恢复 detailKey / detailData
+    router.navigate('playlists');
+    router.saveScrollTop(180);
+    router.navigate('playlists', {
+        detailKey: 'selfplat-list:kugou',
+        detailData: { kind: 'selfplat-list', src: 'kugou' },
+        subTitle: '酷狗歌单',
+    });
+    router.saveScrollTop(320);
+    router.navigate('playlists', {
+        detailKey: 'selfplat-songs:kugou:fav1',
+        detailData: { kind: 'selfplat-songs', src: 'kugou', card: { key: 'fav1', name: '默认收藏' } },
+        subTitle: '默认收藏',
+    });
+    assert.equal(router.snapshot().detailKey, 'selfplat-songs:kugou:fav1');
+    assert.equal(router.snapshot().canGoBack, true);
+    assert.equal(router.snapshot().canGoForward, false);
+
+    // 退回云端歌单列表：前进必须保持可用，且 scrollTop 恢复
+    let s = router.back();
+    assert.equal(s.detailKey, 'selfplat-list:kugou');
+    assert.equal(s.current.scrollTop, 320);
+    assert.equal(s.canGoForward, true);
+
+    // 重复同路由同 detailKey 或 updateCurrent 不得截断前进分支
+    s = router.navigate('playlists', { detailKey: 'selfplat-list:kugou', subTitle: '酷狗歌单' });
+    assert.equal(s.canGoForward, true);
+    router.updateCurrent({ detailData: { kind: 'selfplat-list', src: 'kugou', refreshed: true } });
+    assert.equal(router.snapshot().canGoForward, true);
+    assert.equal(router.snapshot().current.detailData.refreshed, true);
+
+    // 前进回到具体云端歌单详情
+    s = router.forward();
+    assert.equal(s.detailKey, 'selfplat-songs:kugou:fav1');
+    assert.equal(s.current.detailData.card.name, '默认收藏');
+    assert.equal(s.canGoForward, false);
+
+    // 退回 playlists hub
+    router.back();
+    s = router.back();
+    assert.equal(s.route, 'playlists');
+    assert.equal(s.detailKey, '');
+    assert.equal(s.current.scrollTop, 180);
+    assert.equal(s.canGoForward, true);
+
+    // home 直达歌单详情：单条带 detailKey 节点，返回直接回 home，前进直接回该歌单
+    router.navigate('home');
+    router.navigate('playlists', {
+        detailKey: 'custom:pl-42',
+        detailData: { kind: 'custom', pid: 'pl-42' },
+        subTitle: '通勤歌单',
+    });
+    s = router.back();
+    assert.equal(s.route, 'home');
+    assert.equal(s.canGoForward, true);
+    s = router.forward();
+    assert.equal(s.route, 'playlists');
+    assert.equal(s.detailKey, 'custom:pl-42');
+    assert.equal(s.current.detailData.pid, 'pl-42');
+
+    // 源码门禁：确保 6 个子详情模块接入 pushDetail/popDetail 且 315 不再 replace 掉初始 stage
+    const hubSrc = read('web/src/app/315-workspace-hub.js');
+    assert.match(hubSrc, /if \(!current\.current\?\.detailKey && leaveDetail\(current\.route\)\) return;/);
+    assert.match(hubSrc, /const snap = router\.navigate\(saved\);/);
+    assert.match(hubSrc, /function pushDetail\(route, opts = \{\}\)/);
+    assert.match(hubSrc, /function popDetail\(route\)/);
+    assert.doesNotMatch(read('web/src/app/337-home-workspace.js'), /__playlistBackToRoute/);
 });

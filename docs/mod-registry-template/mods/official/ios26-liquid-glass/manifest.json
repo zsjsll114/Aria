@@ -1,0 +1,171 @@
+{
+  "ariaMod": 1,
+  "id": "ios26-liquid-glass",
+  "name": "Liquid Glass · SwiftUI 规范与 WebGL2 光学引擎",
+  "version": "6.1.0",
+  "author": "Aria Official · SwiftUI HIG × bilalgursen/liquid-glass",
+  "kind": "appearance",
+  "tier": "L2+",
+  "description": "严格遵循 Apple SwiftUI Liquid Glass 人机界面指南（iOS 26 / macOS 26 Tahoe）并内置 bilalgursen/liquid-glass（MIT）WebGL2 光学折射内核：玻璃层仅用于悬浮导航/底栏/弹层，内容层采用纯正 Inset Grouped 实色分组卡片与 0.5px 内缩发丝线、ContainerRelativeShape 同心圆角、Large Title 字体层级、系统绿 Toggle 开关、7 采样光谱色散与欠阻尼弹簧物理。",
+  "tags": [
+    "Liquid Glass",
+    "SwiftUI",
+    "iOS 26",
+    "WebGL2折射",
+    "Inset Grouped",
+    "60fps"
+  ],
+  "previewGradient": "linear-gradient(135deg, #000000 0%, #0A84FF 48%, #F2F2F7 100%)",
+  "tokens": {
+    "--aria-accent": "#0A84FF",
+    "--aria-accent-rgb": "10, 132, 255",
+    "--aria-danger": "#FF453A",
+    "--aria-danger-rgb": "255, 69, 58",
+    "--aria-success": "#30D158",
+    "--aria-warning": "#FFD60A",
+    "--aria-text-1": "#FFFFFF",
+    "--aria-text-2": "rgba(235, 235, 245, 0.60)",
+    "--aria-text-3": "rgba(235, 235, 245, 0.36)",
+    "--aria-glass-bg": "rgba(38, 38, 42, 0.62)",
+    "--aria-glass-border": "rgba(255, 255, 255, 0.32)",
+    "--aria-glass-blur": "10px",
+    "--aria-glass-saturate": "150%",
+    "--aria-glass-shadow": "0 16.5px 36px rgba(0, 0, 0, 0.34), 0 26.4px 55.9px rgba(0, 0, 0, 0.24)",
+    "--aria-radius-sm": "10px",
+    "--aria-radius-md": "16px",
+    "--aria-radius-xl": "28px",
+    "--aria-radius-lg": "20px",
+    "--aria-radius-full": "9999px",
+    "--aria-focus-ring": "2px solid #0A84FF",
+    "--aria-focus-offset": "2px"
+  },
+  "window": {
+    "titlebarHeight": 54,
+    "windowRadius": 28,
+    "chromePreset": "liquid-glass",
+    "controlsPosition": "right",
+    "windowBorder": "rgba(255, 255, 255, 0.32)"
+  },
+  "layout": {
+    "railMode": "floating-sidebar",
+    "bottomBarStyle": "apple-pill",
+    "stageLayout": "liquid-glass",
+    "headerStyle": "liquid-bar",
+    "density": "comfortable",
+    "dynamicColor": true
+  },
+  "settingsSchema": [
+    {
+      "key": "glassTone",
+      "label": "液态玻璃色系",
+      "type": "select",
+      "default": "tahoe-dark",
+      "options": [
+        {
+          "value": "tahoe-dark",
+          "label": "SwiftUI 深色（系统黑 · System Blue #0A84FF）"
+        },
+        {
+          "value": "tahoe-light",
+          "label": "SwiftUI 浅色（分组浅灰 · System Blue #007AFF）"
+        },
+        {
+          "value": "apple-dark",
+          "label": "Apple Music 深色（系统黑 · 苹果红 #FA2D48）"
+        },
+        {
+          "value": "apple-light",
+          "label": "Apple Music 浅色（分组浅灰 · 苹果红 #FA233B）"
+        },
+        {
+          "value": "tinted-dark",
+          "label": "封面动态流光 · 深色染色玻璃"
+        }
+      ]
+    },
+    {
+      "key": "opticsLevel",
+      "label": "折射与光学清晰度",
+      "type": "select",
+      "default": "standard",
+      "options": [
+        {
+          "value": "standard",
+          "label": "标准 Liquid Glass（晶透折边 + 1.5× 鲜活度 + 1.22px 镜面光）"
+        },
+        {
+          "value": "prism",
+          "label": "强折射棱镜（7 采样光谱色散 + 更深边缘弯曲）"
+        },
+        {
+          "value": "subtle",
+          "label": "轻盈柔雾（低折变护眼 + 极简高光）"
+        }
+      ]
+    },
+    {
+      "key": "liquidFlow",
+      "label": "液态弹簧与凝胶物理（Wobble & Pull）",
+      "type": "select",
+      "default": "medium",
+      "options": [
+        {
+          "value": "medium",
+          "label": "标准弹簧物理（悬停液滴微颤 + 按压内发光）"
+        },
+        {
+          "value": "vivid",
+          "label": "灵动凝胶弹性（含按住拖拽弹性拉扯）"
+        },
+        {
+          "value": "calm",
+          "label": "纯净静止光学（关闭弹性微颤）"
+        }
+      ]
+    },
+    {
+      "key": "railStyle",
+      "label": "悬浮侧栏形态",
+      "type": "select",
+      "default": "floating-sidebar",
+      "options": [
+        {
+          "value": "floating-sidebar",
+          "label": "悬浮液态玻璃侧栏（232px）"
+        },
+        {
+          "value": "floating-rail",
+          "label": "悬浮极简图标导轨（84px）"
+        }
+      ]
+    },
+    {
+      "key": "bottomDock",
+      "label": "悬浮媒体胶囊形态",
+      "type": "select",
+      "default": "apple-pill",
+      "options": [
+        {
+          "value": "apple-pill",
+          "label": "悬浮全圆折射胶囊底栏"
+        },
+        {
+          "value": "glass-dock",
+          "label": "悬浮通宽圆角底栏"
+        }
+      ]
+    },
+    {
+      "key": "portalLens",
+      "label": "GlassLens 分段滑块透镜、开关/进度条水滴折射与按压内发光",
+      "type": "toggle",
+      "default": true
+    }
+  ],
+  "styles": [
+    "theme.css"
+  ],
+  "script": "mod.js",
+  "preview": "preview.webp",
+  "homepage": "https://github.com/zsjsll114/Aria"
+}

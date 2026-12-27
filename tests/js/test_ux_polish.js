@@ -8,6 +8,7 @@
  *   4. app 层关键接线防回退断言（媒体会话 / 进度拖拽预览 / 队列定位撤销 / 搜索重试键盘导航）
  * ============================================================ */
 import { describe, it } from 'node:test';
+import { arrangeWordCloud, cloudLens, frameCloudAxis } from '../../web/src/core/wordCloudLayout.js';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -253,7 +254,7 @@ describe('UX 关键接线防回归断言', () => {
         assert.match(shSrc, /setting-dropdown\s+selfhost-option-dropdown/);
 
         const glassRe = /rgba\(14,\s*16,\s*22,\s*0\.44\)[\s\S]{0,220}blur\(20px\)\s+saturate\(150%\)/;
-        const frostedGlassRe = /rgba\(14,\s*16,\s*22,\s*0\.4[246]\)[\s\S]{0,260}blur\(2[068]px\)\s+saturate\(1[578][05]%\)/;
+        const frostedGlassRe = /rgba\(14,\s*16,\s*22,\s*0\.4[246]\)[\s\S]{0,260}blur\((?:1[468]|2[068])px\)\s+saturate\(1[578][05]%\)/;
         const baseCss = readWeb('styles/base.css');
         const appCss = readWeb('styles/appearance.css');
         const modCss = readWeb('styles/modals.css');
@@ -286,7 +287,7 @@ describe('UX 关键接线防回归断言', () => {
         assert.match(diagCss.match(/^html#ariaRoot \.diag-hint\s*\{[^}]+\}/m)?.[0] || '', glassRe);
         /* 歌词海报工坊按用户要求使用纯色实体面板（禁用毛玻璃防抓图期性能与色彩干扰） */
         assert.match(posterCss.match(/^\.lp-section\s*\{[^}]+\}/m)?.[0] || '', /backdrop-filter:\s*none\s*!important/);
-        assert.match(rankCss.match(/^\.stats-block\s*\{[^}]+\}/m)?.[0] || '', glassRe);
+        assert.match(rankCss.match(/^\.stats-block\s*\{[^}]+\}/m)?.[0] || '', /rgba\(14,\s*16,\s*22,\s*0\.(?:44|56)\)/);
     });
 
     it('282-zen-mode 与 zen.css 不再用 position:fixed 逃逸，而是收缩 .top-action-buttons 并将 #zenModeBtn 置最右且可点回', () => {
@@ -390,12 +391,47 @@ describe('UX 关键接线防回归断言', () => {
         assert.match(audioJs, /handleResize/);
     });
 
-    it('词云重构具备星图连线 SVG、纯 GPU scale 运镜、景深分级与 0x0 窗口保护', () => {
+    it('词云按字块追焦，切句能横跨画面，长句和边缘句保持在可读范围内', () => {
+        const dims = Array.from({length:48}, (_,i) => ({w: 90 + i * 23 % 320, h: 50 + i % 3 * 25, hero: i % 5 === 1}));
+        const {points, width, height} = arrangeWordCloud(dims, 18, 16);
+        const centers = [];
+        for (const [i, {cx, cy, scale}] of points.entries()) {
+            const box = {w:dims[i].w * scale, h:dims[i].h * scale};
+            const zoom = cloudLens(1280, 720, box, 38 * scale);
+            const x = frameCloudAxis(cx, width / 2, width, 1280 / zoom, cx, box.w, false);
+            const y = frameCloudAxis(cy, 0, height, 720 / zoom, cy, box.h, true);
+            assert.ok((Math.abs(x - cx) + box.w / 2) * zoom <= 1280 * .37);
+            assert.ok((Math.abs(y - cy) + box.h / 2) * zoom <= 720 * .191);
+            centers.push(x);
+        }
+        assert.ok(centers.some((x,i) => i && Math.abs(x - centers[i-1]) > width * .3));
+        assert.ok(cloudLens(720,600,{w:1400,h:84},40) < 1);
+    });
+
+    it('词云密排可重复，变换后的标题和正文都不重叠', () => {
+        for (const n of [0, 1, 8, 33, 224]) {
+            const dims = Array.from({length:n}, (_, i) => ({w: 55 + i * 73 % 590, h: 42 + i * 43 % 151, hero:i%7===0}));
+            const cloud = arrangeWordCloud(dims, 18, 16);
+            assert.deepEqual(cloud, arrangeWordCloud(dims, 18, 16));
+            assert.equal(cloud.points.length, n);
+            const boxes = cloud.points.map(({cx, cy, scale}, i) =>
+                ({cx, cy, w:dims[i].w * scale, h:dims[i].h * scale}));
+            boxes.forEach(({cx, cy, w, h}, i) => {
+                assert.ok(cx >= w / 2 && cx + w / 2 <= cloud.width + .001);
+                assert.ok(2 * Math.abs(cy) + h <= cloud.height + .001);
+                for (const other of boxes.slice(0, i)) {
+                    assert.ok(2 * Math.abs(cx - other.cx) >= w + other.w ||
+                        2 * Math.abs(cy - other.cy) >= h + other.h);
+                }
+            });
+        }
+    });
+
+    it('词云舞台和预览共用布局，保留缩放、景深与 0x0 窗口保护', () => {
         const wcLayout = readWeb('app/56-playback-misc.js');
         const wcCam = readWeb('app/57-wordcloud-camera.js');
-        assert.match(wcLayout, /wcConstellation/);
-        assert.match(wcLayout, /wc-constellation-svg/);
-        assert.match(wcLayout, /wc-thread/);
+        assert.match(wcLayout, /arrangeWordCloud\(dims/);
+        assert.match(readWeb('core/previewEngine.js'), /arrangeWordCloud\(dims/);
         assert.match(wcCam, /z\.style\.transform\s*=\s*`scale\(/);
         assert.match(wcCam, /function\s+snapLyricsWaveOnResume/);
         assert.match(wcCam, /viewW\s*<\s*40\s*\|\|\s*viewH\s*<\s*40/);
@@ -406,8 +442,10 @@ describe('UX 关键接线防回归断言', () => {
         const lpSrc = readWeb('core/visualizers/LetterpressVisualizer.js');
         assert.match(lpSrc, /ResizeObserver/);
         assert.match(lpSrc, /onResize\s*\(/);
-        assert.match(lpSrc, /gridTemplateColumns\s*=\s*`repeat\(\$\{cols\},\s*1fr\)`/);
-        assert.match(lpSrc, /gridTemplateRows\s*=\s*`repeat\(\$\{rows\},\s*1fr\)`/);
+        assert.match(lpSrc, /const\s+cols\s*=\s*Math\.max\(/);
+        assert.match(lpSrc, /const\s+rows\s*=\s*Math\.max\(/);
+        assert.match(lpSrc, /const\s+cellW\s*=\s*\(w\s*\+\s*4\)\s*\/\s*cols/);
+        assert.match(lpSrc, /const\s+cellH\s*=\s*\(h\s*\+\s*4\)\s*\/\s*rows/);
     });
 
     it('消除全模式概率卡顿与飞入模式切后台后字号变小/双行残留', () => {

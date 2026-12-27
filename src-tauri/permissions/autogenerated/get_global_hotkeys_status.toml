@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-global-hotkeys-status"
+description = "Enables the get_global_hotkeys_status command without any pre-configured scope."
+commands.allow = ["get_global_hotkeys_status"]
+
+[[permission]]
+identifier = "deny-get-global-hotkeys-status"
+description = "Denies the get_global_hotkeys_status command without any pre-configured scope."
+commands.deny = ["get_global_hotkeys_status"]

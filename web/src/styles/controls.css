@@ -11,8 +11,8 @@
             transform: translateX(-50%) translateY(6px) scale(0.95) translateZ(0);
             transform-origin: bottom center;
             background: rgba(24, 28, 40, 0.48) !important;
-            backdrop-filter: blur(36px) saturate(200%) contrast(105%) !important;
-            -webkit-backdrop-filter: blur(36px) saturate(200%) contrast(105%) !important;
+            backdrop-filter: blur(16px) saturate(180%) !important;
+            -webkit-backdrop-filter: blur(16px) saturate(180%) !important;
             border: 1px solid rgba(255, 255, 255, 0.22) !important;
             border-radius: 14px;
             padding: 6px;

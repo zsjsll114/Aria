@@ -14,39 +14,91 @@ export const MAT_SHAFT = 5;
 export const MAT_CRYSTAL = 6;
 
 export class MeshBuilder {
-    constructor() {
-        /** @type {number[]} */ this.positions = [];
-        /** @type {number[]} */ this.normals = [];
-        /** @type {number[]} */ this.uvs = [];
-        /** @type {number[]} */ this.matIds = [];
-        /** @type {number[]} */ this.indices = [];
+    constructor(initialVerts = 4096, initialIndices = 8192) {
+        this._vertCap = initialVerts;
+        this._vertCount = 0;
+        this._idxCap = initialIndices;
+        this._idxCount = 0;
+        this.positions = new Float32Array(initialVerts * 3);
+        this.normals = new Float32Array(initialVerts * 3);
+        this.uvs = new Float32Array(initialVerts * 2);
+        this.matIds = new Float32Array(initialVerts);
+        this.indices = new Uint32Array(initialIndices);
+        // 保持与旧代码 positions.length / 3 读法兼容? 改提供 getter 或直接内部维护
+    }
+
+    _growVerts() {
+        const nextCap = this._vertCap * 2;
+        const growF = (old, stride) => {
+            const next = new Float32Array(nextCap * stride);
+            next.set(old);
+            return next;
+        };
+        this.positions = growF(this.positions, 3);
+        this.normals = growF(this.normals, 3);
+        this.uvs = growF(this.uvs, 2);
+        this.matIds = growF(this.matIds, 1);
+        this._vertCap = nextCap;
+    }
+
+    get vertexCount() {
+        return this._vertCount;
+    }
+
+    pushIndex(v) {
+        if (this._idxCount >= this._idxCap) this._growIndices();
+        this.indices[this._idxCount++] = v;
+    }
+
+    _growIndices() {
+        const nextCap = this._idxCap * 2;
+        const next = new Uint32Array(nextCap);
+        next.set(this.indices);
+        this.indices = next;
+        this._idxCap = nextCap;
     }
 
     /**
-     * 写入单顶点，自动归一化法线
+     * 写入单顶点，自动归一化法线（TypedArray 零 GC 扩容）
      */
     addVertex(x, y, z, nx, ny, nz, u, v, matId) {
-        const idx = this.positions.length / 3;
-        this.positions.push(x, y, z);
-        const len = Math.hypot(nx, ny, nz) || 1;
-        this.normals.push(nx / len, ny / len, nz / len);
-        this.uvs.push(u, v);
-        this.matIds.push(matId);
+        const idx = this._vertCount;
+        if (idx >= this._vertCap) this._growVerts();
+        const o3 = idx * 3;
+        const o2 = idx * 2;
+        this.positions[o3] = x;
+        this.positions[o3 + 1] = y;
+        this.positions[o3 + 2] = z;
+        const len = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
+        const inv = 1 / len;
+        this.normals[o3] = nx * inv;
+        this.normals[o3 + 1] = ny * inv;
+        this.normals[o3 + 2] = nz * inv;
+        this.uvs[o2] = u;
+        this.uvs[o2 + 1] = v;
+        this.matIds[idx] = matId;
+        this._vertCount = idx + 1;
         return idx;
     }
 
     addTri(a, b, c) {
-        const ax = this.positions[a * 3], ay = this.positions[a * 3 + 1], az = this.positions[a * 3 + 2];
-        const bx = this.positions[b * 3], by = this.positions[b * 3 + 1], bz = this.positions[b * 3 + 2];
-        const cx = this.positions[c * 3], cy = this.positions[c * 3 + 1], cz = this.positions[c * 3 + 2];
-        const ex = bx - ax, ey = by - ay, ez = bz - az;
-        const fx = cx - ax, fy = cy - ay, fz = cz - az;
+        const pos = this.positions;
+        const a3 = a * 3, b3 = b * 3, c3 = c * 3;
+        const ax = pos[a3], ay = pos[a3 + 1], az = pos[a3 + 2];
+        const ex = pos[b3] - ax, ey = pos[b3 + 1] - ay, ez = pos[b3 + 2] - az;
+        const fx = pos[c3] - ax, fy = pos[c3 + 1] - ay, fz = pos[c3 + 2] - az;
         const crossX = ey * fz - ez * fy;
         const crossY = ez * fx - ex * fz;
         const crossZ = ex * fy - ey * fx;
         // 略高于 1e-12（area2 = sqrt(cross^2) > 1.4e-6），防止单测 VG 面积断言因极微浮点临界失败
         if (crossX * crossX + crossY * crossY + crossZ * crossZ < 4e-12) return;
-        this.indices.push(a, b, c);
+        let ic = this._idxCount;
+        if (ic + 3 > this._idxCap) this._growIndices();
+        const indices = this.indices;
+        indices[ic] = a;
+        indices[ic + 1] = b;
+        indices[ic + 2] = c;
+        this._idxCount = ic + 3;
     }
 
     addQuad(v0, v1, v2, v3) {
@@ -63,9 +115,10 @@ export class MeshBuilder {
         const nx = uy * vz - uz * vy;
         const ny = uz * vx - ux * vz;
         const nz = ux * vy - uy * vx;
-        const len = Math.hypot(nx, ny, nz);
+        const len = Math.sqrt(nx * nx + ny * ny + nz * nz);
         if (len < 2e-6) return;
-        const onx = nx / len, ony = ny / len, onz = nz / len;
+        const inv = 1 / len;
+        const onx = nx * inv, ony = ny * inv, onz = nz * inv;
         const i0 = this.addVertex(p0[0], p0[1], p0[2], onx, ony, onz, u0, v0, matId);
         const i1 = this.addVertex(p1[0], p1[1], p1[2], onx, ony, onz, u1, v0, matId);
         const i2 = this.addVertex(p2[0], p2[1], p2[2], onx, ony, onz, u1, v1, matId);
@@ -79,9 +132,10 @@ export class MeshBuilder {
         const nx = uy * vz - uz * vy;
         const ny = uz * vx - ux * vz;
         const nz = ux * vy - uy * vx;
-        const len = Math.hypot(nx, ny, nz);
+        const len = Math.sqrt(nx * nx + ny * ny + nz * nz);
         if (len < 2e-6) return;
-        const onx = nx / len, ony = ny / len, onz = nz / len;
+        const inv = 1 / len;
+        const onx = nx * inv, ony = ny * inv, onz = nz * inv;
         const i0 = this.addVertex(p0[0], p0[1], p0[2], onx, ony, onz, u0, v0, matId);
         const i1 = this.addVertex(p1[0], p1[1], p1[2], onx, ony, onz, u1, v1, matId);
         const i2 = this.addVertex(p2[0], p2[1], p2[2], onx, ony, onz, u2, v2, matId);
@@ -112,20 +166,22 @@ export class MeshBuilder {
     }
 
     toBuffers() {
+        const vc = this._vertCount;
+        const ic = this._idxCount;
         return {
-            positions: new Float32Array(this.positions),
-            normals: new Float32Array(this.normals),
-            uvs: new Float32Array(this.uvs),
-            matIds: new Float32Array(this.matIds),
-            indices: new Uint32Array(this.indices),
-            vertexCount: this.positions.length / 3,
-            triangleCount: this.indices.length / 3,
+            positions: this.positions.slice(0, vc * 3),
+            normals: this.normals.slice(0, vc * 3),
+            uvs: this.uvs.slice(0, vc * 2),
+            matIds: this.matIds.slice(0, vc),
+            indices: this.indices.slice(0, ic),
+            vertexCount: vc,
+            triangleCount: ic / 3,
         };
     }
 }
 
 export function transformPoint(p, cx, cy, cz, rx = 0, ry = 0, rz = 0) {
-    let [x, y, z] = p;
+    let x = p[0], y = p[1], z = p[2];
     if (rx) {
         const c = Math.cos(rx), s = Math.sin(rx);
         const ny = y * c - z * s;
@@ -145,6 +201,33 @@ export function transformPoint(p, cx, cy, cz, rx = 0, ry = 0, rz = 0) {
         x = nx; y = ny;
     }
     return [x + cx, y + cy, z + cz];
+}
+
+function makeTransformFn(cx, cy, cz, rx = 0, ry = 0, rz = 0) {
+    if (!rx && !ry && !rz) {
+        return (x, y, z) => [x + cx, y + cy, z + cz];
+    }
+    const crx = rx ? Math.cos(rx) : 1, srx = rx ? Math.sin(rx) : 0;
+    const cry = ry ? Math.cos(ry) : 1, sry = ry ? Math.sin(ry) : 0;
+    const crz = rz ? Math.cos(rz) : 1, srz = rz ? Math.sin(rz) : 0;
+    return (x, y, z) => {
+        if (rx) {
+            const ny = y * crx - z * srx;
+            const nz = y * srx + z * crx;
+            y = ny; z = nz;
+        }
+        if (ry) {
+            const nx = x * cry + z * sry;
+            const nz = -x * sry + z * cry;
+            x = nx; z = nz;
+        }
+        if (rz) {
+            const nx = x * crz - y * srz;
+            const ny = x * srz + y * crz;
+            x = nx; y = ny;
+        }
+        return [x + cx, y + cy, z + cz];
+    };
 }
 
 export function rotateVec(v, rx = 0, ry = 0, rz = 0) {
@@ -173,7 +256,7 @@ export function addChamferedBox(mb, {
     const hz = Math.max(0.02, sz * 0.5);
     const b = Math.min(bevel, hx * 0.35, hy * 0.35, hz * 0.35);
     const bMat = matBevelId ?? matId;
-    const T = (x, y, z) => transformPoint([x, y, z], cx, cy, cz, rx, ry, rz);
+    const T = makeTransformFn(cx, cy, cz, rx, ry, rz);
 
     if (b < 0.002) {
         const x0 = -hx, x1 = hx, y0 = -hy, y1 = hy, z0 = -hz, z1 = hz;

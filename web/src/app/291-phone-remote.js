@@ -307,6 +307,7 @@ async function cmdLoop() {
     let lastId = 0;
     while (!_disabled) {
         try {
+            const reqStartedAt = Date.now();
             const res = await fetch(`${BUS}/cmd?since=${lastId}&wait=${CMD_WAIT_MS}`, {
                 cache: 'no-store',
                 /* 服务端最长挂起 20s，这里给足余量再自己超时：挂死的 fetch 会让整条
@@ -327,6 +328,10 @@ async function cmdLoop() {
                 catch (e) { logCatch('phoneRemote', e); }
             }
             _cmdFail = 0;
+            /* 防止服务端/代理立即返回空响应时陷入高频 fetch 忙旋（正常长轮询 ≥8s，零延迟影响） */
+            if (cmds.length === 0 && (Date.now() - reqStartedAt) < 200) {
+                await new Promise(r => setTimeout(r, 250));
+            }
         } catch (e) {
             _cmdFail++;
             if (_cmdFail === 3) logWarn('phoneRemote', '指令轮询失败（第 3 次）:', e);

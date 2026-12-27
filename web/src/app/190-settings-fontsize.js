@@ -13,9 +13,11 @@ import { volumeBar } from './30-dom-refs.js';
 import { setPlayMode, updatePlayModeIcon } from './75-play-mode.js';
 import { applyPlaybackRate, applyPreservesPitch, applyPracticeState } from './85-rate-download.js';
 import { applyEqPreset, saveEqSettings } from './90-eq.js';
+import { notifyLyricWaveConfigChanged } from './57-wordcloud-camera.js';
+import { invalidateActiveLineSprites } from '../core/activeLineSprite.js';
 import { applyColorOverlay, generatePrebakedBlurBackground, getActiveBgLayer, shouldUsePrebakedBlur } from './100-cover-background.js';
 import { saveSettings } from './180-boot-config.js';
-import { applyFontFamily, applyModeFontFamily, applyGlassStrength } from './210-color-multilang.js';
+import { applyFontFamily, applyFontWeight, applyModeFontFamily, applyGlassStrength } from './210-color-multilang.js';
 import { applyAppearanceTokens } from '../core/appearanceMod.js';
 import { getLanguage, setLanguage } from '../core/i18n.js';
 import { readFlatSettingValue, writeFlatSettingValue } from '../core/settingsStore.js';
@@ -27,8 +29,8 @@ let _lyricsDomDirty = false;
 function applyAllSettings() {
             const p = appSettings.playback;
             const l = appSettings.lyrics;
-            const b = appSettings.background;
-            const i = appSettings.interface;
+            const _b = appSettings.background;
+            const _i = appSettings.interface;
 
             if (typeof globalThis.Aria !== 'undefined' && typeof globalThis.Aria.syncBottomBarCollapsed === 'function') {
                 globalThis.Aria.syncBottomBarCollapsed();
@@ -103,15 +105,28 @@ function _writeStyleIfChanged(id, css) {
             }
             return style;
         }
-function _setRootVarIfChanged(root, prop, val) {
+function _setVarIfChanged(el, prop, val) {
+            if (!el || !el.style) return false;
             const s = String(val);
-            if (root.style.getPropertyValue(prop) !== s) {
-                root.style.setProperty(prop, s);
+            if (el.style.getPropertyValue(prop) !== s) {
+                el.style.setProperty(prop, s);
                 return true;
             }
             return false;
         }
+function _setRootVarIfChanged(root, prop, val) {
+            return _setVarIfChanged(root, prop, val);
+        }
+let _cachedPlayerContainer = null;
+function _getMainPlayerContainer() {
+            if (_cachedPlayerContainer && _cachedPlayerContainer.isConnected) return _cachedPlayerContainer;
+            if (typeof document === 'undefined') return null;
+            _cachedPlayerContainer = document.querySelector('.player-container:not(.preview-player)');
+            return _cachedPlayerContainer;
+        }
 let _lastThemeColorApplied = '';
+let _lyricFontStyleReady = false;
+let _lyricHighlightStyleReady = false;
 
 function applyLyricFontSize(size) {
             /* 兼容旧格式：档位关键字 small/medium/large/xlarge → 倍率 */
@@ -127,32 +142,60 @@ function applyLyricFontSize(size) {
             }
             const originalSize = (FONT_BASE_ORIGINAL * scale) + 'px';
             const subSize = (FONT_BASE_SUB * scale) + 'px';
-            /* ★ 仅作用于主播放器，不污染预览引擎 (.preview-player)；排除词云/飞入模式（由各自 JS 缩放逻辑设置字号） */
-            _writeStyleIfChanged('lyric-font-style', `
-                .player-container:not(.preview-player):not(.view-wordcloud):not(.view-flyin) .lrc-original { --font-size: ${originalSize} !important; font-size: ${originalSize} !important; }
-                .player-container:not(.preview-player):not(.view-wordcloud) .lrc-romaji,
-                .player-container:not(.preview-player):not(.view-wordcloud) .lrc-translation { --font-size: ${subSize} !important; font-size: ${subSize} !important; }
-            `);
+            /* ★ 静态规则只写一次 + 作用域变量落在 .player-container，
+               切换 23 种模式零 <head><style> 重解析，避免全文档 18,000 节点 RecalcStyle */
+            if (!_lyricFontStyleReady) {
+                _writeStyleIfChanged('lyric-font-style', `
+                    .player-container:not(.preview-player):not(.view-wordcloud):not(.view-flyin) .lrc-original { --font-size: var(--aria-lrc-fs, 36px) !important; font-size: var(--aria-lrc-fs, 36px) !important; }
+                    .player-container:not(.preview-player):not(.view-wordcloud) .lrc-romaji,
+                    .player-container:not(.preview-player):not(.view-wordcloud) .lrc-translation { --font-size: var(--aria-lrc-sub-fs, 24px) !important; font-size: var(--aria-lrc-sub-fs, 24px) !important; }
+                `);
+                _lyricFontStyleReady = true;
+            }
+            const pc = _getMainPlayerContainer();
+            if (pc) {
+                const changedA = _setVarIfChanged(pc, '--aria-lrc-fs', originalSize);
+                const changedB = _setVarIfChanged(pc, '--aria-lrc-sub-fs', subSize);
+                if (changedA || changedB) invalidateActiveLineSprites();
+            }
         }
 
 function applyLyricBlurLevel(level) {
-            /* 柔和景深曲线：保持当前行视觉焦点，同时让上下邻近行清晰易读、不糊成灰雾 */
-            const blurSteps = [0, 0.7, 1.4, 2.2, 3.0, 3.8, 4.5, 5.2, 6.0];
-            const opacitySteps = [1, 0.78, 0.66, 0.56, 0.48, 0.42, 0.36, 0.32, 0.28];
+            /* Apple Music 单调递增景深阶梯（覆盖 d0~d8 全程，绝不断档回弹或倒挂）：
+               · d0 锐利清晰；d+1~d+8 模糊与透明度全程单调递进；
+               · 已唱行 (.blur-past) 统一比同距离未唱行轻柔退后一档。 */
+            const lvl = Math.max(0, Math.min(8, Number.isFinite(Number(level)) ? parseInt(level, 10) : 5));
+            const blurSteps = [0, 1.4, 2.6, 3.8, 4.8, 5.6, 6.2, 6.6, 7.0];
+            const opacitySteps = [1, 0.52, 0.40, 0.30, 0.22, 0.17, 0.14, 0.12, 0.10];
+            const pastBlurSteps = [0, 2.6, 3.8, 4.8, 5.6, 6.2, 6.6, 7.0, 7.4];
+            const pastOpacitySteps = [1, 0.40, 0.30, 0.22, 0.17, 0.14, 0.12, 0.10, 0.08];
             let css = '';
             for (let d = 0; d <= 8; d++) {
-                /* 远端行(d>=4)统一封顶在 d=4 档模糊半径，避免每次切行对 20+ 远端行重复重栅格化高斯滤波 */
-                const effD = d >= 4 ? Math.min(level, 4) : Math.min(d, level);
-                const bl = blurSteps[Math.max(0, Math.min(effD, 8))];
-                const op = (d <= level) ? opacitySteps[d] : opacitySteps[Math.min(level, 8)];
-                css += `.line.blur-d${d} { opacity: ${op}; filter: blur(${bl}px); }\n`;
+                const effD = Math.min(d, lvl);
+                const bl = blurSteps[effD];
+                const op = (d <= lvl) ? opacitySteps[d] : opacitySteps[Math.max(0, Math.min(lvl, 8))];
+                const filterDecl = bl > 0 ? `blur(${bl}px)` : 'none';
+                css += d === 0
+                    ? `.line.blur-d0 { opacity: ${op}; filter: none; }\n`
+                    : `.line.blur-d${d}:not(:hover) { opacity: ${op}; filter: ${filterDecl}; }\n`;
+            }
+            for (let d = 1; d <= 8; d++) {
+                const eff = Math.min(d, lvl);
+                const bl = lvl === 0 ? 'none' : `blur(${pastBlurSteps[eff]}px)`;
+                const op = lvl === 0 ? 0.55 : pastOpacitySteps[eff];
+                css += `.player-container:is(.view-cover, .view-lyrics) .line.blur-past:not(:hover).blur-d${d} { opacity: ${op}; filter: ${bl}; }\n`;
             }
             _writeStyleIfChanged('lyric-blur-style', css);
         }
 
 function applyHighlightColor(color) {
             const l = appSettings.lyrics;
-            const highlightColor = color || l.highlightColor || '#ffffff';
+            const rawHighlight = String(color || l.highlightColor || '#ffffff').trim();
+            /* 当保持默认白色高亮时，允许接入 AI/封面生成的极淡主题微染色（主体仍是高对比白/黑字）；
+               用户显式指定非默认高亮色时完全尊重用户选择 */
+            const isDefaultWhite = !rawHighlight || /^#fff(?:fff)?$/i.test(rawHighlight);
+            const highlightColor = isDefaultWhite ? 'var(--aria-lyric-tint-dark, #ffffff)' : rawHighlight;
+            const highlightLight = isDefaultWhite ? 'var(--aria-lyric-tint-light, #111318)' : rawHighlight;
             const highlightInactiveColor = l.highlightInactiveColor || 'rgba(255,255,255,0.6)';
             const inactiveColor = l.inactiveColor || '#ffffff';
             const align = l.align || 'left';
@@ -160,44 +203,72 @@ function applyHighlightColor(color) {
             const transformOrigin = align === 'left' ? 'left center'
                                   : align === 'right' ? 'right center'
                                   : 'center center';
-            if (typeof document !== 'undefined') {
-                const root = document.documentElement;
-                _setRootVarIfChanged(root, '--highlight-color', highlightColor);
-                _setRootVarIfChanged(root, '--highlight-inactive-color', highlightInactiveColor);
-                /* ★ 2026-10-05：把「行缩放原点」升格为设计令牌，收敛为**唯一来源**（详见历史注释） */
-                _setRootVarIfChanged(root, '--aria-lyric-origin', transformOrigin);
+            /* ★ 静态样式表只注入一次，变量与对齐属性全部作用域落在 .player-container，
+               彻底消除 cover ↔ lyrics 等模式互切时的全文档 18,000 节点 CSSOM 重排 */
+            if (!_lyricHighlightStyleReady) {
+                _writeStyleIfChanged('lyric-highlight-style', `
+                    .word-highlight { color: var(--highlight-color, #ffffff) !important; }
+                    .line.active .lrc-original { color: var(--highlight-color, #ffffff) !important; }
+                    .line .word { color: var(--highlight-inactive-color, rgba(255,255,255,0.6)); }
+                    .line.active .word { color: var(--highlight-inactive-color, rgba(255,255,255,0.6)); }
+                    .line.active .word-highlight { color: var(--highlight-color, #ffffff) !important; }
+                    body.light-theme .line.active .word:not(.word-emotion) > .word-highlight,
+                    body.light-theme .line.active .lrc-original { color: var(--aria-lrc-hl-light, var(--aria-lyric-tint-light, #111318)) !important; }
+                    .line:not(.active) .lrc-original { color: var(--aria-lrc-inactive, #ffffff); }
+                    .player-container:not(.preview-player) .lrc-original { text-align: var(--aria-lrc-align, left); }
+                    .player-container:not(.preview-player) .lrc-romaji { text-align: var(--aria-lrc-align, left); }
+                    .player-container:not(.preview-player) .lrc-translation { text-align: var(--aria-lrc-align, left); }
+                    /* ★ 默认/歌词模式焦点行进入与向上退出：缩放交由 .line 单一合成器层（wave.step）统一驱动至 1.03，
+                       消除子元素 .lrc-original/.lrc-romaji/.lrc-translation 独立缩放引发的每帧 Layout/Layerize 抖动 */
+                    .player-container:is(.view-cover, .view-lyrics):not(.view-flyin):not(.view-wordcloud) .line .lrc-original,
+                    .player-container:is(.view-cover, .view-lyrics):not(.view-flyin):not(.view-wordcloud) .line .lrc-romaji,
+                    .player-container:is(.view-cover, .view-lyrics):not(.view-flyin):not(.view-wordcloud) .line .lrc-translation {
+                        transition: color 0.42s ease, text-shadow 0.42s ease-out;
+                    }
+                    .player-container:is(.view-cover, .view-lyrics):not(.view-flyin):not(.view-wordcloud) .line.active .lrc-original,
+                    .player-container:is(.view-cover, .view-lyrics):not(.view-flyin):not(.view-wordcloud) .line.active .lrc-romaji,
+                    .player-container:is(.view-cover, .view-lyrics):not(.view-flyin):not(.view-wordcloud) .line.active .lrc-translation {
+                        transform: none;
+                    }
+                    .player-container:is(.view-flyin) .line .lrc-original,
+                    .player-container:is(.view-flyin) .line .lrc-romaji,
+                    .player-container:is(.view-flyin) .line .lrc-translation {
+                        transform: scale(1);
+                        transform-origin: var(--aria-lyric-origin, left center);
+                        transition: transform 0.48s cubic-bezier(0.22, 1, 0.36, 1), color 0.42s ease, text-shadow 0.42s ease-out;
+                    }
+                    .player-container:is(.view-flyin) .line.active .lrc-original,
+                    .player-container:is(.view-flyin) .line.active .lrc-romaji,
+                    .player-container:is(.view-flyin) .line.active .lrc-translation {
+                        transform: scale(1.03);
+                        transform-origin: var(--aria-lyric-origin, left center);
+                    }
+                    /* ★ 词云模式不缩放高亮行（避免溢出碰撞检测的包围盒） */
+                    .view-wordcloud .line.active .lrc-original,
+                    .view-wordcloud .line.active .lrc-romaji,
+                    .view-wordcloud .line.active .lrc-translation {
+                        transform: none !important;
+                    }
+                    /* ★ 防止高亮行缩放导致文字溢出容器（clip 不影响滚动） */
+                    .line.active { overflow-x: clip; }
+                    .line .line-time { right: 15px; left: auto; }
+                    .player-container[data-lyric-align="right"] .line .line-time { left: 15px; right: auto; }
+                `);
+                _lyricHighlightStyleReady = true;
             }
-            /* 时间标签位置：右对齐时在左侧，左/居中对齐时在右侧 */
-            const timePosition = align === 'right'
-                ? '.line .line-time { left: 15px; right: auto; }'
-                : '.line .line-time { right: 15px; left: auto; }';
-            /* 逐字高亮 + 纯LRC高亮行颜色 / 对齐 / 缩放 / 时间标签位置 */
-            _writeStyleIfChanged('lyric-highlight-style', `
-                .word-highlight { color: ${highlightColor} !important; }
-                .line.active .lrc-original { color: ${highlightColor} !important; }
-                .line .word { color: ${highlightInactiveColor}; }
-                .line.active .word { color: ${highlightInactiveColor}; }
-                .line.active .word-highlight { color: ${highlightColor} !important; }
-                .line:not(.active) .lrc-original { color: ${inactiveColor}; }
-                .player-container:not(.preview-player) .lrc-original { text-align: ${align}; }
-                .player-container:not(.preview-player) .lrc-romaji { text-align: ${align}; }
-                .player-container:not(.preview-player) .lrc-translation { text-align: ${align}; }
-                .line.active .lrc-original,
-                .line.active .lrc-romaji,
-                .line.active .lrc-translation {
-                    transform: scale(1.03);
-                    transform-origin: ${transformOrigin};
+            const scopeEl = _getMainPlayerContainer() || (typeof document !== 'undefined' ? document.documentElement : null);
+            if (scopeEl) {
+                const c1 = _setVarIfChanged(scopeEl, '--highlight-color', highlightColor);
+                const c2 = _setVarIfChanged(scopeEl, '--aria-lrc-hl-light', highlightLight);
+                const c3 = _setVarIfChanged(scopeEl, '--highlight-inactive-color', highlightInactiveColor);
+                const c4 = _setVarIfChanged(scopeEl, '--aria-lrc-inactive', inactiveColor);
+                const c5 = _setVarIfChanged(scopeEl, '--aria-lrc-align', align);
+                const c6 = _setVarIfChanged(scopeEl, '--aria-lyric-origin', transformOrigin);
+                if (scopeEl.dataset && scopeEl.dataset.lyricAlign !== align) {
+                    scopeEl.dataset.lyricAlign = align;
                 }
-                /* ★ 词云模式不缩放高亮行（避免溢出碰撞检测的包围盒） */
-                .view-wordcloud .line.active .lrc-original,
-                .view-wordcloud .line.active .lrc-romaji,
-                .view-wordcloud .line.active .lrc-translation {
-                    transform: none !important;
-                }
-                /* ★ 防止高亮行缩放导致文字溢出容器（clip 不影响滚动） */
-                .line.active { overflow-x: clip; }
-                ${timePosition}
-            `);
+                if (c1 || c2 || c3 || c4 || c5 || c6) invalidateActiveLineSprites();
+            }
         }
 
 function applyLyricAlign(align) {
@@ -210,8 +281,8 @@ function applyLyricAlign(align) {
 function applyModeSettings(mode) {
             if (!appSettings.modeSettings) {
                 appSettings.modeSettings = {
-                    cover: { align: 'left', fontSize: 1.0, blurLevel: 5, highlightColor: '#ffffff', highlightInactiveColor: 'rgba(255,255,255,0.6)', inactiveColor: '#ffffff', showTranslation: true, showRomaji: true, bgBlur: 60, bgBrightness: 0.35, swayEnabled: true, swayAmp: 12, swayDuration: 16, fontFamily: 'default', emotionGlow: 10 },
-                    lyrics: { align: 'center', fontSize: 1.0, blurLevel: 5, highlightColor: '#ffffff', highlightInactiveColor: 'rgba(255,255,255,0.6)', inactiveColor: '#ffffff', showTranslation: true, showRomaji: true, bgBlur: 60, bgBrightness: 0.35, swayEnabled: true, swayAmp: 12, swayDuration: 16, fontFamily: 'default', emotionGlow: 10 },
+                    cover: { align: 'left', fontSize: 1.0, blurLevel: 5, lyricLineGap: 12, lyricStaggerMs: 48, lyricSpringSpeed: 9.2, lyricFocusPos: 28, highlightColor: '#ffffff', highlightInactiveColor: 'rgba(255,255,255,0.6)', inactiveColor: '#ffffff', showTranslation: true, showRomaji: true, bgBlur: 60, bgBrightness: 0.35, swayEnabled: true, swayAmp: 12, swayDuration: 16, fontFamily: 'default', emotionGlow: 10 },
+                    lyrics: { align: 'center', fontSize: 1.0, blurLevel: 5, lyricLineGap: 12, lyricStaggerMs: 48, lyricSpringSpeed: 9.2, lyricFocusPos: 28, highlightColor: '#ffffff', highlightInactiveColor: 'rgba(255,255,255,0.6)', inactiveColor: '#ffffff', showTranslation: true, showRomaji: true, bgBlur: 60, bgBrightness: 0.35, swayEnabled: true, swayAmp: 12, swayDuration: 16, fontFamily: 'default', emotionGlow: 10 },
                     flyin: { align: 'center', fontSize: 1.0, blurLevel: 5, highlightColor: '#ffffff', showTranslation: true, showRomaji: true, graphicColor: DEFAULT_ACCENT, bgBlur: 80, bgBrightness: 0.12, swayEnabled: true, swayAmp: 12, swayDuration: 16, fontFamily: 'default', flyinTranslateY: 14, flyinScale: 0.8, flyinGlow: 8, flyinTransSize: 15, flyinTransBottom: 16, emotionGlow: 10 },
                     wordcloud: { align: 'center', fontSize: 20, blurLevel: 5, highlightColor: '#ffffff', showTranslation: true, showRomaji: true, bgBlur: 60, bgBrightness: 0.35, swayEnabled: true, swayAmp: 12, swayDuration: 16, fontFamily: 'default', wcFontMin: 14, wcFontMax: 36, wcDensity: 20, wcDimBlur: 4, wcDimOpacity: 0.25, wcLerpFactor: 0.04, emotionGlow: 10 },
                     pv: { align: 'center', fontSize: 36, blurLevel: 5, highlightColor: '#ffffff', showTranslation: true, showRomaji: true, graphicColor: DEFAULT_ACCENT, bgBlur: 60, bgBrightness: 0.35, swayEnabled: true, swayAmp: 12, swayDuration: 16, fontFamily: 'default', preset: 'dream', cameraSpeed: 1.0, cameraZoom: 1.0, showHud: true, showParticles: true, showDecorations: true, aiColorSync: true, animationIntensity: 'normal', postProcessEnabled: false, postProcessGrain: 0.2, postProcessContrast: 0, postProcessRgbShift: 0, postProcessHalftone: 0, postProcessVignette: 0.85, postProcessLensDistortion: 0.3, postProcessLensDispersion: 0.6, showOnlyText: false, showGuide: true, showGiantDecorativeText: true, showFixedGeo: true, cameraIntensity: 1, typographyMotion: 1, mgDensity: 1, outerFrameMode: 'full', interludeStaff: false, emotionGlow: 10 },
@@ -229,7 +300,15 @@ function applyModeSettings(mode) {
                     focalcut: { fontSize: 1.0, highlightColor: '', showTranslation: true, showRomaji: true, fontFamily: 'default', focalcutPolarity: 'auto', focalcutCutRate: 'normal', focalcutSplitLens: true, focalcutCamera: 0.90, focalcutGuides: true, focalcutRackFocus: true },
                     sumi: { fontSize: 1.0, highlightColor: '', showTranslation: true, showRomaji: true, fontFamily: 'default', emotionGlow: 10, sumiPalette: 'auto', sumiLayout: 'auto', sumiBleed: 0.75, sumiGold: 0.72, sumiLandscape: true, sumiSeal: true },
                     automaton: { fontSize: 1.0, highlightColor: '', showTranslation: true, showRomaji: true, fontFamily: 'default', emotionGlow: 10, automatonTheme: 'auto', automatonFlapSpeed: 1.0, automatonGears: 1.0, automatonLens: true, automatonTelemetry: true },
-                    hakoniwa: { fontSize: 1.0, highlightColor: '', showTranslation: true, showRomaji: true, fontFamily: 'default', emotionGlow: 10, hakoniwaScene: 'auto', hakoniwaCamera: 'narrative', hakoniwaStyle: 'auto', hakoniwaDensity: 'ultra', hakoniwaDiegetic: true, hakoniwaLyricPos: 'top-left' }
+                    shadowplay: { fontSize: 1, fontFamily: 'default', showTranslation: true, showRomaji: true },
+                    linebreak: { fontSize: 1, fontFamily: 'default', showTranslation: true, showRomaji: true },
+                    echomap: { fontSize: 1, fontFamily: 'default', showTranslation: true, showRomaji: true,
+                        echoMapPaper: 'auto', echoMapTour: true, echoMapLabels: true, echoMapRelief: 1 },
+                    mist: { fontSize: 1, highlightColor: '', fontFamily: 'default', showTranslation: true, showRomaji: true, mistScene: 'city', mistRain: 1, mistTravel: true, mistDrops: true },
+                    weave: { fontSize: 1, highlightColor: '', fontFamily: 'default', showTranslation: true,
+                        showRomaji: true, weaveMaterial: 'silk', weaveWidth: 1, weaveMotion: 1, weaveScene: true },
+                    hakoniwa: { fontSize: 1.0, highlightColor: '', showTranslation: true, showRomaji: true, fontFamily: 'default', emotionGlow: 10, hakoniwaScene: 'auto', hakoniwaCamera: 'narrative', hakoniwaStyle: 'auto', hakoniwaDensity: 'ultra', hakoniwaDiegetic: true, hakoniwaLyricPos: 'top-left' },
+                    voxelium: { fontSize: 1.0, highlightColor: '', showTranslation: true, showRomaji: true, fontFamily: 'default', emotionGlow: 10, voxeliumScene: 'auto', voxeliumFrame: 'glass', voxeliumWeather: 'auto', voxeliumLighting: 'auto', voxeliumEmotionSwitch: true, voxeliumTransition: 'lift', voxeliumCamera: 'narrative', voxeliumDiegetic: true, voxeliumLyricPos: 'top-left' }
                 };
             }
             const s = appSettings.modeSettings[mode] || appSettings.modeSettings.cover;
@@ -273,30 +352,34 @@ function applyModeSettings(mode) {
             /* 字体 — 作用域应用到播放器容器，不污染全局字体 */
             applyModeFontFamily(s.fontFamily);
 
-            /* 各模式专有变量导出到根 CSS 变量（仅值变更时才写，避免脏化 :root 触发全页样式重算） */
+            /* 各模式专有变量导出到播放器容器（作用域收敛至 ~240 节点，避免脏化 :root 触发全页 18,000 节点样式重算） */
             if (typeof document !== 'undefined') {
                 const root = document.documentElement;
+                const stageScope = _getMainPlayerContainer() || root;
                 if (s.graphicColor !== undefined) _setRootVarIfChanged(root, '--graphic-color', s.graphicColor);
-                if (s.bgColor !== undefined) _setRootVarIfChanged(root, '--bg-color', s.bgColor);
-                if (s.flyinTranslateY !== undefined) _setRootVarIfChanged(root, '--flyin-translateY', s.flyinTranslateY + 'px');
-                if (s.flyinScale !== undefined) _setRootVarIfChanged(root, '--flyin-scale', s.flyinScale);
-                if (s.flyinGlow !== undefined) _setRootVarIfChanged(root, '--flyin-glow', s.flyinGlow + 'px');
-                if (s.flyinTransSize !== undefined) _setRootVarIfChanged(root, '--flyin-trans-size', s.flyinTransSize + 'px');
-                if (s.flyinTransBottom !== undefined) _setRootVarIfChanged(root, '--flyin-trans-bottom', s.flyinTransBottom + 'px');
-                if (s.wcFontMin !== undefined) _setRootVarIfChanged(root, '--wc-font-min', s.wcFontMin + 'rem');
-                if (s.wcFontMax !== undefined) _setRootVarIfChanged(root, '--wc-font-max', s.wcFontMax + 'rem');
-                if (s.wcDensity !== undefined) _setRootVarIfChanged(root, '--wc-density', s.wcDensity + 'px');
-                if (s.wcDimBlur !== undefined) _setRootVarIfChanged(root, '--wc-dim-blur', s.wcDimBlur + 'px');
-                if (s.wcDimOpacity !== undefined) _setRootVarIfChanged(root, '--wc-dim-opacity', s.wcDimOpacity);
+                if (s.bgColor !== undefined) _setVarIfChanged(stageScope, '--bg-color', s.bgColor);
+                if (s.flyinTranslateY !== undefined) _setVarIfChanged(stageScope, '--flyin-translateY', s.flyinTranslateY + 'px');
+                if (s.flyinScale !== undefined) _setVarIfChanged(stageScope, '--flyin-scale', s.flyinScale);
+                if (s.flyinGlow !== undefined) _setVarIfChanged(stageScope, '--flyin-glow', s.flyinGlow + 'px');
+                if (s.flyinTransSize !== undefined) _setVarIfChanged(stageScope, '--flyin-trans-size', s.flyinTransSize + 'px');
+                if (s.flyinTransBottom !== undefined) _setVarIfChanged(stageScope, '--flyin-trans-bottom', s.flyinTransBottom + 'px');
+                if (s.wcFontMin !== undefined) _setVarIfChanged(stageScope, '--wc-font-min', s.wcFontMin + 'rem');
+                if (s.wcFontMax !== undefined) _setVarIfChanged(stageScope, '--wc-font-max', s.wcFontMax + 'rem');
+                if (s.wcDensity !== undefined) _setVarIfChanged(stageScope, '--wc-density', s.wcDensity + 'px');
+                if (s.wcDimBlur !== undefined) _setVarIfChanged(stageScope, '--wc-dim-blur', s.wcDimBlur + 'px');
+                if (s.wcDimOpacity !== undefined) _setVarIfChanged(stageScope, '--wc-dim-opacity', s.wcDimOpacity);
                 /* ★ 情感词发光强度（每个模式独立） */
                 if (s.emotionGlow !== undefined) {
-                    const glowChanged = _setRootVarIfChanged(root, '--emotion-glow', (parseFloat(s.emotionGlow) || 10) + 'px');
+                    const glowChanged = _setVarIfChanged(stageScope, '--emotion-glow', (parseFloat(s.emotionGlow) || 10) + 'px');
                     if (glowChanged && typeof applyEmotionWordColors === 'function' && aiEmotionWords && aiEmotionWords.length > 0) {
                         try { applyEmotionWordColors(); } catch (e) { logCatch('settingsFontsize', e); }
                     }
                 }
             }
 
+            if (mode === 'cover' || mode === 'lyrics') {
+                notifyLyricWaveConfigChanged();
+            }
             if (mode === 'pv' && pvEngineInstance) {
                 pvEngineInstance.applySettings(s);
             }
@@ -386,9 +469,9 @@ function applyBackgroundSettings(modeOverride = null) {
                 const sourceUrl = active.dataset.rawBgUrl || (curBgUrl && !curBgUrl.startsWith('data:image') && !curBgUrl.startsWith('blob:') ? curBgUrl : '');
                 const alreadyBaked = curBgUrl.startsWith('data:image') || curBgUrl.startsWith('blob:') || active.classList.contains('is-prebaked');
 
-                /* ★ 2026-11-29 GPU 减负：全档位在 blur >= 18 时保持预烘焙位图 + filter: none */
+                /* ★ 2026-11-29 GPU 减负：全档位在 blur >= 18 时与 100-cover-background 统一 96/128 尺寸以 100% 命中预烘焙缓存 */
                 if (wantBake && typeof generatePrebakedBlurBackground === 'function') {
-                    const bakeSize = usePrebaked ? 160 : 256;
+                    const bakeSize = usePrebaked ? 96 : 128;
                     const isLightMode = typeof document !== 'undefined' && (
                         document.documentElement.getAttribute('data-aria-mod-mode') === 'light'
                         || Boolean(document.body && document.body.classList.contains('light-theme'))
@@ -464,6 +547,7 @@ function applyInterfaceSettings() {
             applyThemeColor(i.themeColor);
             applyGlassStrength(i.glassStrength);
             applyFontFamily(i.fontFamily);
+            applyFontWeight(i.fontWeight);
             if (typeof document !== 'undefined' && document.documentElement) {
                 document.documentElement.classList.toggle('aria-reduced-motion', Boolean(i.reducedMotion));
             }

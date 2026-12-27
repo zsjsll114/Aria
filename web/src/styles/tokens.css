@@ -127,7 +127,7 @@
     /* ── 玻璃材质 ── 配方唯一来源（此前 modals.css 系与 aria-dialog 是两套配方） */
     --aria-glass-bg: rgba(255, 255, 255, 0.12);
     --aria-glass-border: rgba(255, 255, 255, 0.18);
-    --aria-glass-blur: 40px;
+    --aria-glass-blur: 18px;
     --aria-glass-saturate: 180%;
     /* 取「`aria-dialog` / `.settings-panel` / `.color-picker-panel` / `.lyric-source-panel`
        共用的那一份」，含内嵌高光 —— 接线的判据是「默认值必须等于现状」，

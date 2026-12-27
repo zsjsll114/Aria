@@ -45,7 +45,7 @@ let pollTimer = null;
 let lastKey = '';          /* 最近一次读到的曲目（含失败也更新，避免失败重放） */
 let lastPlayedKey = '';    /* 最近一次触发跟播（锁定接管显示）的曲目 */
 let lastFollowInfo = null; /* 最近一次完整曲目帧的归一化结果（供无歌名的 WS 状态帧补全身份） */
-let prevUserPlaying = false; /* 锁定接管前 Aria 是否正在自主播放（解锁时恢复） */
+let _prevUserPlaying = false; /* 锁定接管前 Aria 是否正在自主播放（解锁时恢复） */
 let npSnapshot = null;     /* 接管前 Aria 自主状态快照（release 时完整恢复） */
 let npCoverUrl = '';       /* 当前接管歌曲封面 URL（sync 每轮保真用） */
 let _npIconPaused = null;  /* 已写入播放按钮图标的暂停态（脏检查用，null=未写） */
@@ -173,7 +173,7 @@ function lockNpDisplay(info, key) {
     }
     /* Aria 若正在自主播放 → 静默暂停（接管只显示，避免两路音频交错） */
     if (aud && aud.getAttribute('src') && !aud.paused) {
-        prevUserPlaying = true;
+        _prevUserPlaying = true;
         try { aud.pause(); } catch (_e) { logCatch('nowPlaying', _e); }
     }
     /* 接管期间压制 Aria 自身任何自动播放（启动恢复播放/榜单切歌等） */
@@ -276,7 +276,7 @@ function releaseNpDisplay() {
         }
         if (snap) restoreSnapshot(snap);
     }
-    prevUserPlaying = false;
+    _prevUserPlaying = false;
 }
 
 function cfg() {
@@ -422,7 +422,7 @@ function handleWsStateFrame(evtData) {
     const node = (evtData.data && typeof evtData.data === 'object') ? evtData.data : evtData;
     if (!node || typeof node !== 'object') return;
 
-    let ins = null;
+    let ins;
     const isProgress = event === 'PlayerProgress'
         || (typeof node.progress === 'number' && typeof node.isPaused !== 'boolean' && typeof node.seekbarCurrentPosition !== 'number');
     if (isProgress) {

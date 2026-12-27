@@ -94,11 +94,11 @@ def main():
             api: Aria.abLoop ? Object.keys(Aria.abLoop) : [],
         })""")
         check("abloop-handle-exposed", entry["handle"], entry)
-        page.evaluate("document.getElementById('ariaStageMoreBtn').click()")
+        page.evaluate("Aria.stagePanel && Aria.stagePanel.open('lyrics')")
         page.wait_for_timeout(350)
-        keys = page.evaluate("""() => Array.from(document.querySelectorAll('#ariaStageMoreMenu .aria-stage-menu-item')).map(e => e.dataset.stageKey || '')""")
-        check("menu-has-loop-items", "ab-line" in keys and "ab-mark" in keys, keys)
-        page.evaluate("Aria.closeStageMenu && Aria.closeStageMenu()")
+        keys = page.evaluate("""() => Array.from(document.querySelectorAll('#ariaStagePanel [data-a4-act]')).map(e => e.dataset.a4Act || '')""")
+        check("menu-has-loop-items", "ab-line-loop" in keys and "ab-mark-loop" in keys, keys)
+        page.evaluate("Aria.stagePanel && Aria.stagePanel.close()")
 
         # —— 2. 单句循环：状态 + 真的 seek 到行首 ——
         # ★ toggle 前把播放位置落在第二行内：主循环每帧按 currentTime 刷

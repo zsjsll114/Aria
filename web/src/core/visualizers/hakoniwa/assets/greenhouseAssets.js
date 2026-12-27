@@ -17,6 +17,7 @@
  *  10. createChalkboardEaselAsset()    — 实木斜接边框 + 顶部黄铜合页 + 侧链 + 粉笔槽 A 字黑板立牌
  * ============================================================ */
 import { THREE } from '../threeRef.js';
+import { buildWisteria, foldedUmbrellaGeometry } from '../props/miniatureDetails.js';
 import {
     createBrickTextures,
     createKawaraRoofTextures,
@@ -124,7 +125,7 @@ function createDoormatTexture() {
 }
 
 /** 1. 维多利亚-日式 8 跨加密白钢构玻璃温室主体资产（CAD 尺度 4.66m × 5.10m） */
-export function createConservatoryAsset() {
+export function createConservatoryAsset(isUltra = false) {
     const gh = new THREE.Group();
     gh.name = 'asset_shizuku_conservatory';
     const ghW = 4.66;
@@ -207,9 +208,9 @@ export function createConservatoryAsset() {
     artPrint.userData.noOutline = true;
     gh.add(artFrame, artPrint);
 
-    // 8 跨温润奶白漆面钢结构柱网 + 柱脚法兰 + 斜撑 + 屋顶桁架
-    const steelWhite = new THREE.MeshStandardMaterial({
-        map: createPaintedEnamelTextures({ base: '#f2ede3' }),
+    // 8 跨铜绿烤漆钢结构柱网 + 柱脚法兰 + 斜撑 + 屋顶桁架
+    const steelEnamel = new THREE.MeshStandardMaterial({
+        map: createPaintedEnamelTextures({ base: '#518078' }),
         roughness: 0.38,
         metalness: 0.14,
     });
@@ -223,15 +224,15 @@ export function createConservatoryAsset() {
         const tPost = isMajor ? 0.082 : 0.042;
         for (const sx of [-1, 1]) {
             const x = sx * (ghW * 0.5 - 0.09);
-            const post = new THREE.Mesh(new THREE.BoxGeometry(tPost, eaveH - wallH, tPost), steelWhite);
+            const post = new THREE.Mesh(new THREE.BoxGeometry(tPost, eaveH - wallH, tPost), steelEnamel);
             post.position.set(x, wallH + (eaveH - wallH) * 0.5, z);
             post.castShadow = isMajor;
             gh.add(post);
 
             if (isMajor) {
-                const collar = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.075, 0.14), steelWhite);
+                const collar = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.075, 0.14), steelEnamel);
                 collar.position.set(x, wallH + 0.088, z);
-                const gusset = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.042, 0.042), steelWhite);
+                const gusset = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.042, 0.042), steelEnamel);
                 gusset.position.set(x - sx * 0.17, eaveH - 0.17, z);
                 gusset.rotation.z = sx * 0.78;
                 gh.add(collar, gusset);
@@ -239,28 +240,28 @@ export function createConservatoryAsset() {
 
             const rafter = new THREE.Mesh(
                 new THREE.BoxGeometry(rafterLen, isMajor ? 0.068 : 0.034, isMajor ? 0.056 : 0.034),
-                steelWhite
+                steelEnamel
             );
             rafter.position.set(sx * ghW * 0.25, (eaveH + ridgeH) * 0.5, z);
             rafter.rotation.z = -sx * slopeAng;
             gh.add(rafter);
         }
         if (isMajor) {
-            const tie = new THREE.Mesh(new THREE.BoxGeometry(ghW - 0.18, 0.052, 0.052), steelWhite);
+            const tie = new THREE.Mesh(new THREE.BoxGeometry(ghW - 0.18, 0.052, 0.052), steelEnamel);
             tie.position.set(0, eaveH, z);
-            const kingPost = new THREE.Mesh(new THREE.BoxGeometry(0.046, ridgeH - eaveH, 0.046), steelWhite);
+            const kingPost = new THREE.Mesh(new THREE.BoxGeometry(0.046, ridgeH - eaveH, 0.046), steelEnamel);
             kingPost.position.set(0, (eaveH + ridgeH) * 0.5, z);
             gh.add(tie, kingPost);
         }
     }
 
     // 屋脊梁 + 维多利亚屋脊装饰花冠 + 阶梯檐口线脚 + 屋顶檩条 + 落水管弯头抱箍攀藤
-    const ridgeBeam = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.15, ghD + 0.16), steelWhite);
+    const ridgeBeam = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.15, ghD + 0.16), steelEnamel);
     ridgeBeam.position.set(0, ridgeH, 0);
     gh.add(ridgeBeam);
 
     const crestGeo = new THREE.ConeGeometry(0.028, 0.115, 4);
-    const crests = new THREE.InstancedMesh(crestGeo, steelWhite, 19);
+    const crests = new THREE.InstancedMesh(crestGeo, steelEnamel, 19);
     const dummy = new THREE.Object3D();
     for (let i = 0; i < 19; i++) {
         dummy.position.set(0, ridgeH + 0.115, -ghD * 0.46 + (ghD * 0.92) * (i / 18));
@@ -276,19 +277,19 @@ export function createConservatoryAsset() {
     const purlinX68 = ghW * 0.5 * 0.68;
 
     for (const sx of [-1, 1]) {
-        const eave = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.11, ghD + 0.14), steelWhite);
+        const eave = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.11, ghD + 0.14), steelEnamel);
         eave.position.set(sx * (ghW * 0.5 - 0.075), eaveH, 0);
-        const cornice = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.045, ghD + 0.18), steelWhite);
+        const cornice = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.045, ghD + 0.18), steelEnamel);
         cornice.position.set(sx * (ghW * 0.5 - 0.055), eaveH + 0.068, 0);
-        const gutter = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.072, ghD + 0.18), steelWhite);
+        const gutter = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.072, ghD + 0.18), steelEnamel);
         gutter.position.set(sx * (ghW * 0.5 + 0.04), eaveH - 0.03, 0);
         for (const my of [1.54, 2.38]) {
-            const rail = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.042, ghD - 0.16), steelWhite);
+            const rail = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.042, ghD - 0.16), steelEnamel);
             rail.position.set(sx * (ghW * 0.5 - 0.09), my, 0);
             gh.add(rail);
         }
         for (const [px, py] of [[purlinX34, purlinY34], [purlinX68, purlinY68]]) {
-            const purlin = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.044, ghD), steelWhite);
+            const purlin = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.044, ghD), steelEnamel);
             purlin.position.set(sx * px, py, 0);
             gh.add(purlin);
         }
@@ -298,16 +299,16 @@ export function createConservatoryAsset() {
     // 前右转角落水管（含顶鹅颈弯头 + 3 道墙面固定管卡 + 底部排水弯鞋 + 落地盆栽常春藤，彻底零浮空！）
     const dsX = ghW * 0.5 + 0.045;
     const dsZ = ghD * 0.5 - 0.12;
-    const downspout = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.034, eaveH - 0.08, 8), steelWhite);
+    const downspout = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.034, eaveH - 0.08, 8), steelEnamel);
     downspout.position.set(dsX, (eaveH - 0.08) * 0.5 + 0.04, dsZ);
-    const dsElbowTop = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.12, 8), steelWhite);
+    const dsElbowTop = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.12, 8), steelEnamel);
     dsElbowTop.position.set(dsX, eaveH - 0.06, dsZ);
-    const dsShoe = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.042, 0.12, 8), steelWhite);
+    const dsShoe = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.042, 0.12, 8), steelEnamel);
     dsShoe.position.set(dsX + 0.025, 0.055, dsZ);
     dsShoe.rotation.z = 0.55;
     gh.add(downspout, dsElbowTop, dsShoe);
     for (const cy of [0.85, 1.75, 2.65]) {
-        const strap = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.026, 0.095), steelWhite);
+        const strap = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.026, 0.095), steelEnamel);
         strap.position.set(dsX - 0.02, cy, dsZ);
         strap.userData.noOutline = true;
         gh.add(strap);
@@ -319,12 +320,12 @@ export function createConservatoryAsset() {
     // 前山墙 7 辐放射半圆拱花窗（Sunburst Fanlight）+ 两侧山墙垂梃补齐（告别山墙三角大空洞！）
     const fanGroup = new THREE.Group();
     fanGroup.position.set(0, eaveH + 0.04, ghD * 0.5 - 0.09);
-    const outerArch = new THREE.Mesh(new THREE.TorusGeometry(0.96, 0.038, 6, 24, Math.PI), steelWhite);
-    const innerArch = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.026, 6, 16, Math.PI), steelWhite);
+    const outerArch = new THREE.Mesh(new THREE.TorusGeometry(0.96, 0.038, 6, 24, Math.PI), steelEnamel);
+    const innerArch = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.026, 6, 16, Math.PI), steelEnamel);
     fanGroup.add(outerArch, innerArch);
     for (let k = 1; k < 7; k++) {
         const ang = (k / 7) * Math.PI;
-        const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.024, 0.03), steelWhite);
+        const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.024, 0.03), steelEnamel);
         spoke.position.set(Math.cos(ang) * 0.68, Math.sin(ang) * 0.68, 0);
         spoke.rotation.z = ang;
         fanGroup.add(spoke);
@@ -333,7 +334,7 @@ export function createConservatoryAsset() {
         for (const mx of [1.26, 1.66, 2.02]) {
             const topY = ridgeH - (ridgeH - eaveH) * (mx / (ghW * 0.5));
             const hBar = Math.max(0.10, topY - eaveH);
-            const bar = new THREE.Mesh(new THREE.BoxGeometry(0.036, hBar, 0.036), steelWhite);
+            const bar = new THREE.Mesh(new THREE.BoxGeometry(0.036, hBar, 0.036), steelEnamel);
             bar.position.set(sx * mx, hBar * 0.5, 0);
             fanGroup.add(bar);
         }
@@ -344,7 +345,7 @@ export function createConservatoryAsset() {
     const makeGlassMat = (pack, optsMat = {}) => new THREE.MeshPhysicalMaterial({
         map: pack.map,
         roughnessMap: pack.roughnessMap,
-        color: 0xf6fcff,
+        color: 0xddfbf4,
         transparent: true,
         opacity: optsMat.opacity ?? 0.94,
         roughness: 1.0,
@@ -358,27 +359,27 @@ export function createConservatoryAsset() {
     });
     const ghRightWallMat = makeGlassMat(
         createConservatoryGlassTextures({ variant: 'wall', cols: 8, rows: 2, floraBounce: true, seed: 7301 }),
-        { opacity: 0.94, env: 1.85 }
+        { opacity: 0.76, env: 1.4 }
     );
     const ghBackWallMat = makeGlassMat(
         createConservatoryGlassTextures({ variant: 'wall', cols: 6, rows: 2, canopyTint: true, seed: 7331 }),
-        { opacity: 0.92, env: 1.80 }
+        { opacity: 0.80, env: 1.38 }
     );
     const ghFrontGableMat = makeGlassMat(
         createConservatoryGlassTextures({ variant: 'gable', cols: 4, rows: 2, floraBounce: true, seed: 7373 }),
-        { opacity: 0.92, env: 1.90 }
+        { opacity: 0.69, env: 1.6 }
     );
     const ghRoofEastMat = makeGlassMat(
         createConservatoryGlassTextures({ variant: 'roof', cols: 3, rows: 7, slopeAxis: 'u', skyTint: 'morning', seed: 7309 }),
-        { opacity: 1.0, metalness: 0.22, env: 2.35 }
+        { opacity: 0.93, metalness: 0.20, env: 1.85 }
     );
     const ghRoofWestMat = makeGlassMat(
         createConservatoryGlassTextures({ variant: 'roof', cols: 3, rows: 7, slopeAxis: 'u', skyTint: 'houseShadow', seed: 7357 }),
-        { opacity: 0.98, metalness: 0.20, env: 2.15 }
+        { opacity: 0.90, metalness: 0.18, env: 1.7 }
     );
     const ghDoorGlassMat = makeGlassMat(
         createConservatoryGlassTextures({ variant: 'door', cols: 2, rows: 2, floraBounce: true, seed: 7317 }),
-        { opacity: 0.92, metalness: 0.14, env: 1.85 }
+        { opacity: 0.67, metalness: 0.12, env: 1.38 }
     );
     const ghAwningGlassMat = makeGlassMat(
         createConservatoryGlassTextures({ variant: 'roof', cols: 3, rows: 1, skyTint: 'morning', seed: 7391 }),
@@ -439,15 +440,15 @@ export function createConservatoryAsset() {
         ventFrame.position.set(0.11, ridgeH - 0.04, vz);
         ventFrame.rotation.z = -slopeAng + openDelta;
 
-        const vTop = new THREE.Mesh(new THREE.BoxGeometry(barT, barT, ventW), steelWhite);
+        const vTop = new THREE.Mesh(new THREE.BoxGeometry(barT, barT, ventW), steelEnamel);
         vTop.position.set(barT * 0.5, 0, 0);
-        const vBot = new THREE.Mesh(new THREE.BoxGeometry(barT, barT, ventW), steelWhite);
+        const vBot = new THREE.Mesh(new THREE.BoxGeometry(barT, barT, ventW), steelEnamel);
         vBot.position.set(ventLen - barT * 0.5, 0, 0);
-        const vL = new THREE.Mesh(new THREE.BoxGeometry(ventLen, barT, barT), steelWhite);
+        const vL = new THREE.Mesh(new THREE.BoxGeometry(ventLen, barT, barT), steelEnamel);
         vL.position.set(ventLen * 0.5, 0, -ventW * 0.5 + barT * 0.5);
-        const vR = new THREE.Mesh(new THREE.BoxGeometry(ventLen, barT, barT), steelWhite);
+        const vR = new THREE.Mesh(new THREE.BoxGeometry(ventLen, barT, barT), steelEnamel);
         vR.position.set(ventLen * 0.5, 0, ventW * 0.5 - barT * 0.5);
-        const vMid = new THREE.Mesh(new THREE.BoxGeometry(ventLen - barT, barT * 0.65, barT * 0.65), steelWhite);
+        const vMid = new THREE.Mesh(new THREE.BoxGeometry(ventLen - barT, barT * 0.65, barT * 0.65), steelEnamel);
         vMid.position.set(ventLen * 0.5, 0, 0);
         const vPane = new THREE.Mesh(new THREE.PlaneGeometry(ventLen - barT * 1.5, ventW - barT * 1.5), ghFrontGableMat);
         vPane.rotation.x = -Math.PI / 2;
@@ -469,10 +470,10 @@ export function createConservatoryAsset() {
 
     // 薄荷绿法式双开玻璃门（下截立体框心腰板 + 上截 2×2 细木分格玻璃窗 + 黄铜执手 + 金属门槛！）
     const mintDoorMat = new THREE.MeshStandardMaterial({
-        map: createPaintedEnamelTextures({ base: '#84ae9b' }),
+        map: createPaintedEnamelTextures({ base: '#5f9885' }),
         roughness: 0.46,
     });
-    const mintRecessMat = new THREE.MeshStandardMaterial({ color: 0x6f9886, roughness: 0.54 });
+    const mintRecessMat = new THREE.MeshStandardMaterial({ color: 0x457964, roughness: 0.54 });
     const sillStrip = new THREE.Mesh(new THREE.BoxGeometry(1.54, 0.024, 0.14), ironMat);
     sillStrip.position.set(0, 0.012, ghD * 0.5 - 0.09);
     gh.add(sillStrip);
@@ -508,7 +509,8 @@ export function createConservatoryAsset() {
         handle.position.set(-side * 0.23, 1.03, 0.052);
         leaf.add(botPanel, insetPanel, stL, stR, topBar, mV, mH, pane, backPlate, handle);
         pivot.add(leaf);
-        pivot.rotation.y = side * 0.36;
+        leaf.name = `florist_door_${side}`;
+        pivot.rotation.y = side * 0.65;
         gh.add(pivot);
     }
 
@@ -617,6 +619,11 @@ export function createConservatoryAsset() {
     }
     openGroup.add(openCore, oTop, oBot);
     gh.add(entryAwning, awningBackBar, awningFrontBar, openGroup);
+    if (isUltra) {
+        const wisteria = buildWisteria();
+        wisteria.position.copy(awningFrontBar.position);
+        gh.add(wisteria);
+    }
 
     // 双面 3D 立体日式电饰发光灯箱「花 しずく」（深绿烤漆金属箱体 + 阶梯顶底防水帽 + 法兰壁装支架 + 内透亚克力微暖发光面！）
     const bladeGroup = new THREE.Group();
@@ -720,7 +727,7 @@ export function createConservatoryAsset() {
 }
 
 /** 2. 室内沿右玻璃墙 7 桶镀锌鲜花陈列长凳（全真茎零悬空！） */
-export function createCutFlowerBenchAsset() {
+export function createCutFlowerBenchAsset(sculpted = false) {
     const g = new THREE.Group();
     g.name = 'asset_cut_flower_bench';
     const woodTex = createWarmWoodGrainTextures({ base: '#a87d50', planks: 5, seed: 2219 });
@@ -761,6 +768,7 @@ export function createCutFlowerBenchAsset() {
             ? buildSunflowerBucket({ scale: 0.90 })
             : buildFlowerBucket({
                 zinc: true,
+                sculpted,
                 lavender: sp.kind === 'lavender',
                 bloomColor: sp.col,
                 tall: sp.tall,
@@ -944,11 +952,12 @@ export function createAFramePlantStandAsset(opts = {}) {
             new THREE.BoxGeometry(w * 0.66, 0.19, 0.032),
             [woodMat, woodMat, woodMat, woodMat, signFace, woodMat]
         );
-        sign.position.set(0, h + 0.12, 0);
+        // 顶板高于绣球花冠，支柱移到花架后缘，不穿过花盆。
+        sign.position.set(0, h + 0.35, -0.16);
         g.add(sign);
         for (const sx of [-w * 0.30, w * 0.30]) {
-            const post = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.24, 0.036), woodMat);
-            post.position.set(sx, h + 0.05, 0);
+            const post = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.66, 0.036), woodMat);
+            post.position.set(sx, h + 0.09, -0.19);
             g.add(post);
         }
     }
@@ -971,9 +980,11 @@ export function createAFramePlantStandAsset(opts = {}) {
             } else if (opts.succulentRack && (p + t) % 2 === 1) {
                 item = buildSucculentPot({ scale: 1.05 });
             } else if (p === pots - 1 && t === 0 && opts.sunflowers !== false) {
-                item = buildSunflowerBucket({ scale: 0.74 });
+                // Leave a small gap under the upper tier, including the petal tips.
+                item = buildSunflowerBucket({ scale: 0.46 });
             } else {
                 item = buildFlowerBucket({
+                    sculpted: opts.sculpted,
                     bloomColor: colors[(t * 3 + p) % colors.length],
                     potColor: (p + t) % 2 === 0 ? 0xc2704e : 0xe4e0d8,
                     zinc: Boolean(opts.zincBuckets),
@@ -1283,26 +1294,32 @@ export function createUmbrellaStandAsset() {
     const baseBand = new THREE.Mesh(new THREE.CylinderGeometry(0.120, 0.120, 0.06, 14), navyCer);
     baseBand.position.y = 0.04;
     const darkHole = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.01, 12), new THREE.MeshStandardMaterial({ color: 0x1b2028 }));
-    darkHole.position.y = 0.475;
+    darkHole.position.y = 0.483;
     darkHole.userData.noOutline = true;
     g.add(body, lip, baseBand, darkHole, buildContactShadow(0.40, 0.40, 0.46));
 
     const umbSpecs = [
-        { col: 0x6f94bc, x: -0.03, z: 0.02, tilt: 0.14 },
-        { col: 0xc8748a, x: 0.04, z: -0.02, tilt: -0.12 },
+        { col: 0x385885, x: -0.010, z: 0.012, tilt: 0.125 },
+        { col: 0xc75058, x: 0.012, z: -0.012, tilt: -0.119 },
     ];
     const woodMat = new THREE.MeshStandardMaterial({ color: 0x7a4e28, roughness: 0.72 });
     const steelMat = new THREE.MeshStandardMaterial({ color: 0x8a929c, roughness: 0.35, metalness: 0.72 });
+    const cloth = foldedUmbrellaGeometry().scale(0.72, 0.68, 0.72);
     for (const u of umbSpecs) {
         const ug = new THREE.Group();
         ug.position.set(u.x, 0.12, u.z);
         ug.rotation.z = u.tilt;
         const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.62, 6), steelMat);
         shaft.position.y = 0.31;
-        const wrap = new THREE.Mesh(new THREE.ConeGeometry(0.034, 0.48, 8), new THREE.MeshStandardMaterial({ color: u.col, roughness: 0.65 }));
-        wrap.position.y = 0.28;
+        const wrap = new THREE.Mesh(cloth, new THREE.MeshStandardMaterial({ color: u.col, roughness: 0.64, side: THREE.DoubleSide }));
+        wrap.position.y = 0.036;
+        const tie = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.018, 12), navyCer);
+        tie.position.y = 0.47;
+        const ferrule = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.013, 0.026, 8), steelMat);
+        ferrule.position.y = 0.595;
+        ug.add(tie, ferrule);
         const hook = new THREE.Mesh(new THREE.TorusGeometry(0.042, 0.011, 6, 12, Math.PI), woodMat);
-        hook.position.set(0.042, 0.62, 0);
+        hook.position.set(-0.042 * Math.sign(u.tilt), 0.62, 0);
         ug.add(shaft, wrap, hook);
         g.add(ug);
     }
@@ -1311,7 +1328,7 @@ export function createUmbrellaStandAsset() {
 }
 
 /** 7. 精工 8 辐轮镂空木条手推花车 + 复古长嘴莲蓬头镀锌浇水壶（零悬空、实心轮辐与车轴！） */
-export function createFloristBarrowAsset() {
+export function createFloristBarrowAsset(sculpted = false) {
     const g = new THREE.Group();
     g.name = 'asset_florist_barrow';
     const woodTex = createWarmWoodGrainTextures({ base: '#a87d50', planks: 5, seed: 2219 });
@@ -1383,14 +1400,14 @@ export function createFloristBarrowAsset() {
 
     // 车厢内稳放三桶零悬空鲜花（精确落于车板顶面 y = deckY + 0.018！）
     const floorY = deckY + 0.018;
-    const b1 = buildFlowerBucket({ bloomColor: 0x947cd8, zinc: true });
-    b1.position.set(-0.24, floorY, 0);
+    const b1 = buildFlowerBucket({ bloomColor: 0x947cd8, zinc: true, sculpted });
+    b1.position.set(-0.264, floorY, -0.058);
     b1.scale.setScalar(0.68);
-    const b2 = buildFlowerBucket({ bloomColor: 0xe688a6, zinc: true });
-    b2.position.set(0.0, floorY, 0);
+    const b2 = buildFlowerBucket({ bloomColor: 0xe688a6, zinc: true, sculpted });
+    b2.position.set(-0.012, floorY, 0.067);
     b2.scale.setScalar(0.68);
     const sf = buildSunflowerBucket({ scale: 0.72 });
-    sf.position.set(0.24, floorY, 0);
+    sf.position.set(0.245, floorY, -0.048);
     g.add(b1, b2, sf);
 
     // 车旁地面复古长嘴莲蓬头镀锌浇水壶（严丝落地 y=0，含顶提手 + 后把手 + 长锥嘴 + 黄铜喷淋莲蓬头！）

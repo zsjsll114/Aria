@@ -41,12 +41,12 @@ function hexToLinearVec3(hex) {
     return [toLinear(r), toLinear(g), toLinear(b)];
 }
 
-function compileShader(gl, type, src, label) {
+function compileShader(gl, type, src, label, deferCheck = false) {
     const sh = gl.createShader(type);
     if (!sh) return null;
     gl.shaderSource(sh, src);
     gl.compileShader(sh);
-    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+    if (!deferCheck && !gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
         const log = gl.getShaderInfoLog(sh) || 'unknown';
         logWarn('vitrailRenderer', `[Shader Compile Error:${label}] ${log}`);
         gl.deleteShader(sh);
@@ -55,23 +55,7 @@ function compileShader(gl, type, src, label) {
     return sh;
 }
 
-function createProgram(gl, vsSrc, fsSrc, label) {
-    const vs = compileShader(gl, gl.VERTEX_SHADER, vsSrc, `${label}.vs`);
-    const fs = compileShader(gl, gl.FRAGMENT_SHADER, fsSrc, `${label}.fs`);
-    if (!vs || !fs) return null;
-    const prog = gl.createProgram();
-    if (!prog) return null;
-    gl.attachShader(prog, vs);
-    gl.attachShader(prog, fs);
-    gl.linkProgram(prog);
-    gl.deleteShader(vs);
-    gl.deleteShader(fs);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-        const log = gl.getProgramInfoLog(prog) || 'unknown';
-        logWarn('vitrailRenderer', `[Program Link Error:${label}] ${log}`);
-        gl.deleteProgram(prog);
-        return null;
-    }
+function reflectUniforms(gl, prog) {
     const uniforms = {};
     const count = gl.getProgramParameter(prog, gl.ACTIVE_UNIFORMS);
     for (let i = 0; i < count; i++) {
@@ -80,7 +64,30 @@ function createProgram(gl, vsSrc, fsSrc, label) {
             uniforms[info.name] = gl.getUniformLocation(prog, info.name);
         }
     }
-    return { program: prog, u: uniforms };
+    return uniforms;
+}
+
+function createProgram(gl, vsSrc, fsSrc, label, deferCheck = false) {
+    const vs = compileShader(gl, gl.VERTEX_SHADER, vsSrc, `${label}.vs`, deferCheck);
+    const fs = compileShader(gl, gl.FRAGMENT_SHADER, fsSrc, `${label}.fs`, deferCheck);
+    if (!vs || !fs) return null;
+    const prog = gl.createProgram();
+    if (!prog) return null;
+    gl.attachShader(prog, vs);
+    gl.attachShader(prog, fs);
+    gl.linkProgram(prog);
+    gl.deleteShader(vs);
+    gl.deleteShader(fs);
+    if (!deferCheck) {
+        if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+            const log = gl.getProgramInfoLog(prog) || 'unknown';
+            logWarn('vitrailRenderer', `[Program Link Error:${label}] ${log}`);
+            gl.deleteProgram(prog);
+            return null;
+        }
+        return { program: prog, u: reflectUniforms(gl, prog) };
+    }
+    return { program: prog, u: null, label };
 }
 
 function mat3NormalFromMat4(m) {
@@ -186,17 +193,22 @@ export class VitrailWebGLRenderer {
         gl.getExtension('OES_texture_float_linear');
         this.hasFloatFbo = Boolean(floatExt);
 
-        const pScene = createProgram(gl, SCENE_VS, SCENE_FS, 'scene');
-        const pWater = createProgram(gl, WATER_VS, WATER_FS, 'water');
-        const pShaft = createProgram(gl, SHAFT_VS, SHAFT_FS, 'shaft');
-        const pScrim = createProgram(gl, SCRIM_VS, SCRIM_FS, 'scrim');
-        const pGlyph = createProgram(gl, GLYPH_VS, GLYPH_FS, 'glyph');
-        const pMote = createProgram(gl, MOTE_VS, MOTE_FS, 'mote');
-        const pSky = createProgram(gl, QUAD_VS, SKY_FS, 'sky');
-        const pBlend = createProgram(gl, QUAD_VS, SCENE_BLEND_FS, 'sceneBlend');
-        const pExtract = createProgram(gl, QUAD_VS, BLOOM_EXTRACT_FS, 'bloomExtract');
-        const pBlur = createProgram(gl, QUAD_VS, BLOOM_BLUR_FS, 'bloomBlur');
-        const pComp = createProgram(gl, QUAD_VS, COMPOSITE_FS, 'composite');
+        const psc = gl.getExtension('KHR_parallel_shader_compile');
+        const defer = Boolean(psc);
+        this._psc = psc;
+        this._programsReady = !defer;
+
+        const pScene = createProgram(gl, SCENE_VS, SCENE_FS, 'scene', defer);
+        const pWater = createProgram(gl, WATER_VS, WATER_FS, 'water', defer);
+        const pShaft = createProgram(gl, SHAFT_VS, SHAFT_FS, 'shaft', defer);
+        const pScrim = createProgram(gl, SCRIM_VS, SCRIM_FS, 'scrim', defer);
+        const pGlyph = createProgram(gl, GLYPH_VS, GLYPH_FS, 'glyph', defer);
+        const pMote = createProgram(gl, MOTE_VS, MOTE_FS, 'mote', defer);
+        const pSky = createProgram(gl, QUAD_VS, SKY_FS, 'sky', defer);
+        const pBlend = createProgram(gl, QUAD_VS, SCENE_BLEND_FS, 'sceneBlend', defer);
+        const pExtract = createProgram(gl, QUAD_VS, BLOOM_EXTRACT_FS, 'bloomExtract', defer);
+        const pBlur = createProgram(gl, QUAD_VS, BLOOM_BLUR_FS, 'bloomBlur', defer);
+        const pComp = createProgram(gl, QUAD_VS, COMPOSITE_FS, 'composite', defer);
 
         if (!pScene || !pWater || !pShaft || !pScrim || !pGlyph || !pMote || !pSky || !pBlend || !pExtract || !pBlur || !pComp) {
             this.ready = false;
@@ -211,6 +223,32 @@ export class VitrailWebGLRenderer {
         this._fboWidth = 0; // 强制在首次 renderFrame 时重建尺寸匹配 FBO
 
         this.ready = true;
+        return true;
+    }
+
+    _pollPrograms() {
+        if (this._programsReady) return true;
+        const gl = this.gl;
+        const psc = this._psc;
+        if (!gl || !psc) return false;
+        const entries = Object.values(this.programs);
+        for (let i = 0; i < entries.length; i++) {
+            const ent = entries[i];
+            if (!ent || !ent.program) return false;
+            if (!gl.getProgramParameter(ent.program, psc.COMPLETION_STATUS_KHR)) {
+                return false;
+            }
+        }
+        for (let i = 0; i < entries.length; i++) {
+            const ent = entries[i];
+            if (!gl.getProgramParameter(ent.program, gl.LINK_STATUS)) {
+                logWarn('vitrailRenderer', `[Program Link Error:${ent.label || 'prog'}] ${gl.getProgramInfoLog(ent.program) || 'unknown'}`);
+                this.ready = false;
+                return false;
+            }
+            ent.u = reflectUniforms(gl, ent.program);
+        }
+        this._programsReady = true;
         return true;
     }
 
@@ -562,6 +600,7 @@ export class VitrailWebGLRenderer {
     renderFrame(params) {
         const gl = this.gl;
         if (!gl || !this.ready || this.contextLost) return false;
+        if (!this._pollPrograms()) return false;
 
         const w = Math.max(64, Math.floor(params.renderWidth || this.canvas.width));
         const h = Math.max(64, Math.floor(params.renderHeight || this.canvas.height));

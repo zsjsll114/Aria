@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>Aria Compound · 视觉与模组工坊</title>
+  <link rel="icon" type="image/png" href="assets/favicon.png">
+  <link rel="apple-touch-icon" href="assets/aria-logo.png">
+  <link rel="stylesheet" href="assets/app.css">
+</head>
+<body>
+  <div class="aurora-bg" aria-hidden="true">
+    <span class="orb orb-a"></span>
+    <span class="orb orb-b"></span>
+    <span class="orb orb-c"></span>
+  </div>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="./">
+        <img class="brand-logo" src="assets/aria-logo.png" alt="Aria Logo" width="32" height="32">
+        <span class="brand-text">Aria <em>Compound</em></span>
+      </a>
+      <nav class="top-links">
+        <a href="#guide">导入教程</a>
+        <a href="https://github.com/zsjsll114/aria-compound/issues/new/choose" target="_blank" rel="noopener noreferrer">提交模组</a>
+        <a href="https://github.com/zsjsll114/Aria" target="_blank" rel="noopener noreferrer">主仓库</a>
+        <a href="./catalog.json" target="_blank" rel="noopener noreferrer">catalog.json</a>
+        <button type="button" class="theme-toggle" id="themeToggle" aria-label="切换明暗外观" title="切换明暗外观">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="hero">
+      <div class="hero-copy">
+        <div class="kicker"><span class="live-dot"></span>ARIA · MOD STUDIO</div>
+        <h1>为每一首歌，<br>换一座光影舞台</h1>
+        <p>浏览经过静态安全审查的外观重构、液态玻璃壳与隔离沙箱歌词模组。新版 Aria 已默认内置本仓库源，旧版本复制订阅地址即可零服务器一键安装。</p>
+        <div class="hero-cta">
+          <button type="button" class="btn primary lg" id="copySubBtn">复制 Aria 订阅地址</button>
+          <a class="btn ghost lg" href="#guide">查看导入教程</a>
+        </div>
+        <div class="hero-stats" id="heroStats"></div>
+      </div>
+      <div class="hero-showcase" id="heroShowcase" aria-label="精选实拍预览"></div>
+    </section>
+
+    <section class="controls">
+      <div class="controls-bar">
+        <div class="search-box">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.65" y2="16.65"/></svg>
+          <input id="searchInput" type="search" placeholder="搜索模组、作者、风格标签或权限…" autocomplete="off">
+        </div>
+        <div class="controls-right">
+          <span class="count-label" id="resultCount"></span>
+          <select id="sortSelect" class="sort-select" aria-label="排序方式">
+            <option value="featured">精选顺序</option>
+            <option value="name">名称排序</option>
+            <option value="version">版本倒序</option>
+          </select>
+        </div>
+      </div>
+      <div class="chips" id="categoryChips"></div>
+    </section>
+
+    <section class="grid" id="modGrid" aria-live="polite"></section>
+
+    <section class="guide-section" id="guide" aria-label="导入与使用教程">
+      <div class="guide-head">
+        <div>
+          <div class="kicker"><span class="live-dot"></span>QUICK START</div>
+          <h2>导入与使用教程</h2>
+        </div>
+        <div class="sub-url-box">
+          <code id="subUrlCode">https://zsjsll114.github.io/aria-compound/catalog.json</code>
+          <button type="button" class="btn primary" id="copyGuideUrlBtn">复制</button>
+        </div>
+      </div>
+      <div class="guide-grid">
+        <article class="guide-card">
+          <div class="guide-step">01</div>
+          <h3>默认源自动同步（推荐）</h3>
+          <p>新版 Aria 已默认内置 <strong>Aria Compound 官方线上源</strong>，无需手动配置。打开播放器左侧导轨进入 <b>发现 → 模组市场</b>，点击「刷新市场」即可拉取最新社区与官方模组。</p>
+        </article>
+        <article class="guide-card">
+          <div class="guide-step">02</div>
+          <h3>旧版本手动订阅</h3>
+          <p>如果使用的是未内置该源的旧版 Aria，请点击上方复制 <code>catalog.json</code> 地址，在模组市场切到 <b>导入与社区源 → 订阅源</b>，填入名称与地址后点击「添加订阅源」。</p>
+        </article>
+        <article class="guide-card">
+          <div class="guide-step">03</div>
+          <h3>本地 ZIP 拖入或直链安装</h3>
+          <p>也可以在本页点击任意模组「下载」获取 <code>.zip</code>，直接拖进 <b>导入与社区源</b> 的虚线框，或粘贴公开 GitHub 仓库链接。安装前会自动校验 SHA-256、Zip-Slip 与 CSS 安全性。</p>
+        </article>
+        <article class="guide-card">
+          <div class="guide-step">04</div>
+          <h3>热切换调参与安全回退</h3>
+          <p>启用后外观/窗口模组即时生效，在卡片「详情」弹窗内可调节专属参数。若样式异常，点击市场顶部 <b>安全恢复默认</b> 即可一键退回 Aria 原生液态毛玻璃外观。</p>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <span>Aria Compound · 零服务器纯静态目录 · 全部 CSS 均过静态安全审查，外部链接未经签名</span>
+    <span id="updatedAt"></span>
+  </footer>
+
+  <dialog class="detail-dialog" id="detailDialog" aria-label="模组详情"></dialog>
+  <script type="module" src="assets/app.js"></script>
+</body>
+</html>

@@ -32,7 +32,7 @@ function install() {
     globalThis.setTimeout = (fn, ms) => { const t = { fn, ms, id: timers.length + 1 }; timers.push(t); return t; };
     globalThis.clearTimeout = (t) => { if (t && typeof t === 'object') { t.cancelled = true; cancelledTimers.add(t.id); } };
 }
-function restore() {
+function _restore() {
     globalThis.requestAnimationFrame = realRaf;
     globalThis.cancelAnimationFrame = realCancelRaf;
     performance.now = realNow;
@@ -90,7 +90,7 @@ test('后台标签页兜底：rAF 一次都不跑，timeout 仍把音量归零�
 });
 
 test('淡入取消在途淡出：避免竞争把音量卡在 0（旧快照没这条）', () => {
-    const audio = setup({ volume: 0.9 });
+    const _audio = setup({ volume: 0.9 });
     fc.fadeOutVolume(1000, () => {});
     const outRaf = state.fadeOutVolumeRafId;
     const outTimer = state.fadeOutVolumeTimeoutId;

@@ -23,6 +23,10 @@
  *   8. createSubwayTrainAssembly     : 三节编组列车总成。
  * ============================================================ */
 import { THREE } from '../threeRef.js';
+import { buildTrainDetails } from '../props/miniatureDetails.js';
+import { CraftBatch, pressedBox } from '../props/nightstopSubwayCraft.js';
+import { finishSubwayPlatform, subwayTunnel } from '../props/subwayStation.js';
+import { addSubwayCoachFinish, makeSubwayDoorFinish } from '../props/subwayRollingStock.js';
 import { optimizeStaticDrawCalls } from '../engine.js';
 import {
     createSubwayTileTextures,
@@ -655,8 +659,8 @@ export function createSubwayCutawayShellAsset(boxW = 13.0, boxD = 10.4) {
 
     /* ---------- 1A. 温润建筑暖灰底盒 + 独立 4.1m 道床面（不再拉伸 10.4m 产生糊点！）+ 浮雕铸铜铭牌 ---------- */
     const baseSlab = new THREE.Mesh(
-        new THREE.BoxGeometry(boxW, 0.56, boxD),
-        [outerConcrete, outerConcrete, outerConcrete, outerConcrete, outerConcrete, outerConcrete]
+        pressedBox(boxW, 0.56, boxD, 0.023),
+        outerConcrete
     );
     baseSlab.position.y = -0.28;
     baseSlab.receiveShadow = true;
@@ -669,7 +673,7 @@ export function createSubwayCutawayShellAsset(boxW = 13.0, boxD = 10.4) {
 
     const frontLipH = 0.64;
     const frontLip = new THREE.Mesh(
-        new THREE.BoxGeometry(boxW, frontLipH, 0.34),
+        pressedBox(boxW, frontLipH, 0.34, 0.025),
         [outerConcrete, outerConcrete, cutConcrete, outerConcrete, outerConcrete, outerConcrete]
     );
     frontLip.position.set(0, frontLipH * 0.5, boxD * 0.5 - 0.17);
@@ -729,7 +733,7 @@ export function createSubwayCutawayShellAsset(boxW = 13.0, boxD = 10.4) {
         g.add(pipe);
     }
     for (const jx of [-4.8, -2.2, 1.55, 4.15, 5.75]) {
-        const jbox = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.16, 0.10), conduitMat);
+        const jbox = new THREE.Mesh(pressedBox(0.18, 0.16, 0.10, 0.009), conduitMat);
         jbox.position.set(jx, 4.70, -boxD * 0.5 + 0.41);
         g.add(jbox);
     }
@@ -753,7 +757,7 @@ export function createSubwayCutawayShellAsset(boxW = 13.0, boxD = 10.4) {
     const fireWheel = new THREE.Mesh(new THREE.TorusGeometry(0.095, 0.014, 8, 16), fireRedMat);
     fireWheel.position.set(-5.78, 2.35, -4.56);
     fireWheel.userData.noOutline = true;
-    const fireBox = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.64, 0.14), fireRedMat);
+    const fireBox = new THREE.Mesh(pressedBox(0.32, 0.64, 0.14, 0.015), fireRedMat);
     fireBox.position.set(-5.34, 2.48, -4.77);
     const fireGlass = new THREE.Mesh(
         new THREE.BoxGeometry(0.20, 0.42, 0.012),
@@ -882,7 +886,7 @@ export function createSubwayCutawayShellAsset(boxW = 13.0, boxD = 10.4) {
         toneMapped: false,
     });
     const exitBox = new THREE.Mesh(
-        new THREE.BoxGeometry(0.48, 0.18, 0.078),
+        pressedBox(0.48, 0.18, 0.078, 0.012),
         [darkSteel, darkSteel, darkSteel, darkSteel, exitSignMat, darkSteel]
     );
     exitBox.position.set(0, 2.74, 0.21);
@@ -893,7 +897,7 @@ export function createSubwayCutawayShellAsset(boxW = 13.0, boxD = 10.4) {
 
     // 左隧道洞口墙 + 隧道吞没黑背板 + 右侧清晰建筑断面收边（还原 frame_018 站台层与台下结构空腔断面！）
     const leftBackWall = new THREE.Mesh(
-        new THREE.BoxGeometry(0.36, 5.30, 6.26),
+        pressedBox(0.36, 5.30, 6.26, 0.014),
         [wallTileMat, outerConcrete, cutConcrete, outerConcrete, outerConcrete, outerConcrete]
     );
     leftBackWall.position.set(-boxW * 0.5 + 0.18, 2.65, -2.07);
@@ -909,21 +913,22 @@ export function createSubwayCutawayShellAsset(boxW = 13.0, boxD = 10.4) {
         [outerConcrete, outerConcrete, cutConcrete, outerConcrete, outerConcrete, outerConcrete]
     );
     leftFrontPillar.position.set(-boxW * 0.5 + 0.18, 2.12, 4.92);
-    const tunnelVoid = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 4.24), new THREE.MeshBasicMaterial({ color: 0x020305 }));
+    const tunnelVoid = new THREE.Mesh(new THREE.PlaneGeometry(3.58, 4.24), subwayTunnel(SUBWAY_RAIL_TOP_Y));
     tunnelVoid.rotation.y = Math.PI / 2;
-    tunnelVoid.position.set(-boxW * 0.5 + 0.37, 2.12, 2.65);
+    tunnelVoid.position.set(-boxW * 0.5 + 0.355, 2.12, 2.85);
     tunnelVoid.userData.noOutline = true;
+    tunnelVoid.userData.noMerge = true;
     const portalBeam = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.26, 3.92), darkSteel);
     portalBeam.position.set(-boxW * 0.5 + 0.22, 4.24, 2.86);
 
     // 右侧低矮剖面收边基座 + 站台厚板断面边条（展现真正建筑模型剖切层感，不再是一整块笨重深棕木块！）
     const rightBaseSkirt = new THREE.Mesh(
-        new THREE.BoxGeometry(0.36, 0.34, 6.06),
+        pressedBox(0.36, 0.34, 6.06, 0.012),
         [outerConcrete, outerConcrete, cutConcrete, outerConcrete, outerConcrete, outerConcrete]
     );
     rightBaseSkirt.position.set(boxW * 0.5 - 0.18, 0.17, -1.81);
     const rightSlabCut = new THREE.Mesh(
-        new THREE.BoxGeometry(0.36, 0.22, 6.06),
+        pressedBox(0.36, 0.22, 6.06, 0.012),
         [cutConcrete, outerConcrete, cutConcrete, outerConcrete, cutConcrete, outerConcrete]
     );
     rightSlabCut.position.set(boxW * 0.5 - 0.18, SUBWAY_PLATFORM_TOP_Y - 0.11, -1.81);
@@ -936,6 +941,7 @@ export function createSubwayCutawayShellAsset(boxW = 13.0, boxD = 10.4) {
 
     /* ---------- 1C. 整幅无重复浇筑工业混凝土站台（烘焙 AO + 倒角牛鼻悬挑压顶 + 真凹凸 ADA 盲道！） ---------- */
     const platTex = createSubwayPlatformTextures({ repeat: [1, 1], seed: 1998 });
+    finishSubwayPlatform(platTex, boxW - 0.72);
     const platMat = new THREE.MeshStandardMaterial({
         map: platTex.map,
         roughnessMap: platTex.roughnessMap,
@@ -978,6 +984,10 @@ export function createSubwayCutawayShellAsset(boxW = 13.0, boxD = 10.4) {
     coping.castShadow = true;
 
     const tactileTex = createSubwayTactileTextures();
+    // Keep the studs circular: square 34 cm tiles along the full platform.
+    for (const map of [tactileTex.map, tactileTex.bumpMap, tactileTex.roughnessMap]) {
+        map.repeat.x = Math.round((boxW - 0.74) / 0.34);
+    }
     const yellowEdge = new THREE.Mesh(
         new THREE.BoxGeometry(boxW - 0.74, 0.014, 0.34),
         new THREE.MeshStandardMaterial({
@@ -1010,7 +1020,7 @@ export function createSubwayCutawayShellAsset(boxW = 13.0, boxD = 10.4) {
     const dFrame = new THREE.Mesh(new THREE.BoxGeometry(1.06, 2.20, 0.10), darkSteel);
     dFrame.position.y = 1.10;
     const dLeaf = new THREE.Mesh(
-        new THREE.BoxGeometry(0.94, 2.12, 0.06),
+        pressedBox(0.94, 2.12, 0.06, 0.012),
         new THREE.MeshStandardMaterial({ color: 0x565c66, roughness: 0.48, metalness: 0.48 })
     );
     dLeaf.position.set(0, 1.07, 0.035);
@@ -1296,9 +1306,9 @@ export function createSubwayCutawayShellAsset(boxW = 13.0, boxD = 10.4) {
     relayG.position.set(-1.35, 0, 4.38);
     const rPad = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.08, 0.48), outerConcrete);
     rPad.position.y = 0.04;
-    const rBody = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.44, 0.36), darkSteel);
+    const rBody = new THREE.Mesh(pressedBox(0.74, 0.44, 0.36, 0.018), darkSteel);
     rBody.position.y = 0.30;
-    const rLid = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.06, 0.40), conduitMat);
+    const rLid = new THREE.Mesh(pressedBox(0.78, 0.06, 0.40, 0.02), conduitMat);
     rLid.position.y = 0.54;
     for (const rx of [-0.24, -0.08, 0.08, 0.24]) {
         const rRib = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.36, 0.38), darkSteel);
@@ -1354,7 +1364,7 @@ export function createTrackSignalAsset() {
     baseFlange.position.y = 0.145;
     const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.058, 1.62, 16), castMat);
     mast.position.y = 0.95;
-    const jBox = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.26, 0.14), castMat);
+    const jBox = new THREE.Mesh(pressedBox(0.18, 0.26, 0.14, 0.009), castMat);
     jBox.position.set(0, 0.52, -0.09);
 
     const headShape = new THREE.Shape();
@@ -1414,16 +1424,18 @@ function createSharedTrainMaterials(clippingPlanes) {
     const stainlessTex = createBrushedStainlessTextures({ repeat: [2, 1], seed: 5151, corrugated: true });
     const smoothSteelTex = createBrushedStainlessTextures({ repeat: [1, 1], seed: 5152, corrugated: false });
     const adTex = createSubwayCarAdStripTexture();
+    const doorFinish = makeSubwayDoorFinish(smoothSteelTex, clippingPlanes);
     const doorMapTex = createSubwayDoorMapTexture();
     return {
         // Cycles 级真实暖中性各向异性拉丝不锈钢车体（亮银过渡 + 光滑解析拱顶，100% 复刻 frame_018/019！）
+        doorFinish,
         steelBody: new THREE.MeshStandardMaterial({
             map: stainlessTex.map,
             roughnessMap: stainlessTex.roughnessMap,
             bumpMap: stainlessTex.bumpMap,
             bumpScale: 0.008,
             color: 0xe6e4e0,
-            roughness: 0.36,
+            roughness: 0.53,
             metalness: 0.72,
             side: THREE.DoubleSide,
             clippingPlanes,
@@ -1433,24 +1445,24 @@ function createSharedTrainMaterials(clippingPlanes) {
             map: smoothSteelTex.map,
             roughnessMap: smoothSteelTex.roughnessMap,
             color: 0xe8e6e2,
-            roughness: 0.34,
+            roughness: 0.50,
             metalness: 0.70,
             side: THREE.DoubleSide,
             clippingPlanes,
         }),
         // 无缝滚压亮银车顶材质（不挂纵向渐变贴图，彻底消灭每米接缝暗条，配合 32 段解析法线呈 Cycles 级连续镜光！）
         roofMat: new THREE.MeshStandardMaterial({
-            color: 0xd6d4d0,
-            roughness: 0.30,
-            metalness: 0.78,
+            color: 0xa7b2be,
+            roughness: 0.44,
+            metalness: 0.63,
             side: THREE.DoubleSide,
             clippingPlanes,
         }),
         darkMetal: new THREE.MeshStandardMaterial({ color: 0x191d24, roughness: 0.42, metalness: 0.56, side: THREE.DoubleSide, clippingPlanes }),
         rubberMat: new THREE.MeshStandardMaterial({ color: 0x13161b, roughness: 0.84, metalness: 0.06, clippingPlanes }),
         innerWallMat: new THREE.MeshStandardMaterial({ color: 0xe0dcd4, roughness: 0.58, side: THREE.DoubleSide, clippingPlanes }),
-        seatBlueMat: new THREE.MeshStandardMaterial({ color: 0x46627c, roughness: 0.36, metalness: 0.12, clippingPlanes }),
-        seatPrioMat: new THREE.MeshStandardMaterial({ color: 0x2b547a, roughness: 0.36, metalness: 0.12, clippingPlanes }),
+        seatBlueMat: new THREE.MeshStandardMaterial({ color: 0x3884a6, roughness: 0.45, metalness: 0.12, clippingPlanes }),
+        seatPrioMat: new THREE.MeshStandardMaterial({ color: 0xcb663a, roughness: 0.46, metalness: 0.12, clippingPlanes }),
         poleMat: new THREE.MeshStandardMaterial({ color: 0xdce4ee, roughness: 0.20, metalness: 0.82, clippingPlanes }),
         chromeMat: new THREE.MeshStandardMaterial({ color: 0xf2f6fa, roughness: 0.08, metalness: 0.92, clippingPlanes }),
         strapMat: new THREE.MeshStandardMaterial({ color: 0xd0d4da, roughness: 0.52, clippingPlanes }),
@@ -1476,7 +1488,7 @@ function createSharedTrainMaterials(clippingPlanes) {
         sideLedMat: new THREE.MeshBasicMaterial({ map: createSubwayCabDestTexture('Q  ASTORIA', 'LOCAL / EXPRESS'), clippingPlanes }),
         windowGlass: new THREE.MeshPhysicalMaterial({
             color: 0x101c28,
-            roughness: 0.05,
+            roughness: 0.18,
             metalness: 0.26,
             transparent: true,
             opacity: 0.42,
@@ -1662,7 +1674,57 @@ export function createSubwayBogieAsset(clippingPlanes, sharedMats = null) {
 
 /* ==================== 4. 一体挤出真壁厚亮银不锈钢 R160/R211 编组车厢 ==================== */
 
-export function createSubwayCarAsset(clippingPlanes, isLeadCar, sharedMats = null, addCabinLight = true) {
+function makeCabIronwork(clippingPlanes, detailed) {
+    // All countersunk cradles, shoulders and service panels follow the cab
+    // and the same cut plane. Lenses and destination displays stay unmasked.
+    const b = new CraftBatch();
+    const dark = 0x1f2a35, lip = 0x879bac, warm = 0xc19754, edge = 0x4b6376;
+    b.local([2.835, 0, 0, Math.PI / 2], b => {
+        for (const s of [-1, 1]) {
+            const cx = s * 0.78;
+            // Recessed headlight bank, bounded by two folded return lips.
+            b.add(pressedBox(0.584, 0.242, 0.018, 0.007), edge, cx, 1.48, -0.003);
+            b.box(dark, cx, 1.478, 0.008, 0.543, 0.201, 0.009);
+            b.box(lip, cx, 1.594, 0.013, 0.54, 0.016, 0.025);
+            b.box(edge, cx, 1.369, 0.009, 0.54, 0.016, 0.022);
+            b.box(0x2e485f, cx, 1.294, 0.008, 0.74, 0.038, 0.016);
+            // Continuous sill under the blue enamel, return edge at the door.
+            b.box(0x376289, s * 0.855, 1.834, 0.023, 0.81, 0.014, 0.044);
+            b.box(edge, s * 0.402, 1.537, 0.008, 0.018, 0.492, 0.02);
+            b.box(edge, s * 0.297, 2.294, 0.003, 0.016, 1.155, 0.012);
+            b.box(lip, cx, 2.926, 0.016, 0.728, 0.012, 0.04);
+            b.box(dark, cx, 2.91, 0.023, 0.733, 0.021, 0.072);
+            b.box(edge, s * 0.788, 1.748, 0.013, 0.617, 0.022, 0.028);
+            b.box(lip, s * 0.788, 1.759, 0.015, 0.585, 0.009, 0.021);
+            if (!detailed) continue;
+            for (const x of [0.535, 1.027]) {
+                b.stud(lip, x * s, 1.48, 0.015, 0.012, 0.012, 'z');
+            }
+            for (const yy of [1.665, 1.703]) {
+                b.box(dark, s * 0.788, yy, 0.032, 0.552, 0.009, 0.012);
+            }
+            // The lower apron is removable, so extend both of its return
+            // brackets all the way to the anti-climber.
+            for (const xx of [0.505, 1.147]) {
+                b.box(edge, xx * s, 0.9, 0.046, 0.047, 0.249, 0.039);
+                b.stud(lip, xx * s, 0.952, 0.069, 0.014, 0.015, 'z');
+            }
+            for (const y of [1.315, 1.912, 2.812]) {
+                b.stud(edge, s * 1.141, y, 0.007, 0.016, 0.014, 'z');
+            }
+            b.stud(warm, 0.266, 1.712 + 0.216 * s, 0.039, 0.017, 0.104);
+            b.box(edge, 0.242, 1.712 + 0.216 * s, 0.035, 0.052, 0.08, 0.012);
+        }
+        b.rim(lip, 0, 2.494, 0.016, 0.533, 0.843, 0.013, 0.019);
+        b.box(edge, 0, 2.926, 0.016, 0.585, 0.029, 0.041);
+        b.box(dark, 0, 1.346, 0.038, 0.455, 0.076, 0.019);
+        for (let i = -2; i <= 2; i++) b.box(edge, 0.084 * i, 1.346, 0.049, 0.044, 0.057, 0.009);
+        b.box(0xcad3d9, -0.14, 1.982, 0.058, 0.116, 0.016, 0.018);
+    });
+    return b.surface('subway_cab_ironwork', { roughness: 0.46, metalness: 0.43, clippingPlanes });
+}
+
+export function createSubwayCarAsset(clippingPlanes, isLeadCar, sharedMats = null, addCabinLight = true, sculpted = false) {
     const car = new THREE.Group();
     car.name = isLeadCar ? 'asset_subway_lead_car' : 'asset_subway_trailer_car';
     const len = 5.50;
@@ -1784,13 +1846,18 @@ export function createSubwayCarAsset(clippingPlanes, isLeadCar, sharedMats = nul
 
         for (const sp of seatSpans) {
             const sLen = sp.x1 - sp.x0;
-            if (sLen < 0.12) continue;
+            if (sLen < 0.30) continue; // leave the narrow cab returns free of partial seats
             const sx = (sp.x0 + sp.x1) * 0.5;
             const sMat = sp.prio ? seatPrioMat : seatBlueMat;
-            const seatMesh = new THREE.Mesh(createErgonomicBenchSeatGeometry(sLen), sMat);
-            seatMesh.position.set(sx, floorY, side * 1.21);
-            if (side < 0) seatMesh.rotation.y = Math.PI;
-            car.add(seatMesh);
+            const count = sp.prio ? 1 : 3;
+            const seatW = sLen / count;
+            const pan = createErgonomicBenchSeatGeometry(seatW - 0.012);
+            for (let i = 0; i < count; i++) {
+                const seatMesh = new THREE.Mesh(pan, sMat);
+                seatMesh.position.set(sp.x0 + seatW * (i + 0.5), floorY, side * 1.21);
+                if (side < 0) seatMesh.rotation.y = Math.PI;
+                car.add(seatMesh);
+            }
 
             const baseBox = new THREE.Mesh(new THREE.BoxGeometry(sLen - 0.04, 0.34, 0.28), darkMetal);
             baseBox.position.set(sx, floorY + 0.17, side * 1.04);
@@ -1888,7 +1955,7 @@ export function createSubwayCarAsset(clippingPlanes, isLeadCar, sharedMats = nul
                 const leaf = new THREE.Group();
                 const closedX = dx + leafDir * 0.278;
                 leaf.position.set(closedX, floorY, zDoor);
-                const leafBody = new THREE.Mesh(doorLeafGeo, steelBody);
+                const leafBody = new THREE.Mesh(doorLeafGeo, M.doorFinish);
                 const dGasket = new THREE.Mesh(doorWinFrameGeo, rubberMat);
                 dGasket.position.set(0, 1.23, 0);
                 dGasket.userData.noOutline = true;
@@ -1979,6 +2046,7 @@ export function createSubwayCarAsset(clippingPlanes, isLeadCar, sharedMats = nul
     }
 
     const hvacX = isLeadCar ? 0.78 : -0.58;
+    car.userData.hvacX = hvacX;
     const hvacHalfLen = 0.64;
     // 23 条超细腻不锈钢滚压瓦楞筋（贴合 32 段光滑解析法线拱顶，精准复刻 frame_018/019 精细金属瓦楞高光！）
     for (let ri = -11; ri <= 11; ri++) {
@@ -2017,11 +2085,13 @@ export function createSubwayCarAsset(clippingPlanes, isLeadCar, sharedMats = nul
     hvacIntake.position.set(hvacX, 3.658, 0);
     hvacIntake.userData.noOutline = true;
     car.add(hvacShroud, hvacIntake);
-    for (let li = -4; li <= 4; li++) {
-        const louver = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.012, 0.92), poleMat);
-        louver.position.set(hvacX + li * 0.10, 3.666, 0);
-        louver.userData.noOutline = true;
-        car.add(louver);
+    if (!sculpted) {
+        for (let li = -4; li <= 4; li++) {
+            const louver = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.012, 0.92), poleMat);
+            louver.position.set(hvacX + li * 0.10, 3.666, 0);
+            louver.userData.noOutline = true;
+            car.add(louver);
+        }
     }
 
     /* ---------- 4E. 真纵深透视驾驶舱 + 一体雕塑 R160 车头 + 零断连双臂平行四边形雨刮 + 嵌入式圆头灯 + 悬链软管车钩！ ---------- */
@@ -2059,9 +2129,9 @@ export function createSubwayCarAsset(clippingPlanes, isLeadCar, sharedMats = nul
             car.add(visorRoller, visorBlade);
         }
         // 司机右侧控制台：抬高至窗台以上清晰可见（y_world = 2.18..2.34），背光数字速度/ATC/双气压表直面透视！
-        const consoleDesk = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.90, 1.00), cabTrimMat);
+        const consoleDesk = new THREE.Mesh(pressedBox(0.46, 0.90, 1.00, 0.041), cabTrimMat);
         consoleDesk.position.set(2.50, floorY + 0.45, -0.76);
-        const consoleHood = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.28, 0.92), darkMetal);
+        const consoleHood = new THREE.Mesh(pressedBox(0.36, 0.28, 0.92, 0.034), darkMetal);
         consoleHood.position.set(2.55, floorY + 1.02, -0.76);
         const dashTex = createCabDashboardTexture();
         const dashFaceMat = new THREE.MeshBasicMaterial({ map: dashTex, clippingPlanes });
@@ -2089,15 +2159,15 @@ export function createSubwayCarAsset(clippingPlanes, isLeadCar, sharedMats = nul
         // 高背气动立柱地铁司机座椅（座垫 + 侧翼靠背 + 头枕，轮廓清晰真实！）
         const drvPedestal = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.070, 0.48, 10), darkMetal);
         drvPedestal.position.set(2.22, floorY + 0.24, -0.74);
-        const drvCushion = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.08, 0.42), cabVinylMat);
+        const drvCushion = new THREE.Mesh(pressedBox(0.36, 0.08, 0.42, 0.032), cabVinylMat);
         drvCushion.position.set(2.24, floorY + 0.51, -0.74);
-        const drvBack = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.62, 0.42), cabVinylMat);
+        const drvBack = new THREE.Mesh(pressedBox(0.09, 0.62, 0.42, 0.03), cabVinylMat);
         drvBack.position.set(2.11, floorY + 0.85, -0.74);
         drvBack.rotation.z = 0.09;
-        const drvHeadrest = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.19, 0.26), cabVinylMat);
+        const drvHeadrest = new THREE.Mesh(pressedBox(0.08, 0.19, 0.26, 0.036), cabVinylMat);
         drvHeadrest.position.set(2.10, floorY + 1.25, -0.74);
         // 副驾驶侧（左侧风挡后）：带散热百叶的电气设备柜 + 红色挂壁灭火器 + 细立柱扶手（彻底替代突兀光秃横杆！）
-        const leftCabinet = new THREE.Mesh(new THREE.BoxGeometry(0.42, 1.02, 0.78), cabTrimMat);
+        const leftCabinet = new THREE.Mesh(pressedBox(0.42, 1.02, 0.78, 0.024), cabTrimMat);
         leftCabinet.position.set(2.48, floorY + 0.51, 0.78);
         const leftCabTop = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.04, 0.80), darkMetal);
         leftCabTop.position.set(2.48, floorY + 1.04, 0.78);
@@ -2116,7 +2186,7 @@ export function createSubwayCarAsset(clippingPlanes, isLeadCar, sharedMats = nul
         // 写实深烟熏夹胶前风挡玻璃（保留镜面反光质感的同时清晰透视驾驶室仪表、座椅与后方客室！）
         const cabGlassMat = new THREE.MeshPhysicalMaterial({
             color: 0x0e1924,
-            roughness: 0.04,
+            roughness: 0.155,
             metalness: 0.20,
             transparent: true,
             opacity: 0.28,
@@ -2269,7 +2339,7 @@ export function createSubwayCarAsset(clippingPlanes, isLeadCar, sharedMats = nul
         }
         const couplerShaft = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.14, 0.18), darkMetal);
         couplerShaft.position.set(2.94, 0.84, 0);
-        const couplerHead = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.22, 0.32), darkMetal);
+        const couplerHead = new THREE.Mesh(pressedBox(0.18, 0.22, 0.32, 0.025), darkMetal);
         couplerHead.position.set(3.14, 0.84, 0);
         const eBox = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.09, 0.26), poleMat);
         eBox.position.set(3.14, 0.70, 0);
@@ -2283,7 +2353,7 @@ export function createSubwayCarAsset(clippingPlanes, isLeadCar, sharedMats = nul
             hose.userData.noOutline = true;
             car.add(hose);
         }
-        car.add(antiClimber, couplerShaft, couplerHead, eBox);
+        car.add(antiClimber, couplerShaft, couplerHead, eBox, makeCabIronwork(clippingPlanes, sculpted));
     }
 
     if (addCabinLight) {
@@ -2383,7 +2453,7 @@ export function createRivetedPortalFrameAsset(boxD = 10.4, hasCctv = false) {
         const camMat = new THREE.MeshStandardMaterial({ color: 0xd6dce4, roughness: 0.32, metalness: 0.28 });
         const camArm = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.035, 0.035), blackSteel);
         camArm.position.set(0.16, 4.18, colMidZ - 0.14);
-        const camBody = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.10, 0.28), camMat);
+        const camBody = new THREE.Mesh(pressedBox(0.12, 0.10, 0.28, 0.014), camMat);
         camBody.position.set(0.24, 4.14, colMidZ - 0.28);
         camBody.rotation.set(0.30, 0.42, 0);
         const camLed = new THREE.Mesh(new THREE.SphereGeometry(0.014, 8, 6), new THREE.MeshBasicMaterial({ color: 0xff3b30 }));
@@ -2400,6 +2470,28 @@ export function createRivetedPortalFrameAsset(boxD = 10.4, hasCctv = false) {
         const clockDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.095, 24), blackSteel);
         clockDrum.rotation.z = Math.PI / 2;
         const clockTex = createStationClockTexture();
+        const dial = clockTex.image.getContext('2d');
+        dial.save();
+        dial.translate(128, 128);
+        dial.fillStyle = '#1e292f';
+        dial.font = 'bold 24px Arial';
+        dial.textAlign = 'center';
+        dial.textBaseline = 'middle';
+        for (let i = 0; i < 60; i++) {
+            const angle = i * Math.PI / 30;
+            if (i % 5) {
+                dial.save();
+                dial.rotate(angle);
+                dial.fillRect(-1.4, -108, 2.8, 10);
+                dial.restore();
+            } else if (i % 15 === 0) {
+                dial.fillText(String(i / 5 || 12), 68 * Math.sin(angle), -68 * Math.cos(angle));
+            }
+        }
+        dial.fillStyle = '#734f2f';
+        dial.font = 'bold 10px Arial';
+        dial.fillText('UNION SQ', 0, 33);
+        dial.restore();
         const clockFaceMat = new THREE.MeshStandardMaterial({ map: clockTex, emissiveMap: clockTex, emissive: new THREE.Color(0xfff6e0), emissiveIntensity: 0.20, roughness: 0.24 });
         for (const sx of [-0.050, 0.050]) {
             const face = new THREE.Mesh(new THREE.CircleGeometry(0.162, 24), clockFaceMat);
@@ -2589,7 +2681,7 @@ export function createTurnstileAndTicketBankAsset() {
         const unit = new THREE.Mesh(turnBodyGeo, steelMat);
         unit.position.set(tx, 0, 0);
         unit.castShadow = true;
-        const topCap = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.032, 0.66), darkMat);
+        const topCap = new THREE.Mesh(pressedBox(0.22, 0.032, 0.66, 0.013), darkMat);
         topCap.position.set(tx, 0.922, 0);
         const slotLipL = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.016, 0.48), steelMat);
         slotLipL.position.set(tx + 0.048, 0.946, 0);
@@ -2597,7 +2689,7 @@ export function createTurnstileAndTicketBankAsset() {
         slotLipR.position.set(tx + 0.078, 0.946, 0);
         const swipeLine = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.008, 0.42), swipeGold);
         swipeLine.position.set(tx + 0.063, 0.942, 0);
-        const omnyScreen = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.15, 0.028), darkMat);
+        const omnyScreen = new THREE.Mesh(pressedBox(0.14, 0.15, 0.028, 0.01), darkMat);
         omnyScreen.position.set(tx, 0.85, 0.41);
         omnyScreen.rotation.x = -0.45;
         const omnyGlow = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.10, 0.010), omnyMat);
@@ -2615,15 +2707,15 @@ export function createTurnstileAndTicketBankAsset() {
             hub.position.set(tx + 0.14, 0.74, 0.04);
             hub.userData.noOutline = true;
             g.add(hub);
-            const armSpecs = [
-                { rx: 0, rz: Math.PI / 2, px: 0.34, py: 0.74, pz: 0.04 },
-                { rx: 0.55, rz: 1.05, px: 0.28, py: 0.58, pz: 0.18 },
-                { rx: -0.55, rz: 1.05, px: 0.28, py: 0.58, pz: -0.10 },
-            ];
-            for (const sp of armSpecs) {
-                const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.017, 0.44, 10), steelMat);
-                arm.rotation.set(sp.rx, 0, sp.rz);
-                arm.position.set(tx + sp.px, sp.py, sp.pz);
+            // Define both ends of each arm. The previous Euler rotations
+            // produced two detached diagonal bars, one through the next lane.
+            const anchor = new THREE.Vector3(tx + 0.171, 0.74, 0.04);
+            const up = new THREE.Vector3(0, 1, 0);
+            for (const [dx, dy, dz] of [[0.354, 0, 0], [0.115, -0.279, 0.185], [0.115, -0.279, -0.185]]) {
+                const span = new THREE.Vector3(dx, dy, dz);
+                const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.017, span.length(), 10), steelMat);
+                arm.position.copy(anchor).addScaledVector(span, 0.5);
+                arm.quaternion.setFromUnitVectors(up, span.normalize());
                 arm.userData.noOutline = true;
                 g.add(arm);
             }
@@ -2753,12 +2845,12 @@ export function createTurnstileAndTicketBankAsset() {
         const tmX = -0.26 + i * 0.74;
         const tmZ = -2.80;
         const tm = new THREE.Mesh(
-            new THREE.BoxGeometry(0.66, 1.72, 0.44),
+            pressedBox(0.66, 1.72, 0.44, 0.023),
             [darkMat, darkMat, darkMat, darkMat, tmFrontMat, darkMat]
         );
         tm.position.set(tmX, 0.86, tmZ);
         tm.castShadow = true;
-        const tmHood = new THREE.Mesh(new THREE.BoxGeometry(0.70, 0.09, 0.50), darkMat);
+        const tmHood = new THREE.Mesh(pressedBox(0.70, 0.09, 0.50, 0.026), darkMat);
         tmHood.position.set(tmX, 1.74, tmZ + 0.02);
         const bezelL = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.48, 0.06), darkMat);
         bezelL.position.set(tmX - 0.28, 1.24, tmZ + 0.24);
@@ -2780,13 +2872,13 @@ export function createTurnstileAndTicketBankAsset() {
     const benchWood = new THREE.MeshStandardMaterial({ color: 0x62452b, roughness: 0.68 });
     const benchLegGeo = createBenchStandardGeometry();
     for (let si = 0; si < 4; si++) {
-        const slat = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.030, 0.080), benchWood);
+        const slat = new THREE.Mesh(pressedBox(1.52, 0.030, 0.080, 0.01), benchWood);
         slat.position.set(0, 0.435 + (si === 0 ? -0.01 : 0), -0.14 + si * 0.098);
         slat.castShadow = true;
         benchG.add(slat);
     }
     for (let bi = 0; bi < 3; bi++) {
-        const backSlat = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.080, 0.030), benchWood);
+        const backSlat = new THREE.Mesh(pressedBox(1.52, 0.080, 0.030, 0.01), benchWood);
         backSlat.position.set(0, 0.56 + bi * 0.105, -0.19 - bi * 0.022);
         backSlat.rotation.x = -0.14;
         benchG.add(backSlat);
@@ -2812,9 +2904,9 @@ export function createTurnstileAndTicketBankAsset() {
         map: perfTex.map,
         bumpMap: perfTex.bumpMap,
         bumpScale: 0.018,
-        color: 0x3b404a,
-        roughness: 0.54,
-        metalness: 0.56,
+        color: 0xe5f1fc,
+        roughness: 0.63,
+        metalness: 0.35,
     });
     const binInnerMat = new THREE.MeshStandardMaterial({ color: 0x0b0c10, roughness: 0.92 });
     const funnelPts = [
@@ -2862,7 +2954,7 @@ export function createTurnstileAndTicketBankAsset() {
     };
     // 桶 1：付费区长椅右侧与隔离栅栏之间（world x=2.42, z=-4.48）；桶 2：站台中柱旁（world x=0.62, z=+0.18，复刻 frame_017！）
     g.add(makeStationTrashBin(-1.06, -2.70));
-    g.add(makeStationTrashBin(-2.86, 1.96));
+    g.add(makeStationTrashBin(-8.24, 1.13));
 
     g.userData.assetMeta = { id: 'turnstile_ticket_bank', category: 'station_prop' };
     return g;
@@ -2875,9 +2967,9 @@ export function createSubwayTrainAssembly(clippingPlanes, isUltra) {
     trainGroup.name = 'asset_subway_train_assembly';
     const sharedMats = createSharedTrainMaterials(clippingPlanes);
 
-    const carFront = createSubwayCarAsset(clippingPlanes, true, sharedMats, true);
+    const carFront = createSubwayCarAsset(clippingPlanes, true, sharedMats, true, isUltra);
     carFront.position.x = 2.94;
-    const carRear = createSubwayCarAsset(clippingPlanes, false, sharedMats, false);
+    const carRear = createSubwayCarAsset(clippingPlanes, false, sharedMats, false, isUltra);
     carRear.position.x = -2.94;
 
     const bellowsMat = sharedMats.airBagMat;
@@ -2908,15 +3000,19 @@ export function createSubwayTrainAssembly(clippingPlanes, isUltra) {
 
     const cars = [carFront, carRear];
     if (isUltra) {
-        const carTail = createSubwayCarAsset(clippingPlanes, false, sharedMats, false);
+        const carTail = createSubwayCarAsset(clippingPlanes, false, sharedMats, false, isUltra);
         carTail.position.x = -8.82;
         trainGroup.add(carTail, makeGangway(-5.88));
         cars.push(carTail);
+        trainGroup.add(buildTrainDetails(cars, clippingPlanes));
     }
+    addSubwayCoachFinish(trainGroup, cars, clippingPlanes, isUltra);
 
     // 头灯光束紧贴前方轨面 + 动态随车双条 HDR 钢轨高光反射带（精准复刻 frame_018 车头前雪亮双轨反光！）
-    const headLightPt = new THREE.PointLight(0xffebc0, 5.4, 7.8, 1.48);
-    headLightPt.position.set(6.38, 0.56, 0);
+    // A common pool ahead of the headlamps, not a singular point under
+    // the coupler (that reflected as a third headlight in the macro).
+    const headLightPt = new THREE.PointLight(0xffe1b4, 2.6, 6.4, 1.6);
+    headLightPt.position.set(7.38, 1.36, 0);
     const hlGlowL = new THREE.Sprite(new THREE.SpriteMaterial({
         map: createSoftGlowTexture('rgba(255,244,205,0.45)', 'rgba(255,220,150,0)'),
         transparent: true,
@@ -2924,7 +3020,7 @@ export function createSubwayTrainAssembly(clippingPlanes, isUltra) {
         depthWrite: false,
     }));
     hlGlowL.position.set(5.84, 1.48, -0.66);
-    hlGlowL.scale.set(0.28, 0.28, 1);
+    hlGlowL.scale.set(0.392, 0.392, 1);
     const hlGlowR = hlGlowL.clone();
     hlGlowR.position.set(5.84, 1.48, 0.66);
 

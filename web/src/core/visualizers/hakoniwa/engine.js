@@ -20,6 +20,52 @@ function lerp(a, b, t) {
     return a + (b - a) * t;
 }
 
+// 按全景机位只投影一次实体，排除天空球、轮廓和粒子。以正方形视口为基准，
+// 后续切换歌词位置、调整窗口时只需对四个边界做缩放和偏移。
+function measureOverview(root, shot, fov) {
+    const camera = new THREE.PerspectiveCamera(fov, 1, 0.1, 160);
+    camera.position.fromArray(shot.pos);
+    camera.lookAt(...shot.target);
+    camera.updateMatrixWorld();
+    const projection = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    const transform = new THREE.Matrix4();
+    const vertex = new THREE.Vector3();
+    const bounds = new THREE.Box2();
+    const worldBounds = new THREE.Box3();
+    const meshBounds = new THREE.Box3();
+    root.updateMatrixWorld(true);
+    root.traverseVisible(obj => {
+        if (!obj.isMesh || obj.material?.transparent || obj.material?.side === THREE.BackSide) return;
+        const positions = obj.geometry?.attributes.position;
+        if (!positions) return;
+        if (obj.isInstancedMesh) {
+            if (!obj.boundingBox) obj.computeBoundingBox();
+            if (!obj.boundingBox.isEmpty()) worldBounds.union(meshBounds.copy(obj.boundingBox).applyMatrix4(obj.matrixWorld));
+        } else {
+            if (!obj.geometry.boundingBox) obj.geometry.computeBoundingBox();
+            if (!obj.geometry.boundingBox.isEmpty()) worldBounds.union(meshBounds.copy(obj.geometry.boundingBox).applyMatrix4(obj.matrixWorld));
+        }
+        transform.multiplyMatrices(projection, obj.matrixWorld);
+        for (let i = 0; i < positions.count; i++) {
+            vertex.fromBufferAttribute(positions, i).applyMatrix4(transform);
+            if (vertex.z >= -1 && vertex.z <= 1) bounds.expandByPoint(vertex);
+        }
+    });
+    const corners = [];
+    if (!worldBounds.isEmpty()) {
+        for (const x of [worldBounds.min.x, worldBounds.max.x]) {
+            for (const y of [worldBounds.min.y, worldBounds.max.y]) {
+                for (const z of [worldBounds.min.z, worldBounds.max.z]) corners.push(new THREE.Vector3(x, y, z));
+            }
+        }
+    }
+    return { overview: bounds.isEmpty() ? null : bounds, compactBounds: worldBounds, corners };
+}
+
+export function isCompactHakoniwa(width, height) {
+    return width < 760 || width / height < 1.2;
+}
+
 /**
  * 为精细结构件附加硬边建筑描边（EdgesGeometry）
  * @param {THREE.Mesh} mesh
@@ -341,6 +387,10 @@ export function disposeObject3D(root) {
     };
 
     root.traverse((obj) => {
+        // LightShadow owns a render target; disposing meshes alone leaks it on every scene change.
+        if (obj.isLight && obj.shadow) {
+            try { obj.shadow.dispose(); } catch (e) { logCatch('hakoniwa', e); }
+        }
         if (obj.geometry && !disposedGeo.has(obj.geometry)) {
             disposedGeo.add(obj.geometry);
             try { obj.geometry.dispose(); } catch (e) { logCatch('hakoniwa', e); }
@@ -459,6 +509,12 @@ export class HakoniwaEngine {
         this._width = 800;
         this._height = 600;
         this._fov = 30;
+        this._compactInsets = null;
+        this._compactCenter = new THREE.Vector3();
+        this._compactRadius = 0;
+        this._compactCorners = [];
+        this._compactPoint = new THREE.Vector3();
+        this._compactProjection = new THREE.Box2();
 
         // 运镜平滑插值状态（球坐标 + 目标点）
         this._camPos = new THREE.Vector3(14, 11, 14);
@@ -895,6 +951,11 @@ export class HakoniwaEngine {
 
         // 立即落到首帧机位（避免切换时相机从老远飞过来）
         const s0 = this._shots[0];
+        const framing = measureOverview(this._sceneRoot, s0, this._fov);
+        this._overview = framing.overview;
+        this._compactCorners = framing.corners;
+        framing.compactBounds.getCenter(this._compactCenter);
+        this._compactRadius = framing.compactBounds.getSize(this._compactPoint).length() * 0.5;
         this._camPos.set(s0.pos[0], s0.pos[1], s0.pos[2]);
         this._camTarget.set(s0.target[0], s0.target[1], s0.target[2]);
         this._goalPos.copy(this._camPos);
@@ -912,6 +973,44 @@ export class HakoniwaEngine {
         if (this.renderer && this.renderer.shadowMap.enabled) {
             this._shadowFrameTick = 0;
             this.renderer.shadowMap.needsUpdate = true;
+        }
+
+        // ★ 非阻塞并行着色器编译：KHR_parallel_shader_compile 在 GPU 线程完成 HLSL 编译，
+        // 彻底消除切入箱庭时 3.4s 主线程冻结，画面与阴影 100% 保持原样。
+        this._compileGen = (this._compileGen || 0) + 1;
+        const gen = this._compileGen;
+        if (!this.isPreview && typeof this.renderer.compileAsync === 'function' && this.renderer.extensions?.has?.('KHR_parallel_shader_compile')) {
+            this._sceneCompiled = false;
+            const usePost = Boolean(this._activeHandle?.postFx && this._postPipeline?.supported && !this._mvTransparent && this.qualityTier !== 'low');
+            let pPost = Promise.resolve();
+            let pScene;
+            if (usePost) {
+                if (!this._tmpSize2) this._tmpSize2 = new THREE.Vector2();
+                this.renderer.getDrawingBufferSize(this._tmpSize2);
+                this._postPipeline.ensureSize(this._tmpSize2.x, this._tmpSize2.y);
+                const prevRT = this.renderer.getRenderTarget();
+                const prevTone = this.renderer.toneMapping;
+                this.renderer.toneMapping = THREE.NoToneMapping;
+                if (this._postPipeline._sceneRT) this.renderer.setRenderTarget(this._postPipeline._sceneRT);
+                try {
+                    pScene = this.renderer.compileAsync(this.scene, this.camera);
+                } finally {
+                    this.renderer.setRenderTarget(prevRT);
+                    this.renderer.toneMapping = prevTone;
+                }
+                pPost = this._postPipeline.warmUpAsync();
+            } else {
+                pScene = this.renderer.compileAsync(this.scene, this.camera);
+            }
+            Promise.all([pScene, pPost]).then(() => {
+                if (this._destroyed || this._compileGen !== gen) return;
+                this._sceneCompiled = true;
+            }).catch((e) => {
+                logCatch('hakoniwa.compile', e);
+                if (this._compileGen === gen) this._sceneCompiled = true;
+            });
+        } else {
+            this._sceneCompiled = true;
         }
     }
 
@@ -931,6 +1030,9 @@ export class HakoniwaEngine {
         }
         this._sceneRoot = null;
         this._activeHandle = null;
+        this._overview = null;
+        this._compactCorners = [];
+        this._compactRadius = 0;
         this._sceneFirstFrameDone = false;
         this._outlinesBuilt = false;
     }
@@ -973,34 +1075,67 @@ export class HakoniwaEngine {
         this._goalZoomScale = clamp(this._goalZoomScale * factor, 0.44, 1.55);
     }
 
+    setCompactInsets(insets) {
+        this._compactInsets = insets;
+        this._applyCameraFraming();
+    }
+
+    _usesCompactFraming() {
+        return !this.isPreview && !this.canvas?.closest('.hako-poster')
+            && this._compactInsets && isCompactHakoniwa(this._width, this._height);
+    }
+
+    _fitProjectedBounds(frame, left, top, right, bottom, minZoom = 0.25) {
+        const { aspect } = this.camera;
+        const width = Math.max(0.001, frame.max.x - frame.min.x);
+        const height = Math.max(0.001, frame.max.y - frame.min.y);
+        const zoom = clamp(Math.min(2 * aspect * (right - left) / width, 2 * (bottom - top) / height), minZoom, 1);
+        const offsetX = (1 - left - right) / 2 + (frame.max.x + frame.min.x) * zoom / (4 * aspect);
+        const offsetY = (1 - top - bottom) / 2 - (frame.max.y + frame.min.y) * zoom / 4;
+        const x = Math.round(this._width * offsetX);
+        const y = Math.round(this._height * offsetY);
+        const view = this.camera.view;
+        if (view?.fullWidth === this._width && view.fullHeight === this._height
+            && view.offsetX === x && view.offsetY === y && Math.abs(this.camera.zoom - zoom) < 0.0005) return;
+        this.camera.zoom = zoom;
+        this.camera.setViewOffset(this._width, this._height, x, y, this._width, this._height);
+    }
+
+    _fitCompactPose() {
+        if (!this._compactCorners.length) return false;
+        const { captionTop, captionBottom, controlsTop, header, rail = 0 } = this._compactInsets;
+        const { camera, _height: height, _compactPoint: point, _compactProjection: frame } = this;
+        const film = this._lyricPos === 'minimal';
+        const gap = clamp(height * 0.026, 12, 26);
+        const top = Math.min(film ? header + gap : captionBottom + gap, controlsTop - 2 * gap);
+        const bottom = Math.max(top + 1, (film ? Math.min(captionTop, controlsTop) : controlsTop) - gap);
+        camera.updateMatrixWorld();
+        const f = 1 / Math.tan(this._fov * Math.PI / 360);
+        frame.makeEmpty();
+        for (const corner of this._compactCorners) {
+            point.copy(corner).applyMatrix4(camera.matrixWorldInverse);
+            if (point.z >= -camera.near) return false;
+            point.multiplyScalar(-f / point.z);
+            frame.expandByPoint(point);
+        }
+        const left = Math.max(0.065, (rail + 12) / this._width);
+        this._fitProjectedBounds(frame, left, top / height, 0.935, bottom / height, 0.01);
+        return true;
+    }
+
     _applyCameraFraming() {
         if (!this.camera || !this._width || !this._height) return;
         this.camera.aspect = this._width / this._height;
-        // 画册非对称构图：歌词在左上留白区时，利用视角偏移让微缩盒优雅落于右下方黄金位
-        if (this.isPreview) {
-            this.camera.clearViewOffset();
-        } else if (this._lyricPos === 'top-left') {
-            this.camera.setViewOffset(
-                this._width,
-                this._height,
-                -Math.round(this._width * 0.075),
-                -Math.round(this._height * 0.045),
-                this._width,
-                this._height
-            );
-        } else if (this._lyricPos === 'top-center') {
-            this.camera.setViewOffset(
-                this._width,
-                this._height,
-                0,
-                -Math.round(this._height * 0.065),
-                this._width,
-                this._height
-            );
-        } else {
-            this.camera.clearViewOffset();
-        }
-        this.camera.updateProjectionMatrix();
+        if (this._usesCompactFraming() && !this._userActive && this._fitCompactPose()) return;
+        const split = this._lyricPos === 'top-left' && !isCompactHakoniwa(this._width, this._height);
+        const film = this._lyricPos === 'minimal';
+        const frame = this._overview;
+        if (!frame) return;
+        const header = this.isPreview ? 0 : 48 / this._height;
+        const controls = this.isPreview ? 0 : 116 / this._height;
+        const top = header + (split || film ? 0.036 : 0.23);
+        const bottom = 1 - controls - (film ? 0.15 : 0.035);
+        this._fitProjectedBounds(frame, split ? 0.39 : 0.07, top, split ? 0.94 : 0.93, bottom);
     }
 
     resize(w, h) {
@@ -1030,6 +1165,7 @@ export class HakoniwaEngine {
     render(frame) {
         if (this._destroyed || !this.renderer || !this.scene || !this.camera) return;
         if (!this._activeHandle || this._shots.length === 0) return;
+        if (this._sceneCompiled === false) return;
         const dt = clamp(frame.dt || 0.016, 0.001, 0.05);
         const t = frame.time || 0;
 
@@ -1099,8 +1235,14 @@ export class HakoniwaEngine {
         if (!this._tmpOffset) this._tmpOffset = new THREE.Vector3();
         if (!this._tmpSpherical) this._tmpSpherical = new THREE.Spherical();
         if (!this._tmpFinalGoal) this._tmpFinalGoal = new THREE.Vector3();
+        const compact = this._usesCompactFraming() && this._compactRadius > 0;
         const offset = this._tmpOffset.copy(this._goalPos).sub(this._goalTarget);
         const spherical = this._tmpSpherical.setFromVector3(offset);
+        if (compact) {
+            // 保留各机位原有角度，在狭长画幅后退到完整模型之外，而不是用横屏特写硬裁底座。
+            const safeDistance = this._compactRadius * 1.3 + this._goalTarget.distanceTo(this._compactCenter);
+            spherical.radius = Math.max(spherical.radius, safeDistance);
+        }
         spherical.theta += this._userAzimuthDelta;
         spherical.phi = clamp(spherical.phi + this._userPolarDelta, 0.26, 1.46);
         spherical.radius = clamp(spherical.radius * this._userZoomScale, 2.6, 36);
@@ -1112,6 +1254,8 @@ export class HakoniwaEngine {
 
         this.camera.position.copy(this._camPos);
         this.camera.lookAt(this._camTarget);
+        // 用户手动拉近时保留正常的微距操作，不用自动适配把缩放抵消。
+        if (compact && !this._userActive) this._fitCompactPose();
 
         if (this.renderer.shadowMap.enabled) {
             if ((this._shadowFrameTick++ % 6) === 0) {

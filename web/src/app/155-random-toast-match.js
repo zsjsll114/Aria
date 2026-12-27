@@ -77,6 +77,16 @@ function showToast(message, duration = 2200) {
             }, duration);
         }
 
+function hideToast(expectedMessage) {
+            if (!globalToastEl) return;
+            if (expectedMessage && globalToastEl.textContent !== expectedMessage) return;
+            if (globalToastTimer) {
+                clearTimeout(globalToastTimer);
+                globalToastTimer = null;
+            }
+            globalToastEl.classList.remove('visible');
+        }
+
 if (typeof window !== 'undefined') window.showToast = showToast;
 
 /* ========== 真实歌曲匹配度百分比计算算法（上游参考项目 matchScore 对齐版） ==========
@@ -203,4 +213,4 @@ function calculateSongMatchScore(targetTitle, targetArtist, candTitle, candArtis
             return Math.min(100, Math.max(0, Math.round(finalScore)));
         }
 
-export { calculateSongMatchScore, fetchAndPlayRandomSong, showToast };
+export { calculateSongMatchScore, fetchAndPlayRandomSong, hideToast, showToast };

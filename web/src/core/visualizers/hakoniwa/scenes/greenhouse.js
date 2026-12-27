@@ -9,9 +9,12 @@
  *     实木粉笔槽 A 字黑板立牌 / U 弯管街边护栏 / 带商户抱箍与斜纹警示带的街角电线杆
  * ============================================================ */
 import { THREE } from '../threeRef.js';
+import { groupRigidFaces } from '../props/daylightCraft.js';
+import { createFloristRoad } from '../props/greenhouseStreet.js';
+import { finishGreenhouse } from '../props/greenhouseCraft.js';
+import { dressHangingBasket } from '../props/floristProps.js';
 import { attachOutlinesToGroup, optimizeStaticDrawCalls } from '../engine.js';
 import {
-    createAsphaltTextures,
     createFlagstoneTextures,
     createChalkboardTexture,
     drawChalkboardCanvas,
@@ -78,11 +81,11 @@ export function buildGreenhouseScene(opts = {}) {
     const sways = [];
 
     /* ==================== 1. 柔和清透的日系晴日自然光影 ==================== */
-    const hemi = new THREE.HemisphereLight(0xe8f3ff, 0x7e7970, 1.24);
+    const hemi = new THREE.HemisphereLight(0xf3f9ff, 0x87839b, 0.9);
     root.add(hemi);
 
-    const sun = new THREE.DirectionalLight(0xfff4e0, 2.18);
-    sun.position.set(11, 16, 10);
+    const sun = new THREE.DirectionalLight(0xffedd2, 2.25);
+    sun.position.set(-8, 13, 11);
     sun.castShadow = true;
     sun.shadow.camera.left = -9.5;
     sun.shadow.camera.right = 9.5;
@@ -93,11 +96,11 @@ export function buildGreenhouseScene(opts = {}) {
     sun.shadow.bias = -0.0005;
     root.add(sun);
 
-    const fill = new THREE.DirectionalLight(0xbad6f0, 0.66);
+    const fill = new THREE.DirectionalLight(0xb0d6eb, 0.48);
     fill.position.set(-9, 7, -6);
     root.add(fill);
 
-    const innerLamp = new THREE.PointLight(0xffebd0, 3.6, 8.2, 1.45);
+    const innerLamp = new THREE.PointLight(0xffe2bd, 2.6, 8.2, 1.45);
     innerLamp.position.set(0.25, 2.85, -1.75);
     root.add(innerLamp);
 
@@ -112,32 +115,7 @@ export function buildGreenhouseScene(opts = {}) {
     });
     root.add(slab);
 
-    const roadTex = createAsphaltTextures({
-        wet: true,
-        cracks: true,
-        cornerRoadMarkings: true,
-        stopLineZ: 1.55,
-        worldW: 12.76,
-        worldD: 11.56,
-        hydrant: true,
-        hydrantX: 0.165,
-        hydrantY: 0.835,
-        roadText: '止まれ',
-        textX: 0.915,
-        textY: 0.54,
-        textRot: Math.PI,
-        textScale: 0.044,
-        textStretchY: 1.48,
-        // 精准布置在可见沥青路面上的 5 处清澈浅雨水洼（半透明映出天空蓝与底层沥青颗粒，彻底避开字样！）
-        customPuddles: [
-            [0.48, 0.88, 0.088, 0.042],
-            [0.72, 0.87, 0.068, 0.036],
-            [0.91, 0.30, 0.056, 0.072],
-            [0.88, 0.74, 0.052, 0.045],
-            [0.08, 0.88, 0.048, 0.030],
-        ],
-        seed: 2026,
-    });
+    const roadTex = createFloristRoad();
     const roadMat = new THREE.MeshStandardMaterial({
         map: roadTex.map,
         roughnessMap: roadTex.roughnessMap,
@@ -248,7 +226,7 @@ export function buildGreenhouseScene(opts = {}) {
     root.add(house);
 
     /* ==================== 4. 右侧 8 跨维多利亚玻璃温室（左墙 x = -2.08，右墙 x = +2.58） ==================== */
-    const gh = createConservatoryAsset();
+    const gh = createConservatoryAsset(isUltra);
     gh.position.set(0.25, 0.14, -1.85);
 
     const workbench = createFloristWorkbenchAsset();
@@ -256,11 +234,12 @@ export function buildGreenhouseScene(opts = {}) {
     workbench.position.set(-1.74, 0.04, -0.35);
     gh.add(workbench);
 
-    const rightFlowerBench = createCutFlowerBenchAsset();
+    const rightFlowerBench = createCutFlowerBenchAsset(isUltra);
     rightFlowerBench.position.set(1.78, 0.04, -0.10);
     gh.add(rightFlowerBench);
 
     const innerRack1 = createAFramePlantStandAsset({
+        sculpted: isUltra,
         width: 1.54,
         tiers: 2,
         withHeaderSign: true,
@@ -274,7 +253,7 @@ export function buildGreenhouseScene(opts = {}) {
 
     // 室内主角真实叶脉盆栽阵（每片叶/花均有真实茎柄入土、严格径向重力下垂！）
     const fig1 = buildFiddleLeafFig({ scale: 1.00, potColor: 0xf0e9dc });
-    fig1.position.set(-0.78, 0.04, -0.48);
+    fig1.position.set(-0.864, 0.04, -0.48);
     gh.add(fig1);
     sways.push({ obj: fig1, amp: 0.012, speed: 1.05, phase: 0.4 });
 
@@ -302,9 +281,10 @@ export function buildGreenhouseScene(opts = {}) {
         gh.add(calathea2);
     }
 
-    // 5 只吊篮全部按 purlinAnchors 0.000m 严丝扣接在屋顶白钢檩条/屋脊/拉杆上（绝不悬空挂在玻璃上！）
+    // 5 只吊篮全部按 purlinAnchors 0.000m 严丝扣接在屋顶钢檩条/屋脊/拉杆上（绝不悬空挂在玻璃上！）
     (gh.userData.purlinAnchors || []).forEach((anc, idx) => {
         const b = buildHangingBasket({ chainLength: anc.chain });
+        dressHangingBasket(b, anc.chain, isUltra);
         b.position.set(anc.pos[0], anc.pos[1], anc.pos[2]);
         gh.add(b);
         sways.push({ obj: b, amp: 0.022, speed: 0.88 + idx * 0.12, phase: idx * 1.4 });
@@ -319,7 +299,7 @@ export function buildGreenhouseScene(opts = {}) {
 
     const sunB1 = buildSunflowerBucket({ scale: 0.84 });
     sunB1.position.set(-1.12, 0.14, 0.98);
-    const hydB1 = buildFlowerBucket({ bloomColor: 0x8f7ce0, zinc: true, tall: true });
+    const hydB1 = buildFlowerBucket({ bloomColor: 0x8f7ce0, zinc: true, tall: true, sculpted: isUltra });
     hydB1.position.set(1.14, 0.14, 0.98);
     hydB1.scale.setScalar(0.86);
     root.add(sunB1, hydB1);
@@ -336,13 +316,14 @@ export function buildGreenhouseScene(opts = {}) {
     root.add(easelGroup);
 
     // 8 辐轮镂空木条手推花车 + 长嘴莲蓬浇水壶
-    const barrow = createFloristBarrowAsset();
+    const barrow = createFloristBarrowAsset(isUltra);
     barrow.position.set(-1.74, 0.14, 1.78);
     barrow.rotation.y = 0.34;
     root.add(barrow);
 
     // 门前右侧阶梯花架（绣球+薰衣草+向日葵）
     const outRack1 = createAFramePlantStandAsset({
+        sculpted: isUltra,
         width: 1.18,
         tiers: 2,
         zincBuckets: true,
@@ -385,20 +366,20 @@ export function buildGreenhouseScene(opts = {}) {
     frontRail.position.set(-3.65, 0.14, 2.74);
     root.add(frontRail);
 
-    // 后院吉卜力大樟树 + 石砌树池（三级真实分叉枝干伸入树冠核心，零浮叶！）
+    // 石砌树池与温室后墙留出净距，低枝沿背檐两侧伸展。
     const treeBed = new THREE.Mesh(
         new THREE.BoxGeometry(1.18, 0.22, 1.18),
         new THREE.MeshStandardMaterial({ color: 0x8e8a82, roughness: 0.90 })
     );
-    treeBed.position.set(2.96, 0.25, -4.82);
+    treeBed.position.set(3.105, 0.25, -4.996);
     const treeSoil = new THREE.Mesh(
         new THREE.BoxGeometry(0.98, 0.04, 0.98),
         new THREE.MeshStandardMaterial({ color: 0x332419, roughness: 0.96 })
     );
-    treeSoil.position.set(2.96, 0.355, -4.82);
+    treeSoil.position.set(treeBed.position.x, 0.355, treeBed.position.z);
     treeSoil.userData.noOutline = true;
-    const tree = buildBackyardTree({ scale: 1.06 });
-    tree.position.set(2.96, 0.34, -4.82);
+    const tree = buildBackyardTree({ scale: 1.06, ultra: isUltra });
+    tree.position.set(treeBed.position.x, 0.34, treeBed.position.z);
     root.add(treeBed, treeSoil, tree);
     sways.push({ obj: tree.userData.foliage, amp: 0.010, speed: 0.85, phase: 0.6 });
 
@@ -457,6 +438,11 @@ export function buildGreenhouseScene(opts = {}) {
     }
     root.add(wires);
 
+    finishGreenhouse(root, {
+        gh, house, workbench, rightFlowerBench, innerRack1, outRack1, outRackSide, barrow,
+        postbox, bench, boardGroup, easelGroup, frontRail, poleL, poleR, manhole, treeBed,
+    }, isUltra);
+
     // 摇曳植物子树内先合批再标记 noMerge，最后对全场景静态件合批 + 统一钢笔描边
     const ac1 = house.userData.acUnit;
     for (const s of sways) {
@@ -470,6 +456,7 @@ export function buildGreenhouseScene(opts = {}) {
     easelGroup.userData.noMerge = true;
 
     attachOutlinesToGroup(root, { color: 0x2a313a, opacity: 0.34, threshold: 25 });
+    groupRigidFaces(root);
     optimizeStaticDrawCalls(root);
 
     let lastSignKey = '';
@@ -478,33 +465,33 @@ export function buildGreenhouseScene(opts = {}) {
         id: 'greenhouse',
         root,
         isLight: true,
-        bgColor: 0xc8d6e2,
-        fog: new THREE.Fog(0xc8d6e2, 28, 62),
+        bgColor: 0xcedce3,
+        fog: new THREE.Fog(0xcedce3, 28, 62),
         envMood: 'day',
-        exposure: 1.02,
+        exposure: 0.92,
         defaultOutline: true,
         fov: 30,
-        orbitDist: 16.5,
-        orbitHeight: 10.2,
+        orbitDist: 18.8,
+        orbitHeight: 11.15,
         initialOrbitAngle: 0.64,
         postFx: {
             aoRadius: 0.48,
             aoBias: 0.018,
-            aoStrength: 0.58,
-            bloomStrength: 0.10,
+            aoStrength: 0.75,
+            bloomStrength: 0.14,
             bloomThreshold: 1.62,
             vignette: 0.14,
             warmth: 0.16,
             saturation: 0.98,
-            contrast: 1.03,
+            contrast: 1.065,
         },
         shots: [
             // 0: 经典手办全景（复刻 frame_005）
-            { pos: [10.4, 8.8, 12.8], target: [-0.45, 2.15, -0.20] },
+            { pos: [13.48, 10.76, 16.56], target: [-0.20, 1.72, -0.18] },
             // 1: 主歌玻璃花房 3/4 俯视精工特写（复刻 frame_006）
-            { pos: [3.2, 4.4, 6.2], target: [0.35, 1.55, -1.25] },
+            { pos: [3.9, 4.2, 7.15], target: [0.10, 1.94, -0.75] },
             // 2: 副歌穿入室内核心特写（复刻 frame_007）
-            { pos: [0.28, 1.36, 0.46], target: [0.06, 1.22, -2.05], macro: true },
+            { pos: [0.26, 1.50, 0.72], target: [0.23, 1.35, -3.4], macro: true },
             // 3: 间奏街角低角中景（花车、邮筒、黑板立牌、玄关与出窗）
             { pos: [-4.6, 3.6, 9.8], target: [0.05, 1.45, 0.35] },
         ],
@@ -533,7 +520,7 @@ export function buildGreenhouseScene(opts = {}) {
             if (ac1 && ac1.userData.fanHub) {
                 ac1.userData.fanHub.rotation.z -= (frame.dt || 0.016) * (3.2 + bass * 4.0);
             }
-            innerLamp.intensity = 3.5 + Math.sin(t * 1.4) * 0.32 + bass * 1.0;
+            innerLamp.intensity = 2.65 + Math.sin(t * 1.4) * 0.2 + bass * 0.64;
         },
     };
 }

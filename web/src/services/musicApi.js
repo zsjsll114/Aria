@@ -10,7 +10,7 @@ import { lyricMatchRate } from '../parsers/lyricMatch.js';
 import { toSimplified } from './vendor/han-convert/index.mjs';
 import { cleanKugouSongMeta } from '../utils/formatters.js';
 import { logCatch, logWarn, logInfo, logError } from './log.js';
-import { selfhostKeyOf } from './playSource.js';
+import { platformKeyOf, selfhostKeyOf } from './playSource.js';
 import { getSelfhostPlayHooks } from './selfhostPlayHooks.js';
 import { isProviderInCooldown, recordProviderFailure, recordProviderSuccess } from '../core/resolveCache.js';
 
@@ -101,7 +101,7 @@ let timer = null;
         const cleanup = () => {
             if (timer) { clearTimeout(timer); timer = null; }
             if (script.parentNode) script.parentNode.removeChild(script);
-            try { delete /** @type {any} */ (window)[cbName]; } catch (/** @type {any} */ e) { /** @type {any} */ (window)[cbName] = undefined; }
+            try { delete /** @type {any} */ (window)[cbName]; } catch (/** @type {any} */ _e) { /** @type {any} */ (window)[cbName] = undefined; }
         };
 
         timer = setTimeout(() => {
@@ -161,7 +161,7 @@ export async function proxyFetch(targetUrl, options = {}) {
             if (res.ok) {
                 return res;
             }
-        } catch (/** @type {any} */ e) {
+        } catch (/** @type {any} */ _e) {
             // 继续尝试下一个候选端点
         }
     }
@@ -342,17 +342,20 @@ export async function fetchKugouVendorSearch(keyword, page = 1, pagesize = 40) {
  */
 /** @param {any} s @returns {number} */
 export function intervalToSec(s) {
-    if (typeof s === 'number') return s > 0 ? s : 0;
-    const str = String(s || '');
+    const str = String(s ?? '').normalize('NFKC').trim();
     if (!str) return 0;
-    const h = str.match(/(\d+)\s*(?:小时|时|h)/);
-    const m = str.match(/(\d+)\s*(?:分钟|分|m)/);
-    const sec = str.match(/(\d+)\s*(?:秒|s|sec)/);
-    if (!h && !m && !sec) {
-        const n = parseInt(str, 10);
-        return isNaN(n) ? 0 : n;
+    const clock = str.match(/^(?:(\d+):)?(\d{1,3}):([0-5]\d(?:\.\d+)?)$/);
+    if (clock && clock[1] && Number(clock[2]) > 59) return 0;
+    if (clock) return Number(clock[1] || 0) * 3600 + Number(clock[2]) * 60 + Number(clock[3]);
+    if (/^\d+(?:\.\d+)?(?:\s*ms)?$/i.test(str)) {
+        const value = parseFloat(str);
+        if (!Number.isFinite(value)) return 0;
+        return value > 10000 || /ms$/i.test(str) ? value / 1000 : value;
     }
-    return (h ? +(/** @type {string} */ (h[1])) * 3600 : 0) + (m ? +(/** @type {string} */ (m[1])) * 60 : 0) + (sec ? +(/** @type {string} */ (sec[1])) : 0);
+    const h = str.match(/(\d+)\s*(?:小时|时|h)/i);
+    const m = str.match(/(\d+)\s*(?:分钟|分|m)/i);
+    const sec = str.match(/(\d+(?:\.\d+)?)\s*(?:秒|s)/i);
+    return Number(h?.[1] || 0) * 3600 + Number(m?.[1] || 0) * 60 + Number(sec?.[1] || 0);
 }
 
 /**
@@ -367,7 +370,7 @@ export function intervalToSec(s) {
  * @param {string} mid
  * @param {number} [dur]
  * @param {string} [quality]
- * @param {{ onTrial?: (url: string, channel: string) => void }} [opts]
+ * @param {{ onTrial?: (url: string, channel: string) => void, skipCache?: boolean }} [opts]
  * @returns {Promise<any>}
  */
 export async function qqResolveInfo(mid, dur, quality, opts) {
@@ -378,6 +381,7 @@ export async function qqResolveInfo(mid, dur, quality, opts) {
         const params = new URLSearchParams({ mid });
         if (dur && dur > 30) params.set('dur', String(Math.round(dur)));
         if (quality) params.set('q', String(quality));
+        if (opts?.skipCache) params.set('skip_cache', '1');
         let data;
         try {
             data = await fetch(`/api/qq/resolve?${params.toString()}`, { signal: ctl.signal }).then(r => r.json());
@@ -446,7 +450,8 @@ export async function fetchAggSameSongUrl(songTitle, singer = '', opts = {}) {
         } finally { clearTimeout(timer); }
         if (data && data.ok && data.url && data.url.startsWith('http')) {
             logInfo('musicApi', `[AggResolve] ${data.provider} 命中 (${data.quality}): ${data.song || ''}${data.artist_mismatch ? ' [歌手不符]' : ''}`);
-            return { url: data.url, cover: '' };
+            return { url: data.url, cover: '', lyricTrack: data.source && data.song_id
+                ? resolvedLyricTrack(data.source, { ...data, id: data.song_id, song: data.title }) : null };
         }
         logWarn('musicApi', '[AggResolve] 聚合兜底未命中:', data && data.err);
     } catch (/** @type {any} */ e) {
@@ -534,7 +539,7 @@ export async function fetchKuwoUrl(songId, quality) {
  * @param {any} songId
  * @param {string} [songTitle]
  * @param {string} [singer]
- * @param {{ directOnly?: boolean }} [opts]
+ * @param {{ directOnly?: boolean, expSec?: number }} [opts]
  * @returns {Promise<any>}
  */
 export async function getKuwoPlayInfo(songId, songTitle = '', singer = '', opts = {}) {
@@ -549,9 +554,9 @@ export async function getKuwoPlayInfo(songId, songTitle = '', singer = '', opts 
         const tid = setTimeout(() => ctl.abort(), 3800);
         try {
             const data = await fetch(`/api/kuwo/detail?id=${encodeURIComponent(sid)}`, { signal: ctl.signal }).then(r => r.json());
-            if (data && data.ok && data.url) {
+            if (data?.ok && data.url && (!data.song_id || String(data.song_id) === sid)) {
                 /** @type {any[]} */
-    let parsedList = [];
+                let parsedList = [];
                 if (data.lrc && data.lrc.includes('[')) {
                     parsedList = parseLrc(data.lrc).map((item, index, arr) => ({
                         start: item.time,
@@ -580,10 +585,10 @@ export async function getKuwoPlayInfo(songId, songTitle = '', singer = '', opts 
             const bpUrl = `https://api.bugpk.com/api/kuwo?url=https://www.kuwo.cn/play_detail/${encodeURIComponent(sid)}`;
             const res = await proxyFetch(bpUrl, { timeout: 3500 });
             const json = await res.json();
-            if (json && json.data && json.data.music_url) {
+            if (json?.data?.music_url && (!json.data.song_id || String(json.data.song_id) === sid)) {
                 const d = json.data;
                 /** @type {any[]} */
-    let parsedList = [];
+                let parsedList = [];
                 if (d.lyrics_url && d.lyrics_url.includes('[')) {
                     parsedList = parseLrc(d.lyrics_url).map((item, index, arr) => ({
                         start: item.time,
@@ -612,22 +617,17 @@ export async function getKuwoPlayInfo(songId, songTitle = '', singer = '', opts 
         logWarn('musicApi', `[Kuwo] 该歌曲在酷我为VIP付费歌曲，自动平滑启用原唱高音质解析: ${searchWord}`);
         try {
             const rawCandidates = await _crossSearchQQ(searchWord);
-            const matchedQQ = rankCrossSourceCandidates(rawCandidates, cleanTitle, cleanSinger);
+            const matchedQQ = rankCrossSourceCandidates(rawCandidates, cleanTitle, cleanSinger, { expSec: opts.expSec || 0 });
             for (const bestSong of matchedQQ.slice(0, 2)) {
                 if (!bestSong || (!bestSong.mid && !bestSong.id)) continue;
                 const qqHit = await _resolveQQCandidateUrl(bestSong);
                 if (qqHit && qqHit.url) {
-                    /** @type {any} */
-                    let lyricObj = {};
-                    try {
-                        lyricObj = await fetchLyricWithFallback(String(bestSong.mid || bestSong.id), 'tencent') || {};
-                    } catch (/** @type {any} */ e) { logWarn('musicApi', e); }
+                    // 回退时只传播真实音轨身份。播放器会按此取词，不能在取链阶段
+                    // 等待一次完整歌词回退后再发起同样请求。
                     return {
+                        lyricTrack: resolvedLyricTrack('tencent', bestSong),
                         url: qqHit.url,
                         cover: qqHit.cover || bestSong.cover || '',
-                        lrc: lyricObj.yrc || lyricObj.lrc || '',
-                        parsedList: lyricObj.parsedList || [],
-                        lyricObj: lyricObj,
                         title: bestSong.song || cleanTitle,
                         artist: bestSong.singer || cleanSinger,
                         provider: qqHit.provider || 'qqResolve',
@@ -649,7 +649,7 @@ export async function fetchKuwoPic(songId) {
     try {
         const data = await fetch(`/api/kuwo/pic?id=${encodeURIComponent(String(songId))}`).then(r => r.json());
         if (data && data.ok && data.url) return data.url;
-    } catch (/** @type {any} */ e) { /* 静默 */ }
+    } catch (/** @type {any} */ _e) { /* 静默 */ }
     try {
         const bpUrl = `https://api.bugpk.com/api/kuwo?url=https://www.kuwo.cn/play_detail/${encodeURIComponent(String(songId))}`;
         const res = await proxyFetch(bpUrl, { timeout: 6000 });
@@ -669,7 +669,9 @@ export async function fetchKuwoPic(songId) {
  */
 /** @param {any} songInfo @param {{allowCrossFallback?:boolean}} [opts] @returns {Promise<any>} */
 export async function fetchKuwoLyric(songInfo, opts = {}) {
-    let songId = typeof songInfo === 'object' ? songInfo.id : songInfo;
+    const platform = platformKeyOf(songInfo?.source);
+    let songId = typeof songInfo === 'object' ? (!platform || platform === 'kuwo' ? songInfo.id : '') : songInfo;
+    const expSec = intervalToSec(songInfo?.interval) || intervalToSec(songInfo?.duration);
     const title = typeof songInfo === 'object' ? (songInfo.song || songInfo.name || songInfo.title || '') : '';
     const singer = typeof songInfo === 'object' ? (songInfo.singer || songInfo.artist || '') : '';
     /** @type {{title?:string, artist?:string, album?:string, duration?:number}} */
@@ -677,7 +679,7 @@ export async function fetchKuwoLyric(songInfo, opts = {}) {
         title: typeof songInfo === 'object' && songId ? title : '',
         artist: typeof songInfo === 'object' && songId ? singer : '',
         album: typeof songInfo === 'object' ? (songInfo.album || '') : '',
-        duration: typeof songInfo === 'object' ? (Number(songInfo.duration) || 0) : 0,
+        duration: expSec,
     };
 
     // 1. 如果没有有效 ID（例如从其他源切到酷我歌词），先通过酷我搜索匹配最接近的歌曲获取 ID 与真实元数据
@@ -685,26 +687,14 @@ export async function fetchKuwoLyric(songInfo, opts = {}) {
         try {
             const list = await fetchKuwoSearch(`${title} ${singer}`.trim(), 8, 1);
             if (list && list.length > 0) {
-                const wantTitle = toSimplified(title).toLowerCase().replace(/[([（【][^)\]）】]*[)\]）】]/g, '').replace(/\s+/g, '');
-                const wantSinger = toSimplified(singer).toLowerCase();
-                const origJunk = JUNK_SONG_PATTERN.test(title) || INSTRUMENTAL_TAG.test(title);
-                const scored = list.map((/** @type {any} */ it, /** @type {number} */ idx) => {
-                    const gotTitle = toSimplified(it.song || '').toLowerCase().replace(/[([（【][^)\]）】]*[)\]）】]/g, '').replace(/\s+/g, '');
-                    const gotSinger = toSimplified(it.singer || '').toLowerCase();
-                    let sc = 0;
-                    if (gotTitle && gotTitle === wantTitle) sc += 50;
-                    else if (gotTitle && wantTitle && (gotTitle.includes(wantTitle) || wantTitle.includes(gotTitle))) sc += 25;
-                    if (wantSinger && gotSinger && (gotSinger.includes(wantSinger) || wantSinger.includes(gotSinger))) sc += 25;
-                    if (!origJunk && (JUNK_SONG_PATTERN.test(it.song || '') || INSTRUMENTAL_TAG.test(it.song || ''))) sc -= 40;
-                    return { it, sc, idx };
-                }).sort((/** @type {any} */ a, /** @type {any} */ b) => (b.sc - a.sc) || (a.idx - b.idx));
-                const best = (scored[0] && scored[0].it) || list[0];
+                const best = rankCrossSourceCandidates(list, title, singer, { expSec })[0];
+                if (!best?.id) return {};
                 songId = best.id;
                 matchedMeta = {
                     title: best.song || '',
                     artist: best.singer || '',
                     album: best.album || '',
-                    duration: Number(best.duration) || 0,
+                    duration: intervalToSec(best.duration) || 0,
                 };
             }
         } catch (/** @type {any} */ e) { logWarn('musicApi', e); }
@@ -714,7 +704,7 @@ export async function fetchKuwoLyric(songInfo, opts = {}) {
     if (songId) {
         try {
             const data = await fetchJsonWithTimeout(`/api/kuwo/lyric?id=${encodeURIComponent(String(songId))}`, 8000);
-            if (data && data.ok && data.lrc && data.lrc.includes('[')) {
+            if (data?.ok && data.lrc && data.lrc.includes('[') && (!data.song_id || String(data.song_id) === String(songId))) {
                 const parsedList = parseLrc(data.lrc).map((item, index, arr) => ({
                     start: item.time,
                     end: index < arr.length - 1 ? arr[index + 1].time : item.time + 5000,
@@ -733,7 +723,8 @@ export async function fetchKuwoLyric(songInfo, opts = {}) {
             const bpUrl = `https://api.bugpk.com/api/kuwo?url=https://www.kuwo.cn/play_detail/${encodeURIComponent(String(songId))}`;
             const res = await proxyFetch(bpUrl, { timeout: 8000 });
             const json = await res.json();
-            const lrcText = (json && json.data && json.data.lyrics_url) || '';
+            if (json?.data?.song_id && String(json.data.song_id) !== String(songId)) return {};
+            const lrcText = json?.data?.lyrics_url || '';
             if (lrcText && lrcText.includes('[')) {
                 const parsedList = parseLrc(lrcText).map((item, index, arr) => ({
                     start: item.time,
@@ -756,7 +747,7 @@ export async function fetchKuwoLyric(songInfo, opts = {}) {
         try {
             const qRes = await fetch(`${API_BASE}/tencent?word=${encodeURIComponent(searchWord)}&num=3`).then(r => r.json()).catch(() => ({}));
             if (qRes.code === 200 && qRes.data && qRes.data.length > 0) {
-                const best = Array.isArray(qRes.data) ? qRes.data[0] : qRes.data;
+                const best = rankCrossSourceCandidates(qRes.data, title, singer, { expSec })[0];
                 if (best && (best.mid || best.id)) {
                     const lyricData = await fetchLyricWithFallback(String(best.mid || best.id), 'tencent');
                     if (lyricData && (lyricData.yrc || lyricData.lrc)) {
@@ -778,12 +769,29 @@ export async function fetchKuwoLyric(songInfo, opts = {}) {
    用户实测：「同一首歌下一曲后竟然从网易云取链，并且显示是纯音乐（上一首刚刚
    还有歌词）」。起因就是下面两条跨源分支**只看歌手名**：网易/QQ 搜索里同名同歌手的
    「纯音乐 / 伴奏 / 钢琴版」会直接过关，于是拿一段没有歌词的伴奏当原曲播。
-   判据两段：① 归一化歌名要对得上（去括号补充说明后相等或互相包含）；
-   ② 原始标题里不能带纯音乐/伴奏这类换皮标记。 */
+   判据两段：① 归一化歌名要对得上（去括号补充说明后相等或副标题等价）；
+   ② 不能互换纯音乐、伴奏或不同录制版本。 */
 const INSTRUMENTAL_TAG = /纯音乐|伴奏|instrumental|off\s*vocal|karaoke|无人声|钢琴版|吉他版|试听|官方伴奏|伴唱|消音|和声|铃声|有声书|朗诵/i;
-const JUNK_SONG_PATTERN = /[(（[【](?:DJ版|剪辑版|片段|抖音版|翻唱|Cover|伴奏|Instrumental|短版|Short|减速版|加速版|Live)[)）\]】]|(?:DJ版|剪辑版|片段|伴奏|伴唱)/i;
-const VERSION_JUNK_TAG = /[(（[【].*?(?:DJ版?|Remix|翻唱|Cover|加速版?|减速版?|0\.\d+x|1\.\d+x|Sped\s*Up|Slowed|Nightcore|剪辑版|短版|Short|片段|戏腔).*?[）)\]】]|(?:\bDJ版?\b|\bCover\b|\bRemix\b|翻唱|剪辑版|加速版?|减速版?|片段)/i;
-const LIVE_VERSION_TAG = /[(（[【].*?(?:Live|现场|演唱会).*?[）)\]】]|\bLive\b/i;
+// 括号只用于消除装饰，不能消除版本身份。即使同名、同歌手且时长相近，
+// 现场、重混和录音室版的音轨也不能互相代替。保留不同场次/混音师的区别。
+const VERSION_TAGS = [
+    /\blive\b|现场|演唱会|音乐会/i, /\bdj\b|\bremix\b|混音版/i, /\bcover\b|翻唱/i,
+    /不插电|\bunplugged\b|\bacoustic\b|木吉他版/i, /\bdemo\b|小样/i,
+    /加速|sped\s*up|nightcore/i, /减速|慢速|slowed/i, /剪辑版|短版|片段|\bshort\b|radio\s*edit/i,
+    /\bremaster(?:ed)?\b|重制版|重录版|重录制/i, /国语版|普通话版/i, /粤语版/i,
+    /日语版|日文版|japanese\s*ver/i, /英文版|英语版|english\s*ver/i, /韩语版|韩文版|korean\s*ver/i,
+    /戏腔|抖音版|\d+(?:\.\d+)?x\s*(?:版|\))/i,
+];
+/** @param {string} raw */
+function _edition(raw) {
+    const title = toSimplified(raw).normalize('NFKC').replace(/<[^>]*>/g, '');
+    const flags = VERSION_TAGS.map(re => re.test(title) ? '1' : '0').join('');
+    if (!flags.includes('1')) return '';
+    const details = Array.from(title.matchAll(/[([【]([^)\]】]*)[)\]】]/g))
+        .map(m => m[1] || '').filter(t => VERSION_TAGS.some(re => re.test(t)))
+        .map(t => _normCmpCore(t.replace(/(?:现场|演唱会|live)版?/ig, 'live')));
+    return flags + ':' + details.join('/');
+}
 const UNKNOWN_SINGER_RE = /^(?:未知歌手|未知|unknown|various\s*artists?|群星)$/i;
 
 /** 归一化比较字符串（简体转换 + NFKC + 去括号 + 去标点空白 + 小写） */
@@ -826,7 +834,6 @@ function _classifyCrossTitleMatch(rawCand, rawTarget) {
     const tMain = _normCmpCore((_stripCrossBrackets(rawTarget).split(/\s[-—]\s|[：:]/)[0]) || '');
     if (cMain && cMain === tCore) return 'subtitle';
     if (tMain && tMain === cCore) return 'subtitle';
-    if (cMain && tMain && cMain === tMain) return 'subtitle';
     return null;
 }
 
@@ -847,10 +854,9 @@ function _splitCrossArtistTokens(s) {
         if (!piece || UNKNOWN_SINGER_RE.test(piece)) continue;
         const full = _normCmpCore(piece);
         if (full) out.add(full);
-        const noBr = _normCmpCore(piece.replace(/[（(][^)）]*[)）]/g, ''));
-        if (noBr) out.add(noBr);
-        for (const run of piece.toLowerCase().match(/[\p{Script=Han}]+|[a-z0-9]+/gu) || []) {
-            if (run.length >= 2) out.add(run);
+        // 单独的英文姓氏、冠词和词片不是艺人别名。混合中英文时保留中文艺名。
+        if (/[a-z]/i.test(piece) && /\p{Script=Han}/u.test(piece)) {
+            for (const run of piece.match(/[\p{Script=Han}]{2,}/gu) || []) out.add(run);
         }
     }
     return Array.from(out);
@@ -865,9 +871,7 @@ function _matchCrossArtist(candSinger, wantSinger) {
     if (!candToks.length) return { hasConstraint: true, matched: false, overlap: 0 };
     let overlap = 0;
     for (const wt of wantToks) {
-        const hit = candToks.some(ct =>
-            ct === wt || (Math.min(ct.length, wt.length) >= 4 && (ct.includes(wt) || wt.includes(ct)))
-        );
+        const hit = candToks.includes(wt);
         if (hit) overlap++;
     }
     return { hasConstraint: true, matched: overlap > 0, overlap };
@@ -892,8 +896,12 @@ export function isTrustworthyCrossMatch(cand, cleanTitle) {
     const rawSong = String(cand.song || cand.name || cand.title || '');
     const rawSinger = String(cand.singer || cand.artist || '');
     const raw = `${rawSong} ${rawSinger}`;
-    if (INSTRUMENTAL_TAG.test(raw)) return false;
-    if (!VERSION_JUNK_TAG.test(String(cleanTitle || '')) && VERSION_JUNK_TAG.test(rawSong)) return false;
+    // 用户点的是伴奏/纯音乐时允许同版本，反方向仍严格拦截。
+    if (INSTRUMENTAL_TAG.test(raw) || INSTRUMENTAL_TAG.test(cleanTitle)) {
+        const full = (/** @type {string} */ s) => toSimplified(s).normalize('NFKC').replace(/[\p{P}\p{S}\s]/gu, '').toLowerCase();
+        if (!INSTRUMENTAL_TAG.test(rawSong) || full(rawSong) !== full(cleanTitle)) return false;
+    }
+    if (_edition(rawSong) !== _edition(String(cleanTitle || ''))) return false;
     const ct = normSongName(rawSong);
     const nt = normSongName(cleanTitle);
     if (!ct || !nt) return true;   /* 歌名缺失时不额外否决，仍由调用方的歌手判定兜底 */
@@ -914,9 +922,7 @@ export function rankCrossSourceCandidates(list, title, singer = '', opts = {}) {
     const wantTitle = stripEm(title);
     const wantSinger = stripEm(singer);
     if (!wantTitle) return [];
-    const wantLive = LIVE_VERSION_TAG.test(wantTitle);
-    const rawExp = Number(opts && opts.expSec) || 0;
-    const expSec = rawExp > 10000 ? Math.round(rawExp / 1000) : rawExp;
+    const expSec = intervalToSec(opts?.expSec);
 
     /** @type {Array<{ item: any, score: number, idx: number }>} */
     const scored = [];
@@ -934,20 +940,14 @@ export function rankCrossSourceCandidates(list, title, singer = '', opts = {}) {
         const artRes = _matchCrossArtist(candSinger, wantSinger);
         if (artRes.hasConstraint && !artRes.matched) continue;
 
-        let candSec = intervalToSec(item.interval) || Number(item.duration) || 0;
-        if (candSec > 10000) candSec = Math.round(candSec / 1000);
-        let durScore = 0;
-        if (expSec > 30 && candSec > 0) {
-            const diff = Math.abs(candSec - expSec);
-            if (diff > Math.max(30, expSec * 0.30)) continue;
-            if (diff <= 6) durScore = 25;
-            else if (diff <= 15) durScore = 10;
-            else durScore = -15;
-        }
-
-        const candLive = LIVE_VERSION_TAG.test(rawSong);
+        const candSec = intervalToSec(item.interval) || intervalToSec(item.duration);
+        const comparable = expSec > 0 && candSec > 0;
+        const diff = Math.abs(candSec - expSec);
+        // 不同母带可有少量首尾静音；30% 容差足以错过整段主歌。没有歌手时必须有时长佐证。
+        if (comparable && diff > Math.min(7, Math.max(2, expSec * 0.025))) continue;
+        if (!artRes.hasConstraint && (!comparable || diff > 2 || titleKind !== 'exact')) continue;
+        const durScore = comparable ? 30 - Math.round(diff * 4) : 0;
         let score = titleKind === 'exact' ? 100 : 72;
-        if (wantLive === candLive) score += 15;
         score += artRes.overlap * 20 + durScore;
         if (toSimplified(rawSong).toLowerCase() === toSimplified(wantTitle).toLowerCase()) score += 8;
         scored.push({ item, score, idx });
@@ -971,7 +971,7 @@ async function _resolveQQCandidateUrl(cand) {
         } catch (/** @type {any} */ e) { logWarn('musicApi', '[QQ] 自建取链异常:', e && e.message); }
     }
     if (cand.mid) {
-        const durSec = intervalToSec(cand.interval) || Number(cand.duration) || 0;
+        const durSec = intervalToSec(cand.interval) || intervalToSec(cand.duration);
         const resolved = await qqResolveUrl(cand.mid, durSec, userQ);
         if (resolved) {
             return { url: resolved, cover: cand.cover || '', id: String(cand.id || cand.mid), mid: cand.mid, provider: 'qqResolve' };
@@ -1019,7 +1019,7 @@ async function _resolveNeteaseCandidateUrl(cand, levels, allowOuter = true, expS
  * @param {string} [songTitle]
  * @param {string} [singer]
  * @param {string} [quality]
- * @param {{ directOnly?: boolean }} [opts]
+ * @param {{ directOnly?: boolean, expSec?: number }} [opts]
  * @returns {Promise<any>}
  */
 export async function getKugouPlayInfo(hash, songTitle = '', singer = '', quality = '320', opts = {}) {
@@ -1051,10 +1051,10 @@ export async function getKugouPlayInfo(hash, songTitle = '', singer = '', qualit
         // ① 优先检索 QQ 音乐（自建 QQ vendor 优先 → 解析池 → 公网 vkeys 兜底）
         try {
             const rawQQ = await _crossSearchQQ(searchWord);
-            const matchedQQ = rankCrossSourceCandidates(rawQQ, cleanTitle, cleanSinger);
+            const matchedQQ = rankCrossSourceCandidates(rawQQ, cleanTitle, cleanSinger, opts);
             for (const bestSong of matchedQQ.slice(0, 2)) {
                 const hit = await _resolveQQCandidateUrl(bestSong);
-                if (hit && hit.url) return { url: hit.url, cover: hit.cover, provider: hit.provider };
+                if (hit && hit.url) return { ...hit, lyricTrack: resolvedLyricTrack('tencent', bestSong) };
             }
         } catch (/** @type {any} */ e) {
             logWarn('musicApi', '[KuGou Play] QQ 音乐音频流调度异常:', e.message);
@@ -1063,10 +1063,10 @@ export async function getKugouPlayInfo(hash, songTitle = '', singer = '', qualit
         // ② 次选检索网易云音乐（自建 Netease vendor 优先 → 公网 byfuns/外链 兜底）
         try {
             const rawNcm = await _crossSearchNetease(searchWord);
-            const matchedNcm = rankCrossSourceCandidates(rawNcm, cleanTitle, cleanSinger);
+            const matchedNcm = rankCrossSourceCandidates(rawNcm, cleanTitle, cleanSinger, opts);
             for (const validSong of matchedNcm.slice(0, 2)) {
                 const hit = await _resolveNeteaseCandidateUrl(validSong, ['exhigh', 'lossless', 'higher', 'standard', 'hires']);
-                if (hit && hit.url) return { url: hit.url, cover: hit.cover, provider: hit.provider };
+                if (hit && hit.url) return { ...hit, lyricTrack: resolvedLyricTrack('netease', validSong) };
             }
         } catch (/** @type {any} */ e) {
             logCatch('musicApi', e);
@@ -1114,6 +1114,7 @@ export async function getKugouDirectUrl(hash) {
     const url = `https://m.kugou.com/app/i/getSongInfo.php?cmd=playInfo&hash=${hash}`;
     const res = await proxyFetch(url, { timeout: 5000 });
     const json = await res.json();
+    if (json.hash && String(json.hash).toLowerCase() !== String(hash).toLowerCase()) return null;
     let playUrl = json.url;
     if (!playUrl && json.backup_url) {
         playUrl = Array.isArray(json.backup_url) ? json.backup_url[0] : json.backup_url;
@@ -1187,8 +1188,8 @@ async function _crossSearchQQ(searchWord) {
                     singer: Array.isArray(it.singer) ? it.singer.map((/** @type {any} */ s) => s && s.name).filter(Boolean).join('/') : String(it.singer || ''),
                     album: String(it.albumname || ''),
                     cover: it.albummid ? `https://y.gtimg.cn/music/photo_new/T002R300x300M000${it.albummid}.jpg` : '',
-                    interval: parseInt(String(it.interval ?? 0), 10) || 0,
-                    duration: parseInt(String(it.interval ?? 0), 10) || 0,
+                    interval: intervalToSec(it.interval),
+                    duration: intervalToSec(it.interval),
                     source: 'tencent',
                 })).filter((it) => it.id || it.mid);
             }
@@ -1291,6 +1292,22 @@ export async function searchCrossSourceCandidates(source, keyword) {
     return [];
 }
 
+/** 仅复制匹配到的音轨身份。不把原源 id/mid/hash 混进异源歌词请求。
+ * @param {string} source @param {any} item */
+export function resolvedLyricTrack(source, item) {
+    const platform = platformKeyOf(source);
+    const id = platform === 'kugou' ? (item.hash || item.id) : (item.id || item.mid);
+    if (!id) return null;
+    return {
+        source: platform, id: String(id),
+        ...(platform === 'kugou' ? { hash: String(id) } : {}),
+        ...(platform === 'tencent' && item.mid ? { mid: String(item.mid) } : {}),
+        song: item.song || item.name || item.title || '',
+        singer: item.singer || item.artist || '',
+        duration: intervalToSec(item.interval) || intervalToSec(item.duration),
+    };
+}
+
 /**
  * @param {string} source
  * @param {string} title
@@ -1313,7 +1330,7 @@ export async function fetchSameSongUrlFrom(source, title, singer = '', opts = {}
                 const hit = await _resolveQQCandidateUrl(valid);
                 if (hit && hit.url) {
                     logInfo('musicApi', `[跨源] QQ (${hit.provider}) 同名歌成功: ${valid.song} - ${valid.singer}`);
-                    return hit;
+                    return { ...hit, lyricTrack: resolvedLyricTrack(source, valid) };
                 }
             }
         } catch (/** @type {any} */ e) {
@@ -1333,7 +1350,7 @@ export async function fetchSameSongUrlFrom(source, title, singer = '', opts = {}
                         const url = await getKugouDirectUrl(best.hash);
                         if (url) {
                             logInfo('musicApi', `[跨源] 酷狗同名歌成功: ${best.song} - ${best.singer}`);
-                            return { url, cover: best.cover || '' };
+                            return { url, cover: best.cover || '', lyricTrack: resolvedLyricTrack('kugou', best) };
                         }
                         logWarn('musicApi', `[跨源] 酷狗 playInfo 无直链(疑似VIP): ${best.song}`);
                     } catch (/** @type {any} */ e) { logCatch('musicApi', e); }
@@ -1353,7 +1370,7 @@ export async function fetchSameSongUrlFrom(source, title, singer = '', opts = {}
                 const hit = await _resolveNeteaseCandidateUrl(valid, ['exhigh', 'lossless', 'higher', 'standard'], true, expSec);
                 if (hit && hit.url) {
                     logInfo('musicApi', `[跨源] 网易云 (${hit.provider}) 同名歌成功: ${valid.song} - ${valid.singer}`);
-                    return hit;
+                    return { ...hit, lyricTrack: resolvedLyricTrack(source, valid) };
                 }
             }
         } catch (/** @type {any} */ e) {
@@ -1492,7 +1509,8 @@ export async function getPlayUrl(songInfo, source) {
 
     if (source === 'kugou' || songInfo.source === 'kugou') {
         const hash = songInfo.hash || songMid || songId;
-        const kgInfo = await getKugouPlayInfo(hash, songInfo.song || songInfo.name, songInfo.singer || songInfo.artist);
+        const kgInfo = await getKugouPlayInfo(hash, songInfo.song || songInfo.name, songInfo.singer || songInfo.artist,
+            undefined, { expSec: intervalToSec(songInfo.interval) || intervalToSec(songInfo.duration) });
         if (kgInfo && kgInfo.url) {
             if (kgInfo.cover && !songInfo.cover) songInfo.cover = kgInfo.cover;
             return kgInfo.url;
@@ -1617,10 +1635,11 @@ export async function fetchKugouLyric(songInfo, opts = {}) {
     const singer = songInfo.singer || songInfo.artist || '';
     const cleanBaseTitle = String(title).replace(/[([（【][^)\]）】]*[)\]）】]/g, '').replace(/\s+/g, ' ').trim();
     const primarySinger = (String(singer).split(/[/、,&]/)[0] || '').trim();
-    let hash = songInfo.hash || (songInfo.source === 'kugou' && songInfo.id ? songInfo.id : '') || '';
-    const rawDur = Number(songInfo.duration);
+    const platform = platformKeyOf(songInfo.source);
+    let hash = (!platform || platform === 'kugou') ? (songInfo.hash || (platform === 'kugou' && songInfo.id) || '') : '';
+    const rawDur = intervalToSec(songInfo.interval) || intervalToSec(songInfo.duration);
     let durMs = Number.isFinite(rawDur) && rawDur > 0
-        ? Math.round(rawDur > 10800 ? rawDur : rawDur * 1000)
+        ? Math.round(rawDur * 1000)
         : 0;
     /** @type {{title?:string, artist?:string, album?:string, duration?:number}} */
     let matchedMeta = {
@@ -1630,54 +1649,24 @@ export async function fetchKugouLyric(songInfo, opts = {}) {
         duration: durMs ? Math.round(durMs / 1000) : 0,
     };
 
-    const normTitle = (/** @type {any} */ t) => toSimplified(String(t || '')).toLowerCase()
-        .replace(/[([（【][^)\]）】]*[)\]）】]/g, '')
-        .replace(/[\p{P}\p{S}\s\u3000]/gu, '')
-        .trim();
-    const wantNorm = normTitle(title);
-    const wantSinger = toSimplified(String(singer || '')).toLowerCase();
-    const origHasJunk = JUNK_SONG_PATTERN.test(title) || INSTRUMENTAL_TAG.test(title);
-
     // 1. 如果没有有效 32 字符 hash，先搜索酷狗按歌名+歌手+时长+非翻唱伴奏排名挑选最佳歌曲 hash
-    if (!hash || hash.length < 16) {
+    if (title && (!hash || hash.length < 16)) {
         try {
             const qStr = `${cleanBaseTitle || title} ${primarySinger || singer}`.trim();
             let sRes = await searchKugouSongs(qStr);
-            if ((!sRes.list || sRes.list.length === 0) && wantSinger) {
+            if ((!sRes.list || sRes.list.length === 0) && singer) {
                 sRes = await searchKugouSongs(cleanBaseTitle || title);
             }
             if (sRes.success && sRes.list && sRes.list.length > 0) {
-                const scored = /** @type {any[]} */ (sRes.list).map((it, idx) => {
-                    const gotNorm = normTitle(it.song);
-                    const gotSinger = toSimplified(String(it.singer || '')).toLowerCase();
-                    let sc = 0;
-                    if (gotNorm && wantNorm && gotNorm === wantNorm) sc += 55;
-                    else if (gotNorm && wantNorm && (gotNorm.includes(wantNorm) || wantNorm.includes(gotNorm))) sc += 28;
-                    if (wantSinger && gotSinger && (gotSinger.includes(wantSinger) || wantSinger.includes(gotSinger) ||
-                        (primarySinger && gotSinger.includes(toSimplified(primarySinger).toLowerCase())))) {
-                        sc += 30;
-                    }
-                    const itDur = Number(it.duration) || 0;
-                    if (durMs > 0 && itDur > 0) {
-                        const diffSec = Math.abs(durMs / 1000 - itDur);
-                        if (diffSec <= 5) sc += 15;
-                        else if (diffSec > 20) sc -= 35;
-                    }
-                    if (!origHasJunk && (JUNK_SONG_PATTERN.test(it.song || '') || INSTRUMENTAL_TAG.test(it.song || ''))) {
-                        sc -= 45;
-                    }
-                    return { it, sc, idx };
-                }).sort((a, b) => (b.sc - a.sc) || (a.idx - b.idx));
-                const top = scored[0];
-                if (top && top.sc >= 20) {
-                    const best = top.it;
+                const best = rankCrossSourceCandidates(sRes.list, title, singer, { expSec: rawDur })[0];
+                if (best?.hash) {
                     hash = best.hash;
-                    if (!durMs && best.duration) durMs = Math.round(Number(best.duration) * 1000);
+                    if (!durMs && best.duration) durMs = Math.round(intervalToSec(best.duration) * 1000);
                     matchedMeta = {
                         title: best.song || '',
                         artist: best.singer || '',
                         album: best.album || '',
-                        duration: Number(best.duration) || (durMs ? Math.round(durMs / 1000) : 0),
+                        duration: intervalToSec(best.duration) || (durMs ? Math.round(durMs / 1000) : 0),
                     };
                 }
             }
@@ -1687,6 +1676,19 @@ export async function fetchKugouLyric(songInfo, opts = {}) {
     }
 
     if (!hash && !title) return {};
+    // KRC 搜索也可能返回多个近名结果。已有可信 hash 时可接受无元数据的回包，
+    // 但显式冲突不能依赖 hash 放行；纯关键词查询必须独立核实歌名、歌手。
+    const matchesCandidate = (/** @type {any} */ cand) => {
+        if (!cand) return false;
+        const song = cand.song || cand.songname || cand.title || '';
+        const artist = cand.singer || cand.singername || cand.artist || '';
+        const key = cand.hash || cand.filehash || '';
+        if (key && hash && String(key).toLowerCase() !== String(hash).toLowerCase()) return false;
+        if (!title) return Boolean(hash);
+        if (hash && !song && !artist && !cand.duration) return true;
+        const it = { song: song || (hash ? title : ''), singer: artist || (hash ? singer : ''), duration: cand.duration };
+        return rankCrossSourceCandidates([it], title, singer, { expSec: durMs / 1000 }).length > 0;
+    };
 
     const searchKeyword = cleanBaseTitle || title;
     const refLines = (opts && Array.isArray(opts.referenceLines) && opts.referenceLines.length >= 4) ? opts.referenceLines : null;
@@ -1704,7 +1706,7 @@ export async function fetchKugouLyric(songInfo, opts = {}) {
         title: (cand && (cand.song || cand.songname)) || matchedMeta.title || '',
         artist: (cand && (cand.singer || cand.singername)) || matchedMeta.artist || '',
         album: matchedMeta.album || '',
-        duration: (cand && cand.duration) ? Math.round(Number(cand.duration) / 1000) : (matchedMeta.duration || 0),
+        duration: (cand && cand.duration) ? intervalToSec(cand.duration) : (matchedMeta.duration || 0),
     });
 
     // 2. 检索 KRC 候选列表并下载（依次尝试 lyrics.kugou.com 和 krcs.kugou.com）
@@ -1721,7 +1723,7 @@ export async function fetchKugouLyric(songInfo, opts = {}) {
             const json = await res.json();
             const candidates = json.candidates || [];
 
-            for (const cand of candidates.slice(0, 4)) {
+            for (const cand of candidates.filter(matchesCandidate).slice(0, 4)) {
                 try {
                     const downloadUrl = `http://lyrics.kugou.com/download?ver=1&client=pc&id=${cand.id}&accesskey=${cand.accesskey}&fmt=krc&charset=utf8`;
                     const dlRes = await proxyFetch(downloadUrl, { timeout: 5000 });
@@ -1765,7 +1767,7 @@ export async function fetchKugouLyric(songInfo, opts = {}) {
             const sJson = await sRes.json();
             const candidates = (sJson && sJson.candidates) || (sJson && sJson.data && sJson.data.candidates) || [];
             if (Array.isArray(candidates) && candidates.length > 0) {
-                for (const cand of candidates.slice(0, 4)) {
+                for (const cand of candidates.filter(matchesCandidate).slice(0, 4)) {
                     try {
                         const dlPath = `/lyric?id=${encodeURIComponent(String(cand.id))}&accesskey=${encodeURIComponent(String(cand.accesskey))}&fmt=krc&decode=true`;
                         const ctl2 = new AbortController();
@@ -1800,6 +1802,7 @@ export async function fetchKugouLyric(songInfo, opts = {}) {
         logWarn('musicApi', '[KuGou Lyric] 自建 KRC 接口异常:', e && e.message);
     }
 
+    if (refLines) return {};
     if (bestPartialWord) return bestPartialWord;
     if (lineFallback) return lineFallback;
 
@@ -1829,7 +1832,7 @@ export async function fetchKugouLyric(songInfo, opts = {}) {
                         };
                     }
                 }
-            } catch (/** @type {any} */ e) { /* 尝试下一个 meting 源 */ }
+            } catch (/** @type {any} */ _e) { /* 尝试下一个 meting 源 */ }
         }
     }
 
@@ -1849,7 +1852,7 @@ async function fetchJsonWithTimeout(url, timeoutMs = 8000) {
     try {
         const res = await fetch(url, { signal: ctl.signal });
         return await res.json();
-    } catch (/** @type {any} */ e) {
+    } catch (/** @type {any} */ _e) {
         return {};
     } finally {
         clearTimeout(tid);
@@ -1954,7 +1957,7 @@ export async function fetchVendorLyric(source, songId) {
             return parseNePayload(jOld) || parsedNew;
         }
         return null;
-    } catch (/** @type {any} */ e) {
+    } catch (/** @type {any} */ _e) {
         return null;  /* vendor 未在线/超时 → 静默回退公网 */
     }
 }
@@ -1988,7 +1991,7 @@ export async function fetchQQQrcLyric(songId) {
         const j = await res.json();
         if (!j || !j.ok || !j.qrc) return null;
         return { yrc: j.qrc, trans: j.trans || '', roma: j.roma || '' };
-    } catch (/** @type {any} */ e) {
+    } catch (/** @type {any} */ _e) {
         return null;  /* 服务端未就绪/超时 → 静默回落 */
     }
 }
@@ -2000,15 +2003,16 @@ export async function fetchQQQrcLyric(songId) {
 /**
  * @param {any} songInfo
  * @param {string} [source]
+ * @param {{ exactOnly?: boolean }} [opts]
  * @returns {Promise<any>}
  */
-export async function fetchLyricWithFallback(songInfo, source) {
+export async function fetchLyricWithFallback(songInfo, source, opts = {}) {
     const songId = typeof songInfo === 'object' ? (songInfo.id || songInfo.mid) : songInfo;
     const songMid = typeof songInfo === 'object' ? (songInfo.mid || songInfo.songmid || '') : '';
-    const effSource = (typeof songInfo === 'object' && songInfo.source) || source;
+    const effSource = platformKeyOf(songInfo?.source || source);
     const songName = typeof songInfo === 'object' ? (songInfo.song || songInfo.name || songInfo.title || '') : '';
     /** @param {any} d */
-    const hasContent = (d) => !!d && (d.yrc || d.lrc || d.krc || d.parsedList || d.lrcList || d.lrclist);
+    const hasContent = (d) => !!d && (d.yrc || d.lrc || d.krc || d.parsedList?.length || d.lrcList?.length || d.lrclist?.length);
 
     /* ★ QQ 逐字优先（2026-10-03）：QRC 是唯一同时带「逐字 + 翻译 + 罗马音」的
        格式，而 vendor /getLyric 只有逐行 LRC 且翻译恒空。放在 vendor 之前——否则
@@ -2036,45 +2040,11 @@ export async function fetchLyricWithFallback(songInfo, source) {
        依次尝试 酷狗(KRC高精度) → 网易云(自带双语 trans) → 腾讯QQ ，
        ★ 必须做名称/歌手契合度校验：防止拿酷我/酷狗的 id 去别的源查到完全不同的歌
        （实测发生过取到《Voyage 滨崎步》之类的错误歌词，最终渲染 0 行）。 */
-    /**
-     * @param {any[]} list
-     * @param {string} word
-     * @param {string} [singer]
-     */
-    const _pickBest = (list, word, singer) => {
-        if (!Array.isArray(list) || list.length === 0) return null;
-        const w = String(word || '').toLowerCase().trim();
-        const s = String(singer || '').toLowerCase().trim();
-        /** @param {any} t */
-    const cap = (t) => String(t || '').toLowerCase().replace(/\(.*?\)/g, '').replace(/\[.*?\]/g, '').trim();
-        /** @type {any} */
-let hit = null;
-        for (const it of list) {
-            const t = it.song || it.name || it.title || '';
-            const a = it.singer || it.artist || '';
-            // 优先：歌名完全相等（可含空格差异）+ 歌手包含
-            if (cap(t) === w && s && cap(a).includes(s)) { hit = it; break; }
-        }
-        if (!hit) {
-            // 其次：歌名相等即可（单侧匹配）
-            hit = list.find(it => cap(it.song || it.name || it.title || '') === w);
-        }
-        if (!hit) {
-            /* ★ 不再盲目取第一条。原先 `hit = list[0]` 在「歌名完全不匹配」时会把
-               搜索里的**另一首歌**当成结果 → 表现为「歌词对不上 / 有时候不准」。
-               现在只在歌名存在包含关系时才接受第一条，否则放弃（交上层继续兜底，
-               宁可暂时没词，也不显示另一首歌的词）。 */
-            const first = list[0];
-            const ft = cap(first.song || first.name || first.title || '');
-            if (ft && w && (ft.includes(w) || w.includes(ft))) hit = first;
-        }
-        return hit;
-    };
-
+    const expSec = intervalToSec(songInfo?.interval) || intervalToSec(songInfo?.duration);
     const fetchSameNameLyric = async () => {
         const word = `${songName} ${typeof songInfo === 'object' ? (songInfo.singer || songInfo.artist || '') : ''}`.trim();
         const singer = typeof songInfo === 'object' ? (songInfo.singer || songInfo.artist || '') : '';
-        if (!songName || !word) return {};
+        if (opts.exactOnly || !songName || !word) return {};
         /* ★★ 三段兜底并行竞速（Promise.any 先到先用）：
            酷狗 → 网易云 → 腾讯QQ 同时发起，谁先拿到有内容的歌词就赢，
            避免串行 30s+ 的漫长等待（此前实测切歌后歌词要 ~30s 才填充）。 */
@@ -2082,13 +2052,13 @@ let hit = null;
             try {
                 const kg = await fetchKugouLyric(typeof songInfo === 'object' ? songInfo : { song: songName });
                 return (kg && hasContent(kg)) ? kg : null;
-            } catch (/** @type {any} */ e) { return null; }
+            } catch (/** @type {any} */ _e) { return null; }
         })();
         const neteaseP = (async () => {
             try {
                 const nRes = await fetchJsonWithTimeout(`${API_BASE}/netease?word=${encodeURIComponent(word)}&num=10`);
                 const nList = (nRes.code === 200 && Array.isArray(nRes.data)) ? nRes.data : null;
-                const nItem = nList ? _pickBest(nList, songName, singer) : null;
+                const nItem = nList ? rankCrossSourceCandidates(nList, songName, singer, { expSec })[0] : null;
                 if (nItem && nItem.id) {
                     const vendorLyr = await fetchVendorLyric('netease', nItem.id);
                     if (hasContent(vendorLyr) && vendorLyr.yrc) return vendorLyr;
@@ -2103,7 +2073,7 @@ let hit = null;
             try {
                 const tRes = await fetchJsonWithTimeout(`${API_BASE}/tencent?word=${encodeURIComponent(word)}&num=10`);
                 const tList = (tRes.code === 200 && Array.isArray(tRes.data)) ? tRes.data : null;
-                const tItem = tList ? _pickBest(tList, songName, singer) : null;
+                const tItem = tList ? rankCrossSourceCandidates(tList, songName, singer, { expSec })[0] : null;
                 if (tItem && (tItem.mid || tItem.id)) {
                     /* 先试逐字 QRC（本地解密链路），未命中再落 vendor LRC / vkeys */
                     const qrc = await fetchQQQrcLyric(tItem.id || tItem.mid);
@@ -2117,23 +2087,29 @@ let hit = null;
             return null;
         })();
         /* 竞速取第一个"有内容"的结果；全部失败时返回 {}。总预算 20s 兜底。 */
-        const budget = new Promise(resolve => setTimeout(() => resolve(null), 20000));
-        const winner = await Promise.race([
-            Promise.any([kugouP, neteaseP, tencentP]).catch(() => null),
-            budget
-        ]);
-        return winner || {};
+        // Promise.any 也接受 null；空返回值不能抢在有效结果之前“胜出”。
+        let timer;
+        try {
+            const budget = new Promise(resolve => { timer = setTimeout(() => resolve(null), 20000); });
+            const nonempty = [kugouP, neteaseP, tencentP].map(async task => {
+                const result = await task;
+                if (!hasContent(result)) throw new Error('empty lyric candidate');
+                return result;
+            });
+            return await Promise.race([Promise.any(nonempty).catch(() => null), budget]) || {};
+        } finally { clearTimeout(timer); }
     };
 
     if (effSource === 'kugou') {
-        const kgRes = await fetchKugouLyric(typeof songInfo === 'object' ? songInfo : { song: songName });
+        const kgRes = await fetchKugouLyric(typeof songInfo === 'object' ? songInfo : { hash: songId });
         if (hasContent(kgRes)) return kgRes;
         logWarn('musicApi', '酷狗官方歌词无结果，尝试同名歌曲兜底');
         return fetchSameNameLyric();
     }
 
     if (effSource === 'kuwo') {
-        const kwRes = await fetchKuwoLyric(typeof songInfo === 'object' ? songInfo : { song: songName });
+        // 下方统一并发兜底包含 QQ，此处只查本平台，避免串行重复查询。
+        const kwRes = await fetchKuwoLyric(typeof songInfo === 'object' ? songInfo : { id: songId }, { allowCrossFallback: false });
         if (hasContent(kwRes)) return kwRes;
         logWarn('musicApi', '酷我官方歌词无结果，尝试同名歌曲兜底');
         return fetchSameNameLyric();
@@ -2152,12 +2128,13 @@ let hit = null;
         try {
             lyricRes = await fetch(`${API_BASE}/${effSource}/lyric?id=${songId}`, { signal: lyController.signal })
                 .then(r => r.json());
-        } catch (/** @type {any} */ e) { /* 超时/网络错误，进入重试或备用源 */ }
+        } catch (/** @type {any} */ _e) { /* 超时/网络错误，进入重试或备用源 */ }
         clearTimeout(lyTimer);
         if (lyricRes.code === 200 && lyricRes.data && (lyricRes.data.yrc || lyricRes.data.lrc)) {
             lyricData = lyricRes.data;
             break;
         }
+        if (opts.exactOnly) break;
         if (attempt === 0) {
             logWarn('musicApi', `[Lyric] vkeys ${effSource} 歌词为空，稍候重试一次`);
             await new Promise(r => setTimeout(r, 900));

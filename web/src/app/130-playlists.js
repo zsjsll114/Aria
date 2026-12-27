@@ -6,17 +6,19 @@
 import { API_BASE } from '../config/constants.js';
 import { escapeHtml } from '../utils/formatters.js';
 import { songSourceIconHtml } from '../utils/platformIcons.js';
+import { beginResolveTrace, recordResolveHit } from '../services/playSource.js';
 import { parseLrc } from '../parsers/lrcParser.js';
 import { detectAndParseLyrics, mergeLyrics } from '../parsers/lyricMerger.js';
 import { hasRealWordTiming } from '../parsers/wordTiming.js';
-import { fetchKugouLyric, fetchLyricWithFallback, searchCrossSourceCandidates } from '../services/musicApi.js';
+import { alignWordCandidate, lyricMatchRate } from '../parsers/lyricMatch.js';
+import { fetchKugouLyric, fetchLyricWithFallback, intervalToSec, rankCrossSourceCandidates, searchCrossSourceCandidates } from '../services/musicApi.js';
 import { parseEnhancedLrc, convertToEnhancedLrc } from '../services/enhancedLrcConverter.js';
 import { calculateLyricMatchScore } from '../services/lyricMatcher.js';
 import { generatePlaylistId, getPlaylists, savePlaylists, setPlaylistsSyncHook } from '../services/playlistService.js';
 import { localMusicManager } from './10-config-state.js';
 import { audio, renderLyrics } from './20-lyrics-render.js';
 import { favoritesOverlay, songArtistEl, songTitleEl } from './30-dom-refs.js';
-import { getLyricOffset, updateLineTimes, updateLyricOffsetUI } from './40-playback-state.js';
+import { acceptsTrackLyrics, beginTrackPlayback, getLyricOffset, updateLineTimes, updateLyricOffsetUI } from './40-playback-state.js';
 import { updateLyricsHighlight } from './57-wordcloud-camera.js';
 import { CTX_ICONS, showCtxConfirm, showCtxMenu } from './80-context-menu.js';
 import { setBlurBackground, setCoverImage } from './100-cover-background.js';
@@ -488,6 +490,7 @@ function computePlaylistsHubSig(playlists, recentCount, localCount, nowPlayingCo
 }
 
 async function renderPlaylistsView() {
+            if (globalThis.Aria) globalThis.Aria.__playlistBackToRoute = '';
             const wasListMode = playlistViewMode === 'list';
             invalidateSelfPlatRenders();
             /* ★ 退出当前歌单自动退出编辑模式，不保留多选状态 */
@@ -667,8 +670,9 @@ async function renderPlaylistsView() {
                   navTitle: item.cloudCard.name || '歌单',
                   songs: [],
                 };
-                Aria.__playlistBackHook = () => renderPlaylistsView();
-                renderSelfPlatSongs(item.cloudCard);
+                selfPlatReturnTarget = 'hub';
+                Aria.__playlistBackHook = handlePlaylistBack;
+                renderSelfPlatSongs(item.cloudCard, { backToHub: true });
               } else if (item.kind === 'quick') {
                 if (item.quickKind === 'now') renderNowPlayingDetail();
                 else if (item.quickKind === 'local') renderLocalMusicDetail();
@@ -972,6 +976,8 @@ registerRoutePrewarmer('playlists', async (opts) => {
  * 后台删除同步：网易云走平台删除接口；酷狗/QQ 提示暂不支持。
  * ============================================================ */
 let selfPlatState = { src: '', cards: [], sub: null, navTitle: '', songs: [] };
+/** 标记当前云端歌单曲目页的返回目标：'hub'（从歌单主页直达）| 'list'（从平台歌单墙进入） */
+let selfPlatReturnTarget = 'list';
 
 let selfPlatSeq = 0;   /* 渲染竞态令牌：快速进出只让最后一次生效 */
 const SELF_PLAT_UI = {
@@ -980,7 +986,12 @@ const SELF_PLAT_UI = {
   qq: { name: 'QQ音乐', icon: 'src/img/QQMusicIcon.svg', bg: 'linear-gradient(150deg, rgba(23,158,103,.55), rgba(16,120,78,.35))' },
 };
 
-async function renderSelfPlatList(src, forceRefresh = false) {
+function pushPlDetail(detailKey, detailData, subTitle = '') {
+  globalThis.Aria?.workspaceHub?.pushDetail?.('playlists', { detailKey, detailData, subTitle });
+}
+
+async function renderSelfPlatList(src, forceRefresh = false, opts = {}) {
+  if (!opts.fromHistory) pushPlDetail(`selfplat-list:${src}`, { kind: 'selfplat-list', src }, (SELF_PLAT_UI[src]?.name || src) + '歌单');
   resetListScroll();
   const meta = SELF_PLAT_UI[src] || { name: src, icon: '', bg: 'linear-gradient(150deg,#5b6b7f,#3f4b5c)' };
   const token = ++selfPlatSeq;
@@ -989,6 +1000,8 @@ async function renderSelfPlatList(src, forceRefresh = false) {
     selfPlatState = { src, cards: (cached && Array.isArray(cached.cards)) ? cached.cards : [], card: null, sub: null, navTitle: '', songs: [] };
   }
   selfPlatState.src = src;
+  selfPlatReturnTarget = 'list';
+  Aria.__playlistBackHook = handlePlaylistBack;
   playlistViewMode = 'selfplat-list';
   currentPlaylistId = '__selfplat_list__';
   syncPlaylistHeaderCtxBtns();
@@ -999,7 +1012,7 @@ async function renderSelfPlatList(src, forceRefresh = false) {
   const isLocal = !forceRefresh && selfPlatState.cards.length > 0;
   playlistsHintEl.textContent = isLocal ? `来自 ${meta.name} · 共 ${selfPlatState.cards.length} 个歌单` : '';
   if (isLocal) buildSelfPlatCards(meta);
-  else Aria.skeleton.load(playlistsListEl, 'cards', 9);
+  else Aria.skeleton.load(playlistsListEl, 'sleeve-cards', 9, { showUniBar: true, prefix: '<div style="display:flex;justify-content:flex-end;gap:6px;padding:2px 4px 10px;" aria-hidden="true"><div class="sk" style="width:74px;height:26px;border-radius:8px;"></div><div class="sk" style="width:52px;height:26px;border-radius:8px;"></div></div>' });
   const res = await selfhostPlaylists(src);
   if (token !== selfPlatSeq) return;   /* 已被更新的操作取代 */
   if (!res.ok) {
@@ -1065,7 +1078,11 @@ function buildSelfPlatCards(meta) {
         cover: b.cover || '',
       })),
       openLabel: '进入歌单',
-      onOpen: (i) => renderSelfPlatSongs(selfPlatState.cards[i]),
+      onOpen: (i) => {
+        const cardEl = grid.querySelector(`.rank-board-card[data-i="${i}"]`);
+        Aria.sharedTransition?.capture('pl-hero', cardEl?.querySelector('.pl-sleeve-art') || cardEl);
+        renderSelfPlatSongs(selfPlatState.cards[i]);
+      },
     });
   }
   const createBtn = playlistsListEl.querySelector('#selfPlatCreateBtn');
@@ -1123,23 +1140,37 @@ function buildSelfPlatCards(meta) {
   });
 }
 
-async function renderSelfPlatSongs(card) {
+function pushSelfPlatSongsDetail(card, opts) {
+  pushPlDetail(`selfplat-songs:${selfPlatState.src}:${card.key}`, {
+    kind: 'selfplat-songs',
+    src: selfPlatState.src,
+    card: { ...card },
+    backToHub: Boolean(opts && opts.backToHub),
+  }, card.name || '歌单');
+}
+
+async function renderSelfPlatSongs(card, opts = {}) {
   if (!card || !card.key) return;
+  if (!opts.fromHistory) pushSelfPlatSongsDetail(card, opts);
   resetListScroll();
   const token = ++selfPlatSeq;
   const sameCard = selfPlatState.sub === card.key && Array.isArray(selfPlatState.songs) && selfPlatState.songs.length > 0;
+  selfPlatReturnTarget = opts && opts.backToHub ? 'hub' : 'list';
   selfPlatState.card = card;
   selfPlatState.sub = card.key;
   selfPlatState.navTitle = card.name || '歌单';
   if (!sameCard) selfPlatState.songs = [];
   playlistViewMode = 'selfplat-songs';
   currentPlaylistId = '__selfplat_songs__';
+  Aria.__playlistBackHook = handlePlaylistBack;
   syncPlaylistHeaderCtxBtns();
+  playlistBackBtn?.classList.add('visible');
   playlistsTitleEl.textContent = selfPlatState.navTitle;
+  if (playlistCreateBox) playlistCreateBox.style.display = 'none';
   /* ★ 缓存优先：同一歌单已加载过（返回/再次进入）→ 立即渲染，后台静默刷新 */
   const useCache = sameCard;
   if (useCache) _renderSelfPlatSongsList(selfPlatState.songs);
-  else { Aria.skeleton.load(playlistsListEl, 'list', 8); playlistsHintEl.textContent = ''; }
+  else { Aria.skeleton.load(playlistsListEl, 'detail-songs', 8, { showIndex: true, showMeta: false }); playlistsHintEl.textContent = ''; }
   const res = await selfhostPlaylistSongs(selfPlatState.src, card.key, card);
   if (token !== selfPlatSeq) return;
   if (!res.ok) {
@@ -1218,11 +1249,13 @@ function _renderSelfPlatSongsList(songs, preserveScroll) {
   Aria.__mountSongView(playlistsListEl);
   playlistsListEl?.classList.remove('pl-uni-aura-host');
   const platUi = SELF_PLAT_UI[selfPlatState.src] || { name: '云端歌单' };
+  const hasSongCovers = songs.some(s => s && s.cover);
+  const useDefaultPlaceholder = Boolean(selfPlatState.card && selfPlatState.card.isDefaultFav && hasSongCovers);
   enhanceDetailContainer(playlistsListEl, {
     title: selfPlatState.navTitle || '云端歌单',
     badge: platUi.name,
     songs,
-    cover: (selfPlatState.card && selfPlatState.card.cover) || (songs[0] && songs[0].cover) || '',
+    cover: useDefaultPlaceholder ? '' : ((selfPlatState.card && selfPlatState.card.cover) || (songs[0] && songs[0].cover) || ''),
     animate: !preserveScroll,
   });
   if (!playlistsListEl.dataset.selfPlatDelegated) {
@@ -1321,15 +1354,43 @@ function _renderSelfPlatSongsList(songs, preserveScroll) {
   if (preserveScroll && savedTop > 0) playlistsListEl.scrollTop = savedTop;
 }
 
-/* 返回钩子：平台歌曲 → 平台歌单；平台歌单 → 歌单列表 */
-Aria.__playlistBackHook = () => {
-  if (playlistViewMode === 'selfplat-songs') { renderSelfPlatList(selfPlatState.src); return; }
+/* 返回钩子：从歌单主页直达的云端歌单直接回歌单主页，其余回平台歌单墙或歌单主页 */
+function handlePlaylistBack() {
+  if (playlistViewMode === 'selfplat-songs') {
+    if (selfPlatReturnTarget === 'hub') {
+      selfPlatReturnTarget = 'list';
+      renderPlaylistsView();
+    } else {
+      renderSelfPlatList(selfPlatState.src);
+    }
+    return;
+  }
   if (playlistViewMode === 'selfplat-list') { renderPlaylistsView(); return; }
   renderPlaylistsView();
-};
+}
+Aria.__playlistBackHook = handlePlaylistBack;
+
+if (typeof globalThis.Aria !== 'undefined') {
+  (globalThis.Aria.__wsDetailRestorers ||= new Map()).set('playlists', ({ detailKey, detailData }) => {
+    if (!detailKey) { renderPlaylistsView({ fromHistory: true }); return; }
+    const d = detailData || {};
+    if (d.kind === 'custom' && d.pid) { renderPlaylistDetail(d.pid, { fromHistory: true }); return; }
+    if (d.kind === 'now') { renderNowPlayingDetail({ fromHistory: true }); return; }
+    if (d.kind === 'local') { renderLocalMusicDetail({ fromHistory: true }); return; }
+    if (d.kind === 'recent') { renderRecentDetail({ fromHistory: true }); return; }
+    if (d.kind === 'selfplat-list' && d.src) { renderSelfPlatList(d.src, false, { fromHistory: true }); return; }
+    if (d.kind === 'selfplat-songs' && d.card && d.card.key) {
+      if (d.src) selfPlatState.src = d.src;
+      renderSelfPlatSongs(d.card, { backToHub: Boolean(d.backToHub), fromHistory: true });
+      return;
+    }
+    renderPlaylistsView({ fromHistory: true });
+  });
+}
 
 /* 历史播放：作为歌单页二级页（不再弹独立窗口） */
-function renderRecentDetail() {
+function renderRecentDetail(opts = {}) {
+  if (!opts.fromHistory) pushPlDetail('recent', { kind: 'recent' }, '历史播放');
   resetListScroll();
   invalidateSelfPlatRenders();
   const list = (typeof window.getRecentHistory === 'function') ? (window.getRecentHistory() || []) : [];
@@ -1493,7 +1554,8 @@ function renderRecentDetail() {
 Aria.__openRecentDetail = renderRecentDetail;
 
 /* 渲染本地音乐详情视图 */
-async function renderLocalMusicDetail() {
+async function renderLocalMusicDetail(opts = {}) {
+            if (!opts.fromHistory) pushPlDetail('local', { kind: 'local' }, '本地音乐');
             resetListScroll();
             invalidateSelfPlatRenders();
             playlistViewMode = 'detail';
@@ -1504,9 +1566,28 @@ async function renderLocalMusicDetail() {
             playlistCreateBox.style.display = 'none';
 
             playlistsHintEl.textContent = '正在读取本地音乐库...';
+            const uploadBannerPrefix = `
+                <div class="local-music-upload-banner" id="localMusicUploadBanner">
+                    <div class="local-music-upload-title">
+                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
+                        <span>+ 上传本地歌曲 (自动识曲 & 增强型歌词匹配)</span>
+                    </div>
+                    <div class="local-music-upload-sub">支持拖拽 MP3 / FLAC / M4A / WAV / OGG 到此区域，自动生成独立文件夹并转换 E-LRC 逐字歌词</div>
+                    <div class="local-music-progress-box" id="localMusicProgressBox">
+                        <div class="local-music-progress-bar">
+                            <div class="local-music-progress-fill" id="localMusicProgressFill"></div>
+                        </div>
+                        <div class="local-music-progress-text" id="localMusicProgressText">准备就绪</div>
+                    </div>
+                    <input type="file" id="localMusicUploadInput" accept="audio/*" multiple style="display:none;">
+                </div>`;
+            if (Aria.skeleton) {
+                Aria.skeleton.load(playlistsListEl, 'list', 6, { prefix: uploadBannerPrefix, showIndex: false, showHead: true });
+            }
             try {
                 localSongsCache = await localMusicManager.getLocalSongs();
             } catch { localSongsCache = []; }
+            if (Aria.skeleton) Aria.skeleton.cancel(playlistsListEl);
 
             playlistsHintEl.textContent = `共 ${localSongsCache.length} 首本地歌曲 (保存在 local_music/)`;
 
@@ -1700,6 +1781,9 @@ async function playLocalMusicSong(song, opts) {
             if ((!opts || opts.closePanel !== false) && !document.body.classList.contains('aria-hub-open')) closePlaylists();
             if (typeof setHint === 'function') setHint(`正在加载本地音乐: ${song.title}`);
 
+            const gen = beginTrackPlayback(song);
+            audio.pause();
+            audio.removeAttribute('src');
             // 1. 设置音轨信息
             currentSongData = {
                 title: song.title || '未知歌曲',
@@ -1710,6 +1794,9 @@ async function playLocalMusicSong(song, opts) {
                 url: song.audioUrl
             };
             currentSongKey = makeSongKey(currentSongData);
+            beginResolveTrace(currentSongKey);
+            recordResolveHit('local', song.audioUrl, '');
+            lyricOffset = getLyricOffset(currentSongKey); updateLyricOffsetUI();
             songTitleEl.textContent = currentSongData.title;
             songArtistEl.textContent = currentSongData.artist;
             if (song.coverUrl) {
@@ -1732,6 +1819,15 @@ async function playLocalMusicSong(song, opts) {
                 }
             }
 
+            if (gen !== playbackGeneration) return;
+            // 先换音轨再渲染，不能用上一曲的末尾时间和时长来定位新歌首帧。
+            audio.src = getStreamCachedAudioUrl(song.audioUrl, song.id || song.title);
+            audio.load();
+            if (!acceptsTrackLyrics(gen)) {
+                // 本地 LRC 在途时已经手动换源，只续播，不覆盖用户新选的词。
+                _playLocalTrackOnReady(gen, { refill: false, stagger: false });
+                return;
+            }
             if (lyricText) {
                 const parsed = parseEnhancedLrc(lyricText);
                 lyrics = parsed.lines;
@@ -1742,17 +1838,27 @@ async function playLocalMusicSong(song, opts) {
 
                 // 若本地解析出来的歌词无翻译，自动后台跨源补齐双语翻译并实时刷新
                 if (!lyrics.some(l => l.translation && l.translation.trim())) {
+                    const baseLyrics = lyrics;
                     (async () => {
                         try {
                             const word = `${currentSongData.title} ${currentSongData.artist || ''}`.trim();
-                            const nRes = await fetch(`${API_BASE}/netease?word=${encodeURIComponent(word)}&num=1`).then(r => r.json());
+                            const nRes = await fetch(`${API_BASE}/netease?word=${encodeURIComponent(word)}&num=8`).then(r => r.json());
+                            if (!acceptsTrackLyrics(gen, baseLyrics)) return;
                             if (nRes.code === 200 && nRes.data) {
-                                const sItem = Array.isArray(nRes.data) ? nRes.data[0] : nRes.data;
+                                const sItem = rankCrossSourceCandidates(
+                                    Array.isArray(nRes.data) ? nRes.data : [nRes.data],
+                                    currentSongData.title, currentSongData.artist, { expSec: intervalToSec(song.duration) }
+                                )[0];
                                 if (sItem && sItem.id) {
                                     const lData = await fetchLyricWithFallback(String(sItem.id), 'netease');
+                                    if (!acceptsTrackLyrics(gen, baseLyrics)) return;
                                     const parsedN = detectAndParseLyrics(lData);
                                     if (parsedN.translations && parsedN.translations.length > 0) {
-                                        lyrics = mergeLyrics(lyrics, parsedN.translations, parsedN.romaji);
+                                        const match = lyricMatchRate(baseLyrics, parsedN.originals);
+                                        if (match.coverage < 0.8 || match.revCoverage < 0.7) return;
+                                        const aligned = alignWordCandidate(baseLyrics, parsedN);
+                                        if (!aligned) return;
+                                        lyrics = mergeLyrics(lyrics, aligned.translations, aligned.romaji);
                                         renderLyrics(lyrics);
                                         updateLyricsHighlight();
                                     }
@@ -1770,11 +1876,7 @@ async function playLocalMusicSong(song, opts) {
             }
 
             // 3. 播放音频（统一走 _playLocalTrackOnReady：立即触发 AI/高潮、不续推）
-            audio.pause();
-            audio.removeAttribute('src');
-            audio.src = getStreamCachedAudioUrl(song.audioUrl, song.id || song.title);
-            audio.load();
-            _playLocalTrackOnReady(playbackGeneration, { refill: false, stagger: false });
+            _playLocalTrackOnReady(gen, { refill: false, stagger: false });
         }
 
 if (typeof window !== 'undefined') window.playLocalMusicSong = playLocalMusicSong;
@@ -1786,8 +1888,8 @@ if (typeof window !== 'undefined') window.playLocalMusicSong = playLocalMusicSon
 const _llmOverlayRef = { el: null };
 
 /* 本地音乐多源获词共享工厂（供上传识别与手动歌词匹配复用，保留真实候选元数据防误评分） */
-function createLocalLyricFetchers(meta = {}) {
-  const refDur = Number(meta.duration) || 0;
+export function createLocalLyricFetchers(meta = {}) {
+  const refDur = intervalToSec(meta.duration);
   const parseCandItem = (cand, parsed) => {
     const originals = (parsed && parsed.originals) || [];
     if (!originals.length) return null;
@@ -1795,24 +1897,16 @@ function createLocalLyricFetchers(meta = {}) {
       title: String(cand.song || cand.name || ''),
       artist: String(cand.singer || (Array.isArray(cand.ar || cand.artists) ? (cand.ar || cand.artists).map(x => x && x.name).filter(Boolean).join('/') : '')),
       album: String(cand.album || (cand.al && cand.al.name) || ''),
-      duration: Number(cand.interval || cand.duration || 0),
+      duration: intervalToSec(cand.interval) || intervalToSec(cand.duration),
       lines: originals,
       isWordLevel: hasRealWordTiming(originals),
       hasTranslation: Array.isArray(parsed.translations) && parsed.translations.length > 0,
     };
   };
+  // 自动识别不能把搜索首项当成已核实的歌曲。手动面板仍可展示候选供试听选择。
   const pickRankedItem = (list, song, singer) => {
-    if (!Array.isArray(list) || !list.length) return null;
-    const sLow = String(song || '').toLowerCase().trim();
-    const aLow = String(singer || '').toLowerCase().trim();
-    return list.find(it => {
-      const t = String(it.song || it.name || '').toLowerCase();
-      const a = String(it.singer || '').toLowerCase();
-      return t === sLow && (!aLow || a.includes(aLow));
-    }) || list.find(it => {
-      const t = String(it.song || it.name || '').toLowerCase();
-      return t && sLow && (t.includes(sLow) || sLow.includes(t));
-    }) || list[0];
+    const ranked = rankCrossSourceCandidates(list, song, singer, { expSec: refDur });
+    return ranked[0] || (meta.manual && Array.isArray(list) ? list[0] : null);
   };
   return {
     fetchKugou: async (song, singer) => {
@@ -1915,7 +2009,7 @@ async function openLocalLyricMatch(idx, folder) {
   };
 
   /* 4 源获词器（与本地导入共用同一套取词逻辑，不伪造未返回的歌名/歌手） */
-  const f = createLocalLyricFetchers(meta);
+  const f = createLocalLyricFetchers({ ...meta, manual: true });
   const sources = [
     { label: '酷狗音乐', key: 'kugou', fn: () => f.fetchKugou(meta.title, meta.artist) },
     { label: '网易云音乐', key: 'netease', fn: () => f.fetchNetease(meta.title, meta.artist) },
@@ -2001,7 +2095,8 @@ async function openLocalLyricMatch(idx, folder) {
 if (typeof window !== 'undefined') Aria.__openLocalLyricMatch = openLocalLyricMatch;
 
 /* 渲染当前播放队列详情 */
-function renderNowPlayingDetail() {
+function renderNowPlayingDetail(opts = {}) {
+            if (!opts.fromHistory) pushPlDetail('now', { kind: 'now' }, '当前播放');
             resetListScroll();
             invalidateSelfPlatRenders();
             playlistViewMode = 'detail';
@@ -2075,7 +2170,11 @@ function renderNowPlayingDetail() {
         }
 
 /* 渲染歌单详情视图 */
-function renderPlaylistDetail(playlistId) {
+function renderPlaylistDetail(playlistId, opts = {}) {
+            if (!opts.fromHistory) {
+                const prePl = getPlaylists().find(p => p.id === playlistId);
+                if (prePl) pushPlDetail(`custom:${playlistId}`, { kind: 'custom', pid: playlistId }, prePl.name || '');
+            }
             resetListScroll();
             invalidateSelfPlatRenders();
             const playlists = getPlaylists();
@@ -2340,6 +2439,7 @@ async function playFromPlaylistSong(song) {
                 await loadOnlineSong(songInfo, true);
                 playlistsHintEl.textContent = '';
             } else if (song.url) {
+                const gen = beginTrackPlayback(song);
                 playlist = [{ url: song.url, title: song.title, artist: song.artist }];
                 currentTrackIndex = 0;
                 audio.pause();
@@ -2356,7 +2456,7 @@ async function playFromPlaylistSong(song) {
                 if (song.cover) { setCoverImage(song.cover); setBlurBackground(song.cover); }
                 playlistsHintEl.textContent = '';
                 /* 等待音频就绪后再播放（统一走 _playLocalTrackOnReady，失败/超时提示歌单侧文案） */
-                _playLocalTrackOnReady(playbackGeneration, {
+                _playLocalTrackOnReady(gen, {
                     refill: false, stagger: false,
                     onPlayFail: () => { playlistsHintEl.textContent = '播放失败'; },
                     onTimeout: () => { playlistsHintEl.textContent = '音频加载超时'; }

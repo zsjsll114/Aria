@@ -857,7 +857,7 @@ function refreshFontDropdown() {
                 const modeName = parentModeSec ? parentModeSec.dataset.modeSection : null;
 
                 /* 获取当前配置值，统一经 normalizeFontKey 归一化 */
-                let rawVal = 'default';
+                let rawVal;
                 if (isDtkDropdown) {
                     rawVal = appSettings.interface && appSettings.interface.desktopLyrics && appSettings.interface.desktopLyrics.fontFamily;
                 } else if (isAppearanceModeDropdown && modeName && appSettings.modeSettings && appSettings.modeSettings[modeName]) {

@@ -151,8 +151,8 @@ export function clampSonnetPivotToViewport(opts) {
     const marginX = width * 0.05;
     const marginY = height * 0.07;
 
-    let fxMin = -Infinity;
-    let fxMax = Infinity;
+    let fxMin;
+    let fxMax;
     const spanX = (bounds.maxX - bounds.minX) * effScale;
     const availW = Math.max(1, width - marginX * 2);
     if (spanX >= availW) {
@@ -173,8 +173,8 @@ export function clampSonnetPivotToViewport(opts) {
         }
     }
 
-    let fyMin = -Infinity;
-    let fyMax = Infinity;
+    let fyMin;
+    let fyMax;
     const spanY = (bounds.maxY - bounds.minY) * effScale;
     const availH = Math.max(1, height - marginY * 2);
     if (spanY >= availH) {

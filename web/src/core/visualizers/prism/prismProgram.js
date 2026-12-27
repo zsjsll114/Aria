@@ -247,7 +247,7 @@ function detectChorusLineSet(safeLines) {
 /**
  * 将歌词数组编译为确定性的棱镜分镜序列（Shots）
  * @param {any[]} lines
- * @param {{ seed?: number|string, cutRate?: 'phrase'|'line'|'fast', title?: string, artist?: string }} [options]
+ * @param {{ seed?: number|string, cutRate?: 'phrase'|'line'|'fast', title?: string, artist?: string, direction?: import('../../musicalDirector.js').MusicalDirection | null }} [options]
  * @returns {{ seed: number, shots: any[], durationMs: number }}
  */
 export function compilePrismProgram(lines = [], options = {}) {
@@ -258,8 +258,9 @@ export function compilePrismProgram(lines = [], options = {}) {
     const cutRate = options.cutRate === 'line' || options.cutRate === 'fast' ? options.cutRate : 'phrase';
     const title = String(options.title || 'ARIA PRISM').trim() || 'ARIA PRISM';
     const artist = String(options.artist || '').trim();
+    const direction = options.direction || null;
 
-    /** @type {Array<{ text: string, translation: string, romaji: string, start: number, end: number, graphemes: Array<{char:string,start:number,end:number}>, lineIndex: number, isChorus: boolean, isInterlude: boolean }>} */
+    /** @type {Array<{ text: string, translation: string, romaji: string, start: number, end: number, graphemes: Array<{char:string,start:number,end:number}>, lineIndex: number, isChorus: boolean, isInterlude: boolean, cue?: any }>} */
     const rawChunks = [];
     const safeLines = Array.isArray(lines) ? lines : [];
     const chorusLineSet = detectChorusLineSet(safeLines);
@@ -275,8 +276,18 @@ export function compilePrismProgram(lines = [], options = {}) {
         const graphemes = buildGraphemes(line, nextLine);
         if (graphemes.length === 0) continue;
 
-        const ranges = chunkLineGraphemes(graphemes, cutRate);
-        const isChorus = chorusLineSet.has(i);
+        const lineCue = direction ? direction.getLine(i) : null;
+        const isChorus = (direction && direction.hasChorusSignal && lineCue)
+            ? (lineCue.sectionRole === 'chorus')
+            : Boolean(chorusLineSet.has(i) || (lineCue && lineCue.sectionRole === 'chorus'));
+        /* ★ 乐段节奏反差：主歌/桥段在 phrase 模式下保持整句沉稳构图（超长句 >=18 字才分切），
+           进入副歌/蓄力/密句才释放快节奏分镜折射，形成鲜明动静对比 */
+        const effCutRate = (direction && lineCue && cutRate === 'phrase')
+            ? ((isChorus || lineCue.sectionRole === 'prechorus' || lineCue.density === 'dense' || graphemes.length >= 18)
+                ? 'phrase'
+                : 'line')
+            : cutRate;
+        const ranges = chunkLineGraphemes(graphemes, effCutRate);
 
         const rawTrans = line.translation || line.trans || '';
         const trans = rawTrans && String(rawTrans).trim() !== '//'
@@ -305,6 +316,7 @@ export function compilePrismProgram(lines = [], options = {}) {
                 lineIndex: i,
                 isChorus,
                 isInterlude: false,
+                cue: lineCue || null,
             });
         }
     }
@@ -511,8 +523,26 @@ export function compilePrismProgram(lines = [], options = {}) {
         prevFamily2 = prevFamily;
         prevFamily = family;
 
-        // 选择视觉锚区（9 区轮转，连续 3 镜绝不落在同一区域）
-        const zonePool = PRISM_FOCAL_ZONES.map((_, zIdx) => zIdx).filter(zIdx => !recentZones.includes(zIdx));
+        // 选择视觉锚区（9 区轮转，连续 3 镜绝不落在同一区域；融入对仗左右镜像与意象方位偏置）
+        const chunkCue = chunk.cue || null;
+        let zonePool = PRISM_FOCAL_ZONES.map((_, zIdx) => zIdx).filter(zIdx => !recentZones.includes(zIdx));
+        if (chunkCue && zonePool.length > 1) {
+            /** @type {number[] | null} */
+            let preferredZones = null;
+            if ((chunkCue.phraseRelation === 'parallel' || chunkCue.phraseRelation === 'echo') && chunkCue.pairGroupId >= 0) {
+                const wantSet = chunkCue.pairSlot === 1 ? [1, 6, 5] : [0, 4, 7];
+                preferredZones = zonePool.filter(z => wantSet.includes(z));
+            } else if (chunkCue.motionVector === 'rise') {
+                preferredZones = zonePool.filter(z => z === 2 || z === 4 || z === 6);
+            } else if (chunkCue.motionVector === 'fall') {
+                preferredZones = zonePool.filter(z => z === 3 || z === 5 || z === 7);
+            } else if ((chunkCue.motionVector === 'expand' || chunk.isChorus) && zonePool.includes(8)) {
+                preferredZones = [8];
+            }
+            if (preferredZones && preferredZones.length > 0) {
+                zonePool = preferredZones;
+            }
+        }
         const chosenZoneIdx = zonePool.length > 0
             ? zonePool[Math.floor(prismHash01(shotSeed, i, 251) * zonePool.length) % zonePool.length]
             : (i % PRISM_FOCAL_ZONES.length);
@@ -528,17 +558,21 @@ export function compilePrismProgram(lines = [], options = {}) {
         recentMotifs.push(decorMotif);
         if (recentMotifs.length > 3) recentMotifs.shift();
 
-        // 从邻句提取不与当前屏文字重复的背景水印词（参考 Tempera buildDecorWatermark）
+        // 优先取当前句语义锚词，其次从邻句提取不重复的背景水印词
         const neighborChunk = timelineChunks[i + 1] || timelineChunks[i - 1] || chunk;
         const neighborClean = String(neighborChunk.text || '').replace(/\s+/g, ' ').trim();
         const neighborWords = neighborClean.split(/[\s，。！？、,.!?;:]+/).filter(w => w.length >= 1 && w !== chunk.text);
-        const watermarkText = neighborWords.length > 0
-            ? neighborWords[Math.floor(prismHash01(shotSeed, i, 271) * neighborWords.length) % neighborWords.length].slice(0, 6)
-            : Array.from(chunk.text.replace(/\s+/g, '')).slice(0, 2).join('') || '◇';
+        const watermarkText = (chunkCue && chunkCue.focalWord && chunkCue.focalWord.length >= 2 && chunkCue.focalWord !== chunk.text)
+            ? chunkCue.focalWord.slice(0, 6)
+            : (neighborWords.length > 0
+                ? neighborWords[Math.floor(prismHash01(shotSeed, i, 271) * neighborWords.length) % neighborWords.length].slice(0, 6)
+                : Array.from(chunk.text.replace(/\s+/g, '')).slice(0, 2).join('') || '◇');
 
         const layout = chunk.isInterlude
             ? 'monumental-poster'
-            : selectLayoutKind(chunk.text, chunk.graphemes.length, shotSeed, i, prevLayout);
+            : ((chunkCue && (chunkCue.phraseRelation === 'parallel' || chunkCue.phraseRelation === 'echo') && prevLayout !== 'split-antiphony' && chunk.graphemes.length >= 5)
+                ? 'split-antiphony'
+                : selectLayoutKind(chunk.text, chunk.graphemes.length, shotSeed, i, prevLayout));
         prevLayout = layout;
 
         const enterStyle = pickPrismCandidate(PRISM_ENTER_STYLES, shotSeed, i + 7, prevEnter) || PRISM_ENTER_STYLES[0];
@@ -562,13 +596,21 @@ export function compilePrismProgram(lines = [], options = {}) {
         const flowAngleRad = resolvePrismFlowAngle(prevFlowRad, shotSeed);
         prevFlowRad = flowAngleRad;
         const flowAngleDeg = (flowAngleRad * 180) / Math.PI;
-        const zoomIn = prismHash01(shotSeed, 2, 199) >= 0.32;
-        const zoomSpan = chunk.isChorus ? 0.065 : 0.045;
+        const zoomIn = chunkCue && chunkCue.motionVector === 'expand'
+            ? true
+            : (chunkCue && chunkCue.motionVector === 'gather' ? false : (prismHash01(shotSeed, 2, 199) >= 0.32));
+        const stillScale = (chunkCue && chunkCue.motionVector === 'still') ? 0.55 : 1.0;
+        const zoomSpan = (chunk.isChorus ? 0.065 : 0.045) * stillScale;
         const cameraZoomStart = zoomIn ? 1.00 : 1.00 + zoomSpan;
         const cameraZoomEnd = zoomIn ? 1.00 + zoomSpan : 1.00;
-        const driftMag = chunk.isChorus ? 0.032 : 0.024;
-        const cameraDriftX = Math.cos(flowAngleRad) * driftMag;
-        const cameraDriftY = Math.sin(flowAngleRad) * driftMag;
+        const driftMag = (chunk.isChorus ? 0.032 : 0.024) * stillScale;
+        const semVec = chunkCue && chunkCue.motionVec2 ? chunkCue.motionVec2 : null;
+        const cameraDriftX = semVec
+            ? (Math.cos(flowAngleRad) * driftMag * 0.65 + (semVec.dx || 0) * driftMag * 0.55)
+            : (Math.cos(flowAngleRad) * driftMag);
+        const cameraDriftY = semVec
+            ? (Math.sin(flowAngleRad) * driftMag * 0.65 + (semVec.dy || 0) * driftMag * 0.55)
+            : (Math.sin(flowAngleRad) * driftMag);
         const rollSpan = prismRange(shotSeed, 4, 0.7, 2.1, 229) * (prismHash01(shotSeed, 5, 241) > 0.5 ? 1 : -1);
 
         // 将 zoneIdx 编码进 geometry seed，使同一 kind 在不同出现位置拥有截然不同的焦点锚位与不对称切面

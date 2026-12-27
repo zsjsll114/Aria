@@ -225,7 +225,6 @@ export class AnimatedGraphics {
                                 const by = r0y + ratio * (r1y - r0y);
                                 this.display.bezierCurveTo(q0x, q0y, r0x, r0y, bx, by);
                             }
-                            currentLen = targetLen;
                             break;
                         }
                     }

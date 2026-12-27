@@ -38,8 +38,7 @@ import { state } from '../infrastructure/state.js';
 import { saveSettings } from './180-boot-config.js';
 import { registerSettingsGroup } from '../core/settingsRegistry.js';
 import {
-    applyBackgroundSettings, applyHighlightColor, applyInterfaceSettings, applyLyricBlurLevel,
-    applyLyricFontSize, applyModeSettings,
+    applyInterfaceSettings, applyModeSettings,
 } from './190-settings-fontsize.js';
 import { renderLyrics } from './20-lyrics-render.js';
 import { showToast } from './155-random-toast-match.js';
@@ -282,7 +281,7 @@ function presetRowHTML(p, activeRecipe) {
 }
 
 /* 静态中文要落在「无子元素 + 类名在 i18n 白名单」的节点上，所以键名与说明拆两个兄弟 */
-function noteItemHTML(key, text) {
+function _noteItemHTML(key, text) {
     return `<li class="vr-li"><code class="vr-li-key">${esc(key)}</code><span class="setting-desc">${esc(text)}</span></li>`;
 }
 
@@ -635,7 +634,7 @@ function doExportMod() {
     const recipe = captureCurrent();
     const stamp = new Date().toISOString().slice(0, 10);
     const total = summarizeRecipe(recipe).total;
-    let text = '';
+    let text;
     try {
         /* ★ 用带插值的整句而不是字符串拼接：i18n 复扫把「有 {占位符} 的句子」
            归到动态桶（只提示人复核），拼接出来的碎片却要逐条进词表 ——

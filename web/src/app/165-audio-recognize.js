@@ -613,16 +613,14 @@ async function stopAudioRecording(triggerAnalyze = true) {
  * Gemini 多模态原生听音识曲（支持纯哼唱旋律 + 清唱歌词 + 现场翻唱）：
  * 自动将录音经 18089/snippet 压为轻量 16kHz MP3（或直传短 WebM）后交由用户已配置的 Gemini 识别。
  */
-let _resolvedShazamBase = '';
 async function _getShazamBase() {
-    if (_resolvedShazamBase) return _resolvedShazamBase;
+    // 唤醒或重启时可能切换端口。识曲只在用户触发时查询，重试也要获取新端口。
     try {
         const r = await fetch('/api/version', { cache: 'no-store' });
         if (r.ok) {
             const d = await r.json();
             if (d && Number(d.shazam_port) > 0) {
-                _resolvedShazamBase = `http://127.0.0.1:${Number(d.shazam_port)}`;
-                return _resolvedShazamBase;
+                return `http://127.0.0.1:${Number(d.shazam_port)}`;
             }
         }
     } catch (e) { logCatch('audioRecognize', e); }

@@ -32,18 +32,29 @@
         }
 
         body {
-            background-color: #000;
+            background-color: var(--splash-bg, #0e1017);
             color: rgba(255, 255, 255, 0.8);
             position: relative;
         }
-        /* 键盘导航焦点环：仅在键盘 Tab/方向键聚焦时清晰显现，鼠标点击无多余边框 */
+        /* 键盘导航焦点环：内嵌不裁切；仅键盘 Tab/方向键导航显现，鼠标点击后按快捷键不出残留边框 */
         button:focus-visible,
         [role="tab"]:focus-visible,
         [role="menuitem"]:focus-visible,
         input:focus-visible,
         select:focus-visible {
-            outline: 2px solid rgba(var(--aria-accent-rgb), 0.78);
-            outline-offset: 2px;
+            outline: 2px solid rgba(var(--aria-accent-rgb), 0.72);
+            outline-offset: -2px;
+        }
+        html#ariaRoot.aria-pointer-focus button:focus-visible,
+        html#ariaRoot.aria-pointer-focus [role="tab"]:focus-visible,
+        html#ariaRoot.aria-pointer-focus [role="menuitem"]:focus-visible,
+        html#ariaRoot.aria-pointer-focus summary:focus-visible,
+        html#ariaRoot.aria-pointer-focus .settings-tab:focus-visible,
+        html#ariaRoot.aria-pointer-focus .settings-nav-anchor:focus-visible,
+        html#ariaRoot.aria-pointer-focus .setting-dropdown-trigger:focus-visible,
+        html#ariaRoot.aria-pointer-focus .setting-dropdown-item:focus-visible,
+        html#ariaRoot.aria-pointer-focus .num-step-btn:focus-visible {
+            outline: none !important;
         }
         /* 歌词手动浏览时的「回到当前句」悬浮胶囊 */
         .aria-back-to-lyric-btn {
@@ -98,8 +109,8 @@
             top: 0; left: 0;
             width: 100%; height: 100%;
             background: rgba(0, 0, 0, 0.7);
-            backdrop-filter: saturate(180%) blur(40px);
-            -webkit-backdrop-filter: saturate(180%) blur(40px);
+            backdrop-filter: saturate(170%) blur(20px);
+            -webkit-backdrop-filter: saturate(170%) blur(20px);
             /* 首跑层档：panel(10000/10001) 之上、modal(12000) 之下。
                原为写死 99999，会盖住任何对话框（详见 tokens.css 的说明）。 */
             z-index: var(--aria-z-welcome, 11000);
@@ -232,6 +243,7 @@
         .blur-background.visible {
             opacity: 1;
             visibility: visible;
+            will-change: transform;
             transition: opacity 0.8s var(--e-enter-soft), visibility 0s linear 0s;
             animation-play-state: running;
         }
@@ -363,26 +375,10 @@
             overflow: visible;
         }
 
-        /* ★ Automix 交叉期：封面随进度「先沉后升」。
-           --automix-dip = sin(p·π)（由 app/96-automix 每帧写入）：p=0 不动、
-           p=0.5（交接点）最深、p=1 复原——交接点封面最暗的瞬间，setCoverImage
-           的 0.4s 交叉淡入正好开始，观感是渐变过去而不是「啪一下换掉」。
-           只做 opacity + 极轻微 scale：模糊背景层不加同类规则——它的 opacity
-           由 JS 逐层写（inline style 优先级高于本表），且大面积 filter 逐帧变化
-           会掉帧；背景的过渡由它自身的 0.8s 双缓冲承担。 */
+        /* ★ Automix 交叉期：opacity/transform 由 app/96-automix 节流直写 .cover-area 本体（不再往 <html> 写继承变量），
+           也不叠加 transition 避免每帧重启补间动画。 */
         body.automix-crossing .cover-area {
-            opacity: calc(1 - 0.28 * var(--automix-dip, 0));
-            transform: scale(calc(1 - 0.02 * var(--automix-dip, 0)));
-            transition: opacity 0.18s linear, transform 0.18s linear;
-        }
-        /* 降级：低配档 / 软件渲染只保留透明度，不做缩放（避免逐帧合成） */
-        html#ariaRoot body.perf-low.automix-crossing .cover-area,
-        html#ariaRoot body.perf-minimal.automix-crossing .cover-area,
-        html#ariaRoot.is-software-renderer body.automix-crossing .cover-area {
-            transform: none;
-        }
-        @media (prefers-reduced-motion: reduce) {
-            body.automix-crossing .cover-area { transform: none; }
+            transition: none;
         }
 
         .song-cover {
@@ -402,7 +398,7 @@
             -moz-user-select: none;
             -ms-user-select: none;
             user-select: none;
-            transition: transform 0.8s var(--e-enter), box-shadow 0.8s var(--e-enter), opacity 0.8s var(--e-exit);
+            transition: transform 0.8s var(--e-enter), opacity 0.8s var(--e-exit);
         }
 
         /* 封面层重叠定位 - 用于交叉淡入淡出 */
@@ -660,7 +656,8 @@
             width: 0%;
             background-color: #fff;
             position: relative;
-            transition: width 0.1s linear;
+            contain: layout style;
+            transition: none;
             border-radius: 3px;
         }
 
@@ -755,8 +752,8 @@
         .ctx-item:focus-visible,
         .setting-dropdown-trigger:focus-visible,
         .setting-dropdown-item:focus-visible {
-            outline: 2px solid var(--aria-accent);
-            outline-offset: 2px;
+            outline: 2px solid rgba(var(--aria-accent-rgb), 0.72);
+            outline-offset: -2px;
         }
 
         /* ========== 全键盘导航模式 ========== */
@@ -781,8 +778,8 @@
         /* 当前选中项高亮 */
         .kb-nav-selected {
             outline: 2px solid var(--aria-accent) !important;
-            outline-offset: 2px !important;
-            box-shadow: 0 0 0 4px rgba(var(--aria-accent-rgb), 0.15) !important;
+            outline-offset: -2px !important;
+            box-shadow: 0 0 0 2px rgba(var(--aria-accent-rgb), 0.14) !important;
             z-index: 9999;
             position: relative;
             border-radius: 8px;
@@ -844,11 +841,15 @@
             width: 80%;
             background-color: #fff;
             position: relative;
-            transition: width 0.1s linear;
             border-radius: 3px;
         }
 
-        .volume-track:hover {
+        .volume-track.is-dragging .volume-bar {
+            transition: none !important;
+        }
+
+        .volume-track:hover,
+        .volume-track.is-dragging {
             height: 8px;
         }
 
@@ -867,8 +868,8 @@
             background: rgba(14, 16, 22, 0.42);
             border: 1px solid rgba(255, 255, 255, 0.14);
             box-shadow: 0 12px 32px rgba(0, 0, 0, 0.30), inset 0 1px 0 rgba(255, 255, 255, 0.14);
-            backdrop-filter: blur(28px) saturate(180%);
-            -webkit-backdrop-filter: blur(28px) saturate(180%);
+            backdrop-filter: blur(14px) saturate(175%);
+            -webkit-backdrop-filter: blur(14px) saturate(175%);
             z-index: 10;
             transition: var(--t-base);
         }
@@ -878,8 +879,8 @@
             background: rgba(12, 14, 20, 0.56);
             border-color: rgba(255, 255, 255, 0.22);
             box-shadow: 0 12px 34px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.16);
-            backdrop-filter: blur(28px) saturate(180%);
-            -webkit-backdrop-filter: blur(28px) saturate(180%);
+            backdrop-filter: blur(14px) saturate(175%);
+            -webkit-backdrop-filter: blur(14px) saturate(175%);
         }
 
         .icon-action-btn {
@@ -1003,8 +1004,15 @@
         }
 
         .icon-volume {
-            background-image: url("data:image/svg+xml,%3Csvg width='24' height='24' viewBox='0 0 24 24' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M3 10V14H7L12 19V5L7 10H3Z' fill='white'/%3E%3Cpath d='M16.5 12C16.5 10.23 15.5 8.71 14 7.97V16.02C15.5 15.29 16.5 13.77 16.5 12Z' fill='white'/%3E%3Cpath d='M14 3.23V5.29C16.89 6.15 19 8.83 19 12C19 15.17 16.89 17.85 14 18.71V20.77C18.01 19.86 21 16.28 21 12C21 7.72 18.01 4.14 14 3.23Z' fill='white'/%3E%3C/svg%3E");
-            opacity: 0.8;
+            background-image: url("data:image/svg+xml,%3Csvg width='24' height='24' viewBox='0 0 24 24' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M11 5.5L6.5 9H3.5C2.95 9 2.5 9.45 2.5 10V14C2.5 14.55 2.95 15 3.5 15H6.5L11 18.5C11.65 19.01 12.6 18.55 12.6 17.72V6.28C12.6 5.45 11.65 4.99 11 5.5Z' stroke='white' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M16.1 8.85C17.02 9.69 17.6 10.79 17.6 12C17.6 13.21 17.02 14.31 16.1 15.15' stroke='white' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M18.95 6.2C20.52 7.72 21.5 9.76 21.5 12C21.5 14.24 20.52 16.28 18.95 17.8' stroke='white' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+            opacity: 0.85;
+        }
+        .icon-volume.is-low {
+            background-image: url("data:image/svg+xml,%3Csvg width='24' height='24' viewBox='0 0 24 24' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M11 5.5L6.5 9H3.5C2.95 9 2.5 9.45 2.5 10V14C2.5 14.55 2.95 15 3.5 15H6.5L11 18.5C11.65 19.01 12.6 18.55 12.6 17.72V6.28C12.6 5.45 11.65 4.99 11 5.5Z' stroke='white' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M16.1 8.85C17.02 9.69 17.6 10.79 17.6 12C17.6 13.21 17.02 14.31 16.1 15.15' stroke='white' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+        }
+        .icon-volume.is-muted {
+            background-image: url("data:image/svg+xml,%3Csvg width='24' height='24' viewBox='0 0 24 24' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M11 5.5L6.5 9H3.5C2.95 9 2.5 9.45 2.5 10V14C2.5 14.55 2.95 15 3.5 15H6.5L11 18.5C11.65 19.01 12.6 18.55 12.6 17.72V6.28C12.6 5.45 11.65 4.99 11 5.5Z' stroke='white' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M21 9.5L16 14.5M16 9.5L21 14.5' stroke='white' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+            opacity: 0.65;
         }
 
         /* 歌词区域包装器 - 包含歌词容器和延时控制 */
@@ -1165,8 +1173,8 @@
         }
         .num-step-btn:active { transform: scale(0.92); }
         .num-step-btn:focus-visible {
-            outline: 2px solid var(--aria-accent);
-            outline-offset: 2px;
+            outline: 2px solid rgba(var(--aria-accent-rgb), 0.72);
+            outline-offset: -2px;
         }
         /* 设置页里那个紧跟滑块的数字框：去掉行内样式后由这条统一给形 */
         .setting-number-input {
@@ -1210,7 +1218,8 @@
 
         .line {
             padding: 10px 24px;
-            transition: filter 0.35s ease, border-radius 0.25s ease, background-color 0.25s ease;
+            /* 移除 filter 过渡：静态 blur 贴图单次缓存后 300Hz 移动零重卷积，切行免 17 路并发模糊着色器 */
+            transition: border-radius 0.25s ease, background-color 0.25s ease;
             opacity: 0.66;
             filter: blur(1.2px);
             width: 100%;
@@ -1233,29 +1242,88 @@
             transform-origin: var(--aria-lyric-origin, left center);
         }
         .line:not(.line-placeholder) {
+            contain: layout style;
             will-change: transform, opacity;
+        }
+        /* 默认/歌词模式预置物理定位，消除切歌 wave.reset() 对全部 80 行逐一写 inline position/left/top/width 引发的 70ms UpdateLayoutTree */
+        .player-container:not(.preview-player):is(.view-cover, .view-lyrics):not(.view-flyin):not(.view-wordcloud) .line {
+            position: absolute;
+            left: 0;
+            top: 0;
+            width: 100%;
         }
         .line.line-placeholder {
             content-visibility: hidden;
             will-change: auto;
         }
 
-        /* 默认（封面）与歌词全屏模式：歌词视口上下边缘自然渐变羽化 */
-        .player-container:not(.view-wordcloud):not(.view-pv):not(.view-tempera):not(.view-tunnel):not(.view-dimension) .lyrics-container {
-            -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 12%, black 88%, transparent 100%);
-            mask-image: linear-gradient(to bottom, transparent 0%, black 12%, black 88%, transparent 100%);
+        /* 非继承单个容器变量：仅作用于 .lyrics-container 自身，平滑淡出/恢复上下羽化边缘遮罩 */
+        @property --lyric-edge-alpha {
+            syntax: '<number>';
+            inherits: false;
+            initial-value: 0;
         }
 
-        /* 按与当前行距离预定义模糊/透明度，避免 JS 逐行写 style */
+        /* 默认（封面）与歌词全屏模式：Apple Music 上下 edges 自然羽化遮罩（顶部 16% / 底部 16%）；
+           手动滚动时将 --lyric-edge-alpha 平滑过渡为 1（完全消除上下淡化，恢复通篇清晰阅读） */
+        .player-container:not(.view-wordcloud):not(.view-pv):not(.view-tempera):not(.view-tunnel):not(.view-dimension) .lyrics-container {
+            --lyric-edge-alpha: 0;
+            -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, var(--lyric-edge-alpha)) 0%, black 16%, black 84%, rgba(0, 0, 0, var(--lyric-edge-alpha)) 100%);
+            mask-image: linear-gradient(to bottom, rgba(0, 0, 0, var(--lyric-edge-alpha)) 0%, black 16%, black 84%, rgba(0, 0, 0, var(--lyric-edge-alpha)) 100%);
+            transition: --lyric-edge-alpha 0.34s cubic-bezier(0.22, 1, 0.36, 1);
+        }
+        .player-container:not(.view-wordcloud):not(.view-pv):not(.view-tempera):not(.view-tunnel):not(.view-dimension) .lyrics-container.user-scrolling {
+            --lyric-edge-alpha: 1;
+        }
+
+        /* 按与当前行距离预定义单调递增景深模糊/透明度（避免 JS 每帧改 filter）：
+           · d0 清晰锐利；d+1 柔和可读（1.4px）；已唱行仅比对称距离轻柔退后一档，绝不倒挂（d-4 不得比 d-3 更清）。 */
         .line.blur-d0 { opacity: 1;    filter: none; }
-        .line.blur-d1 { opacity: 0.78; filter: blur(0.7px); }
-        .line.blur-d2 { opacity: 0.66; filter: blur(1.4px); }
-        .line.blur-d3 { opacity: 0.56; filter: blur(2.2px); }
-        .line.blur-d4 { opacity: 0.48; filter: blur(3.0px); }
-        .line.blur-d5 { opacity: 0.42; filter: blur(3.8px); }
-        .line.blur-d6 { opacity: 0.36; filter: blur(4.5px); }
-        .line.blur-d7 { opacity: 0.32; filter: blur(5.2px); }
-        .line.blur-d8 { opacity: 0.28; filter: blur(6.0px); }
+        .line.blur-d1 { opacity: 0.52; filter: blur(1.4px); }
+        .line.blur-d2 { opacity: 0.40; filter: blur(2.6px); }
+        .line.blur-d3 { opacity: 0.30; filter: blur(3.8px); }
+        .line.blur-d4 { opacity: 0.22; filter: blur(4.8px); }
+        .line.blur-d5 { opacity: 0.17; filter: blur(5.6px); }
+        .line.blur-d6 { opacity: 0.14; filter: blur(6.2px); }
+        .line.blur-d7 { opacity: 0.12; filter: blur(6.6px); }
+        .line.blur-d8 { opacity: 0.10; filter: blur(7.0px); }
+        .player-container:is(.view-cover, .view-lyrics) .line.blur-past:not(:hover).blur-d1 { opacity: 0.40; filter: blur(2.6px); }
+        .player-container:is(.view-cover, .view-lyrics) .line.blur-past:not(:hover).blur-d2 { opacity: 0.30; filter: blur(3.8px); }
+        .player-container:is(.view-cover, .view-lyrics) .line.blur-past:not(:hover).blur-d3 { opacity: 0.22; filter: blur(4.8px); }
+        .player-container:is(.view-cover, .view-lyrics) .line.blur-past:not(:hover).blur-d4 { opacity: 0.17; filter: blur(5.6px); }
+        .player-container:is(.view-cover, .view-lyrics) .line.blur-past:not(:hover).blur-d5 { opacity: 0.14; filter: blur(6.2px); }
+        .player-container:is(.view-cover, .view-lyrics) .line.blur-past:not(:hover).blur-d6 { opacity: 0.12; filter: blur(6.6px); }
+        .player-container:is(.view-cover, .view-lyrics) .line.blur-past:not(:hover).blur-d7 { opacity: 0.10; filter: blur(7.0px); }
+        .player-container:is(.view-cover, .view-lyrics) .line.blur-past:not(:hover).blur-d8 { opacity: 0.08; filter: blur(7.4px); }
+
+        /* 浅色外观模组：.line 透明路由 CSS 接管，开放纯合成器 opacity 平滑过渡（不触碰 filter 重卷积） */
+        html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line {
+            transition: border-radius 0.25s ease, background-color 0.25s ease, opacity 0.44s cubic-bezier(0.22, 1, 0.36, 1);
+        }
+
+        /* 默认与歌词模式：1:1 对齐 Apple Music 紧凑双语排版（去掉隐性外边距，由 lyricLineGap 统一控制行距） */
+        .player-container:is(.view-cover, .view-lyrics) .line {
+            padding: 4px 24px;
+        }
+        .player-container:is(.view-cover, .view-lyrics) .lrc-original {
+            margin-top: 0;
+            margin-bottom: 2px;
+            line-height: 1.24;
+            letter-spacing: -0.02em;
+        }
+        .player-container:is(.view-cover, .view-lyrics) .lrc-romaji {
+            margin-top: 1px;
+            margin-bottom: 2px;
+        }
+        .player-container:is(.view-cover, .view-lyrics) .lrc-translation {
+            font-weight: 500;
+            padding-top: 2px;
+            margin-bottom: 0;
+            color: rgba(255, 255, 255, 0.62);
+        }
+        .player-container:is(.view-cover, .view-lyrics) .line.active .lrc-translation {
+            color: rgba(255, 255, 255, 0.78);
+        }
 
         .line.active {
             word-wrap: break-word;
@@ -1263,9 +1331,15 @@
             border-radius: 12px;
         }
 
-        .line:hover {
+        html#ariaRoot #lyricsScroll .line:hover,
+        html#ariaRoot #lyricsScroll .line.is-hover-ease {
+            /* 仅在悬停/退悬停的单行上启用非线性模糊与透明度过渡（#lyricsScroll 锚点压过浅色模组），
+               既保留丝滑去模糊手感，又避免切行 17 路并发模糊着色器 */
+            transition: border-radius 0.25s ease, background-color 0.25s ease, filter 0.42s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.36s cubic-bezier(0.22, 1, 0.36, 1);
+        }
+        html#ariaRoot #lyricsScroll .line:hover {
             background-color: rgba(255, 255, 255, 0.1);
-            filter: none;
+            filter: none !important;
             opacity: 1 !important;
         }
 
@@ -1274,19 +1348,25 @@
             transform: scale(0.98);
         }
 
-        .line.active:hover {
+        html#ariaRoot #lyricsScroll .line.active:hover {
             background-color: rgba(255, 255, 255, 0.1);
             border-radius: 12px;
-            filter: none;
-            opacity: 1;
+            filter: none !important;
+            opacity: 1 !important;
         }
 
-        /* ★ 用户手动滚动时：消除所有行的模糊，让歌词清晰可读 */
-        .lyrics-container.user-scrolling .line {
-            filter: none !important;
-            opacity: 0.85 !important;
+        /* ★ 用户手动滚动时：平滑消除全部行的模糊、淡化与上下边缘遮罩，让歌词清晰可读（#lyricsScroll 锚点压过模组/动态模糊特异性） */
+        html#ariaRoot .lyrics-container.user-scrolling #lyricsScroll .line,
+        html#ariaRoot .lyrics-container.is-scroll-ease #lyricsScroll .line {
+            transition: border-radius 0.25s ease, background-color 0.25s ease, filter 0.40s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.34s cubic-bezier(0.22, 1, 0.36, 1);
         }
-        .lyrics-container.user-scrolling .line.active {
+        html#ariaRoot .lyrics-container.user-scrolling #lyricsScroll .line {
+            filter: none !important;
+            opacity: 0.88 !important;
+        }
+        html#ariaRoot .lyrics-container.user-scrolling #lyricsScroll .line.active,
+        html#ariaRoot .lyrics-container.user-scrolling #lyricsScroll .line:hover {
+            filter: none !important;
             opacity: 1 !important;
         }
 
@@ -1393,12 +1473,26 @@
             -moz-user-select: none;
             -ms-user-select: none;
             user-select: none;
-            transition: transform 0.3s ease-out;
+            transition: transform 0.38s cubic-bezier(0.22, 1, 0.36, 1);
+        }
+
+        /* 默认/歌词模式（Apple Music 逐字高亮）：
+           · 未唱词 0.44 半透，对比更通透；
+           · 逐字轻盈上浮 -1.8px 并保持在同一舒展基线上（避免英文单词内单个字母突兀跳起/缩回）。
+           ★ 显式排除 .view-flyin/.view-wordcloud（它们也挂 .view-lyrics），绝不覆盖飞白斜飞动效与主题发光 */
+        .player-container:is(.view-cover, .view-lyrics):not(.view-flyin):not(.view-wordcloud) .line.active .word {
+            color: rgba(255, 255, 255, 0.44);
+            will-change: transform;
         }
 
         .word.active {
             transform: translateY(-2px);
             color: rgba(255, 255, 255, 0.6);
+        }
+
+        .player-container:is(.view-cover, .view-lyrics):not(.view-flyin):not(.view-wordcloud) .line.active .word.active {
+            transform: translateY(-1.8px);
+            color: rgba(255, 255, 255, 0.44);
         }
 
         .word-latin {
@@ -1442,18 +1536,77 @@
             -ms-user-select: none;
             user-select: none;
             z-index: 1;
-            transition: none;
+            opacity: 1;
+            transition: opacity 0.42s cubic-bezier(0.22, 1, 0.36, 1), text-shadow 0.42s ease-out;
             transform: none !important;
             contain: strict;
             /* 高亮前沿柔和过渡到未高亮歌词；--reveal 由 JS 每帧写入（百分比），
-               完全高亮后由 .done 移除 */
+               0.9em 等比柔边羽化避免窄字形（i/l/.）出现竖向硬切缝，唱完推至 500% 彻底出界零暗带 */
             --reveal: 0%;
-            -webkit-mask-image: linear-gradient(to right, #000 calc(var(--reveal) - 14px), transparent var(--reveal));
-            mask-image: linear-gradient(to right, #000 calc(var(--reveal) - 14px), transparent var(--reveal));
+            -webkit-mask-image: linear-gradient(to right, #000 calc(var(--reveal) - 0.9em), transparent var(--reveal));
+            mask-image: linear-gradient(to right, #000 calc(var(--reveal) - 0.9em), transparent var(--reveal));
         }
-        /* ★ 性能：非当前行 .word-highlight 恒为 --reveal:0%（完全透明），隐藏之可将同屏活体 mask-image 层从 270+ 削减至 ~10 层 */
-        .line:not(.active) .word-highlight {
+
+        /* 正在演唱处散发克制柔和的白色微光晕（避免单字过曝刺眼），唱完柔和淡出恢复锐利纯白 */
+        .player-container:is(.view-cover, .view-lyrics):not(.view-flyin):not(.view-wordcloud) .line.active .word.active:not(.word-done):not(.word-emotion) > .word-highlight {
+            text-shadow: 0 0 10px rgba(255, 255, 255, 0.28), 0 0 3px rgba(255, 255, 255, 0.14);
+        }
+        .player-container:is(.view-cover, .view-lyrics):not(.view-flyin):not(.view-wordcloud) .line.active .word.word-done:not(.word-emotion) > .word-highlight {
+            text-shadow: none;
+        }
+        /* ★ 焦点行向上滚出优雅退场（.line-leaving）：高亮层与微光、情感发光、轻抬字形在 420ms 内平滑褪去，
+           绝不在切行首帧直接 display:none 硬撤；460ms 后 JS 卸掉 .line-leaving 回到 display:none 保持 300fps 零负担 */
+        .player-container:is(.view-cover, .view-lyrics) .line.line-leaving .word-highlight {
+            display: block;
+            opacity: 0;
+            text-shadow: none !important;
+        }
+        .player-container:is(.view-cover, .view-lyrics) .line.line-leaving .word,
+        .player-container:is(.view-cover, .view-lyrics) .line.line-leaving .word.active {
+            transform: translateY(0);
+            transition: transform 0.42s cubic-bezier(0.22, 1, 0.36, 1), color 0.42s ease, text-shadow 0.42s ease-out;
+        }
+        .player-container:is(.view-cover, .view-lyrics) .line.line-leaving .word.word-emotion > span:last-child {
+            text-shadow: none !important;
+            transition: text-shadow 0.42s ease-out, color 0.42s ease;
+        }
+        /* ★ 性能：非当前且非退场行 .word-highlight 恒为 --reveal:0%（完全透明），隐藏之可将同屏活体 mask-image 层压至 ≤2 行 */
+        .line:not(.active):not(.line-leaving) .word-highlight {
             display: none;
+        }
+        /* 非活动且非退场行重置 .active 时不再触发 380ms 不可见 transform 过渡（消灭 cover 每秒 1300+ 次无谓 SR:Animation） */
+        .player-container:is(.view-cover, .view-lyrics, .view-wordcloud) .line:not(.active):not(.line-leaving) .word {
+            transition: none !important;
+        }
+        /* ★ 像素级等价精灵接管焦点行/退场行逐字高亮时，保留 .words-container 布局盒与点击/hover 语义，仅隐藏重复绘制并停止隐藏节点动画/独立合成层 */
+        .player-container:is(.view-cover, .view-lyrics, .view-wordcloud, .view-flyin) .line.aria-sprite-active .words-container {
+            visibility: hidden;
+        }
+        .player-container:is(.view-cover, .view-lyrics, .view-wordcloud, .view-flyin) .line.aria-sprite-active .word,
+        .player-container:is(.view-cover, .view-lyrics, .view-wordcloud, .view-flyin) .line.aria-sprite-active .word.active,
+        .player-container:is(.view-cover, .view-lyrics, .view-wordcloud, .view-flyin) .line.aria-sprite-active .word.active::after {
+            transition: none !important;
+            animation: none !important;
+            will-change: auto !important;
+        }
+        .player-container:is(.view-cover, .view-lyrics, .view-wordcloud, .view-flyin) .line.aria-sprite-active .word.active::after {
+            content: none !important;
+        }
+        .player-container:is(.view-cover, .view-lyrics, .view-wordcloud, .view-flyin) .line.aria-sprite-active .lrc-original,
+        .player-container:is(.view-cover, .view-lyrics, .view-wordcloud, .view-flyin) .line.aria-sprite-active .lrc-romaji,
+        .player-container:is(.view-cover, .view-lyrics, .view-wordcloud, .view-flyin) .line.aria-sprite-active .lrc-translation {
+            transition: none !important;
+        }
+        .player-container.view-flyin .line.aria-sprite-active .lrc-original {
+            transition: transform 0.68s cubic-bezier(0.16, 1, 0.3, 1) !important;
+        }
+        .player-container:is(.view-cover, .view-lyrics, .view-wordcloud, .view-flyin) .line.aria-sprite-active .words-container .word-highlight {
+            display: none !important;
+        }
+        .player-container:is(.view-cover, .view-lyrics, .view-wordcloud, .view-flyin) .line .aria-line-sprite {
+            position: absolute;
+            pointer-events: none;
+            z-index: 2;
         }
         /* ★ RTL 高亮：前沿在左侧，文字右对齐
            ★ 移除 mask 渐变，改用 clip-path 硬边缘裁切：避免渐变过渡区 word-highlight(白) 与 textEl(暗)
@@ -1549,8 +1702,8 @@
             height: min(80vh, 700px);
             max-height: 100%;
             background: rgba(255, 255, 255, 0.13);
-            backdrop-filter: saturate(200%) blur(56px);
-            -webkit-backdrop-filter: saturate(200%) blur(56px);
+            backdrop-filter: saturate(180%) blur(24px);
+            -webkit-backdrop-filter: saturate(180%) blur(24px);
             border: 1px solid rgba(255, 255, 255, 0.22);
             border-radius: 24px;
             box-shadow:
@@ -1885,7 +2038,6 @@
     opacity: 1;
     box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(255, 255, 255, 0.14);
     transition: background var(--d-fast) var(--e-enter-soft),
-                box-shadow var(--d-fast) var(--e-enter-soft),
                 transform var(--d-fast) var(--e-enter-soft);
 }
 

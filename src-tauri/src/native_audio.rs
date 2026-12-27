@@ -20,45 +20,62 @@
 
 use std::sync::Mutex;
 
+use aria_audio::engine::{MAX_RATE, MIN_RATE};
 use aria_audio::{
     check_exclusive_usable, list_output_devices, AudioEngine, AudioSourceSpec, EqSettings,
-    OutputConfig, OutputMode, OutputSampleFormat, SpatialSettings, DEFAULT_BACKEND_BASE,
-    IR_DEFAULT, IR_ORDER, SPATIAL_DEFAULT, SPATIAL_LEVELS, STAGE_DEFAULT, STAGE_LEVELS,
+    OutputConfig, OutputMode, OutputSampleFormat, SpatialSettings,
+    EQ_BAND_COUNT, EQ_MAX_GAIN_DB, IR_DEFAULT, IR_ORDER, SPATIAL_DEFAULT, SPATIAL_LEVELS,
+    STAGE_DEFAULT, STAGE_LEVELS,
 };
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
 /// 引擎句柄。**懒创建**：构造本身不碰硬件（见 engine.rs 的单测），
 /// 但没必要在用户从没用过原生输出时白起一条控制线程。
+#[derive(Default)]
 pub struct NativeAudioState {
-    engine: Mutex<Option<AudioEngine>>,
+    engine: Mutex<EngineSlot>,
+}
+
+#[derive(Default)]
+enum EngineSlot {
+    #[default]
+    Idle,
+    Ready(AudioEngine),
+    Closed,
 }
 
 impl NativeAudioState {
     pub fn new() -> Self {
-        Self {
-            engine: Mutex::new(None),
+        Self::default()
+    }
+
+    fn slot(&self) -> std::sync::MutexGuard<'_, EngineSlot> {
+        // 只发布完整的句柄，创建中断时仍为 Idle。
+        self.engine.lock().unwrap_or_else(|err| err.into_inner())
+    }
+
+    pub fn shutdown(&self) {
+        let slot = std::mem::replace(&mut *self.slot(), EngineSlot::Closed);
+        // 取消下载并等待控制线程退出时不能持有 IPC 锁。
+        if let EngineSlot::Ready(engine) = slot {
+            engine.shutdown();
         }
     }
 }
 
-impl Default for NativeAudioState {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 fn engine_of(state: &NativeAudioState) -> Result<AudioEngine, String> {
-    let mut guard = state
-        .engine
-        .lock()
-        .map_err(|_| "native audio state poisoned".to_string())?;
-    if let Some(e) = guard.as_ref() {
-        return Ok(e.clone());
+    let mut slot = state.slot();
+    match &*slot {
+        EngineSlot::Closed => Err("native_audio: shutting down".into()),
+        EngineSlot::Ready(engine) => Ok(engine.clone()),
+        EngineSlot::Idle => {
+            let engine =
+                AudioEngine::new().map_err(|e| format!("native_audio: init failed: {e}"))?;
+            *slot = EngineSlot::Ready(engine.clone());
+            Ok(engine)
+        }
     }
-    let e = AudioEngine::new().map_err(|e| e.to_string())?;
-    *guard = Some(e.clone());
-    Ok(e)
 }
 
 /* ============================ DTO ============================ */
@@ -184,8 +201,10 @@ pub fn native_audio_status(state: State<'_, NativeAudioState>) -> StatusDto {
 }
 
 #[tauri::command]
-pub fn native_audio_devices() -> Result<Vec<DeviceDto>, String> {
-    list_output_devices()
+pub async fn native_audio_devices() -> Result<Vec<DeviceDto>, String> {
+    tauri::async_runtime::spawn_blocking(list_output_devices)
+        .await
+        .map_err(|e| format!("native_audio: device enumeration failed: {e}"))?
         .map(|list| {
             list.into_iter()
                 .map(|d| DeviceDto {
@@ -211,7 +230,14 @@ pub async fn native_audio_check_exclusive(
     device_id: Option<String>,
     sample_rate: u32,
 ) -> Result<FormatDto, String> {
-    let rate = if sample_rate == 0 { 44_100 } else { sample_rate };
+    if sample_rate > 768_000 {
+        return Err("native_audio: sampleRate exceeds 768000 Hz".into());
+    }
+    let rate = if sample_rate == 0 {
+        44_100
+    } else {
+        sample_rate
+    };
     let handle = tauri::async_runtime::spawn_blocking(move || {
         check_exclusive_usable(device_id.as_deref(), rate, 2)
     });
@@ -239,47 +265,61 @@ pub async fn native_audio_check_exclusive(
 /// 认不出的形态（`blob:` / `data:` 等）明确报错：原生引擎读不了内存 blob，
 /// 让前端回退到 HTML 元素，比在这里猜一个错的 URL 好。
 fn parse_src(src: &str) -> Result<AudioSourceSpec, String> {
+    parse_src_for_port(src, crate::server_port::server_port())
+}
+
+fn parse_src_for_port(src: &str, port: u16) -> Result<AudioSourceSpec, String> {
     let s = src.trim();
-    if s.is_empty() {
-        return Err("empty src".into());
+    if s.is_empty() || s.chars().any(char::is_control) {
+        return Err("native_audio: empty or invalid src".into());
     }
     if let Some(rest) = s.strip_prefix("file://") {
-        /* file:///D:/a.mp3 → /D:/a.mp3 → D:/a.mp3；UNC（file://server/share）
-           不处理：本项目的本地音乐永远是本机盘符路径。 */
-        let path = rest.trim_start_matches('/');
+        let path = percent_decode(rest.trim_start_matches('/'));
+        if !is_drive_path(&path) || path.contains('\0') {
+            return Err("native_audio: invalid file path".into());
+        }
         return Ok(AudioSourceSpec::file(path));
     }
-    if let Some(q) = s.find("/api/audio/stream?") {
-        let base = if q == 0 {
-            DEFAULT_BACKEND_BASE.to_string()
-        } else {
-            s[..q].trim_end_matches('/').to_string()
-        };
-        let query = &s[q + "/api/audio/stream?".len()..];
-        let url = query_param(query, "url").ok_or_else(|| "stream url param missing".to_string())?;
+    if is_drive_path(s) {
+        return Ok(AudioSourceSpec::file(s));
+    }
+    // 只解包本机后端的确切路径，避免误认 CDN 查询串中的同名路径。
+    let backend = format!("http://127.0.0.1:{port}");
+    let origin = format!("http://localhost:{port}");
+    let (path, query) = s.split_once('?').unwrap_or((s, ""));
+    if let Some(base) = path
+        .strip_suffix("/api/audio/stream")
+        .filter(|base| base.is_empty() || *base == backend || *base == origin)
+    {
+        let base = if base.is_empty() { backend.as_str() } else { base };
+        let query = query.split('#').next().unwrap_or_default();
+        let url = query_param(query, "url")
+            .filter(|v| !v.trim().is_empty() && !v.chars().any(char::is_control))
+            .ok_or_else(|| "native_audio: missing or invalid stream url".to_string())?;
         let song_id = query_param(query, "songId").unwrap_or_default();
-        return Ok(AudioSourceSpec::Http {
-            url,
-            song_id,
-            base,
-        });
+        return Ok(AudioSourceSpec::http(base, &url, &song_id));
     }
     if s.starts_with("http://") || s.starts_with("https://") {
-        return Ok(AudioSourceSpec::http(DEFAULT_BACKEND_BASE, s, s));
+        if !tauri::Url::parse(s).is_ok_and(|url| url.has_host()) {
+            return Err("native_audio: invalid http url".into());
+        }
+        return Ok(AudioSourceSpec::http(&backend, s, s));
     }
     if s.starts_with('/') {
         /* 站内绝对路径：拼成绝对 URL 再交给后端代理，
-           与 getStreamCachedAudioUrl 对裸外链的处理保持同一条链路。 */
-        let abs = format!("{}{}", DEFAULT_BACKEND_BASE, s);
-        return Ok(AudioSourceSpec::http(DEFAULT_BACKEND_BASE, &abs, s));
+        与 getStreamCachedAudioUrl 对裸外链的处理保持同一条链路。 */
+        let abs = format!("{backend}{s}");
+        return Ok(AudioSourceSpec::http(&backend, &abs, s));
     }
-    if s.len() > 2 && s.as_bytes()[1] == b':' {
-        return Ok(AudioSourceSpec::file(s));
-    }
-    Err(format!(
-        "native engine cannot play this src form: {}",
-        &s[..s.len().min(48)]
-    ))
+    // 不回显签名，也不按字节截断 UTF-8。
+    Err("native_audio: unsupported src form".into())
+}
+
+fn is_drive_path(path: &str) -> bool {
+    matches!(
+        path.as_bytes(),
+        [b'A'..=b'Z' | b'a'..=b'z', b':', b'/' | b'\\', _, ..]
+    )
 }
 
 /// 取查询串里的一个参数（百分号解码 + `+` 视为空格）。
@@ -315,7 +355,7 @@ fn percent_decode(s: &str) -> String {
         i += 1;
     }
     /* 非法 UTF-8 用替换字符而不是丢弃：宁可路径里多个问号，
-       也不要静默把两条不同的路径解码成同一条。 */
+    也不要静默把两条不同的路径解码成同一条。 */
     String::from_utf8_lossy(&out).into_owned()
 }
 
@@ -344,36 +384,64 @@ pub fn native_audio_pause(state: State<'_, NativeAudioState>) -> Result<(), Stri
     Ok(())
 }
 
+fn finite(field: &str, value: f64) -> Result<f64, String> {
+    if value.is_finite() {
+        Ok(value)
+    } else {
+        Err(format!("native_audio: {field} must be finite"))
+    }
+}
+
+fn seek_seconds(sec: f64) -> Result<f64, String> {
+    Ok(finite("sec", sec)?.max(0.0))
+}
+
+fn volume_gain(volume: f32) -> Result<f32, String> {
+    Ok(finite("volume", volume.into())?.clamp(0.0, 1.0) as f32)
+}
+
+fn playback_rate(rate: f64) -> Result<f64, String> {
+    Ok(finite("rate", rate)?.clamp(MIN_RATE, MAX_RATE))
+}
+
+fn eq_settings(eq: EqDto) -> Result<EqSettings, String> {
+    let mut gains_db: [f64; EQ_BAND_COUNT] = eq
+        .gains_db
+        .try_into()
+        .map_err(|_| format!("native_audio: gainsDb requires {EQ_BAND_COUNT} bands"))?;
+    for (i, gain) in gains_db.iter_mut().enumerate() {
+        if !gain.is_finite() {
+            return Err(format!("native_audio: gainsDb[{i}] must be finite"));
+        }
+        *gain = gain.clamp(-EQ_MAX_GAIN_DB, EQ_MAX_GAIN_DB);
+    }
+    Ok(EqSettings {
+        enabled: eq.enabled,
+        gains_db,
+    })
+}
+
 #[tauri::command]
 pub fn native_audio_seek(state: State<'_, NativeAudioState>, sec: f64) -> Result<(), String> {
-    engine_of(&state)?.seek(sec.max(0.0));
+    let sec = seek_seconds(sec)?;
+    engine_of(&state)?.seek(sec);
     Ok(())
 }
 
 #[tauri::command]
-pub fn native_audio_set_volume(state: State<'_, NativeAudioState>, volume: f32) -> Result<(), String> {
+pub fn native_audio_set_volume(
+    state: State<'_, NativeAudioState>,
+    volume: f32,
+) -> Result<(), String> {
+    let volume = volume_gain(volume)?;
     engine_of(&state)?.set_volume(volume);
     Ok(())
 }
 
 #[tauri::command]
 pub fn native_audio_set_eq(state: State<'_, NativeAudioState>, eq: EqDto) -> Result<(), String> {
-    let engine = engine_of(&state)?;
-    let mut settings = EqSettings {
-        enabled: eq.enabled,
-        ..Default::default()
-    };
-    /* 段数是跨语言契约（core/equalizer.js 的 10 段）。数量对不上时宁可整体
-       丢弃也不要错位赋值——错位会让"调 1kHz"实际动到 60Hz，而且听不出来。 */
-    if eq.gains_db.len() == settings.gains_db.len() {
-        for (dst, src) in settings.gains_db.iter_mut().zip(eq.gains_db.iter()) {
-            /* NaN/Inf 在这里就挡掉：引擎层还有一道，但那道只保证"不炸"，
-               这里挡掉能顺带把非法值从日志里暴露出来。 */
-            let v = *src;
-            *dst = if v.is_finite() { v } else { 0.0 };
-        }
-    }
-    engine.set_eq(settings);
+    let settings = eq_settings(eq)?;
+    engine_of(&state)?.set_eq(settings);
     Ok(())
 }
 
@@ -404,10 +472,10 @@ pub fn native_audio_set_spatial(
 ///   之间按 rate 重采样，所以它天然覆盖独占与共享两条路径。
 /// ★ 音色：线性重采样 ⇒ **音色随速度变化**（黑胶/磁带那种）。
 ///   Web 侧必须同步把 `preservesPitch` 置 false，否则两条路径听感不一致。
-/// ★ 非有限值/越界会被夹到 [MIN_RATE, MAX_RATE]（IPC 是不可信输入，
-///   NaN 进了重采样会让解码线程原地空转 = 永久静音）。
+/// 非有限值拒绝，有限值按引擎范围钳位。
 #[tauri::command]
 pub fn native_audio_set_rate(state: State<'_, NativeAudioState>, rate: f64) -> Result<(), String> {
+    let rate = playback_rate(rate)?;
     let engine = engine_of(&state)?;
     engine.set_rate(rate);
     Ok(())
@@ -461,12 +529,10 @@ pub fn native_audio_snapshot(state: State<'_, NativeAudioState>) -> Result<Snaps
         underruns: s.underruns,
         decoding: s.decoding,
         has_track: s.track.is_some(),
-        track_name: s.track.as_ref().map(|t| {
-            format!(
-                "{} Hz / {} ch",
-                t.sample_rate, t.channels
-            )
-        }),
+        track_name: s
+            .track
+            .as_ref()
+            .map(|t| format!("{} Hz / {} ch", t.sample_rate, t.channels)),
         output_mode: s.output_mode.label().to_string(),
         sample_format: s.sample_format.label().to_string(),
         last_error: s.last_error,
@@ -476,15 +542,122 @@ pub fn native_audio_snapshot(state: State<'_, NativeAudioState>) -> Result<Snaps
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aria_audio::DEFAULT_BACKEND_BASE;
+
+    #[test]
+    fn numeric_inputs_reject_non_finite_and_preserve_clamping() {
+        for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert!(seek_seconds(invalid).is_err());
+            assert!(playback_rate(invalid).is_err());
+            assert!(volume_gain(invalid as f32).is_err());
+        }
+        assert_eq!(volume_gain(-1.0), Ok(0.0));
+        assert_eq!(volume_gain(1.1), Ok(1.0));
+        assert_eq!(seek_seconds(-2.0), Ok(0.0));
+        assert_eq!(seek_seconds(0.125), Ok(0.125));
+        assert_eq!(playback_rate(0.0), Ok(MIN_RATE));
+        assert_eq!(playback_rate(f64::MAX), Ok(MAX_RATE));
+    }
+
+    #[test]
+    fn eq_validates_all_bands_before_applying() {
+        let convert = |gains_db| {
+            eq_settings(EqDto {
+                enabled: true,
+                gains_db,
+            })
+        };
+        for count in [0, EQ_BAND_COUNT - 1, EQ_BAND_COUNT + 1] {
+            assert!(convert(vec![0.0; count]).is_err());
+        }
+        let mut gains = vec![0.0; EQ_BAND_COUNT];
+        gains[0] = -100.0;
+        gains[9] = 100.0;
+        let eq = convert(gains.clone()).expect("valid EQ");
+        assert!(eq.enabled);
+        assert_eq!(eq.gains_db[0], -EQ_MAX_GAIN_DB);
+        assert_eq!(eq.gains_db[9], EQ_MAX_GAIN_DB);
+        for bad in [f64::NAN, f64::INFINITY] {
+            gains[5] = bad;
+            assert!(convert(gains.clone()).is_err());
+        }
+    }
+
+    #[test]
+    fn shutdown_recovers_poison_and_prevents_reinitialization() {
+        let state = NativeAudioState::default();
+        let _ = std::panic::catch_unwind(|| {
+            let _guard = state.slot();
+            panic!("simulate interrupted IPC");
+        });
+        assert!(state.engine.is_poisoned());
+        let handle = engine_of(&state).expect("poison recovery");
+        state.shutdown();
+        state.shutdown();
+        assert!(engine_of(&state).is_err());
+        drop(handle);
+    }
+
+    #[test]
+    fn snapshot_racing_shutdown_cannot_reopen_the_engine() {
+        let state = NativeAudioState::default();
+        let barrier = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let reader = engine_of(&state);
+                barrier.wait();
+                let _ = reader.expect("reader").snapshot();
+            });
+            barrier.wait();
+            state.shutdown();
+        });
+        assert!(engine_of(&state).is_err());
+    }
+
+    #[test]
+    fn foreign_stream_path_uses_local_proxy() {
+        let raw = "https://cdn.example/api/audio/stream?url=a.mp3";
+        let spec = parse_src(raw).expect("external URL");
+        assert!(matches!(spec, AudioSourceSpec::Http { base, url, .. }
+            if base == DEFAULT_BACKEND_BASE && url == raw));
+    }
+
+    #[test]
+    fn malformed_src_is_rejected_without_echoing_input() {
+        for src in [
+            "file:///",
+            "file:///D:/bad%00name",
+            "C:relative",
+            "http://",
+            "/api/audio/stream?url=",
+            "/api/audio/stream?url=%20+",
+            "/api/audio/stream?url=%00",
+            "blob:/api/audio/stream?url=x",
+        ] {
+            assert!(parse_src(src).is_err(), "{src}");
+        }
+        let src = format!("blob:{}", "歌词".repeat(12));
+        let Err(err) = parse_src(&src) else {
+            panic!("unsupported source")
+        };
+        assert!(!err.contains("歌词"));
+    }
+
+    #[test]
+    fn file_url_preserves_unicode_and_literal_plus() {
+        let spec = parse_src("file:///D:/歌词/a+b%20c.mp3").expect("file URL");
+        assert!(
+            matches!(spec, AudioSourceSpec::File(path) if path == std::path::Path::new("D:/歌词/a+b c.mp3"))
+        );
+    }
 
     #[test]
     fn parse_src_unwraps_backend_stream_url() {
         /* 最常见的形态：getStreamCachedAudioUrl() 的产物。
-           必须**拆开**而不是再套一层代理，否则后端会去请求自己。 */
-        let spec = parse_src(
-            "/api/audio/stream?url=https%3A%2F%2Fcdn.example%2Fa.mp3&songId=186016",
-        )
-        .expect("spec");
+        必须**拆开**而不是再套一层代理，否则后端会去请求自己。 */
+        let spec =
+            parse_src("/api/audio/stream?url=https%3A%2F%2Fcdn.example%2Fa.mp3&songId=186016")
+                .expect("spec");
         match spec {
             AudioSourceSpec::Http { url, song_id, base } => {
                 assert_eq!(url, "https://cdn.example/a.mp3");
@@ -496,9 +669,18 @@ mod tests {
     }
 
     #[test]
+    fn streams_use_the_selected_port() {
+        for path in ["/api/audio/stream?url=a.mp3", "http://localhost:8037/api/audio/stream?url=a.mp3",
+                     "https://example.org/song.flac", "/local_music/song.flac"] {
+            let spec = parse_src_for_port(path, 8037).unwrap();
+            assert!(matches!(spec, AudioSourceSpec::Http { base, .. } if base.ends_with(":8037")));
+        }
+    }
+
+    #[test]
     fn parse_src_keeps_origin_when_stream_url_is_absolute() {
-        let spec = parse_src("http://127.0.0.1:8001/api/audio/stream?url=a.mp3&songId=7")
-            .expect("spec");
+        let spec =
+            parse_src("http://127.0.0.1:8001/api/audio/stream?url=a.mp3&songId=7").expect("spec");
         match spec {
             AudioSourceSpec::Http { base, song_id, .. } => {
                 assert_eq!(base, "http://127.0.0.1:8001");
@@ -522,7 +704,11 @@ mod tests {
 
     #[test]
     fn parse_src_maps_local_paths_to_file() {
-        for p in ["D:\\music\\a.mp3", "D:/music/a.mp3", "file:///D:/music/a.mp3"] {
+        for p in [
+            "D:\\music\\a.mp3",
+            "D:/music/a.mp3",
+            "file:///D:/music/a.mp3",
+        ] {
             match parse_src(p).expect("spec") {
                 AudioSourceSpec::File(path) => {
                     assert_eq!(path.to_string_lossy().replace('\\', "/"), "D:/music/a.mp3");
@@ -535,7 +721,7 @@ mod tests {
     #[test]
     fn parse_src_rejects_memory_blobs_instead_of_guessing() {
         /* blob/data 读不了，必须明确报错让前端回退 HTML 元素——
-           猜一个 URL 会得到"能加载但放的是别的东西"这种最糟的结果。 */
+        猜一个 URL 会得到"能加载但放的是别的东西"这种最糟的结果。 */
         assert!(parse_src("blob:http://localhost:8001/abc").is_err());
         assert!(parse_src("").is_err());
     }
@@ -560,7 +746,8 @@ mod tests {
             percent_decode("https%3A%2F%2Fx%2Fa.mp3%3Ft%3D1"),
             "https://x/a.mp3?t=1"
         );
-        assert_eq!(percent_decode("a+b"), "a b");
+        assert_eq!(percent_decode("a+b"), "a+b");
+        assert_eq!(query_param("url=a+b%2Bc", "url").as_deref(), Some("a b+c"));
         /* 残缺的 % 序列原样保留而不是吞掉 */
         assert_eq!(percent_decode("100%25%"), "100%%");
     }

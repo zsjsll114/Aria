@@ -5,7 +5,7 @@
  * ============================================================ */
 import { audio } from './20-lyrics-render.js';
 import { loadMusicBtn, musicFileInput, songArtistEl, songTitleEl } from './30-dom-refs.js';
-import { getLyricOffset, updateLineTimes, updateLyricOffsetUI } from './40-playback-state.js';
+import { beginTrackPlayback, getLyricOffset, updateLineTimes, updateLyricOffsetUI } from './40-playback-state.js';
 import { waitForAudioReady } from './65-playback-position.js';
 import { handleAudioPlayError } from './70-audio-engine.js';
 import { applyPreservesPitch } from './85-rate-download.js';
@@ -107,10 +107,7 @@ function loadTrack(index) {
                 window.playLocalMusicSong(track, { closePanel: false });
                 return;
             }
-            /* 代际计数器递增，使上一次的异步回调过期 */
-            const gen = ++playbackGeneration;
-            /* ★ 本地路径同样取消进行中的 AI 分析（此前只有在线路径取消，2026-09-27） */
-            if (typeof cancelAiAnalysis === 'function') cancelAiAnalysis();
+            const gen = beginTrackPlayback(track);
             /* 先暂停并重置 audio，避免上一首歌的 readyState 干扰 */
             audio.pause();
             audio.removeAttribute('src');

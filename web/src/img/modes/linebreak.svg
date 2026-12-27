@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 300">
+  <defs>
+    <linearGradient id="paper" x2=".18" y2="1">
+      <stop stop-color="#acd5e3"/><stop offset=".55" stop-color="#fffbef"/><stop offset="1" stop-color="#ffe6b9"/>
+    </linearGradient>
+    <linearGradient id="sun" x2="0" y2="1">
+      <stop stop-color="#ef4a30"/><stop offset="1" stop-color="#ffcc73"/>
+    </linearGradient>
+    <pattern id="dots" width="4" height="4" patternUnits="userSpaceOnUse">
+      <circle cx="1" cy="1" r=".8" fill="#163767" opacity=".36"/>
+    </pattern>
+  </defs>
+  <path fill="url(#paper)" d="M0 0h480v300H0z"/>
+  <g transform="translate(28 19) scale(.91)">
+  <circle cx="391" cy="100" r="57" fill="url(#sun)"/>
+  <path fill="#fff9e9" d="M288 91l78-2 16 2-70 2zm112 34 66-3 14 3-65 2zm-52 11 97-3-5 4z"/>
+  <path fill="none" stroke="#3d5987" stroke-dasharray="4 5" stroke-width="1.6"
+    d="M206 267C328 236 348 166 310 176C280 184 323 232 351 151"/>
+  <path fill="#172d4b" opacity=".14" transform="translate(2 10)" d="M308 113 448 71 392 164 369 134 351 151 349 126Z"/>
+  <path fill="#1d479c" d="M308 113 448 71 392 164 369 134 351 151 349 126Z"/>
+  <path fill="#457cd0" d="M308 113 448 71 349 126Z"/>
+  <path fill="#132d62" d="M349 126 448 71 351 151Z"/>
+  <path fill="#ffefe0" d="M352 145 361 128 448 71Z"/>
+  <path fill="#ed593a" d="M351 151 361 128 370 134Z"/>
+  <path fill="#295aba" d="M361 128 448 71 392 164Z"/>
+  <path fill="url(#dots)" d="M361 128 448 71 392 164Z"/>
+  <path fill="#fff6dc" d="M323 110 448 71 321 112Z"/>
+  </g>
+  <g font-family="'Noto Serif SC','Songti SC',SimSun,serif" font-weight="700">
+    <text x="48" y="110" font-size="39" letter-spacing="1.5" fill="#172d4b">把整条街</text>
+    <text x="74" y="170" font-size="42" fill="#204571">折进<tspan fill="#ad3527">一封信</tspan></text>
+  </g>
+  <path fill="#c5d3df" d="M0 211 82 241 148 230 232 255 387 211 431 227 480 184V300H0Z"/>
+  <path fill="#86a8d2" d="M0 213 142 252 68 245 0 275ZM251 264 387 211 348 240 480 180 480 300Z"/>
+  <path fill="#4778bd" d="M0 232 243 272 310 300H0ZM170 294 461 196 428 239 480 228V300H170Z"/>
+  <path fill="#224b9e" d="M0 232 157 282 54 279 0 261ZM170 294 461 196 374 255 480 252V300H170Z"/>
+  <path fill="#15346e" d="M0 258 213 300H0ZM243 300 480 216V300Z"/>
+  <path fill="#356abc" d="M480 240 311 300H480ZM0 260 76 300H0Z"/>
+  <path fill="#f8734f" d="M481 210 370 258 481 218Z"/>
+  <path fill="url(#dots)" d="M0 232 204 266 0 257ZM475 183 412 233 347 240Z"/>
+  <path stroke="#fff7dc" fill="none" stroke-width="1.25" d="M0 231 182 262M163 296 462 195M282 287 480 216"/>
+</svg>

@@ -38,17 +38,20 @@ export class DimensionAudio {
      * 每帧更新频谱能量
      * @param {number} currentTime 当前音频秒数
      * @param {boolean} isPlaying 是否正在播放
+     * @param {number} [frameDt=0.016] 帧耗时（秒），保证 60~300Hz 下平滑/衰减节奏一致
      */
-    update(currentTime = 0, isPlaying = true) {
+    update(currentTime = 0, isPlaying = true, frameDt = 0.016) {
+        const safeDt = Math.max(0.001, Math.min(0.1, (typeof frameDt === 'number' && Number.isFinite(frameDt) && frameDt > 0) ? frameDt : 0.016));
         if (!isPlaying) {
-            this.bass *= 0.85;
-            this.mid *= 0.85;
-            this.treble *= 0.85;
-            this.overall *= 0.85;
-            this.peakEnergy *= 0.85;
+            const decay = Math.pow(0.85, safeDt * 60);
+            this.bass *= decay;
+            this.mid *= decay;
+            this.treble *= decay;
+            this.overall *= decay;
+            this.peakEnergy *= decay;
             const paused = this.freqData;
             for (let i = 0; i < paused.length; i++) {
-                paused[i] = Math.round((paused[i] || 0) * 0.85);
+                paused[i] = Math.round((paused[i] || 0) * decay);
             }
             return;
         }
@@ -97,7 +100,8 @@ export class DimensionAudio {
         }
 
         if (!gotRealData) {
-            const dt = Math.max(0.016, Math.min(0.1, currentTime - this.lastTime));
+            const rawDelta = currentTime - this.lastTime;
+            const dt = (rawDelta > 0) ? Math.min(0.1, rawDelta) : safeDt;
             this.lastTime = currentTime;
             this.simPhase += dt * 3.8;
 
@@ -117,15 +121,16 @@ export class DimensionAudio {
             }
         }
 
-        /* 平滑低通滤波（AnalyserNode 自己也平滑，这里只补一层防抖） */
-        const smooth = 0.22;
+        /* 帧率无关低通平滑（60Hz 等效 0.22，300Hz 不会过度抹平瞬态鼓点） */
+        const smooth = 1 - Math.pow(1 - 0.22, safeDt * 60);
         this.bass += (rawBass - this.bass) * smooth;
         this.mid += (rawMid - this.mid) * smooth;
         this.treble += (rawTreble - this.treble) * smooth;
         this.overall += (rawOverall - this.overall) * smooth;
 
         const diff = Math.max(0, rawBass - this.bass);
-        this.peakEnergy = Math.min(1.0, this.peakEnergy * 0.85 + diff * 1.8);
+        const peakDecay = Math.pow(0.85, safeDt * 60);
+        this.peakEnergy = Math.min(1.0, this.peakEnergy * peakDecay + diff * 1.8);
     }
 
     destroy() {

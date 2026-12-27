@@ -106,6 +106,13 @@ function buildTap(audioEl) {
  */
 export function getLiveAnalyser(audioEl) {
     if (typeof window === 'undefined') return null;
+    /* ★ 原生 WASAPI 音频引擎（Engine native）绕过浏览器 WebAudio 管线，
+       若此前开过均衡器，旧 playerAudioAnalyser 仍挂在 window 上但永远输出全 0，
+       此时应返回 null 让 DimensionAudio 自动切入节奏频谱驱动，避免粒子立方体死静不动。 */
+    if (window.Aria && typeof window.Aria.__nativeOutputActive === 'function' && window.Aria.__nativeOutputActive()) {
+        if (_tap.analyser) releaseTap();
+        return null;
+    }
     const shared = window.playerAudioAnalyser;
     if (shared && typeof shared.getByteFrequencyData === 'function') {
         /* 均衡器图建好后优先用共享 analyser，把独立 tap 关掉，避免两份采集 */

@@ -717,8 +717,8 @@ export function detectAndParseLyrics(data) {
             if (originals.length > 0) format = 'lrc';
         }
         if (data.trans) {
-            let transText = cleanQQMusicMetadata(data.trans);
-            translations = parseLrc(transText).filter(item => item.text.trim() !== '//');
+            const transText = cleanQQMusicMetadata(data.trans);
+            translations = parseLrc(transText, data.trans).filter(item => item.text.trim() !== '//');
         }
         if (data.roma) {
             /* ★ QQ 罗马音（contentroma）与 QRC 同构：[行起点,行时长]词(词起点,词时长)…
@@ -731,7 +731,7 @@ export function detectAndParseLyrics(data) {
                 /* 兜底：极少数源是「(s,d)文本」排布（文本在标记后），parseYrc 会空手而归 */
                 if (romaji.length === 0) romaji = parseRoma(romaClean);
             } else if (romaClean) {
-                romaji = parseLrc(romaClean).map((item, index, arr) => ({
+                romaji = parseLrc(romaClean, data.roma).map((item, index, arr) => ({
                     start: item.time,
                     end: index < arr.length - 1 ? arr[index + 1].time : item.time + 5000,
                     original: item.text,
@@ -746,10 +746,10 @@ export function detectAndParseLyrics(data) {
         let lrcText = data.lrc;
         format = 'lrc';
         if (data.trans) {
-            translations = parseLrc(cleanQQMusicMetadata(data.trans)).filter(item => item.text.trim() !== '//');
+            translations = parseLrc(cleanQQMusicMetadata(data.trans), data.trans).filter(item => item.text.trim() !== '//');
         }
         if (data.roma) {
-            romaji = parseLrc(cleanQQMusicMetadata(data.roma)).map((item, index, arr) => ({
+            romaji = parseLrc(cleanQQMusicMetadata(data.roma), data.roma).map((item, index, arr) => ({
                 start: item.time,
                 end: index < arr.length - 1 ? arr[index + 1].time : item.time + 5000,
                 original: item.text,

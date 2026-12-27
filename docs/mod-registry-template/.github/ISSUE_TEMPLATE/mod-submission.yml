@@ -1,0 +1,35 @@
+name: 提交新模组
+description: 投稿外观 / 窗口 / 隔离沙箱歌词 / L1 配方模组（禁止提交第三方音源脚本）
+labels: [mod-submission]
+body:
+  - type: markdown
+    attributes:
+      value: 仓库会以只读数据方式拉取你指定的公开 HTTPS commit 进行静态安全校验，**绝不执行第三方代码**。第三方音源/洛雪脚本请改用「登记 Awesome 外链」。
+  - type: input
+    id: repo
+    attributes:
+      label: 公开仓库地址（HTTPS）
+      placeholder: https://github.com/username/my-aria-mod
+    validations:
+      required: true
+  - type: input
+    id: commit
+    attributes:
+      label: 提交 SHA（40 位完整 commit hash）
+      placeholder: 0123456789abcdef0123456789abcdef01234567
+    validations:
+      required: true
+  - type: dropdown
+    id: channel
+    attributes:
+      label: 期望通道
+      options:
+        - community（正式：安全 + 视觉/功能审查）
+        - beta（先行测试：仅安全审查）
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: 补充说明 / 实拍预览确认
+      placeholder: 确认包内已包含 manifest.json 与 16:9 实拍 preview.webp

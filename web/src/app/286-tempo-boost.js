@@ -16,10 +16,9 @@
  * Ctrl+←/→ 逐段跳转占用、T 被双语排版循环占用（285 分片），故都不作默认值。
  * ============================================================ */
 import { audio } from './20-lyrics-render.js';
-import { playBtn } from './30-dom-refs.js';
 import { applyPlaybackRate, applyPreservesPitch } from './85-rate-download.js';
-import { setHint } from './120-search-results.js';
-import { showSettingsHint } from './220-shortcuts-viewmode.js';
+import { hideToast, showToast } from './155-random-toast-match.js';
+import { getActiveAudio } from '../core/dualDeck.js';
 import { logCatch } from '../services/log.js';
 import {
     TEMPO_BOOST_HOLD_MS,
@@ -29,12 +28,13 @@ import {
     releaseTempoBoost,
 } from '../core/tempoBoost.js';
 
-/* 动态拼串（嵌倍速数字）i18n observer 翻不到，UI 自己按当前语言组句 */
+/* 动态拼串（嵌倍速数字）i18n observer 翻不到，UI 自己按当前语言组句；纯文本不含 emoji 或装饰符号 */
 const STR = {
-    boosting: ['⏩ 临时加速 {r}× · 松开恢复', '⏩ Temporarily {r}× · release to restore'],
+    boosting: ['临时加速 {r}x，松开恢复', 'Temporarily {r}x, release to restore'],
 };
 
-function el(id) { return typeof document !== 'undefined' ? document.getElementById(id) : null; }
+const PLAY_BOOST_SELECTOR = '#playBtn, #bottomPlayBtn, #ariaWsPlayBtn';
+let _lastBoostToast = '';
 
 function langIsEn() {
     try {
@@ -96,11 +96,13 @@ onTempoBoostChange((snap) => {
     try {
         if (snap.kind === 'engage') {
             const text = fmt(STR.boosting, { r: rateText(snap.boostedRate) });
-            if (typeof setHint === 'function') setHint(text);
-            if (typeof showSettingsHint === 'function') showSettingsHint(text);
+            _lastBoostToast = text;
+            /* 只保留顶部单一浮动提示条（避免与底部提示重复），持续到松手或上限时间 */
+            if (typeof showToast === 'function') showToast(text, 120000);
             markRoot(true);
         } else {
-            if (typeof setHint === 'function') setHint('');
+            if (typeof hideToast === 'function' && _lastBoostToast) hideToast(_lastBoostToast);
+            _lastBoostToast = '';
             markRoot(false);
         }
     } catch (e) { logCatch('tempoBoostUI', e); }
@@ -162,11 +164,16 @@ function armClickSwallow() {
 function onPlayPointerDown(ev) {
     if (!ev || ev.isTrusted === false) return;
     if (typeof ev.button === 'number' && ev.button !== 0) return;
+    const btn = ev.target && typeof ev.target.closest === 'function'
+        ? ev.target.closest(PLAY_BOOST_SELECTOR)
+        : null;
+    if (!btn) return;
     clearHoldTimer();
     if (_disarmSwallow) { const stop = _disarmSwallow; _disarmSwallow = null; stop(); }
     _longPress = false;
     /* 暂停态长按没有「加速」可言（也没声音），保留按钮原本的点击语义 */
-    if (!audio || audio.paused) return;
+    const activeDeck = (typeof getActiveAudio === 'function' ? getActiveAudio() : null) || audio;
+    if (!activeDeck || activeDeck.paused) return;
     _holdTimer = setTimeout(() => {
         _holdTimer = null;
         _longPress = engageTempoBoost('press');
@@ -178,7 +185,7 @@ function onPlayPointerUp(ev) {
     const wasLongPress = _longPress;
     _longPress = false;
     if (wasLongPress && ev && ev.target && typeof ev.target.closest === 'function'
-        && ev.target.closest('#playBtn')) {
+        && ev.target.closest(PLAY_BOOST_SELECTOR)) {
         armClickSwallow();
     }
     releaseTempoBoost('press');
@@ -190,10 +197,9 @@ function onPlayPointerCancel() {
     releaseTempoBoost('press');
 }
 
-/* 30-dom-refs 求值时 DOM 未必就绪，兜底再探一次 */
-const boostBtn = (playBtn && typeof playBtn.addEventListener === 'function') ? playBtn : el('playBtn');
-if (boostBtn && typeof window !== 'undefined') {
-    boostBtn.addEventListener('pointerdown', onPlayPointerDown);
+/* 全局委托：覆盖默认封面卡片 (#playBtn)、歌词模式悬浮栏 (#bottomPlayBtn) 与工作区底栏 (#ariaWsPlayBtn) */
+if (typeof document !== 'undefined' && typeof window !== 'undefined') {
+    document.addEventListener('pointerdown', onPlayPointerDown, true);
     /* pointerup/cancel 挂 window + capture：按住后把手指移出按钮再松开也必须恢复 */
     window.addEventListener('pointerup', onPlayPointerUp, true);
     window.addEventListener('pointercancel', onPlayPointerCancel, true);

@@ -583,7 +583,29 @@ import { startAriaSpotlightTour } from '../ui/spotlightTour.js';
         .catch(function (e) { logCatch('oobe', e); });
     };
 
-    var STEP_COUNT = 5;
+    var oobeAddonList = [];
+    var oobeAddonSel = {};
+    var oobeAddonLoaded = false;
+
+    if (typeof fetch === 'function') {
+      fetch('/api/addons/list')
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (d) {
+          if (d && d.ok && Array.isArray(d.addons)) {
+            oobeAddonList = d.addons;
+            oobeAddonLoaded = true;
+            d.addons.forEach(function (a) {
+              if (a && a.id && !(a.id in oobeAddonSel)) {
+                oobeAddonSel[a.id] = Boolean(a.defaultSelect && !a.installed);
+              }
+            });
+            if (step === 4 && overlay.isConnected) render();
+          }
+        })
+        .catch(function (e) { logCatch('oobe', e); });
+    }
+
+    var STEP_COUNT = 6;
 
     function renderStep0(el) {
       var en = isEn();
@@ -841,8 +863,8 @@ import { startAriaSpotlightTour } from '../ui/spotlightTour.js';
           '<div class="aria-oobe-check-ring"><svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></div>' +
           '<h2 class="aria-oobe-page-title">' + esc(en ? 'You Are All Set' : '一切就绪，欢迎来到 Aria') + '</h2>' +
           '<p class="aria-oobe-page-sub">' + esc(en
-            ? 'Your preferences are ready. Take a 30-second interactive Spotlight Tour to discover Aria’s 17 lyric stages, Poster Studio, and hidden gems right on the live player.'
-            : '个性化配置已准备就绪。推荐用 30 秒体验「聚光灯实景教学」，直接在主界面逐一认识 17 种视觉舞台、海报工坊、对轨微调与隐藏小功能。') + '</p>' +
+            ? 'Your preferences are ready. Take a 30-second interactive Spotlight Tour to discover Aria’s 18 lyric stages, Poster Studio, and hidden gems right on the live player.'
+            : '个性化配置已准备就绪。推荐用 30 秒体验「聚光灯实景教学」，直接在主界面逐一认识 18 种视觉舞台、海报工坊、对轨微调与隐藏小功能。') + '</p>' +
           '<div class="aria-oobe-summary-chips">' +
             '<span class="aria-oobe-chip">' + esc(themeModePref === 'light' ? (en ? 'Light Theme' : '晴朗浅色') : (themeModePref === 'auto' ? (en ? 'System Theme' : '跟随系统') : (en ? 'Dark Theme' : '深邃暗色'))) + '</span>' +
             '<span class="aria-oobe-chip">' + esc(perfLabel) + '</span>' +
@@ -854,8 +876,8 @@ import { startAriaSpotlightTour } from '../ui/spotlightTour.js';
             '<div>' +
               '<div class="aria-oobe-choice-t">' + esc(en ? 'Interactive Spotlight Tour · 11 Stops' : '全功能聚光灯实景教学 · 共 11 站') + '</div>' +
               '<div class="aria-oobe-choice-d">' + esc(en
-                ? 'Highlights real controls on screen: Ctrl+K search, auto-hiding rail, 17 visual modes, Poster & MV tools, artist page link, chorus scrub markers, 0.1s lyric sync & Zen mode.'
-                : '真实照亮主界面每个入口：Ctrl+K 搜索、自动隐现导轨、17 种舞台、海报/MV 工具箱、点歌手名进主页、进度条高潮预览、0.1 秒对轨与 Z 键专注模式。') + '</div>' +
+                ? 'Highlights real controls on screen: Ctrl+K search, auto-hiding rail, 18 visual modes, Poster & MV tools, artist page link, chorus scrub markers, 0.1s lyric sync & Zen mode.'
+                : '真实照亮主界面每个入口：Ctrl+K 搜索、自动隐现导轨、18 种舞台、海报/MV 工具箱、点歌手名进主页、进度条高潮预览、0.1 秒对轨与 Z 键专注模式。') + '</div>' +
             '</div>' +
           '</div>' +
         '</div>';
@@ -986,7 +1008,59 @@ import { startAriaSpotlightTour } from '../ui/spotlightTour.js';
       }
     }
 
-    var renderers = [renderStep0, renderStep1, renderStep2, renderStep3, renderStep4];
+    function renderStepAddons(el) {
+      var en = isEn();
+      var fmtMB = function (bytes) {
+        var mb = (Number(bytes) || 0) / 1048576;
+        return mb >= 1 ? ('~' + Math.round(mb) + ' MB') : '< 1 MB';
+      };
+      var items = oobeAddonList || [];
+      var listHtml = items.length ? items.map(function (a) {
+        var checked = Boolean(oobeAddonSel[a.id]);
+        var badge = a.installed
+          ? (a.bundled ? (en ? 'Bundled' : '已内置') : (en ? 'Installed' : '已安装'))
+          : fmtMB(a.sizeBytes);
+        var cls = 'aria-oobe-choice' + ((a.installed || checked) ? ' active' : '');
+        var nm = en ? (a.nameEn || a.name) : a.name;
+        var ds = en ? (a.descEn || a.desc) : a.desc;
+        return (
+          '<button type="button" class="' + cls + '" data-oobe-addon="' + esc(a.id) + '" style="display:flex;align-items:center;justify-content:space-between;gap:12px;text-align:left;width:100%;padding:12px 14px">' +
+            '<div style="min-width:0;flex:1">' +
+              '<div class="aria-oobe-choice-t">' + esc(nm) + '</div>' +
+              '<div class="aria-oobe-choice-d">' + esc(ds) + '</div>' +
+            '</div>' +
+            '<span class="aria-oobe-chip" style="flex-shrink:0">' + esc(badge) + '</span>' +
+          '</button>'
+        );
+      }).join('') : (
+        '<div class="aria-oobe-choice-d" style="padding:18px 0;text-align:center">' +
+          esc(oobeAddonLoaded
+            ? (en ? 'All core assets are ready.' : '核心组件均已就绪。')
+            : (en ? 'Loading optional components...' : '正在读取可选扩展组件列表…')) +
+        '</div>'
+      );
+
+      el.innerHTML =
+        '<h2 class="aria-oobe-page-title">' + esc(en ? 'On-Demand Components & AI Models' : '按需组件与 AI 模型') + '</h2>' +
+        '<p class="aria-oobe-page-sub">' + esc(en
+          ? 'Keep the app lightweight: pick optional dictionaries, audio decoders, or local AI vocal-separation models to download in the background via GitHub Releases / HuggingFace mirrors. You can also manage them anytime in Settings.'
+          : '主包已极致瘦身：可在此勾选需要的日文分词词典、识曲解码引擎或本地 AI 人声分离模型，点击继续后将在后台通过国内镜像静默下载，随时也可在「设置 → 性能与存储」中管理。') + '</p>' +
+        '<div style="display:flex;flex-direction:column;gap:10px;width:100%;max-width:620px;margin:12px auto 0">' +
+          listHtml +
+        '</div>';
+
+      el.querySelectorAll('[data-oobe-addon]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var aid = btn.getAttribute('data-oobe-addon') || '';
+          var found = items.find(function (x) { return x.id === aid; });
+          if (!found || found.installed) return;
+          oobeAddonSel[aid] = !oobeAddonSel[aid];
+          renderStepAddons(el);
+        });
+      });
+    }
+
+    var renderers = [renderStep0, renderStep1, renderStep2, renderStep3, renderStepAddons, renderStep4];
 
     function render() {
       stopHelloTimer();
@@ -1017,6 +1091,18 @@ import { startAriaSpotlightTour } from '../ui/spotlightTour.js';
         shEnabled.enabled.kugou = Boolean(oobeSourceMap.kugou);
         jsonSet('selfhost_prefs', shEnabled);
         if (typeof fetch === 'function') {
+          var chosenAddons = Object.keys(oobeAddonSel).filter(function (aid) {
+            if (!oobeAddonSel[aid]) return false;
+            var meta = oobeAddonList.find(function (x) { return x.id === aid; });
+            return meta && !meta.installed;
+          });
+          if (chosenAddons.length) {
+            fetch('/api/addons/install', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ ids: chosenAddons })
+            }).catch(function (e) { logCatch('oobe', e); });
+          }
           var touchedIds = oobeSourceIds.filter(function (id) { return Boolean(oobeSourceTouched[id]); });
           if (touchedIds.length) {
             Promise.all(touchedIds.map(function (id) {

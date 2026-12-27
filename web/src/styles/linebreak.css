@@ -1,0 +1,101 @@
+/* Folded voice: a self-painted paper stage with normal Aria chrome. */
+:is(.player-container, .preview-player).view-linebreak {
+  position: relative;
+  overflow: hidden;
+  padding: 0 !important;
+  background: #fffbef !important;
+}
+.player-container.view-linebreak :is(.player-controls-wrapper, .lyrics-area-wrapper, .flyin-translation-area, .blur-background, .color-overlay),
+.preview-player.view-linebreak :is(.cover-area, .preview-cover-area, .lyrics-container, .preview-lyrics-container, .scroll-container, .preview-lyrics-scroll, .preview-wireframes) {
+  display: none !important;
+}
+.player-container.view-linebreak .top-action-buttons {
+  display: flex !important;
+  position: absolute;
+  top: calc(var(--titlebar-top-offset, 0px) + clamp(8px, 2vh, 27px));
+  right: clamp(8px, 2vw, 28px);
+  z-index: 100;
+}
+.player-container.view-linebreak .bottom-control-bar {
+  display: flex !important;
+  position: absolute;
+  bottom: clamp(9px, 2.3vh, 20px);
+  left: 50%;
+  transform: translateX(-50%);
+  margin: 0;
+  z-index: 90;
+  pointer-events: auto;
+}
+.player-container.view-linebreak :is(.top-action-buttons, .bottom-control-bar) {
+  background: rgb(32 39 55 / 93%) !important;
+  color: #fff4e6;
+}
+.player-container.view-linebreak .lyric-offset-control {
+  background: rgb(28 42 70 / 91%);
+  border-color: rgb(255 241 230 / 24%);
+}
+.player-container.view-linebreak :is(.lyric-offset-btn, .lyric-offset-input, .lyric-offset-unit) {
+  color: #fff2e0;
+}
+html#ariaRoot.is-software-renderer .player-container.view-linebreak .bottom-control-bar,
+html#ariaRoot body:is(.perf-low, .perf-minimal) .player-container.view-linebreak .bottom-control-bar {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+.player-container.view-linebreak ~ .view-mode-overlay::before {
+  background: rgb(9 16 33 / 72%);
+}
+.player-container.view-linebreak ~ .view-mode-overlay .view-mode-desc {
+  color: rgb(255 255 255 / 84%);
+}
+.view-mode-preview-linebreak {
+  background: #fffbef url("../img/modes/linebreak.svg") center / cover no-repeat;
+}
+.visualizer-stage-linebreak {
+  background: #fffbef;
+  color: #172e58;
+  direction: ltr;
+  contain: layout paint;
+}
+.linebreak-print {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.linebreak-text {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  white-space: pre-wrap;
+  clip-path: inset(50%);
+}
+.linebreak-text.linebreak-overflow {
+  box-sizing: border-box;
+  width: auto;
+  height: auto;
+  margin: 0;
+  font-family: var(--vis-font-family, Georgia, "Noto Serif SC", SimSun, serif);
+  font-size: clamp(13px, 2.25vw, 24px);
+  line-height: 1.45;
+  text-align: start;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  pointer-events: auto;
+  clip-path: none;
+}
+.linebreak-text.linebreak-overflow:focus-visible { outline: 1px solid #1c3c8f; }
+@media (max-width: 1060px) {
+  body.aria-ws-ready .player-container.view-linebreak .bottom-control-bar {
+    width: calc(100% - 136px);
+    padding-inline: 8px;
+  }
+  .player-container.view-linebreak .bottom-controls-row { flex-wrap: wrap; }
+}
+@media (max-width: 700px) {
+  body.aria-ws-ready .player-container.view-linebreak .top-action-buttons { left: 64px !important; }
+  .player-container.view-linebreak .lyric-offset-control { right: 6px; min-width: 44px; padding-inline: 3px; }
+  .player-container.view-linebreak .bottom-controls-row { gap: 4px; }
+  .player-container.view-linebreak .bottom-btn { padding-inline: 6px; }
+}

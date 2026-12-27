@@ -292,6 +292,8 @@ body.perf-minimal .pv-view-container::before { display: none; }
     align-items: center;
     justify-content: center;
     opacity: var(--op, 0.15);
+    contain: layout style paint;
+    will-change: transform, opacity;
     animation:
         pv-shape-orbit var(--dur, 30s) linear var(--delay, 0s) infinite,
         pv-shape-breathe var(--breathe, 15s) ease-in-out var(--delay, 0s) infinite;
@@ -316,6 +318,8 @@ body.perf-minimal .pv-view-container::before { display: none; }
 .pv-shape--square,
 .pv-shape--triangle,
 .pv-shape--cross {
+    contain: layout style paint;
+    will-change: transform, opacity;
     animation:
         pv-shape-orbit var(--dur, 40s) linear var(--delay, 0s) infinite,
         pv-shape-ink-in var(--grow, 1.6s) cubic-bezier(.25,.6,.3,1) var(--grow-delay, 0s) both;

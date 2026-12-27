@@ -114,3 +114,21 @@ test('NM4 浮墨中英双语分词与空格保留（不吞空格、不把英文�
     assert.deepEqual(mixed.filter((t) => !t.isSpace).map((t) => t.text), ['在', 'Midnight', '听', '见', 'Rain']);
     assert.equal(mixed.filter((t) => t.isSpace).length, 3);
 });
+
+test('NM5 样式卡片各自使用可离线加载的声明式插画，不引入新的渲染器资源', () => {
+    const covers = new Set();
+    for (const id of ['sumi', 'hakoniwa', 'weave', 'mist']) {
+        const card = HTML.split('class="view-mode-card" data-mode="' + id + '"')[1]?.split('class="view-mode-info"')[0];
+        assert.ok(card?.includes('view-mode-preview-' + id), id);
+        const cssPath = path.join(REPO, 'web/src/styles', id + '.css');
+        const css = fs.readFileSync(cssPath, 'utf8');
+        const preview = css.split('.view-mode-preview-' + id)[1]?.split('}')[0];
+        const asset = preview?.match(/url\(["']?([^"')]+\.svg)["']?\)/)?.[1];
+        assert.ok(asset?.startsWith('../img/modes/'), id);
+        const svg = fs.readFileSync(path.resolve(path.dirname(cssPath), asset), 'utf8');
+        assert.match(svg, /<svg\b[^>]*viewBox=/, id);
+        assert.doesNotMatch(svg, /<(?:script|foreignObject|image)\b|href=["'](?!#)/i, id);
+        covers.add(svg);
+    }
+    assert.equal(covers.size, 4);
+});

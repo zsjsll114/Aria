@@ -46,10 +46,10 @@ export function getLyricsTextForAI() {
         const lines = [];
         for (let i = 0; i < state.lyrics.length; i++) {
             const l = state.lyrics[i];
-            let text = '';
-            let duration = 0;
-            let lineStart = 0;
-            let lineEnd = 0;
+            let text;
+            let duration;
+            let lineStart;
+            let lineEnd;
             const realWords = realWordsOf(l);
             if (realWords) {
                 text = '';
@@ -617,6 +617,7 @@ export function buildSystemPrompt(opts = {}) {
     "description": "主题描述（中文，15-30个字，第一人称听众视角的文学性意识流句子）",
     "primary_color": "主色调十六进制代码（低饱和高级感，S≤0.75，如：#B8867D）",
     "secondary_color": "辅助色十六进制代码（与主色同色系或邻近色，如：#7D9BB8）",
+    "lyric_tint": "高亮主歌词微染色基色（结合封面与歌曲情绪的低饱和雅致色，用于极淡晕染黑/白主歌词，如：#8FA8B8）",
     "text_shadow": "文字阴影强度（low, medium, high）",
     "animation_speed": "动画速度系数（0.8-1.5，1.0为正常速度，<1.0为慢速，>1.0为快速）",
     "background_blur": "背景模糊半径（如：40px, 60px, 80px）",
@@ -628,7 +629,7 @@ export function buildSystemPrompt(opts = {}) {
         "focal_keywords": ["核心重点大字1", "核心重点大字2"]
     },
     "emotion_words": [
-        {"word": "歌词中富有感情色彩的词语", "color": "#8FA8B8", "emotion": "情感类型", "line": 0}
+        {"word": "歌词中富有感情色彩的词语", "color": "#8FA8B8", "color_end": "#A79FC9", "emotion": "情感类型", "line": 0}
     ]
 }
 
@@ -641,6 +642,7 @@ ${quotaLine}
   · 亮度落在 52%~80%（深色背景上清晰可读，又不刺眼）
   · 以 primary_color 为锚，整组走同色系/邻近色加少量互补点缀，色相两两间隔至少 28°，避免一堆几乎相同的颜色
   · 情感靠色相与冷暖倾向表达（悲伤→冷蓝灰、热情→暖红棕、希望→明亮黄绿），但都用降饱和的雅致版本
+  · 可为每个词提供同色系丝绒渐变终点 color_end（相对 color 色相微偏控制在 8°~18° 内，主要靠明度强弱拉开光泽感，严禁蓝→橙/粉→绿等跨色相彩虹撞色）
   · 低饱和高级感示例：忧郁 #8FA8B8、炽热 #C98A7D、希望 #B8C98A、梦幻 #A79FC9
 - line 字段填该词首次出现的行号（仅作定位参考）
 - 不要选虚词（the/a/an/to/me/and/of/in/on/的/了/是/在）
@@ -676,6 +678,7 @@ export function buildEmotionSystemPrompt(opts = {}) {
     "description": "主题描述（中文，15-30个字，第一人称听众视角的文学性意识流句子）",
     "primary_color": "主色调十六进制代码（低饱和高级感，S≤0.75，如：#B8867D）",
     "secondary_color": "辅助色十六进制代码（与主色同色系或邻近色，如：#7D9BB8）",
+    "lyric_tint": "高亮主歌词微染色基色（结合封面与歌曲情绪的低饱和雅致色，用于极淡晕染黑/白主歌词，如：#8FA8B8）",
     "text_shadow": "文字阴影强度（low, medium, high）",
     "animation_speed": "动画速度系数（0.8-1.5，1.0为正常速度，<1.0为慢速，>1.0为快速）",
     "background_blur": "背景模糊半径（如：40px, 60px, 80px）",
@@ -687,7 +690,7 @@ export function buildEmotionSystemPrompt(opts = {}) {
         "focal_keywords": ["核心重点大字1", "核心重点大字2"]
     },
     "emotion_words": [
-        {"word": "歌词中富有感情色彩的词语", "color": "#8FA8B8", "emotion": "情感类型", "line": 0}
+        {"word": "歌词中富有感情色彩的词语", "color": "#8FA8B8", "color_end": "#A79FC9", "emotion": "情感类型", "line": 0}
     ]
 }
 
@@ -700,6 +703,7 @@ ${quotaLine}
   · 亮度落在 52%~80%（深色背景上清晰可读，又不刺眼）
   · 以 primary_color 为锚，整组走同色系/邻近色加少量互补点缀，色相两两间隔至少 28°，避免一堆几乎相同的颜色
   · 情感靠色相与冷暖倾向表达（悲伤→冷蓝灰、热情→暖红棕、希望→明亮黄绿），但都用降饱和的雅致版本
+  · 可为每个词提供同色系丝绒渐变终点 color_end（相对 color 色相微偏控制在 8°~18° 内，主要靠明度强弱拉开光泽感，严禁蓝→橙/粉→绿等跨色相彩虹撞色）
   · 低饱和高级感示例：忧郁 #8FA8B8、炽热 #C98A7D、希望 #B8C98A、梦幻 #A79FC9
 - line 字段填该词首次出现的行号（仅作定位参考）
 - 不要选虚词（the/a/an/to/me/and/of/in/on/的/了/是/在）

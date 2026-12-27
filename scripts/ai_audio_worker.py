@@ -66,6 +66,18 @@ os.makedirs(MODELS_DIR, exist_ok=True)
 _LAST_ACTIVITY = time.time()
 _JOB_LOCK = threading.Lock()
 _JOBS = {}  # job_id -> dict
+_JOB_META = {}
+_JOB_DEDUPE = {}  # dedupeKey -> job_id
+_ACTIVE_JOBS = 0
+_DRAINING = False
+_PENDING = {}  # FIFO, job_id -> (work_fn, initial_message, done_message)
+_MAX_ACTIVE_JOBS = 8
+_MAX_INPUT_BYTES = 64 * 1024 * 1024
+_MAX_CONSUMERS = 128
+_QUEUE_IDLE_SEC = 300.0
+_JOB_TTL_SEC = 1800.0
+_MAX_FINISHED_JOBS = 64
+_JOB_SEQ = 0
 
 
 def _touch():
@@ -73,9 +85,212 @@ def _touch():
     _LAST_ACTIVITY = time.time()
 
 
+def _prune_jobs_locked(now=None):
+    if now is None:
+        now = time.time()
+    # Polls and new consumers renew a queued job's lease. Never expire inference.
+    cutoff = time.monotonic() - _QUEUE_IDLE_SEC
+    for jid in list(_PENDING):
+        if _JOB_META[jid]['lastSeen'] <= cutoff:
+            _cancel_locked(jid)
+    finished = []
+    for jid, meta in list(_JOB_META.items()):
+        fin = meta.get('finishedAt') or 0.0
+        if fin <= 0:
+            continue
+        if now - fin > _JOB_TTL_SEC:
+            _JOBS.pop(jid, None)
+            _JOB_META.pop(jid, None)
+            _forget_key_locked(jid, meta)
+        else:
+            finished.append((fin, jid))
+    if len(finished) > _MAX_FINISHED_JOBS:
+        finished.sort()
+        for _, jid in finished[:len(finished) - _MAX_FINISHED_JOBS]:
+            meta = _JOB_META.pop(jid, {})
+            _JOBS.pop(jid, None)
+            _forget_key_locked(jid, meta)
+
+
+def _is_job_cancelled(jid):
+    with _JOB_LOCK:
+        meta = _JOB_META.get(jid)
+        return bool(meta and meta.get('cancelled'))
+
+
+class _JobBusy(Exception):
+    pass
+
+
+def _forget_key_locked(jid, meta):
+    key = meta.get('dedupeKey')
+    if key and _JOB_DEDUPE.get(key) == jid:
+        del _JOB_DEDUPE[key]
+
+
+def _finish_locked(jid):
+    global _ACTIVE_JOBS
+    meta = _JOB_META[jid]
+    _forget_key_locked(jid, meta)
+    meta['finishedAt'] = time.time()
+    meta['inputBytes'] = 0
+    meta['clients'].clear()
+    _ACTIVE_JOBS -= 1
+
+
+def _cancel_locked(jid):
+    meta = _JOB_META[jid]
+    meta['cancelled'] = True
+    _forget_key_locked(jid, meta)
+    _JOBS[jid].update(status='cancelled', ok=False, message='任务已取消')
+    if _PENDING.pop(jid, None) is not None:
+        # Drop the closure (including any audio upload) immediately.
+        _finish_locked(jid)
+
+
+def _detach_consumer(jid, client_id):
+    with _JOB_LOCK:
+        job = _JOBS.get(jid)
+        if not job:
+            return None
+        if job['status'] in ('queued', 'running'):
+            meta = _JOB_META[jid]
+            if client_id is None:
+                meta['anonymous'] = max(0, meta['anonymous'] - 1)
+            else:
+                meta['clients'].discard(client_id)
+            if not meta['clients'] and not meta['anonymous']:
+                _cancel_locked(jid)
+        return job['status']
+
+
+def _attach_locked(meta, client_id):
+    if client_id is not None and client_id in meta['clients']:
+        return
+    if len(meta['clients']) + meta['anonymous'] >= _MAX_CONSUMERS:
+        raise _JobBusy
+    if client_id is None:
+        meta['anonymous'] += 1
+    else:
+        meta['clients'].add(client_id)
+
+
+def _drain_jobs():
+    global _DRAINING
+    while True:
+        with _JOB_LOCK:
+            _prune_jobs_locked()
+            if not _PENDING:
+                _DRAINING = False
+                return
+            jid = next(iter(_PENDING))
+            if _JOB_META[jid]['cancelled']:
+                _cancel_locked(jid)
+                continue
+            work_fn, initial_message, done_message = _PENDING.pop(jid)
+            _JOBS[jid].update(status='running', progress=0.02, message=initial_message)
+        _touch()
+        try:
+            result = work_fn(jid)
+            outcome = dict(ok=True, status='done', progress=1.0, message=done_message, result=result)
+            del result
+        except Exception as ex:
+            outcome = dict(ok=False, status='error', progress=0.0, error=str(ex))
+        finally:
+            del work_fn
+        with _JOB_LOCK:
+            if not _JOB_META[jid]['cancelled']:
+                _JOBS[jid].update(outcome)
+            del outcome
+            _finish_locked(jid)
+            _touch()
+
+
+def _submit_managed_job(prefix, dedupe_key, initial_message, work_fn, done_message,
+                        client_id=None, input_bytes=0):
+    """One FIFO worker. Deduplicate before charging for a new input."""
+    global _ACTIVE_JOBS, _JOB_SEQ, _DRAINING
+    with _JOB_LOCK:
+        _prune_jobs_locked()
+        now = time.monotonic()
+        existing = _JOB_DEDUPE.get(dedupe_key)
+        if existing and _JOBS[existing]['status'] in ('queued', 'running'):
+            meta = _JOB_META[existing]
+            _attach_locked(meta, client_id)
+            meta['lastSeen'] = now
+            return existing, _JOBS[existing]['status'], True
+
+        used = sum(m.get('inputBytes', 0) for m in _JOB_META.values())
+        if _ACTIVE_JOBS >= _MAX_ACTIVE_JOBS or used + input_bytes > _MAX_INPUT_BYTES:
+            raise _JobBusy
+        _JOB_SEQ += 1
+        jid = f'{prefix}_{int(time.time() * 1000)}_{os.getpid()}_{_JOB_SEQ}'
+        meta = dict(dedupeKey=dedupe_key, cancelled=False, finishedAt=0.0,
+                    inputBytes=input_bytes, lastSeen=now, clients=set(), anonymous=0)
+        _attach_locked(meta, client_id)
+        _JOB_META[jid] = meta
+        _JOBS[jid] = {
+            'ok': True, 'jobId': jid, 'status': 'queued',
+            'progress': 0.0, 'message': '排队等待推理槽位...',
+        }
+        if dedupe_key:
+            _JOB_DEDUPE[dedupe_key] = jid
+        _PENDING[jid] = (work_fn, initial_message, done_message)
+        _ACTIVE_JOBS += 1
+        if not _DRAINING:
+            _DRAINING = True
+            try:
+                threading.Thread(target=_drain_jobs, daemon=True).start()
+            except Exception:
+                _DRAINING = False
+                _cancel_locked(jid)
+                raise
+        return jid, 'queued', False
+
+
+def _check_cancelled(job_id):
+    if job_id and _is_job_cancelled(job_id):
+        raise InterruptedError('job cancelled')
+
+
+def _update_progress(job_id, p, msg):
+    if not job_id:
+        return
+    with _JOB_LOCK:
+        if _JOB_META.get(job_id, {}).get('cancelled'):
+            raise InterruptedError('job cancelled')
+        if job_id in _JOBS:
+            _JOBS[job_id].update(progress=round(float(p), 3), message=msg)
+
+
+def _canonical_json(value):
+    return json.dumps(value, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8')
+
+
+def _submit_audio(path, body, client_id):
+    align = path == '/align'
+    prefix = 'aln' if align else 'sep'
+    # Only retain packed inputs, never the request handler or parsed JSON tree.
+    payload = _canonical_json([
+        body.get('audioUrl'), body.get('audioBase64'), body.get('filename') or 'track.mp3',
+        (body.get('lines') or []) if align else (body.get('mode') or '6stem'),
+    ])
+    key = prefix + '|' + hashlib.sha256(payload).hexdigest()
+
+    def work(jid):
+        run = run_align if align else run_separate
+        return run(*json.loads(payload), job_id=jid)
+
+    return _submit_managed_job(
+        prefix, key, '正在准备逐字对齐...' if align else '任务已启动...', work,
+        '对齐完成' if align else '分轨完成', client_id, len(payload),
+    )
+
+
 def _find_ffmpeg():
     candidates = [
         os.environ.get('ARIA_FFMPEG', ''),
+        os.path.join(PROJECT_ROOT, 'cache', 'addons', 'ffmpeg', 'ffmpeg.exe'),
         os.path.join(PROJECT_ROOT, 'node_modules', '@ffmpeg-installer', 'win32-x64', 'ffmpeg.exe'),
         os.path.join(PROJECT_ROOT, 'runtime', 'ffmpeg.exe'),
         shutil.which('ffmpeg') or '',
@@ -253,43 +468,56 @@ def _encode_stem(stereo_f32, sr, out_path_base):
     return os.path.basename(wav_path)
 
 
-def _fetch_audio_to_temp(audio_url=None, audio_base64=None, filename='track.mp3'):
-    """从本机 server URL 或 base64 拉取音频到临时文件并计算内容指纹 hash。"""
+def _fetch_audio_to_temp(audio_url=None, audio_base64=None, filename='track.mp3', is_cancelled=None):
+    """从本机 server URL 或 base64 拉取音频到临时文件并计算内容指纹 hash。
+    任意异常或取消均确保清理临时文件，避免磁盘残留。"""
     ext = os.path.splitext(filename or '.mp3')[1].lower() or '.mp3'
     if ext not in ('.mp3', '.wav', '.flac', '.ogg', '.m4a', '.webm', '.aac', '.mp4'):
         ext = '.mp3'
     fd, tmp_path = tempfile.mkstemp(prefix='aria_ai_', suffix=ext)
     os.close(fd)
     h = hashlib.sha256()
-    if audio_base64:
-        b64 = audio_base64.split(',', 1)[1] if ',' in audio_base64 else audio_base64
-        data = base64.b64decode(b64)
-        h.update(data[:262144])
-        h.update(str(len(data)).encode())
-        with open(tmp_path, 'wb') as f:
-            f.write(data)
+    try:
+        if is_cancelled and is_cancelled():
+            raise InterruptedError('job cancelled')
+        if audio_base64:
+            b64 = audio_base64.split(',', 1)[1] if ',' in audio_base64 else audio_base64
+            data = base64.b64decode(b64)
+            h.update(data[:262144])
+            h.update(str(len(data)).encode())
+            with open(tmp_path, 'wb') as f:
+                f.write(data)
+            return tmp_path, h.hexdigest()[:16]
+
+        if not audio_url:
+            raise ValueError('missing audioUrl or audioBase64')
+
+        url = str(audio_url)
+        if url.startswith('/'):
+            main_port = int(os.environ.get('ARIA_PORT') or 8001)
+            url = f'http://127.0.0.1:{main_port}' + url
+        req = urllib.request.Request(url, headers={'User-Agent': 'Aria-AI-Worker/1.0'})
+        total = 0
+        with urllib.request.urlopen(req, timeout=30) as resp, open(tmp_path, 'wb') as f:
+            while True:
+                if is_cancelled and is_cancelled():
+                    raise InterruptedError('job cancelled')
+                chunk = resp.read(65536)
+                if not chunk:
+                    break
+                f.write(chunk)
+                if total < 262144:
+                    h.update(chunk)
+                total += len(chunk)
+        h.update(str(total).encode())
         return tmp_path, h.hexdigest()[:16]
-
-    if not audio_url:
-        os.remove(tmp_path)
-        raise ValueError('missing audioUrl or audioBase64')
-
-    url = str(audio_url)
-    if url.startswith('/'):
-        url = 'http://127.0.0.1:8001' + url
-    req = urllib.request.Request(url, headers={'User-Agent': 'Aria-AI-Worker/1.0'})
-    total = 0
-    with urllib.request.urlopen(req, timeout=30) as resp, open(tmp_path, 'wb') as f:
-        while True:
-            chunk = resp.read(65536)
-            if not chunk:
-                break
-            f.write(chunk)
-            if total < 262144:
-                h.update(chunk)
-            total += len(chunk)
-    h.update(str(total).encode())
-    return tmp_path, h.hexdigest()[:16]
+    except Exception:
+        try:
+            if os.path.isfile(tmp_path):
+                os.remove(tmp_path)
+        except OSError:
+            pass
+        raise
 
 
 def _prune_stem_cache():
@@ -365,7 +593,7 @@ def _moving_median_approx(mag, axis, k=9):
     return (cs[k:k + mag.shape[0], :] - cs[:mag.shape[0], :]) / float(k)
 
 
-def _separate_spectral_dsp(stereo, sr, mode='6stem', progress_cb=None):
+def _separate_spectral_dsp(stereo, sr, mode='6stem', progress_cb=None, job_id=None):
     """
     零显存、纯 NumPy 立体声中置人声 + HPSS 瞬态鼓组 + 频带谐波分轨引擎。
     作为未安装 ONNX 模型时的即时可用后端，且严格保持能量守恒（各轨相加 == 原曲，零相位漂移）。
@@ -374,7 +602,9 @@ def _separate_spectral_dsp(stereo, sr, mode='6stem', progress_cb=None):
     if progress_cb:
         progress_cb(0.15, '正在计算双声道 STFT 频谱...')
     L, orig_len = _stft_channel(stereo[0], n_fft, hop)
+    _check_cancelled(job_id)
     R, _ = _stft_channel(stereo[1], n_fft, hop)
+    _check_cancelled(job_id)
     freqs = np.fft.rfftfreq(n_fft, 1.0 / sr).astype(np.float32)[:, None]
 
     # 1. 立体声中置人声软掩码（中心相干度 + 人声基频/泛音带 160Hz~6.8kHz）
@@ -387,6 +617,7 @@ def _separate_spectral_dsp(stereo, sr, mode='6stem', progress_cb=None):
     center_ratio = (magM * magM) / (magM * magM + magS * magS + 1e-9)
     # 谐波成分（人声/吉他/钢琴/弦乐）vs 瞬态成分（鼓组）
     H_m = _moving_median_approx(magM, axis=1, k=13)
+    _check_cancelled(job_id)
     P_m = _moving_median_approx(magM, axis=0, k=11)
     harm_mask = (H_m * H_m) / (H_m * H_m + P_m * P_m + 1e-9)
     perc_mask = 1.0 - harm_mask
@@ -454,8 +685,10 @@ def _separate_spectral_dsp(stereo, sr, mode='6stem', progress_cb=None):
     stems = {}
     keys = list(masks.keys())
     for idx, k in enumerate(keys):
+        _check_cancelled(job_id)
         mk = masks[k] / total_m
         sL = _istft_channel(L * mk, orig_len, n_fft, hop)
+        _check_cancelled(job_id)
         sR = _istft_channel(R * mk, orig_len, n_fft, hop)
         stems[k] = np.stack([sL, sR], axis=0)
         if progress_cb:
@@ -507,7 +740,7 @@ def _istft_periodic_stereo(spec_stereo, orig_len, n_fft, hop):
     return np.stack(chs, axis=0)
 
 
-def _split_other_melodic_stems(other_stereo, sr, include_strings=False):
+def _split_other_melodic_stems(other_stereo, sr, include_strings=False, job_id=None):
     """在 Mini-BS-RoFormer 已完美剥离人声/鼓组/贝斯后的纯净 other 轨上，无串音细分吉他/钢琴/(弦乐)/其他。"""
     n_fft, hop = 2048, 512
     L, orig_len = _stft_channel(other_stereo[0], n_fft, hop)
@@ -542,6 +775,7 @@ def _split_other_melodic_stems(other_stereo, sr, include_strings=False):
     total_m = sum(masks.values()) + 1e-9
     out = {}
     for k, mk in masks.items():
+        _check_cancelled(job_id)
         r = mk / total_m
         out[k] = np.stack([
             _istft_channel(L * r, orig_len, n_fft, hop),
@@ -550,7 +784,7 @@ def _split_other_melodic_stems(other_stereo, sr, include_strings=False):
     return out
 
 
-def _separate_mini_bs_roformer_v2(stereo, sr, mode='4stem', progress_cb=None):
+def _separate_mini_bs_roformer_v2(stereo, sr, mode='4stem', progress_cb=None, job_id=None):
     """
     HiDolen/Mini-BS-RoFormer-V2-46.8M (FP16 ONNX, ~94MB, 推理显存 <= 200MB)。
     原生 4 轨 studio 级分离：[0] bass (SDR 9.68), [1] drums (10.58), [2] other (8.99), [3] vocals (10.86)。
@@ -594,6 +828,7 @@ def _separate_mini_bs_roformer_v2(stereo, sr, mode='4stem', progress_cb=None):
         freq_out = n_fft_out // 2 + 1
 
         for ci in range(n_chunks):
+            _check_cancelled(job_id)
             st = ci * overlap_size
             seg = padded[:, st:st + chunk_size]
             # 1. 输入 STFT (n_fft=4096): (2, 2049, T) -> (1, T, 2049*2*2)
@@ -607,7 +842,9 @@ def _separate_mini_bs_roformer_v2(stereo, sr, mode='4stem', progress_cb=None):
             x_in = np.transpose(ri, (2, 1, 0, 3)).reshape(1, fixed_t, -1).astype(in_dtype, copy=False)
 
             # 2. ONNX FP16 神经网络推理（单块 batch=1）
+            _check_cancelled(job_id)
             mask_out = sess.run([out_name], {in_name: x_in})[0].astype(np.float32, copy=False)
+            _check_cancelled(job_id)
             # (1, 4, T, F_out*2*2) -> (4, T, F_out, 2, 2) -> (4, 2, F_out, T, 2)
             mask_ri = mask_out[0].reshape(4, fixed_t, freq_out, 2, 2).transpose(0, 3, 2, 1, 4)
             mask_c = mask_ri[..., 0] + 1j * mask_ri[..., 1]  # (4, 2, F_out, T)
@@ -616,6 +853,7 @@ def _separate_mini_bs_roformer_v2(stereo, sr, mode='4stem', progress_cb=None):
             spec_out = _stft_periodic_stereo(seg, n_fft_out, hop)[:, :, :fixed_t]  # (2, F_out, T)
             masked = spec_out[None, :, :, :] * mask_c  # (4, 2, F_out, T)
             for s_idx in range(4):
+                _check_cancelled(job_id)
                 wav_s = _istft_periodic_stereo(masked[s_idx], chunk_size, n_fft_out, hop)
                 accum[s_idx, :, st:st + chunk_size] += wav_s * win_oa[None, :]
             wsum[st:st + chunk_size] += win_oa
@@ -648,7 +886,7 @@ def _separate_mini_bs_roformer_v2(stereo, sr, mode='4stem', progress_cb=None):
         else:
             if progress_cb:
                 progress_cb(0.92, '正在细化伴奏声部（吉他/钢琴/弦乐）...')
-            sub = _split_other_melodic_stems(other, sr, include_strings=(mode == '7stem'))
+            sub = _split_other_melodic_stems(other, sr, include_strings=(mode == '7stem'), job_id=job_id)
             stems = {
                 'vocals': vocals,
                 'drums': drums,
@@ -666,13 +904,14 @@ def _separate_mini_bs_roformer_v2(stereo, sr, mode='4stem', progress_cb=None):
         ORT_MGR.unload()
 
 
-def _separate_onnx_chunked(stereo, sr, mode='6stem', progress_cb=None):
+def _separate_onnx_chunked(stereo, sr, mode='6stem', progress_cb=None, job_id=None):
     """
     <= 200MB 显存红线的短分块 ONNX GPU 推理入口（优先 Mini-BS-RoFormer-V2-46.8M FP16，其次 htdemucs/mdx）。
     """
-    roformer = _separate_mini_bs_roformer_v2(stereo, sr, mode=mode, progress_cb=progress_cb)
+    roformer = _separate_mini_bs_roformer_v2(stereo, sr, mode=mode, progress_cb=progress_cb, job_id=job_id)
     if roformer is not None:
         return roformer
+    _check_cancelled(job_id)
     model_file = 'mdx_vocal.onnx' if mode == '2stem' else 'htdemucs_6s.onnx'
     sess = ORT_MGR.load_model(model_file)
     if sess is None:
@@ -699,12 +938,14 @@ def _separate_onnx_chunked(stereo, sr, mode='6stem', progress_cb=None):
             starts.append(max(0, total_len - chunk_len))
 
         for si, st in enumerate(starts):
+            _check_cancelled(job_id)
             seg = stereo[:, st:st + chunk_len]
             actual = seg.shape[1]
             if actual < chunk_len:
                 seg = np.pad(seg, ((0, 0), (0, chunk_len - actual)))
             inp = seg[None, :, :].astype(np.float32)
             out = sess.run([out_name], {in_name: inp})[0]
+            _check_cancelled(job_id)
             # 兼容 (1, S, 2, T) 或 (S, 2, T)
             if out.ndim == 4:
                 out = out[0]
@@ -723,7 +964,7 @@ def _separate_onnx_chunked(stereo, sr, mode='6stem', progress_cb=None):
         stems = {stem_names[i]: accum[i] for i in range(min(n_stems, len(stem_names)))}
         if mode == '7stem' and 'other' in stems:
             # 轻量频谱二级提取 strings（不额外占显存）
-            sub, _ = _separate_spectral_dsp(stems['other'], sr, mode='7stem')
+            sub, _ = _separate_spectral_dsp(stems['other'], sr, mode='7stem', job_id=job_id)
             stems['strings'] = sub.get('strings', np.zeros_like(stems['other']))
             stems['other'] = stems['other'] - stems['strings']
         return stems, f'onnx-gpu:{model_file}'
@@ -737,16 +978,17 @@ def run_separate(audio_url=None, audio_base64=None, filename='track.mp3', mode='
     mode = mode if mode in ('2stem', '4stem', '6stem', '7stem') else '4stem'
 
     def upd(p, msg):
-        if job_id and job_id in _JOBS:
-            _JOBS[job_id]['progress'] = round(float(p), 3)
-            _JOBS[job_id]['message'] = msg
+        _update_progress(job_id, p, msg)
 
-    tmp_path, track_hash = _fetch_audio_to_temp(audio_url, audio_base64, filename)
+    cancel_fn = (lambda: _is_job_cancelled(job_id)) if job_id else None
+    tmp_path, track_hash = _fetch_audio_to_temp(audio_url, audio_base64, filename, is_cancelled=cancel_fn)
     cache_key = f'{track_hash}_{mode}'
     out_dir = os.path.join(STEMS_CACHE_DIR, cache_key)
     meta_path = os.path.join(out_dir, 'meta.json')
     has_neural = os.path.isfile(os.path.join(MODELS_DIR, 'mini_bs_roformer_v2_fp16.onnx'))
     try:
+        if cancel_fn and cancel_fn():
+            raise InterruptedError('job cancelled')
         if os.path.isfile(meta_path):
             with open(meta_path, 'r', encoding='utf-8') as f:
                 cached = json.load(f)
@@ -762,15 +1004,19 @@ def run_separate(audio_url=None, audio_base64=None, filename='track.mp3', mode='
         duration = float(stereo.shape[1]) / float(sr)
 
         t0 = time.time()
-        onnx_res = _separate_onnx_chunked(stereo, sr, mode=mode, progress_cb=upd)
+        _check_cancelled(job_id)
+        onnx_res = _separate_onnx_chunked(stereo, sr, mode=mode, progress_cb=upd, job_id=job_id)
         if onnx_res is not None:
             stems, engine = onnx_res
         else:
-            stems, engine = _separate_spectral_dsp(stereo, sr, mode=mode, progress_cb=upd)
+            stems, engine = _separate_spectral_dsp(stereo, sr, mode=mode, progress_cb=upd, job_id=job_id)
 
+        if cancel_fn and cancel_fn():
+            raise InterruptedError('job cancelled')
         os.makedirs(out_dir, exist_ok=True)
         stem_urls = {}
         for k, arr in stems.items():
+            _check_cancelled(job_id)
             fname = _encode_stem(arr, sr, os.path.join(out_dir, k))
             stem_urls[k] = f'/api/ai-audio/stems/{cache_key}/{fname}'
 
@@ -786,6 +1032,7 @@ def run_separate(audio_url=None, audio_base64=None, filename='track.mp3', mode='
             'vramLimitMB': MAX_VRAM_BYTES // (1024 * 1024),
             'stems': stem_urls,
         }
+        _check_cancelled(job_id)
         with open(meta_path, 'w', encoding='utf-8') as f:
             json.dump(result, f, ensure_ascii=False, indent=2)
         _prune_stem_cache()
@@ -904,7 +1151,7 @@ def _token_weight(tok):
     return max(0.75, min(3.2, 0.55 * max(1, vowels) + 0.14 * len(core))) + pause_bonus
 
 
-def _align_line_vocal_dp(tokens, line_start_ms, line_end_ms, rms, flux, hop_ms, prev_end_ms=0, next_start_ms=None):
+def _align_line_vocal_dp(tokens, line_start_ms, line_end_ms, rms, flux, hop_ms, prev_end_ms=0, next_start_ms=None, job_id=None):
     """
     在纯净干声窗口内做行锚定全局 Viterbi 动态规划强制对齐 + 歌声拖音能量精修：
     1. 严格限制起唱前探（最多 -40ms 且不早于 prev_end_ms），防止被上一句混响/尾音拉早一个词；
@@ -1062,6 +1309,7 @@ def _align_line_vocal_dp(tokens, line_start_ms, line_end_ms, rms, flux, hop_ms, 
         dp[0, 0] = 0.0
 
         for k in range(1, n_tok + 1):
+            _check_cancelled(job_id)
             e_dur = exp_dur[k - 1]
             # 允许每个字的时长在预期的 0.26x ~ 3.2x 之间弹性变化（适应快念与长拖音）
             min_step = max(2, int(round(e_dur * 0.26)))
@@ -1081,6 +1329,8 @@ def _align_line_vocal_dp(tokens, line_start_ms, line_end_ms, rms, flux, hop_ms, 
             anchor_sigma = max(9.0, span * 0.16)
             is_pause_boundary = pause_after[k - 1]
             for t in range(t_lo, t_hi + 1):
+                if t % 256 == 0:
+                    _check_cancelled(job_id)
                 # 筛选满足步长约束的前驱帧 p
                 p_lo = t - max_step
                 p_hi = t - min_step
@@ -1186,16 +1436,15 @@ def run_align(audio_url=None, audio_base64=None, filename='track.mp3', lines=Non
     lines = lines or []
 
     def upd(p, msg):
-        if job_id and job_id in _JOBS:
-            _JOBS[job_id]['progress'] = round(float(p), 3)
-            _JOBS[job_id]['message'] = msg
+        _update_progress(job_id, p, msg)
 
-    tmp_path, track_hash = _fetch_audio_to_temp(audio_url, audio_base64, filename)
-    text_sig = hashlib.sha256(
-        json.dumps([(int(l.get('start', 0)), str(l.get('text') or l.get('original') or '')) for l in lines], ensure_ascii=False).encode('utf-8')
-    ).hexdigest()[:10]
+    cancel_fn = (lambda: _is_job_cancelled(job_id)) if job_id else None
+    text_sig = hashlib.sha256(_canonical_json(lines)).hexdigest()
+    tmp_path, track_hash = _fetch_audio_to_temp(audio_url, audio_base64, filename, is_cancelled=cancel_fn)
     cache_file = os.path.join(ALIGN_CACHE_DIR, f'{track_hash}_{text_sig}_v3.json')
     try:
+        if cancel_fn and cancel_fn():
+            raise InterruptedError('job cancelled')
         if os.path.isfile(cache_file):
             with open(cache_file, 'r', encoding='utf-8') as f:
                 cached = json.load(f)
@@ -1222,13 +1471,19 @@ def run_align(audio_url=None, audio_base64=None, filename='track.mp3', lines=Non
 
         if vocal_mono is None:
             stereo, sr = _decode_to_f32(tmp_path, sr=44100, channels=2)
-            onnx_res = _separate_onnx_chunked(stereo, sr, mode='2stem', progress_cb=lambda p, m: upd(0.10 + p * 0.45, m))
+            _check_cancelled(job_id)
+            def separation_progress(p, msg):
+                upd(0.10 + p * 0.45, msg)
+
+            onnx_res = _separate_onnx_chunked(
+                stereo, sr, mode='2stem', progress_cb=separation_progress, job_id=job_id)
             if onnx_res is not None:
                 stems, sep_eng = onnx_res
                 voc_44 = stems['vocals'].mean(axis=0)
                 engine_tag = f'{sep_eng}+acoustic-dp'
             else:
-                stems, sep_eng = _separate_spectral_dsp(stereo, sr, mode='2stem', progress_cb=lambda p, m: upd(0.10 + p * 0.45, m))
+                stems, sep_eng = _separate_spectral_dsp(
+                    stereo, sr, mode='2stem', progress_cb=separation_progress, job_id=job_id)
                 voc_44 = stems['vocals'].mean(axis=0)
                 engine_tag = f'{sep_eng}+acoustic-dp'
             # 抗混叠盒式均值下采样到 ~16kHz（避免点抽样将高频镲片混叠进人声频带造成假起音）
@@ -1251,6 +1506,7 @@ def run_align(audio_url=None, audio_base64=None, filename='track.mp3', lines=Non
         total_lines = len(lines)
         prev_end_ms = 0
         for idx, ln in enumerate(lines):
+            _check_cancelled(job_id)
             txt = str(ln.get('text') or ln.get('original') or '').strip()
             st = int(ln.get('start') or 0)
             nxt = int(lines[idx + 1].get('start') or 0) if idx + 1 < total_lines else total_ms
@@ -1266,7 +1522,7 @@ def run_align(audio_url=None, audio_base64=None, filename='track.mp3', lines=Non
             words, conf = _align_line_vocal_dp(
                 toks, st, en, rms, flux, hop_ms,
                 prev_end_ms=min(prev_end_ms, st),
-                next_start_ms=next_start,
+                next_start_ms=next_start, job_id=job_id,
             )
             line_s = words[0]['start'] if words else st
             line_e = words[-1]['end'] if words else en
@@ -1293,6 +1549,7 @@ def run_align(audio_url=None, audio_base64=None, filename='track.mp3', lines=Non
             'lines': aligned,
             'elrc': elrc_text,
         }
+        _check_cancelled(job_id)
         with open(cache_file, 'w', encoding='utf-8') as f:
             json.dump(result, f, ensure_ascii=False)
         upd(1.0, f'逐字对齐完成（{len(aligned)} 行，匹配度 {int(avg_conf * 100)}%）')
@@ -1607,7 +1864,10 @@ class AiAudioHandler(http.server.BaseHTTPRequestHandler):
         cl = int(self.headers.get('Content-Length', '0') or '0')
         if cl <= 0:
             return {}
-        raw = self.rfile.read(min(cl, 40 * 1024 * 1024))
+        if cl > 40 * 1024 * 1024:
+            self.close_connection = True
+            raise ValueError('request too large')
+        raw = self.rfile.read(cl)
         return json.loads(raw.decode('utf-8'))
 
     def do_OPTIONS(self):
@@ -1632,7 +1892,12 @@ class AiAudioHandler(http.server.BaseHTTPRequestHandler):
         if path.startswith('/job/'):
             jid = path.split('/job/', 1)[1]
             with _JOB_LOCK:
+                _prune_jobs_locked()
                 job = _JOBS.get(jid)
+                if job:
+                    job = job.copy()
+                    if job['status'] == 'queued':
+                        _JOB_META[jid]['lastSeen'] = time.monotonic()
             if not job:
                 return self._send_json({'ok': False, 'error': 'job not found'}, 404)
             return self._send_json(job)
@@ -1643,6 +1908,13 @@ class AiAudioHandler(http.server.BaseHTTPRequestHandler):
         path = urllib.parse.urlparse(self.path).path
         try:
             body = self._read_json()
+            if not isinstance(body, dict):
+                raise ValueError('expected JSON object')
+            client_id = body.get('clientId')
+            if client_id is not None and (
+                not isinstance(client_id, str) or not client_id.strip() or len(client_id) > 128
+            ):
+                raise ValueError('invalid clientId')
         except Exception as e:
             return self._send_json({'ok': False, 'error': str(e)}, 400)
 
@@ -1650,21 +1922,23 @@ class AiAudioHandler(http.server.BaseHTTPRequestHandler):
             ORT_MGR.unload()
             return self._send_json({'ok': True, 'vramCleared': True})
 
+        if path.startswith('/job/') and path.endswith('/cancel'):
+            jid = path[len('/job/'):-len('/cancel')].strip('/')
+            status = _detach_consumer(jid, client_id)
+            if status is None:
+                return self._send_json({'ok': False, 'error': 'job not found'}, 404)
+            return self._send_json({'ok': True, 'jobId': jid, 'status': status})
+
+        if path in ('/separate', '/align') and body.get('async', path == '/separate'):
+            try:
+                jid, status, deduped = _submit_audio(path, body, client_id)
+            except _JobBusy:
+                return self._send_json({'ok': False, 'error': 'busy'}, 429)
+            except ValueError as ex:
+                return self._send_json({'ok': False, 'error': str(ex)}, 400)
+            return self._send_json({'ok': True, 'jobId': jid, 'status': status, 'deduped': deduped})
+
         if path == '/separate':
-            if body.get('async', True):
-                jid = f'sep_{int(time.time() * 1000)}_{os.getpid()}'
-                with _JOB_LOCK:
-                    _JOBS[jid] = {'ok': True, 'jobId': jid, 'status': 'running', 'progress': 0.02, 'message': '任务已启动...'}
-                def _worker():
-                    try:
-                        res = run_separate(body.get('audioUrl'), body.get('audioBase64'), body.get('filename') or 'track.mp3', body.get('mode') or '6stem', job_id=jid)
-                        with _JOB_LOCK:
-                            _JOBS[jid] = {'ok': True, 'jobId': jid, 'status': 'done', 'progress': 1.0, 'message': '分轨完成', 'result': res}
-                    except Exception as ex:
-                        with _JOB_LOCK:
-                            _JOBS[jid] = {'ok': False, 'jobId': jid, 'status': 'error', 'progress': 0.0, 'error': str(ex)}
-                threading.Thread(target=_worker, daemon=True).start()
-                return self._send_json({'ok': True, 'jobId': jid, 'status': 'running'})
             try:
                 res = run_separate(body.get('audioUrl'), body.get('audioBase64'), body.get('filename') or 'track.mp3', body.get('mode') or '6stem')
                 return self._send_json(res)
@@ -1672,20 +1946,6 @@ class AiAudioHandler(http.server.BaseHTTPRequestHandler):
                 return self._send_json({'ok': False, 'error': str(ex)}, 500)
 
         if path == '/align':
-            if body.get('async', False):
-                jid = f'aln_{int(time.time() * 1000)}_{os.getpid()}'
-                with _JOB_LOCK:
-                    _JOBS[jid] = {'ok': True, 'jobId': jid, 'status': 'running', 'progress': 0.02, 'message': '正在准备逐字对齐...'}
-                def _worker():
-                    try:
-                        res = run_align(body.get('audioUrl'), body.get('audioBase64'), body.get('filename') or 'track.mp3', body.get('lines') or [], job_id=jid)
-                        with _JOB_LOCK:
-                            _JOBS[jid] = {'ok': True, 'jobId': jid, 'status': 'done', 'progress': 1.0, 'message': '对齐完成', 'result': res}
-                    except Exception as ex:
-                        with _JOB_LOCK:
-                            _JOBS[jid] = {'ok': False, 'jobId': jid, 'status': 'error', 'progress': 0.0, 'error': str(ex)}
-                threading.Thread(target=_worker, daemon=True).start()
-                return self._send_json({'ok': True, 'jobId': jid, 'status': 'running'})
             try:
                 res = run_align(body.get('audioUrl'), body.get('audioBase64'), body.get('filename') or 'track.mp3', body.get('lines') or [])
                 return self._send_json(res)
@@ -1717,6 +1977,12 @@ class ThreadingServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
 def _idle_watchdog(httpd):
     while True:
         time.sleep(20)
+        with _JOB_LOCK:
+            _prune_jobs_locked()
+            busy = _ACTIVE_JOBS > 0
+        if busy:
+            _touch()
+            continue
         if time.time() - _LAST_ACTIVITY > IDLE_EXIT_SEC:
             ORT_MGR.unload()
             try:

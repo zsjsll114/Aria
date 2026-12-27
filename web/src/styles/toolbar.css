@@ -21,8 +21,7 @@ html#ariaRoot .tb-ctl-hidden {
     display: none !important;
 }
 
-/* 工作区精简舞台工具栏启用时，由 292-toolbar.js 按 stageToolbar 偏好动态接管显隐与排序，
-   设置页 #toolbarSettingsGroup 保持可见以便用户自由增删右上角按钮。 */
+/* 舞台右上角固定仅保留「桌面歌词」与「切换样式」，设置页不再挂载自定义工具栏卡片。 */
 
 /* ---------- ② 设置页：界面控件 ---------- */
 html#ariaRoot #toolbarCtlRows {

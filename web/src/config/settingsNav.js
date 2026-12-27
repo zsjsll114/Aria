@@ -31,10 +31,6 @@ export const SETTINGS_NAV = [
       keywords: '外观 界面 模组 皮肤 主题 强调色 毛玻璃 画廊 歌单视图 密度 动效克制 语言 引导 oobe 工具栏 toolbar mod theme',
     },
     {
-      tab: 'appearance', label: '视觉工坊', labelEn: 'Visual Workshop',
-      keywords: '视觉模式 预览 工坊 歌词视觉 色板 配方 vfx recipe preview workshop',
-    },
-    {
       tab: 'background', label: '背景与 MV', labelEn: 'Background & MV',
       keywords: '背景 模糊 亮度 摇摆 封面 mv 超分 画质增强 音画偏移 blur brightness sway anime4k',
     },
@@ -195,10 +191,29 @@ export function refreshSectionAnchors() {
       removed = true;
       wrap.remove();
     };
-    wrap.addEventListener('transitionend', (/** @type {TransitionEvent} */ ev) => {
-      if (ev.target === wrap && ev.propertyName === 'grid-template-rows') done();
-    });
-    setTimeout(done, 340);
+    const reduceMotion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+    if (reduceMotion || typeof wrap.animate !== 'function') {
+      done();
+      return;
+    }
+    const curH = wrap.getBoundingClientRect().height;
+    if (curH <= 1) {
+      done();
+      return;
+    }
+    wrap.style.willChange = 'height, opacity';
+    wrap.style.height = `${curH}px`;
+    wrap.style.opacity = '1';
+    const anim = wrap.animate(
+      [
+        { height: `${curH}px`, opacity: 1, transform: 'translate3d(0, 0, 0)' },
+        { height: '0px', opacity: 0, transform: 'translate3d(0, -4px, 0)' },
+      ],
+      { duration: 150, easing: 'cubic-bezier(0.2, 0, 0, 1)', fill: 'forwards' }
+    );
+    anim.onfinish = done;
+    anim.oncancel = done;
+    setTimeout(done, 220);
   };
 
   /* 清理遗留无包装旧节点 */
@@ -283,27 +298,41 @@ export function refreshSectionAnchors() {
   });
   wrap.appendChild(row);
   activeBtn.after(wrap);
-  if (typeof requestAnimationFrame === 'function') {
-    requestAnimationFrame(() => {
-      if (wrap.dataset.closing !== '1') {
-        wrap.classList.add('is-open');
-      }
-    });
-  } else {
+  const reduceMotion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+  if (reduceMotion || typeof wrap.animate !== 'function') {
     wrap.classList.add('is-open');
+  } else {
+    /* 一次性测量真实高度并走 WAAPI（零逐帧 grid-template-rows 重排） */
+    wrap.style.height = 'auto';
+    wrap.style.visibility = 'hidden';
+    const targetH = Math.ceil(row.offsetHeight + 6);
+    wrap.style.height = '0px';
+    wrap.style.visibility = '';
+    wrap.style.willChange = 'height, opacity';
+    wrap.classList.add('is-open');
+    wrap.style.height = '0px';
+    wrap.style.opacity = '0';
+    const anim = wrap.animate(
+      [
+        { height: '0px', opacity: 0, transform: 'translate3d(0, -4px, 0)' },
+        { height: `${targetH}px`, opacity: 1, transform: 'translate3d(0, 0, 0)' },
+      ],
+      { duration: 180, easing: 'cubic-bezier(0.2, 0, 0, 1)', fill: 'forwards' }
+    );
+    const settle = () => {
+      if (wrap.dataset.closing === '1') return;
+      anim.cancel();
+      wrap.style.height = '';
+      wrap.style.opacity = '';
+      wrap.style.transform = '';
+      wrap.style.willChange = '';
+    };
+    anim.onfinish = settle;
+    setTimeout(settle, 240);
   }
 
-  /* 滚动跟随：绑在**真正的滚动容器**上（见上一条注释：外观页不是 #settingsBody 在滚）。
-     每个容器只挂一次（标记挂在元素上，不随刷新堆积）。 */
-  const scroller = (() => {
-    let e = scope.parentElement;
-    while (e && e !== document.body) {
-      const ov = getComputedStyle(e).overflowY;
-      if ((ov === 'auto' || ov === 'scroll') && e.scrollHeight > e.clientHeight) return e;
-      e = e.parentElement;
-    }
-    return bodyEl;
-  })();
+  /* 滚动跟随：直接定位已知滚动容器（免去逐级 getComputedStyle 强制同步回流） */
+  const scroller = /** @type {HTMLElement} */ (scope.closest('.appearance-controls') || bodyEl);
   if (!scroller.__anchorSpyBound) {
     scroller.__anchorSpyBound = true;
     let pend = false;

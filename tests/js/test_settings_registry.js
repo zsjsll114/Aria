@@ -15,7 +15,7 @@ import {
   listRegisteredTabs,
   clearSettingsRegistryForTest,
 } from '../../web/src/core/settingsRegistry.js';
-import { listSchemaTabs } from '../../web/src/ui/settingsRenderer.js';
+import { listSchemaTabs, renderSettingsBody } from '../../web/src/ui/settingsRenderer.js';
 
 const REPO = path.resolve(import.meta.dirname, '../..');
 
@@ -81,6 +81,12 @@ test('SR4 tab 隔离与返回值防篡改', () => {
 
 test('SR5 6 个扩展模块已全部迁出设置面板 MutationObserver 并对接到合法 tab', () => {
   const validTabs = new Set(listSchemaTabs());
+  // 工坊已移出设置导航，注册槽仍必须由设置渲染器实际创建且仅有一份。
+  const body = { innerHTML: '' };
+  renderSettingsBody(body);
+  assert.match(body.innerHTML, /data-section="appearance" data-workshop-dormant="1"/);
+  assert.equal(body.innerHTML.match(/id="vrSettingsSlot"/g)?.length, 1);
+  validTabs.add('appearance');
   const migratedFiles = [
     'web/src/app/250-desktop-lyrics.js',
     'web/src/app/282-zen-mode.js',

@@ -1,0 +1,19 @@
+{
+  "ariaMod": 1,
+  "id": "aria-original-ui",
+  "name": "Aria 原生外观 · 液态毛玻璃",
+  "version": "1.0.0",
+  "author": "Aria Official",
+  "kind": "appearance",
+  "tier": "L2",
+  "nativeBaseline": true,
+  "description": "Aria 原始默认液态毛玻璃桌面壳与经典配色；启用此项将一键还原所有外观与布局覆盖，同时完整保留你开启的歌词视觉模组。",
+  "tags": ["原生", "默认外观", "一键还原", "液态玻璃"],
+  "preview": "preview.webp",
+  "previewGradient": "linear-gradient(135deg, #0c101b 0%, #1b2a4a 48%, #7093e6 100%)",
+  "homepage": "https://github.com/zsjsll114/Aria",
+  "license": "MIT",
+  "tokens": {},
+  "window": {},
+  "styles": []
+}

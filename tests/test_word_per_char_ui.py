@@ -158,6 +158,46 @@ def main():
             on_cover = render_probe("cover")
             check("perChar_on_creates_words_cover", on_cover["wordCount"] > 0 and on_cover["synthesized"] > 0, on_cover)
 
+            # —— 2b. 已完成词在同一行的稳定帧不再重复读 DOM，仍保留 0% 起唱和倒拖填色。——
+            fast_path = page.evaluate('''async () => {
+                const r = await import('/src/app/20-lyrics-render.js');
+                const h = await import('/src/app/57-wordcloud-camera.js');
+                const chars = [...'天空的颜色在海面上逐渐变淡'];
+                const timing = chars.map((text, i) => ({text, start: 1000 + 200 * i, end: 1200 + 200 * i}));
+                appSettings.lyrics.perCharFromLineLyrics = true;
+                globalThis.lyrics = [{start: 1000, end: 4000, text: chars.join(''), words: timing}];
+                globalThis.lyricOffset = 0;
+                r.renderLyrics(globalThis.lyrics);
+                const nodes = Array.from(document.querySelectorAll('#lyricsScroll .line[data-index="0"] .word'));
+                if (!nodes.length) return {count: 0};
+                const word = nodes[0], fill = word.querySelector('.word-highlight');
+                const step = (time) => { globalThis.currentTime = time; h.updateLyricsHighlight(); };
+                step(999); step(1000);
+                const startsAtZero = word.classList.contains('active') && !word.classList.contains('word-done');
+                step(3100);
+                const complete = nodes.filter(n => n.classList.contains('word-done'));
+                const tokens = new Set(complete.map(n => n.classList));
+                const original = DOMTokenList.prototype.contains;
+                let visited = 0;
+                DOMTokenList.prototype.contains = function(name) {
+                    if (name === 'active' && tokens.has(this)) visited++;
+                    return original.call(this, name);
+                };
+                try {
+                    for (let i = 0; i < 32; i++) step(3100);
+                } finally {
+                    DOMTokenList.prototype.contains = original;
+                }
+                step(1100);
+                const rewound = !!fill && fill.style.getPropertyValue('--reveal') === '50%'
+                    && !word.classList.contains('word-done');
+                return {count: nodes.length, done: complete.length, visited, startsAtZero, rewound};
+            }''')
+            check("completed_words_skip_unchanged_dom_reads",
+                  fast_path.get("done", 0) >= 3 and fast_path["visited"] == 0, fast_path)
+            check("karaoke_starts_at_zero_and_rewinds_fill",
+                  fast_path.get("startsAtZero") and fast_path.get("rewound"), fast_path)
+
             # —— 3. 关掉开关1 → 不摊平（整行一跳）——
             page.evaluate("document.getElementById('setPerCharFromLineLyrics').click()")
             page.wait_for_timeout(300)

@@ -623,7 +623,7 @@ export class PVBackground {
     if (!url || !this.coverBackdrop) return;
     if (this._currentCoverKey === url) return;
     this._currentCoverKey = url;
-    const key = ++this._coverKey;
+    const _key = ++this._coverKey;
     const oldTop = this.coverLayers[this.coverLayers.length - 1] || null;
     this._buildCoverSource(url).then((small) => {
       const src = small || url;

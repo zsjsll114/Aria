@@ -8,7 +8,7 @@ import { volumePercentToGain } from '../utils/volumeCurve.js';
 import { markResolveRetry, platformKeyOf, resolveSourceOf } from '../services/playSource.js'; // 重试期间角标显示「重试中 n/m」+ 音源归一化
 import { audio } from './20-lyrics-render.js';
 import { currentTimeEl, favoritesOverlay, progressEl, searchOverlay, songArtistEl, songTitleEl, totalTimeEl, volumeBar } from './30-dom-refs.js';
-import { getLyricOffset, updateLineTimes, updateLyricOffsetUI } from './40-playback-state.js';
+import { beginTrackPlayback, getLyricOffset, updateLineTimes, updateLyricOffsetUI } from './40-playback-state.js';
 import { waitForAudioReady, updatePlaybackPosition } from './65-playback-position.js';
 import { handleAudioPlayError } from './70-audio-engine.js';
 import { applyPreservesPitch } from './85-rate-download.js';
@@ -87,7 +87,7 @@ function handlePlayFailure(songInfo, isFromPlaylist, failGen) {
                     return;
                 }
                 /* 关键：清除缓存的直链URL，强制重新请求API获取新链接 */
-                const retrySongInfo = { ...songInfo, url: '' };
+                const retrySongInfo = { ...songInfo, url: '', _fromPreload: false, _resolvedLyricTrack: null };
                 /* 第1次重试：保持原音源，仅重新获取链接；漫游模式下直接切备用源 */
                 const backupTrigger = isRoaming ? 1 : 2;
                 if (retryCount >= backupTrigger && songInfo.id) {
@@ -134,7 +134,7 @@ function handlePlayFailure(songInfo, isFromPlaylist, failGen) {
                                     retrySongInfo.mediaMid = '';
                                     retrySongInfo.hash = String(best.hash);
                                 } else {
-                                    retrySongInfo.id = String(best.id || '');
+                                    retrySongInfo.id = String(best.id || best.mid || '');
                                     retrySongInfo.mid = best.mid || '';
                                     retrySongInfo.mediaMid = best.mediaMid || '';
                                     retrySongInfo.hash = '';
@@ -152,6 +152,8 @@ function handlePlayFailure(songInfo, isFromPlaylist, failGen) {
                         }
                     }
                 }
+                // 备用源检索也会跨越 await；搜索期间用户已切歌就不能再接管播放。
+                if (retryGen !== playbackGeneration) return;
                 loadOnlineSong(retrySongInfo, isFromPlaylist, true);
             }, delay);
             return true;
@@ -171,6 +173,7 @@ async function loadPlaylistTrack(index, preloadOnly) {
                 const songInfo = {
                     id: track.id || track.hash || track.mid,
                     mid: track.mid || '',
+                    mediaMid: track.mediaMid || '',
                     hash: track.hash || '',
                     song: track.title || track.song || track.name,
                     singer: track.artist || track.singer,
@@ -191,6 +194,7 @@ async function loadPlaylistTrack(index, preloadOnly) {
                     if (nextSongPreload.url) {
                         songInfo.url = nextSongPreload.url;  /* 使用预加载的 URL，跳过网络请求 */
                         songInfo._fromPreload = true;
+                        songInfo._resolvedLyricTrack = nextSongPreload.lyricTrack || null;
                         logInfo('crossfade', '[Preload] 命中预加载，使用缓存URL:', track.title);
                     }
                     if (nextSongPreload.lyricData) {
@@ -204,10 +208,7 @@ async function loadPlaylistTrack(index, preloadOnly) {
                 await window.playLocalMusicSong(track, { closePanel: false });
             } else if (track.url || track.audioUrl) {
                 const localUrl = track.url || track.audioUrl;
-                /* 代际计数器递增，使上一次的异步回调过期 */
-                const gen = ++playbackGeneration;
-                /* ★ 本地直链路径同样取消进行中的 AI 分析（与 95/175 切歌入口对齐，2026-09-27） */
-                if (typeof cancelAiAnalysis === 'function') cancelAiAnalysis();
+                const gen = beginTrackPlayback(track, { preloadOnly });
                 /* 立即暂停，取消上一次的加载 */
                 audio.pause();
 
@@ -222,10 +223,7 @@ async function loadPlaylistTrack(index, preloadOnly) {
                 updateLineTimes();
                 updateFavoriteBtn();
                 if (track.cover) { setCoverImage(track.cover); setBlurBackground(track.cover); }
-                /* 清空歌词区域、重置进度条 */
-                activeLineIndex = -1;
-                currentTime = 0;
-                aiEmotionWords = [];
+                /* 重置进度条 */
                 totalTimeEl.textContent = '00:00';
                 if (currentTimeEl) currentTimeEl.textContent = '00:00';
                 if (progressEl) {
@@ -339,6 +337,7 @@ function applySwapDuration(retries = 0) {
 
 function applyTrackMetadataAfterSwap(track, index) {
     try {
+        beginTrackPlayback(track, { timeMs: audio.currentTime * 1000 });
         currentTrackIndex = index;
         songTitleEl.textContent = track.title || track.song || track.name;
         songArtistEl.textContent = track.artist || track.singer || '未知歌手';

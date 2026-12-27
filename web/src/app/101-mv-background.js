@@ -22,13 +22,16 @@ import { songIdentityKey } from '../services/playSource.js';
 import { detectMvOffset, readOffsetCache, writeOffsetCache,
     makeSeekBudget, judgeAppliedOffset, shouldAnalyzeOffset } from '../services/mvSync.js';
 import { startMvUpscale, stopMvUpscale, disposeMvUpscale, mvUpscaleActive,
-    mvUpscaleAvailable, resetMvUpscaleGuard, notifyMvUpscaleResize } from './103-mv-upscale.js';
+    mvUpscaleAvailable, resetMvUpscaleGuard, notifyMvUpscaleResize,
+    notifyMvUpscaleSourceChanged } from './103-mv-upscale.js';
+import { getActiveAudio, onRoleSwap, registerAudioListener } from '../core/dualDeck.js';
 import { broadcastMvBackdrop } from '../core/visualizers/mvBackdrop.js';
 import { logInfo, logWarn, logCatch } from '../services/log.js';
 
 let _video = null;
 let _current = null;     /* { source, mvId, vid, hash, name, singer, cover, url } */
 let _loadSeq = 0;        /* 竞态序号：连点多张 MV 卡片时只认最后一次 */
+let _pendingSongKey = ''; /* 正在取址的歌曲身份键：切歌时即使旧 MV 尚未落盘也能立刻作废 */
 
 /**
  * `body.mv-bg-on` 的**唯一写入点**（同时也是唯一广播点）。
@@ -62,17 +65,114 @@ function isRecentlyFailed(key) {
       封面」正是这一种**（酷狗 CDN 的 443 证书不匹配，Chromium 侧可能挂在握手）。
    只挂 error 事件是抓不到 ② 的，所以每次设 src 都配一个超时守卫。 */
 const MV_LOAD_TIMEOUT = 5000;
+const MV_STALL_CHECK_MS = 1000;
+const MV_FREEZE_LIMIT_MS = 4500;
 let _loadTimer = 0;
+let _stallTimer = 0;
+let _lastVideoTime = -1;
+let _frozenSince = 0;
+let _stallRecoveries = 0;
 let _lastFailure = { reason: '', name: '', at: 0 };
 
-/** 失败收口：记失败（喂给 30s 冷却）+ 收起 MV 层（回落到封面背景）。 */
-function failMv(reason) {
+function stopStallWatch() {
+    if (_stallTimer && typeof clearInterval === 'function') {
+        clearInterval(_stallTimer);
+        _stallTimer = 0;
+    }
+    _lastVideoTime = -1;
+    _frozenSince = 0;
+}
+
+function resetStallProgress() {
+    _frozenSince = 0;
+    _lastVideoTime = -1;
+    _stallRecoveries = 0;
+}
+
+function checkMvStall() {
     const v = videoEl();
-    if (_current) _lastFail = { key: mvKeyOf(_current), at: Date.now() };
+    const a = audioEl();
+    if (!v || !a || !_current || !v.getAttribute('src')) return;
+    if (typeof document !== 'undefined' && document.hidden) return;
+    if (!mvLayerVisible()) return;
+    /* 音频暂停/结束或尚未就绪时不判卡死 */
+    if (a.paused || a.ended || a.readyState < 2) {
+        _frozenSince = 0;
+        _lastVideoTime = Number(v.currentTime) || 0;
+        return;
+    }
+    const dur = Number(v.duration);
+    const curTime = Number(v.currentTime) || 0;
+    /* 视频已播到末尾（设计为末帧定格不循环）不判卡死 */
+    if (v.ended || (Number.isFinite(dur) && dur > 0 && dur - curTime <= 1.2)) {
+        _frozenSince = 0;
+        _lastVideoTime = curTime;
+        return;
+    }
+    if (_lastVideoTime >= 0 && Math.abs(curTime - _lastVideoTime) > 0.05 && v.readyState >= 2 && !v.paused) {
+        _lastVideoTime = curTime;
+        _frozenSince = 0;
+        _stallRecoveries = 0;
+        return;
+    }
+    _lastVideoTime = curTime;
+    const now = Date.now();
+    if (!_frozenSince) {
+        _frozenSince = now;
+        return;
+    }
+    if (now - _frozenSince < MV_FREEZE_LIMIT_MS) return;
+
+    if (_stallRecoveries < 1) {
+        _stallRecoveries++;
+        _frozenSince = now;
+        const curSrc = v.getAttribute('src') || '';
+        logWarn('mvBackground', `[MV] 检测到画面停滞，尝试重新拉流恢复: ${_current.name || ''}`);
+        if (curSrc) {
+            try {
+                v.src = curSrc;
+                v.load();
+                notifyMvUpscaleSourceChanged();
+                retryPlay(v);
+                armLoadTimeout();
+            } catch (e) {
+                logCatch('mvBackground', e);
+            }
+            return;
+        }
+    }
+    logWarn('mvBackground', `[MV] 画面持续卡死，已收起回落封面: ${_current.name || ''}`);
+    failMv('stalled');
+}
+
+function startStallWatch() {
+    if (_stallTimer || typeof setInterval !== 'function') return;
+    _lastVideoTime = -1;
+    _frozenSince = 0;
+    _stallTimer = setInterval(checkMvStall, MV_STALL_CHECK_MS);
+}
+
+/** 失败收口：记失败（喂给 30s 冷却）+ 停画质增强画布 + 收起 MV 层（回落到封面背景）。 */
+function failMv(reason) {
+    if (typeof clearTimeout === 'function') clearTimeout(_loadTimer);
+    stopStallWatch();
+    if (_current) {
+        _current.stalled = true;
+        _lastFail = { key: mvKeyOf(_current), at: Date.now() };
+    }
     _lastFailure = { reason, name: (_current && _current.name) || '', at: Date.now() };
-    if (!v) return;
+    stopMvUpscale();
+    const cv = (typeof document !== 'undefined') ? document.getElementById('mvBgCanvas') : null;
+    if (cv) cv.classList.remove('visible');
+    const v = videoEl();
+    if (!v) {
+        setMvBgOn(false);
+        return;
+    }
     try { v.pause(); } catch (e) { logCatch('mvBackground', e); }
+    v.poster = '';
     v.classList.remove('visible');
+    v.style.visibility = '';
     setMvBgOn(false);
 }
 
@@ -176,16 +276,28 @@ function videoEl() {
         _video.preload = 'auto';
         /* 新 src 的元数据就绪 → 立刻对齐一次进度（否则切歌后 MV 从 0 秒开始） */
         _video.addEventListener('loadedmetadata', () => { syncMvTime(true); });
+        _video.addEventListener('playing', resetStallProgress);
+        _video.addEventListener('canplay', () => {
+            if (_current && mvLayerVisible()) {
+                const a = audioEl();
+                if (a && !a.paused && _video.paused) retryPlay(_video);
+            }
+        });
+        _video.addEventListener('waiting', () => {
+            if (_current && !_frozenSince) _frozenSince = Date.now();
+        });
+        _video.addEventListener('stalled', () => {
+            if (_current && !_frozenSince) _frozenSince = Date.now();
+        });
     }
     return _video;
 }
 
-/* 音频元素（播放器本体）。MV 跟随进度要读它的 currentTime / paused / playbackRate */
-let _audio = null;
+/* 音频元素（走 dualDeck.getActiveAudio()，兼容 Automix 双甲板与原生独占输出） */
 function audioEl() {
-    if (_audio && _audio.isConnected) return _audio;
-    _audio = (typeof document !== 'undefined') ? document.getElementById('audioPlayer') : null;
-    return _audio;
+    const active = typeof getActiveAudio === 'function' ? getActiveAudio() : null;
+    if (active) return active;
+    return (typeof document !== 'undefined') ? document.getElementById('audioPlayer') : null;
 }
 
 function bgSettings() {
@@ -269,7 +381,9 @@ export function applyMvBgSettings() {
             if (p && typeof p.catch === 'function') p.catch(e => logCatch('mvBackground', e));
         }
         syncMvTime(true);
+        startStallWatch();
     } else {
+        stopStallWatch();
         try { v.pause(); } catch (e) { logCatch('mvBackground', e); }
     }
 }
@@ -335,16 +449,17 @@ function syncMvTime(force) {
     try { v.currentTime = target; } catch (e) { logCatch('mvBackground', e); }
 }
 
-/** 音频的播放状态 → MV 的镜像（只挂一次）。 */
+/** 音频的播放状态 → MV 的镜像（经 dualDeck.registerAudioListener 随活跃甲板自动迁移，只挂一次）。 */
+let _mvTimeSyncBound = false;
 function bindMvTimeSync() {
-    const a = audioEl();
-    if (!a || a.dataset.mvTimeBound === '1') return;
-    a.dataset.mvTimeBound = '1';
+    if (_mvTimeSyncBound) return;
+    _mvTimeSyncBound = true;
     videoEl();   /* 确保 MV 元素（含 loop 摘除 / 元数据回调）已就绪 */
     const mirror = () => {
         if (!_current) return;
         const v = videoEl();
-        if (!v || !v.getAttribute('src')) return;
+        const a = audioEl();
+        if (!v || !a || !v.getAttribute('src')) return;
         const rate = Number(a.playbackRate) || 1;
         if (v.playbackRate !== rate) {
             try { v.playbackRate = rate; } catch (e) { logCatch('mvBackground', e); }
@@ -357,15 +472,15 @@ function bindMvTimeSync() {
             syncMvTime(false);
         }
     };
-    a.addEventListener('play', mirror);
-    a.addEventListener('pause', mirror);
-    a.addEventListener('ratechange', mirror);
+    registerAudioListener('play', mirror);
+    registerAudioListener('pause', mirror);
+    registerAudioListener('ratechange', mirror);
     /* seek：一次大跳必须立刻跟上（timeupdate 只有 ~4Hz，赶不上） */
-    a.addEventListener('seeking', () => syncMvTime(true));
-    a.addEventListener('seeked', () => syncMvTime(true));
+    registerAudioListener('seeking', () => syncMvTime(true));
+    registerAudioListener('seeked', () => syncMvTime(true));
     /* timeupdate ≈4Hz：只做阈值纠偏，兜住解码时钟的缓慢漂移；
        顺带跑一次「偏移观察窗」（应用了非零偏移后必须确认画面真的出来了） */
-    a.addEventListener('timeupdate', () => { syncMvTime(false); checkOffsetWatch(); });
+    registerAudioListener('timeupdate', () => { syncMvTime(false); checkOffsetWatch(); });
 }
 
 /* ============================================================
@@ -617,7 +732,7 @@ export async function setMvBackground(mv, opts) {
        （媒体加载算法会把 error 清空），否则用户永远卡在失败状态。 */
     const same = _current && _current.source === mv.source
         && String(_current.mvId) === String(mv.mvId)
-        && !!v.getAttribute('src') && !v.error;
+        && !!v.getAttribute('src') && !v.error && !_current.stalled;
     if (same) {
         if (!_current.cover && mv.cover) _current.cover = mv.cover;
         /* 手动点同一支也要续上锁（例如用户先点了别的、又点回来） */
@@ -628,9 +743,12 @@ export async function setMvBackground(mv, opts) {
     }
 
     const seq = ++_loadSeq;
+    const targetSongKey = (opts && typeof opts.songKey === 'string') ? opts.songKey : songKeyOf(songOf());
+    _pendingSongKey = targetSongKey;
     const url = await fetchMvUrl(mv);
     if (seq !== _loadSeq) return { ok: false, reason: 'stale' };  /* 期间又点了别的 MV */
     if (!url) {
+        _pendingSongKey = '';
         logWarn('mvBackground', `[MV] 取址失败: ${mv.name || mv.mvId}`);
         return { ok: false, reason: 'url' };
     }
@@ -640,9 +758,13 @@ export async function setMvBackground(mv, opts) {
         name: mv.name || '', singer: mv.singer || '', cover: mv.cover || '', url,
         /* ★ 2026-10-04：MV 音轨相对歌曲音轨的恒定偏移（秒）。见"音画偏移检测"段。 */
         offset: 0,
+        stalled: false,
+        songKey: targetSongKey,
     };
+    _pendingSongKey = '';
     /* 这首歌 + 这支 MV 以前算过 → 立刻套用（零网络请求） */
     clearOffsetWatch();
+    resetStallProgress();
     _seekBudget.reset();
     applyCachedOffset();
     v.poster = mv.cover || '';
@@ -659,6 +781,7 @@ export async function setMvBackground(mv, opts) {
         v.removeAttribute('crossorigin');
     }
     v.src = url;
+    notifyMvUpscaleSourceChanged();
     /* 真正开始重新加载 = 上一次的失败记录作废（否则 applyMvBgSettings 会因冷却期
        把刚铺上的这一支又藏起来）。若这次仍失败，onVideoError 会重新记上。 */
     _lastFail = { key: '', at: 0 };
@@ -697,10 +820,13 @@ export async function setMvBackground(mv, opts) {
 /** 关掉 MV 背景（回到模糊封面背景）。不清 appSettings：下次点卡片仍按设置走。 */
 export function clearMvBackground() {
     _loadSeq++;
+    _pendingSongKey = '';
     if (typeof clearTimeout === 'function') {
         clearTimeout(_loadTimer);
         clearTimeout(_offsetTimer);   /* 顺便取消还没开跑的偏移检测 */
     }
+    stopStallWatch();
+    _stallRecoveries = 0;
     _offsetJob = '';
     _offsetWatch = null;
     _seekBudget.reset();
@@ -709,9 +835,12 @@ export function clearMvBackground() {
     _manual = { active: false, songKey: '' };
     /* 画质增强层一起收掉：留着 WebGL 上下文空转会一直占着显存与 GPU 时间 */
     disposeMvUpscale();
+    const cv = (typeof document !== 'undefined') ? document.getElementById('mvBgCanvas') : null;
+    if (cv) cv.classList.remove('visible');
     const v = videoEl();
     if (v) {
         try { v.pause(); } catch (e) { logCatch('mvBackground', e); }
+        v.poster = '';
         v.removeAttribute('src');
         v.removeAttribute('data-mv-http-fallback');
         try { v.load(); } catch (e) { logCatch('mvBackground', e); }
@@ -721,10 +850,9 @@ export function clearMvBackground() {
     setMvBgOn(false);
 }
 
-/** 当前是否有 MV 正铺在背景上（设置开关 + 已选 MV + 元素有 src 三者同时成立） */
+/** 当前是否有 MV 正铺在背景上（设置开关 + 已选 MV + 实际输出层可见） */
 export function isMvBackgroundOn() {
-    const v = videoEl();
-    return !!(v && _current && v.classList.contains('visible'));
+    return !!(_current && mvLayerVisible());
 }
 
 /** 当前 MV 描述符（供 UI 显示"正在用作背景"的选中态） */
@@ -820,6 +948,15 @@ export async function syncMvBackgroundToSong(song) {
             return { ok: true, reason: 'manual' };
         }
     }
+    /* ★ 切歌即刻收起上一首的 MV（无论上一首是否卡死，也不等新歌网络解析返回），
+       同时递增 _loadSeq 作废上一首仍在路上的 fetchMvUrl，杜绝「新歌已播、旧 MV 还在放」。
+       同一首歌重复触发（loadedmetadata / play / loadstart）因 songKey 相同不会清掉。 */
+    if (_current && (!_current.songKey || !key || _current.songKey !== key)) {
+        clearMvBackground();
+    } else if (_pendingSongKey && (!key || _pendingSongKey !== key)) {
+        _loadSeq++;
+        _pendingSongKey = '';
+    }
     const seq = ++_followSeq;
     let mv = null;
     /* 同一首歌的重复触发直接吃缓存（见 _followCache 注释）：命中 MV 永久有效，
@@ -834,7 +971,7 @@ export async function syncMvBackgroundToSong(song) {
         if (key) _followCache = { key, mv, at: Date.now() };
     }
     if (seq !== _followSeq) return { ok: false, reason: 'stale' };
-    if (mv) return setMvBackground(mv);
+    if (mv) return setMvBackground(mv, { songKey: key });
     /* 这首歌没有 MV（或解析失败）→ 回到封面背景。不报错、不打扰：这是常态而非故障。 */
     if (_current) logInfo('mvBackground', '[MV] 当前歌曲没有 MV，回落封面背景');
     clearMvBackground();
@@ -920,11 +1057,11 @@ if (typeof document !== 'undefined') {
    ★ 用 loadedmetadata 而不是 play：自动播放策略可能把 play 挂起，但元数据一定先到位；
    ★ 再补一个 'play' 兜底：用户手动恢复播放时（如从暂停中切歌）也能对齐一次。
    两个事件都可能连续触发，syncMvBackgroundToSong 内部靠加载序号去重，不会重复拉流。 */
+let _mvFollowBound = false;
 if (typeof document !== 'undefined') {
     const bindFollow = () => {
-        const a = document.getElementById('audioPlayer');
-        if (!a || a.dataset.mvFollowBound === '1') return;
-        a.dataset.mvFollowBound = '1';
+        if (_mvFollowBound) return;
+        _mvFollowBound = true;
         const sync = () => {
             const song = (typeof currentSongData !== 'undefined') ? currentSongData : null;
             if (!song) return;
@@ -932,8 +1069,33 @@ if (typeof document !== 'undefined') {
             if (!bgSettings().enabled) return;
             syncMvBackgroundToSong(song);
         };
-        a.addEventListener('loadedmetadata', sync);
-        a.addEventListener('play', sync);
+        /* 经 dualDeck 注册常驻监听：Automix 切换双甲板或启用原生独占输出后仍正常跟随切歌；
+           补挂 loadstart，在切歌第一帧就收起上一首的旧 MV（不等元数据或网络解析）；
+           补挂 onRoleSwap，兜住 Automix 在影子甲板提前播起后换位时不再补发 play/loadedmetadata 的情形。 */
+        registerAudioListener('loadstart', () => {
+            if (!bgSettings().enabled) return;
+            const song = (typeof currentSongData !== 'undefined') ? currentSongData : null;
+            const key = songKeyOf(song);
+            if (_manual.active && (!_manual.songKey || _manual.songKey === key)) return;
+            if (_current && (!_current.songKey || !key || _current.songKey !== key)) {
+                clearMvBackground();
+            } else if (_pendingSongKey && (!key || _pendingSongKey !== key)) {
+                _loadSeq++;
+                _pendingSongKey = '';
+            }
+        });
+        registerAudioListener('loadedmetadata', sync);
+        registerAudioListener('play', sync);
+        onRoleSwap(() => { sync(); });
+        registerAudioListener('timeupdate', () => {
+            if (!_current || !bgSettings().enabled) return;
+            const song = (typeof currentSongData !== 'undefined') ? currentSongData : null;
+            const key = songKeyOf(song);
+            if (_manual.active && (!_manual.songKey || _manual.songKey === key)) return;
+            if (!_current.songKey || !key || _current.songKey !== key) {
+                sync();
+            }
+        });
         /* ★ 同一处收口：把「MV 跟随进度」（play/pause/seek/倍速）也挂上 */
         bindMvTimeSync();
     };

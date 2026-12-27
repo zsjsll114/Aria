@@ -27,8 +27,16 @@ playlistsOverlay?.addEventListener('click', (e) => { if (e.target === playlistsO
 
 addToPlaylistOverlay?.addEventListener('click', (e) => { if (e.target === addToPlaylistOverlay) closeAddToPlaylist(); });
 
-/* 返回按钮（子视图优先走自定义返回钩子，如自建平台歌单） */
+/* 返回按钮（优先退统一历史栈以保留前进分支；从首页直达或未入栈子视图走原有兜底） */
 playlistBackBtn?.addEventListener('click', () => {
+            if (globalThis.Aria?.workspaceHub?.popDetail?.('playlists')) return;
+            if (globalThis.Aria && globalThis.Aria.__playlistBackToRoute === 'home') {
+                globalThis.Aria.__playlistBackToRoute = '';
+                if (typeof globalThis.Aria.__returnFromPlaylistDetail === 'function') {
+                    globalThis.Aria.__returnFromPlaylistDetail();
+                    return;
+                }
+            }
             if (typeof Aria.__playlistBackHook === 'function') { Aria.__playlistBackHook(); return; }
             renderPlaylistsView();
         });

@@ -11,7 +11,7 @@ import { handleAudioPlayError } from './70-audio-engine.js';
 import { CTX_ICONS, ctxMenu, hideCtxMenu, showCtxMenu } from './80-context-menu.js';
 import { RATE_OPTIONS, applyPlaybackRate, applyPreservesPitch, downloadCurrentSong } from './85-rate-download.js';
 import { nextTrack, prevTrack } from './95-track-loading.js';
-import { fetchLyricLinesFromSource, probeLyricSourcesAvailability, switchLyricSource } from './170-lyric-sources.js';
+import { currentLyricSource, fetchLyricLinesFromSource, probeLyricSourcesAvailability, switchLyricSource } from './170-lyric-sources.js';
 import { convertToEnhancedLrc, formatTimestamp } from '../services/enhancedLrcConverter.js';
 import { KRC_XOR_KEY } from '../services/krcParser.js';
 import { logError, logCatch } from '../services/log.js';
@@ -20,7 +20,7 @@ import { escapeHtml as _escapeHtml } from '../utils/formatters.js';
 import { realWordsOf } from '../parsers/wordTiming.js'; // 下载歌词时区分真实逐字 / 兜底合成
 /* EQ 模型层。本分片把它原样 re-export（见文件末尾），所以 175/190/258 等消费方无需改动。 */
 import {
-    applyChannelMode, applyEqGains, applyEqPreset, applySpatialAudio, applyVirtualStage,
+    applyChannelMode, applyEqGains, applyEqPreset, applyLoudnessNorm, applySpatialAudio, applyVirtualStage,
     cleanupEqAudioGraph, ensureAudioGraph, eqGraphBuiltOnce, getCustomEqs, initEqAudioGraph,
     initEqualizer, loadEqSettings, saveEqPreset, saveEqSettings, setEqBand, wantsAudioGraph,
 } from '../core/equalizer.js';
@@ -411,8 +411,7 @@ function openLyricDownloadModal() {
     const isPlayingSong = !!(typeof globalThis !== 'undefined' && globalThis.currentSongData && globalThis.currentSongData.title);
     const songTitle = (globalThis.currentSongData && globalThis.currentSongData.title) ? globalThis.currentSongData.title : '';
     const songArtist = (globalThis.currentSongData && globalThis.currentSongData.artist) ? globalThis.currentSongData.artist : '';
-    const songSource = (globalThis.currentSongData && globalThis.currentSongData.source) || (globalThis.currentSongData && globalThis.currentSongData.mid ? 'tencent' : 'netease');
-    const currentLyricSrc = (typeof switchLyricSource === 'function' && globalThis.lyricSourceOverride) ? globalThis.lyricSourceOverride : (globalThis.lyricSourceOverride || songSource);
+    const currentLyricSrc = currentLyricSource();
 
     let html = '';
     html += `<div class="lyric-source-hint" id="lyricDownloadHint">选择下载歌词的来源（当前歌曲: <b>${_escapeHtml(songTitle || '未播放')}</b>）</div>`;
@@ -506,7 +505,7 @@ function openLyricDownloadModal() {
     });
 }
 
-function _buildLyricDlFormats(srcKey) {
+function _buildLyricDlFormats(_srcKey) {
     const fmtBox = typeof document !== 'undefined' ? document.getElementById('lyricDownloadFormats') : null;
     const sec = typeof document !== 'undefined' ? document.getElementById('lyricDownloadFormatSection') : null;
     if (!fmtBox || !sec) return;
@@ -537,6 +536,7 @@ function closeLyricDownloadModal() {
 }
 
 function _sanitizeFileName(s) {
+            // eslint-disable-next-line no-control-regex -- intentionally strip Windows filename control chars
             return String(s || '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').trim() || '歌词';
         }
 
@@ -845,4 +845,4 @@ nextBtn?.addEventListener('click', () => {
 
 /* _krcText 一并导出：它是纯函数，且「合成逐字不得写进下载文件」这条正确性
    只有它能被单测覆盖到（走完整下载弹窗要网络 + 模态，测不动）。 */
-export { applyAutoEqText, applyChannelMode, applyEqGains, applyEqPreset, applySpatialAudio, applyVirtualStage, buildEqBands, buildEqPresets, buildSpeedSubmenu, cleanupEqAudioGraph, closeLyricDownloadModal, ensureAudioGraph, eqGraphBuiltOnce, hideEqPanel, initEqAudioGraph, loadEqSettings, moreBtn, onEqBandChange, openEqPanel, openLyricDownloadModal, openMoreMenu, saveEqSettings, wantsAudioGraph, _krcText };
+export { applyAutoEqText, applyChannelMode, applyEqGains, applyEqPreset, applyLoudnessNorm, applySpatialAudio, applyVirtualStage, buildEqBands, buildEqPresets, buildSpeedSubmenu, cleanupEqAudioGraph, closeLyricDownloadModal, ensureAudioGraph, eqGraphBuiltOnce, hideEqPanel, initEqAudioGraph, loadEqSettings, moreBtn, onEqBandChange, openEqPanel, openLyricDownloadModal, openMoreMenu, saveEqSettings, wantsAudioGraph, _krcText };

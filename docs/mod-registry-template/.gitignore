@@ -1,0 +1,7 @@
+dist/
+node_modules/
+*.key
+signing-key*.json
+.DS_Store
+Thumbs.db
+desktop.ini

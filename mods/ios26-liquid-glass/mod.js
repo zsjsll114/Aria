@@ -529,7 +529,6 @@ void main() {
     const pressGlowState = { active: false, held: false, x: 0, y: 0, radius: 110, startMs: 0, releaseMs: 0, peak: 0 };
     let lastLiveStageTapMs = 0;
     let lastLiveUploadMs = 0;
-    let lastHubScrollMs = 0;
     let destroyed = false;
 
     const BG_W = 512;
@@ -1781,7 +1780,7 @@ void main() {
             /* 忽略展台底部微缩胶片条的 60fps 横向追焦滚动，避免每帧触发 FBO 重建 */
             const st = ev && ev.target;
             if (st && st.classList && st.classList.contains('pl-stage-rail')) return;
-            const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+            /* 滚动过程中绝不每 150ms 重建整屏 2D 代理 + WebGL2 模糊贴图，仅在停滚 160ms 后刷新一次折射底图 */
             if (hubScrollEndTimer) {
                 if (typeof ctx.clearTimeout === 'function') ctx.clearTimeout(hubScrollEndTimer);
                 else clearTimeout(hubScrollEndTimer);
@@ -1792,11 +1791,7 @@ void main() {
                     backdropDirty = true;
                     requestRender(16);
                 }
-            }, 140);
-            if (now - lastHubScrollMs < 150) return;
-            lastHubScrollMs = now;
-            backdropDirty = true;
-            requestRender(16);
+            }, 160);
         }, { passive: true, capture: true });
     }
 

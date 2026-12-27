@@ -264,6 +264,19 @@ export function extractPreviewTracks(songs, limit = 3) {
 }
 
 /**
+ * 生成封面去重键（忽略酷狗镜像域名与尺寸差异，避免同一首歌占两格四宫格）
+ * @param {string} u
+ * @returns {string}
+ */
+function normalizeCoverDedupKey(u) {
+  const s = String(u || '').trim();
+  if (!s) return '';
+  const kg = s.match(/https?:\/\/[^/]*(?:kgimg\.com|kugou\.com)\/stdmusic\/(?:\d+|\{size\})\/([^?#]+)/i);
+  if (kg && kg[1]) return `kgstd:${kg[1].toLowerCase()}`;
+  return s;
+}
+
+/**
  * 收集歌单的去重封面 URL（最多 4 张，用于四宫格或封套叠层）
  * @param {string} primaryCover
  * @param {any[]} songs
@@ -272,9 +285,15 @@ export function extractPreviewTracks(songs, limit = 3) {
 export function collectItemCovers(primaryCover, songs) {
   /** @type {string[]} */
   const seen = [];
+  /** @type {Set<string>} */
+  const seenKeys = new Set();
   const add = (/** @type {any} */ u) => {
     const s = String(u || '').trim();
-    if (s && !seen.includes(s) && seen.length < 4) seen.push(s);
+    if (!s || s.includes('{size}')) return;
+    const k = normalizeCoverDedupKey(s);
+    if (seenKeys.has(k) || seen.length >= 4) return;
+    seenKeys.add(k);
+    seen.push(s);
   };
   add(primaryCover);
   if (Array.isArray(songs)) {
@@ -284,6 +303,29 @@ export function collectItemCovers(primaryCover, songs) {
     }
   }
   return seen;
+}
+
+/**
+ * 仅改网易公开封面尺寸。签名、未知参数和已更小的图片按原地址请求。
+ * @param {string} url
+ * @param {number} cssPixels
+ * @param {number} dpr
+ */
+export function galleryThumbnail(url, cssPixels, dpr) {
+  const m = /^(https:\/\/p\d+\.music\.126\.net\/[\w=-]+\/\d+\.jpg)(?:\?param=(\d+)y\2)?$/.exec(url);
+  if (!m) return url;
+  const size = [160, 320, 400, 500, 640, 800].find(n => n >= cssPixels * dpr * 1.06);
+  return size && (!m[2] || Number(m[2]) > size) ? `${m[1]}?param=${size}y${size}` : url;
+}
+
+/**
+ * 预加载、拼贴和卡片共用同一 URL，避免每种用途重新下载、解码。
+ * @param {string} url
+ * @param {string} density
+ * @param {number} dpr
+ */
+export function rankGridCover(url, density, dpr) {
+  return galleryThumbnail(url, density === 'poster' ? 260 : density === 'compact' ? 160 : 200, dpr);
 }
 
 /**
@@ -1243,9 +1285,26 @@ export function lerpRgb(from, to, t) {
 const _auraAnims = new WeakMap();
 
 /**
+ * 立即取消某元素上正在运行的氛围色过渡 rAF（避免卸载或快切时孤立动画空跑）
+ * @param {HTMLElement | null | undefined} hostEl
+ */
+export function cancelAuraRgb(hostEl) {
+  if (!hostEl) return;
+  const byVar = _auraAnims.get(hostEl);
+  if (!byVar) return;
+  for (const st of byVar.values()) {
+    if (st && st.rafId && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(st.rafId);
+      st.rafId = 0;
+    }
+  }
+  byVar.clear();
+}
+
+/**
  * 平滑过渡任意容器上的 `--gal-aura-rgb` / `--detail-aura-rgb` 封面氛围色
- * （原生 CSS 无法直接 transition 未注册的 "r, g, b" 字符串变量，这里以 60fps 三次缓出插值，
- *  支持快速切卡时的中途无缝转向，并在软件渲染/减弱动效模式下自动静默直达）。
+ * （原生 CSS 无法直接 transition 未注册的 "r, g, b" 字符串变量，这里以 ~28Hz 节流三次缓出插值，
+ *  在 300Hz 高刷屏下将大面积渐变重绘削减 10 倍，同时保持丝滑混色手感）。
  *
  * @param {HTMLElement | null | undefined} hostEl
  * @param {string} cssVarName
@@ -1296,6 +1355,8 @@ export function transitionAuraRgb(hostEl, cssVarName, targetRgb, opts = {}) {
   /** @type {RgbTuple} */
   const from = [startRgb[0], startRgb[1], startRgb[2]];
   const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  let lastPaintAt = -1;
+  let lastWritten = '';
   /** @type {AuraAnimState} */
   const animState = { current: from, target: dest, rafId: 0 };
   byVar.set(cssVarName, animState);
@@ -1303,13 +1364,23 @@ export function transitionAuraRgb(hostEl, cssVarName, targetRgb, opts = {}) {
   const step = (/** @type {number} */ now) => {
     animState.rafId = 0;
     if (!hostEl.isConnected) return;
-    const elapsed = Math.max(0, (now || Date.now()) - t0);
+    const ts = now || Date.now();
+    const elapsed = Math.max(0, ts - t0);
     const p = Math.min(1, elapsed / dur);
+    if (p < 1 && lastPaintAt >= 0 && (ts - lastPaintAt) < 36) {
+      animState.rafId = requestAnimationFrame(step);
+      return;
+    }
+    lastPaintAt = ts;
     /* 三次缓出：初段响应迅速、尾段绵柔混色 */
     const eased = 1 - Math.pow(1 - p, 3);
     const cur = lerpRgb(from, dest, eased);
     animState.current = cur;
-    hostEl.style.setProperty(cssVarName, rgbTupleToCssVar(cur));
+    const cssVal = rgbTupleToCssVar(cur);
+    if (cssVal !== lastWritten) {
+      lastWritten = cssVal;
+      hostEl.style.setProperty(cssVarName, cssVal);
+    }
     if (p < 1) {
       animState.rafId = requestAnimationFrame(step);
     }
@@ -1383,6 +1454,18 @@ export function syncSegmentedThumb(groupEl, opts = {}) {
   const active = /** @type {HTMLElement | null} */ (groupEl.querySelector('.is-active, .active'));
   let thumb = /** @type {HTMLElement | null} */ (groupEl.querySelector(':scope > .pl-seg-thumb'));
   let newlyMounted = false;
+
+  /* 先完成全部布局测量，再决定是否插入 thumb 节点，彻底避免 Write-then-Read 强制同步回流 */
+  const next = (active && active.offsetWidth > 0)
+    ? {
+        left: active.offsetLeft,
+        top: active.offsetTop,
+        width: active.offsetWidth,
+        height: active.offsetHeight,
+      }
+    : null;
+  const initGroupW = !_segResizeObserved.has(groupEl) ? groupEl.offsetWidth : 0;
+
   if (!thumb) {
     thumb = document.createElement('span');
     thumb.className = 'pl-seg-thumb';
@@ -1394,7 +1477,7 @@ export function syncSegmentedThumb(groupEl, opts = {}) {
   /* 绑定一次性 ResizeObserver：仅当组宽真实变化（字体就绪/窗口缩放/文案变更）时零漂移重对齐，不打断切换动画 */
   if (!_segResizeObserved.has(groupEl) && typeof ResizeObserver === 'function') {
     _segResizeObserved.add(groupEl);
-    let lastGroupW = groupEl.offsetWidth;
+    let lastGroupW = initGroupW;
     try {
       const ro = new ResizeObserver(() => {
         if (!groupEl.isConnected) {
@@ -1410,7 +1493,7 @@ export function syncSegmentedThumb(groupEl, opts = {}) {
     } catch { /* 非浏览器环境忽略 */ }
   }
 
-  if (!active || active.offsetWidth <= 0) {
+  if (!active || !next) {
     thumb.classList.remove('is-visible');
     if (active && typeof requestAnimationFrame === 'function') {
       requestAnimationFrame(() => {
@@ -1421,13 +1504,6 @@ export function syncSegmentedThumb(groupEl, opts = {}) {
     }
     return;
   }
-
-  const next = {
-    left: active.offsetLeft,
-    top: active.offsetTop,
-    width: active.offsetWidth,
-    height: active.offsetHeight,
-  };
   let prev = _segThumbRectCache.get(groupEl) || null;
   let fromPersisted = false;
   if (!prev && opts.persistKey) {
@@ -1456,12 +1532,13 @@ export function syncSegmentedThumb(groupEl, opts = {}) {
     commit(prev);
     groupEl.classList.add('is-thumb-ready');
     thumb.classList.add('is-visible');
-    void thumb.offsetWidth;
     if (typeof requestAnimationFrame === 'function') {
       requestAnimationFrame(() => {
-        if (!thumb || !thumb.isConnected) return;
-        thumb.classList.remove('is-no-anim');
-        commit(next);
+        requestAnimationFrame(() => {
+          if (!thumb || !thumb.isConnected) return;
+          thumb.classList.remove('is-no-anim');
+          commit(next);
+        });
       });
     } else {
       thumb.classList.remove('is-no-anim');

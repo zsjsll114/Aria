@@ -10,11 +10,12 @@
 
 - 多源在线音乐搜索与播放（QQ 音乐、酷狗、网易云、酷我、聚合/咪咕兜底及本机自建服务）
 - 逐字（卡拉OK式）歌词高亮渲染，支持原词 / 翻译 / 罗马音三行布局与 RTL 适配
-- **14 种歌词可视化模式**（四大视觉家族，详见 §23）：
-  - **经典歌词**：**默认模式 Cover**（双栏/窄屏双页）、**拾光 Lyrics**（全屏逐字滚动）、**飞白 Fly-In**（巨幕海报字号逐字飞入）
-  - **空间粒子**：**云涌 WordCloud**（黄金角星轨词云与景深虚化）、**格律 Mondrian**（夜间风格派色块拼画，8 种构图）、**穿行 Dimension**（3D 粒子流体与漂浮逐字）、**棱镜 Prism**（6 家族 × 6 镜 = 36 种光学晶体切面分镜）
-  - **动态分镜**：**诗镜 Verse**（`SonnetEngine`，folia-major 移植的多镜头歌词影像）、**画册 Folio**（`astrolabe`，9 家族 × 6 镜 = 54 种破框天体海报构图）、**镜幕 FocalCut**（2.5D 建筑展墙摄影棚与光学扫字）
-  - **版画建筑**：**活字 Letterpress**（金属字盘矩阵 + 棉纸压印）、**字面 Jizura**（MIT 协议日系文字 PV 引擎，27 套版式 × 860 部件）、**琉璃龛 Vitrail**（WebGL2 3D 光学圣殿，8 种空间原型）、**版画 Tempera**（`TemperaEngine`，121 种网点印刷风镜头）
+- **统一口径（2026-12-27）**：当前仓库与发行版本为 **`v3.2.0`**（唯一来源 `server.py` 的 `SERVER_VERSION`，`scripts/sync_version.py --check` 同步 `package.json` / `tauri.conf.json` / `Cargo.toml`）；已集成 **`Aria 4.0`** 统一工作区与交互架构。
+- **4 大家族 × 23 种歌词可视化模式**（源码定义见 `web/src/config/appearanceSchema.js`，v3.2.0 发行包已全量包含）：
+  - **经典歌词（3）**：**默认模式 Cover**（双栏/窄屏双页）、**拾光 Lyrics**（全屏逐字滚动）、**飞白 Fly-In**（巨幕海报字号逐字飞入）
+  - **空间粒子（4）**：**云涌 WordCloud**（黄金角星轨词云与景深虚化）、**格律 Mondrian**（夜间风格派色块拼画）、**穿行 Dimension**（3D 粒子流体与漂浮逐字）、**棱镜 Prism**（光学晶体切面分镜）
+  - **动态分镜（4）**：**诗镜 Verse**（`SonnetEngine`，folia-major 移植的多镜头歌词影像）、**画册 Folio**（`astrolabe`，破框天体海报构图）、**镜幕 FocalCut**（2.5D 建筑展墙摄影棚与光学扫字）、**机械诗 Automaton**（齿轮与翻字牌动效）
+  - **版画建筑（12）**：**活字 Letterpress**（金属字盘矩阵 + 棉纸压印）、**字面 Jizura**（MIT 协议日系文字 PV 引擎）、**琉璃龛 Vitrail**（WebGL2 3D 光学圣殿）、**版画 Tempera**（`TemperaEngine`，网点印刷风镜头）、**浮墨 Sumi**（竖排水墨山水）、**织声 Weave**（针脚织物书写）、**走马影 Shadowplay**（皮影灯戏舞台）、**折行 Linebreak**（长句折纸排印）、**回声地图 Echo Map**（重唱地标地图）、**雾窗 Mist**（雨夜雾窗文字）、**箱庭 Hakoniwa**（微缩场景歌词舞台）、**方庭 Voxelium**（体素空间与电影字幕）
   - **已退役 / 移除模式**：长卷 Scroll（2026-10-05 删除）、霓虹 Neon（2026-10-11 退役）、黑胶 Vinyl（v3.0 移除，原规范存档于 `docs/歌词模式视觉规范.md`）
 - 手机遥控器（`--lan` 模式下手机浏览器访问 `/remote.html`，经 `/api/remote/*` 总线远程控制播放）
 - 听歌识曲（Node sidecar 调用 Shazam 指纹识别；Shazam 失败时回退到 Vosk 语音转写 + 歌词反查）
@@ -22,9 +23,10 @@
 - AI 情绪分析（Gemini 或 OpenAI 兼容接口，分析歌词情绪 → 生成主题色 / 驱动视觉模式情绪配色与构图）
 - 桌面歌词悬浮窗（透明、可自由拖动、可锁定穿透、`BroadcastChannel` + 同源存储同步与逐字本地插值）
 - 收藏 / 歌单 / 歌单导入（网易云、QQ、酷狗） / 智能歌单 / 歌手主页 / 声音手账与听歌统计 / 跟随模式的歌词海报 / MV 背景与 Anime4K 超分
-- 10 段音频均衡器（AutoEQ PEQ 导入 / 分享码）、空间音频（HRTF）/ 虚拟声场、WASAPI 独占输出（桌面版）、Automix 智能过渡、倍速（变速不变调）、下载与无缝淡入淡出
+- 10 段音频均衡器（AutoEQ PEQ 导入 / 分享码）、空间音频（HRTF）/ 虚拟声场、**歌曲音量平衡**（`appSettings.audio.loudnessNorm` + `loudnessStrength`）、对数音量曲线（`DB_MIN = -30`）、WASAPI 独占输出（桌面版 `aria-audio`）、Automix 智能过渡、倍速（变速不变调）、下载与无缝淡入淡出
+- **应用内更新与按需组件**：`/api/update/*` 支持国内镜像断点续传下载安装包与**应用内更新日志弹窗**（`.aria-changelog-dialog`）；`/api/addons/*` 管理按需扩展与 AI 模型包；`/api/mods/*` 提供零服务器模组市场
 
-**部署形态**：Web 前端（ES Module 分片架构）+ Python 本地后端（单文件 `server.py`，纯标准库）+ Node 识曲 sidecar + Tauri v2 桌面壳（自动拉起上述两个 sidecar）。
+**部署形态**：Web 前端（ES Module 分片架构）+ Python 本地后端（`server.py` + `backend/` 纯标准库包）+ 按需拉起的 Node 识曲（`18089`）/ AI 音频（`18090`）sidecar + Tauri v2 桌面壳（动态端口选择、内置 `aria-audio` 原生引擎、`opener:default` 外链放行）。
 
 ---
 
@@ -32,14 +34,15 @@
 
 | 层 | 技术 | 说明 |
 |---|---|---|
-| 桌面壳 | Tauri v2（Rust + WebView2） | `src-tauri/`，打包桌面版（Electron / pywebview 旧壳已删除） |
-| 前端 | 原生 HTML / CSS / JS（ES Module） | `web/`，无前端框架，分片式全局脚本架构 |
-| 歌词分词 | segmentit（中文）、kuromoji.js（日文） | CDN 引入 |
-| 后端主服务 | Python 3 纯标准库 `http.server` | `server.py`，端口 8001 |
-| 识曲服务 | Node.js `http` + shazamio-core + ffmpeg | `scripts/shazam-server.mjs`，端口 18089 |
-| AI 分析 | Gemini API（OpenAI 兼容代理转发） | `web/src/services/aiClient.js` |
-| 数据持久化 | localStorage / IndexedDB / 服务端文件缓存 | 配置、收藏、歌单、AI 缓存、字体、音频缓存 |
-| 语音转写 | Vosk（本地模型，系统 Python） | `models/vosk-model-small-cn-0.22/` |
+| 桌面壳 | Tauri v2（Rust + WebView2） | `src-tauri/`（含 `server_port.rs` 动态端口、`native_audio.rs`、`aria-audio` crate；`app-local` / `server-remote` 放行 `opener:default`） |
+| 前端 | 原生 HTML / CSS / JS（ES Module） | `web/`，无前端框架，107 个 `app/*.js` 分片 + 58 个 `styles/*.css` |
+| 歌词分词 | segmentit（中文）、kuromoji.js（日文） | 延迟按需加载（启动期零词典下载） |
+| 后端主服务 | Python 3 纯标准库 `http.server` | `server.py` + `backend/{audio,http,resolver,updater}/`，默认 `127.0.0.1:8001`（冲突顺延） |
+| 识曲服务 | Node.js `http` + shazamio-core + ffmpeg | `scripts/shazam-server.mjs`，端口 `18089`（按需启动） |
+| AI 音频服务 | Python/GPU 工作进程 | `scripts/ai_audio_worker.py`，端口 `18090`（按需启动，分轨/对齐） |
+| AI 分析 | Gemini API / OpenAI 兼容接口 | `web/src/services/aiClient.js`（浏览器页面须走 `localhost` 以匹配 Origin 白名单） |
+| 数据持久化 | localStorage / IndexedDB / 服务端文件缓存 | 配置、收藏、歌单、AI 缓存、字体、音频缓存、模组状态 |
+| 语音转写 | Vosk（本地模型，系统 Python） | `models/vosk-model-small-cn-0.22/`（可选） |
 
 ---
 
@@ -47,12 +50,17 @@
 
 ```
 歌词播放器/
-├── server.py                    # ★ 后端主服务（CORS 代理 + 音频流代理 + 全部 API；SERVER_VERSION 为全仓版本号唯一来源）
-├── qq_resolver.py               # QQ 音乐多源解析池（Tier A~D 竞速/降级 + 防试听校验）
+├── server.py                    # ★ 后端主入口（纯标准库；默认 127.0.0.1:8001 冲突顺延；SERVER_VERSION 为全仓版本号唯一来源）
+├── backend/                     # ★ 纯标准库拆分包：audio/{meta,range}.py · http/{static_files,validation}.py · resolver/{migu,qq_qrc_client,rankings}.py · updater/{helpers,release}.py
+├── qq_resolver.py / qq_qrc.py   # QQ 音乐多源解析池 & QRC 逐字解密
 ├── agg_resolver.py              # 聚合跨源兜底（gdstudio：酷我→网易） + 酷我独立源
 ├── local_music_server.py        # 本地音乐扫描 / 音频缓存 / 用户配置 / 字体 / 识曲缓存
 ├── selfhost_service.py          # 自建服务三平台副进程托管（酷狗/QQ/网易云，3100/3200/3201 端口，NODE_OPTIONS 注入 vendor-loopback-guard 收口只绑回环）
-├── remote_bus.py                # 手机遥控器总线（/api/remote/*）
+├── extra_sources.py             # 全 11 平台扩展音源注册表（按需副进程/直连；含默认关闭的 qishui :3203）
+├── mods_manager.py              # 零服务器模组市场与本地模组管理器（/api/mods/*）
+├── addons_manager.py            # 按需扩展与 AI 模型包管理器（/api/addons/*）
+├── remote_bus.py / room_bus.py  # 手机遥控器总线（/api/remote/*） & 一起听房间总线（/api/room/*）
+├── port_utils.py                # 动态端口探测与顺延工具（与 src-tauri/src/server_port.rs 对齐）
 ├── scripts/
 │   ├── shazam-server.mjs        # ★ Node 识曲 sidecar（18089：/health /proxy /recognize）
 │   ├── sidecar-bindings.js      # 端口等约定
@@ -81,22 +89,22 @@
 │   ├── remote.html              # 手机遥控器页面（--lan 模式下供手机访问）
 │   ├── version.json / build_info.json  # 构建版本信息（运行时生成，不入库）
 │   └── src/
-│       ├── app/                 # 89 个分片与扩展模块（000~999、selfhost-*）+ index.js 加载器
-│       ├── core/                # 音频/歌词/主题/预览/AI/峰值检测/均衡器/automix/PV/隧道/视觉引擎
+│       ├── app/                 # 107 个分片与扩展模块（000~999、selfhost-*）+ index.js 加载器
+│       ├── core/                # 音频/歌词/主题/预览/AI/均衡器/automix/modRuntime/workspaceRouter/PV/隧道/视觉引擎
 │       ├── core/pvEngine/       # ★ PV 模式（PVEngine + PVLyricLayout + PVCamera + WordSegmenter 等）
 │       ├── core/pvEngine_backup/# PV 引擎旧版备份（已不再使用，勿删，可对照回滚）
 │       ├── core/tunnelEngine/   # ★ 流光隧道/格律（TunnelEngine 主时间线 + Director + Camera + DepthStack + Animations + AILyricSegmenter + mondrianTemplates）
-│       ├── core/visualizers/    # 可视化引擎：VisualizerBase + VisualizerManager + dimension/ + sonnet/(诗镜) + tempera/(版画) + astrolabe/(画册) + prism/(棱镜) + vitrail/(琉璃龛) + focalcut/(镜幕) + jizura/(字面) + Letterpress
-│       ├── ui/                  # 声明式设置与浮层原语（settingsRenderer / settingsPrimitives / overlay / static-overlays）
-│       ├── vendor/              # 前端三方库：jizura/engine/(39模块) / segmentit / kuromoji
+│       ├── core/visualizers/    # 视觉器矩阵：VisualizerBase + VisualizerManager + dimension/ + sonnet/(诗镜) + tempera/(版画) + astrolabe/(画册) + prism/(棱镜) + vitrail/(琉璃龛) + focalcut/(镜幕) + jizura/(字面) + shadowplay/(走马影) + voxelium/(方庭) + hakoniwa/(箱庭) + mistData/(雾窗) + weave*(织声) + linebreak*(折行) + Letterpress
+│       ├── ui/                  # 声明式设置与浮层原语（settingsRenderer / settingsPrimitives / overlay / modeTransition / sharedTransition）
+│       ├── vendor/              # 前端三方库：three / jizura/engine/ / segmentit / kuromoji
 │       ├── services/            # API、AI、歌手主页、MV/超分、本地音乐、收藏/歌单/字体、歌词匹配等
 │       ├── parsers/             # LRC/YRC/罗马音/KRC/增强LRC/多源合并
 │       ├── infrastructure/      # dom / eventBus / state（状态单一来源）/ globalBridge（globalThis 桥接过渡层）
-│       ├── config/              # constants / defaults / performance / settingsNav / settingsSchema / appearanceSchema / themePalette
-│       ├── utils/               # colorUtils / formatters / colorMix / fontStacks / motion / numberStepper / lyrics/
+│       ├── config/              # constants / defaults / performance / settingsNav(3×9) / settingsSchema / appearanceSchema(4×23) / themePalette
+│       ├── utils/               # colorUtils / formatters / colorMix / fontStacks / motion / volumeCurve / recencyWeight / numberStepper / lyrics/
 │       ├── font/                # 内置自定义字体文件（.ttf / .woff2）
-│       ├── img/                 # 内置占位封面与音源图标
-│       └── styles/              # 全套 CSS（含 tokens / motion / appearance / vitrail / prism / astrolabe / focalcut 等）
+│       ├── img/                 # 内置占位封面、音源图标与模式预览图
+│       └── styles/              # 58 个 CSS 样式表（含 tokens / motion / aria4-shell / appearance / vitrail / prism / astrolabe / focalcut / hakoniwa / voxelium / shadowplay / mist / weave / linebreak / echomap 等）
 ├── cache/                       # 运行时生成：audio/*.mp3(.tmp/.meta/.ok)、recognize/
 ├── local_music/                 # 本地结构化音乐库（每曲一个文件夹）
 ├── scripts/                     # 打包前准备与 CI 门禁：setup-vendors / shazam-server / vendor-loopback-guard / port-jizura / sync_version / audits/*
@@ -119,12 +127,11 @@
                 │ 前端由 server.exe 提供（exe 不内嵌） │ WebView / 浏览器
 ┌───────────────▼──────────────────────────────────▼─────────────┐
 │  Web 前端 (web/)                                               │
-│  index.html → src/app/index.js → 顺序 import 89 个文件         │
-│  ✦ app/ 分片 000-310+999 & selfhost-*: 业务编排与交互           │
-│  ✦ config/ + ui/: 声明式 13 栏设置与「视觉工坊」(4 家族×14 模式)│
+│  index.html → src/app/index.js → 顺序 import 107 个文件        │
+│  ✦ app/ 分片 000-339+999 & selfhost-*: 业务编排与工作区交互     │
+│  ✦ config/ + ui/: 声明式 3×9 设置、一级「视觉工坊」(4 家族×23 模式)│
 │  ✦ core/: lyricEngine / themeEngine / previewEngine / automix   │
-│          / pvEngine / tunnelEngine / visualizers(sonnet/tempera│
-│            /astrolabe/prism/vitrail/focalcut/jizura) / aiAnalyzer│
+│          / modRuntime / workspaceRouter / pvEngine / visualizers│
 │  ✦ services/ & parsers/: musicApi / aiClient / artistApi / 解析 │
 │  lyrics.html（desktop_lyrics 窗口，BroadcastChannel +           │
 │  localStorage 同源同步，rAF 本地逐字插值渲染）                  │
@@ -149,7 +156,7 @@
 **运行路径**：
 1. Tauri 启动 → Rust `lib.rs` 直接 `spawn` `python server.py` 与 `node scripts/shazam-server.mjs`（不依赖 `cmd &&`）。
 2. WebView 加载 `web/index.html`。
-3. 主界面为单 `module script`（`src/app/index.js`），按编号顺序 import `web/src/app/` 下的全部分片模块（当前共 89 个文件），配合 `core/`、`config/`、`ui/`、`services/`、`parsers/`、`infrastructure/`、`utils/` 组成 353 个可达/受控模块图。
+3. 主界面为单 `module script`（`src/app/index.js`），按编号顺序 import `web/src/app/` 下的全部分片模块（当前共 **107** 个文件），配合 `core/`、`config/`、`ui/`、`services/`、`parsers/`、`infrastructure/`、`utils/` 组成 **571** 个模块图（2026-12-26 实测：可达 556 / 不可达 15）。
 4. 前端所有跨域请求（搜索/取链/歌词/CDN 封面）优先走同源 `server.py` 的 `/proxy` 与各 `/api/*`，避免跨域。
 
 ---
@@ -258,7 +265,7 @@
 ### 6.1 入口与分片加载机制
 
 - `web/index.html` 仅引入一个 ES Module：`<script type="module" src="./src/app/index.js">`（中文/日文分词库 `segmentit` / `kuromoji` 由 `index.html` 的按需加载器 `window.__ensureSegLibs()` 在闲时或实际分词时异步注入，不阻塞首屏；参见 `AGENTS.md` 约束 13）。
-- `web/src/app/index.js` 按**求值顺序** `import` `web/src/app/` 下的 89 个模块文件（`000-tooltip.js` ~ `310-media-session.js` → `selfhost-*` → `999-global-audit.js`）。分片间通过 ES module 显式 `import` 共享函数（如 `245-playlist-manager.js` import 20/120/135；`95-track-loading.js` import 20/30/40/65/70/85/120/135/155/180 等），并共用 `globalThis` 上的全局状态（由 `infrastructure/state.js` 单一来源 + `globalBridge.js` 访问器桥接收口中，见 §22）。
+- `web/src/app/index.js` 按**求值顺序** `import` `web/src/app/` 下的 **107** 个模块文件（`000-tooltip.js` ~ `339-unified-search.js` → `selfhost-*` → `999-global-audit.js`）。分片间通过 ES module 显式 `import` 共享函数（如 `245-playlist-manager.js` import 20/120/135；`95-track-loading.js` import 20/30/40/65/70/85/120/135/155/180 等），并共用 `globalThis` 上的全局状态（由 `infrastructure/state.js` 单一来源 + `globalBridge.js` 访问器桥接收口中，见 §22）。
 - **防缓存**：分片 import 语句不再带 `?v=`；统一依赖服务端对 js/css/html/json/svg/mjs 强制 `Cache-Control: no-cache`（见 5.1 `_serve_file_with_range`），个别资源仍保留手动版本串（如 `pv-tunnel.css?v=tunnel_fix_2`、`/icons/icon.png?v=aria1`）。
 - 每个分片头部注明"由 `split_app.js` 从原 `web/src/app.js` 拆分，来源区间 X-Y 行"。
 - `web/src/app.js` 原保留作为拆分参照源，已于 2026-09 删除（分片拆分完成、无代码引用）；头部注释中的历史行号仅供溯源。
@@ -319,7 +326,7 @@
 | `201-settings-ai.js` | AI 设置面板（全项目最大单文件，~2400 行）：Key/反代/隐私确认/状态面板，全量 i18n | — |
 | `999-global-audit.js` | 全局审计收尾分片（globalThis 键登记核查） | — |
 
-> 上表为核心分片节选（全量 89 个模块按加载顺序见 `app/index.js`）。v3 后期新增分片多以职责命名并配合 `core/` 纯逻辑模块解耦（如 `256-listen-stats`、`297-artist-page`、`304-lyric-poster`、`308/309-jizura-*`、`103-mv-upscale` 等）；早期分片间存在 `135↔130↔120↔150` 循环依赖环（靠 `typeof` 探测 + 惰性调用装配，重构路线见 `docs/模块化重构方案.md`）。
+> 上表为核心分片节选（全量 **107** 个模块按加载顺序见 `app/index.js`）。Aria 4.0 阶段新增分片按职责命名（如 `315-workspace-hub`、`320-roaming-mode`、`325-hot-playlists`、`326-sources-manager`、`327-mod-marketplace`、`328-mv-exporter`、`329-lyric-notes`、`330-listen-together`、`331-addons-manager`、`335-stage-control-panel`、`336-visual-studio`、`337-home-workspace`、`338-local-library`、`339-unified-search`）；早期分片间存在 `135↔130↔120↔150` 循环依赖环（靠 `typeof` 探测 + `Aria.*` 惰性调用装配，重构路线见 `docs/模块化重构方案.md`）。
 
 > 注意：`250-desktop-lyrics.js` 是桌面歌词**主界面侧**的控制器；歌词渲染本体在 `lyrics.html`。
 
@@ -518,7 +525,7 @@ server.py ──→ local_music_server（本地库/缓存/配置）
 ### 前端核心依赖链
 ```
 index.html
-  └→ src/app/index.js（按序 import 89 个 app 模块文件）
+  └→ src/app/index.js（按序 import 107 个 app 模块文件）
         ├→ 000-tooltip（全局 tooltip，无依赖）
         ├→ 10-config-state ←── 全局状态
         ├→ 20-lyrics-render → audio 元素
@@ -1050,12 +1057,12 @@ ecordPlayStats 每次上报即落盘（此前 <30s 不保存导致近7日/累计
 
 ### 22.1 工程治理（门禁化）
 
-- **状态单一来源**：`infrastructure/state.js` 成为全局状态唯一存储；`infrastructure/globalBridge.js` 把 59 个历史 `globalThis` 键降级为 state 的读写访问器；`core/globalRegistry.js` 做全局键登记审计。ESLint 门禁 B（`no-restricted-syntax` 棘轮）封死 `globalThis.x = ...` 新增（2026-09-25 已存在的 30 个分片进白名单，只减不增）。
-- **影子层封存**：4 个「从入口不可达」的影子模块（`core/audioPlayer.js`、`services/favoritesService.js`、`services/playlistService.js`、`services/fontService.js`）用 `no-restricted-imports` 门禁 A 禁止 import，配套复扫工具 `scripts/audits/module-reachability.mjs`。全仓不可达即这 4 个（2026-10-11 实测 306 模块 / 不可达 4；2026-11-21 v3.0.0 实测 353 模块 / 不可达 4）。
+- **状态单一来源**：`infrastructure/state.js` 成为全局状态唯一存储；`infrastructure/globalBridge.js` 把 59 个历史 `globalThis` 键降级为 state 的读写访问器；`core/globalRegistry.js` 做全局键登记审计。ESLint 门禁 B（`no-restricted-syntax` 棘轮）封死 `globalThis.x = ...` 新增（白名单分片只减不增；2026-09-25 初版 30 个，2026-12-27 实测 28 个，以 `eslint.config.mjs` 名单为准）。
+- **影子层封存 + core 层接管**：影子模块以分片活实现为准逐个抽取接管，`no-restricted-imports` 门禁 A 只封禁仍未接管的影子模块。截至 2026-12-27，门禁 A 名单仅剩 `core/audioPlayer.js`（已判定不做机械接管）；`services/{favoritesService,playlistService,fontService}.js` 已于 2026-12-10 从活实现抽取并接入分片。复扫以 `node scripts/audits/module-reachability.mjs` 实时输出为准（2026-12-27 实测 589 模块 / 入口 1 / 可达 572 / 不可达 17，其余不可达项主要为冻结的 `themeEngine` 与开发/重接中的 `pvEngine` 等模块）。
 - **HTML 转义门禁**：自定义 ESLint 规则 `aria/no-unescaped-html`（error 级），模板插值必须走 `esc()`（`utils/formatters.js` 唯一转义入口），配套规则测试。
 - **catch 收口**：`no-empty` 收紧到 error（`allowEmptyCatch:false`），129 处静默 catch 全部改 `logCatch(tag, e)`（`services/log.js` 为全库唯一 console 出口，400 条有界环形缓冲 + 5s 去重）。
-- **测试登记门禁**：`scripts/audits/test-registry.mjs` 强制每个 `tests/**/test_*` 文件在 ci.yml 跑到（历史上真漏过 15 个）。另有 motion / i18n / resolve-instrumentation 三道棘轮。
-- **CI**：lint（ESLint）+ pv-regression（6 Python unittest、37 node 单测、21 个 Playwright E2E、4 道棘轮门禁）。
+- **测试登记门禁**：`scripts/audits/test-registry.mjs --check` 强制每个 `tests/**/test_*` 文件在 ci.yml 跑到（2026-12-26 实测 **211 个测试文件 / 未登记 0 / 空转 0 / 豁免 1**）。另有 motion / i18n（基线 13 / 新增 0）/ resolve-instrumentation / settings-contract（12/12）/ localhost-origin / tsc-ratchet / globals-dts 等门禁。
+- **CI**：`lint`（ESLint）+ `pv-regression`（**18** 个 Python `unittest` 模块、全量 JS 单测、Playwright E2E 与全部棘轮门禁）+ `rust-audio-test`（`windows-latest` `cargo test --lib`）。
 
 ### 22.2 三个新视觉引擎（2026-10-01 工作区，folia-major 移植线）
 
@@ -1182,12 +1189,60 @@ ecordPlayStats 每次上报即落盘（此前 <30s 不保存导致近7日/累计
 
 ---
 
-## 23. v3.0.0 里程碑（2026-10 ~ 11）：14 种视觉模式、视觉工坊、毛玻璃与帧率/后台恢复架构
+## 23. v3.0.0 里程碑（2026-10 ~ 11，历史快照）：14 种视觉模式、视觉工坊、毛玻璃与帧率/后台恢复架构
+
+> 说明：以下为 v3.0.0 历史里程碑记录；当前仓库已演进至 **`v3.2.0`** / **Aria 4.0 工作区架构线（4 大家族 × 23 种模式、3 大组 × 9 页设置）**，最新架构见 §24–§25。
 
 - **14 种视觉模式体系（4 大家族 × 14 模式）**：
   - 经典歌词（`cover` / `lyrics` / `flyin`）、空间粒子（`wordcloud` / `tunnel` 格律·Mondrian / `dimension` / `prism` 棱镜）、动态分镜（`pv` 诗镜·Verse / `astrolabe` 画册·Folio / `focalcut` 镜幕）、版画建筑（`letterpress` 活字 / `jizura` 字面 / `vitrail` 琉璃龛 / `tempera` 版画）。
   - 下线/移除：`scroll`（2026-10-05 删除）、`neon`（2026-10-11 退役）、`vinyl` 黑胶（v3.0 移除）。
-- **声明式设置页与「视觉工坊」**：`web/src/config/{settingsNav,settingsSchema,appearanceSchema}.js` + `web/src/ui/{settingsRenderer,settingsPrimitives}.js` 收口 13 个设置分页、mode 宫格选择器与三层参数（`core` / `advanced` / `override`）。
+- **声明式设置页与「视觉工坊」**：`web/src/config/{settingsNav,settingsSchema,appearanceSchema}.js` + `web/src/ui/{settingsRenderer,settingsPrimitives}.js` 收口 13 个设置分页（v3.1.0 / Aria 4.0 中精简为 3 大组 × 9 页）、mode 宫格选择器与三层参数（`core` / `advanced` / `override`）。
 - **统一毛玻璃与渲染预算**：剥离 Chromium 嵌套 Backdrop Root，顶栏 / 底栏 / 视觉工坊浮层 / 下拉菜单使用一致毛玻璃参数，软件渲染/低性能档统一走 `#ariaRoot` 特异性锚点降级。
 - **帧率与后台恢复重构**：取消 60fps `:root` CSS 变量整页样式重算；全屏模式下停止隐藏的 150% 模糊背景层无效绘制；引入单 rAF 时钟锁相驱动并恢复 `sonnet` 连续追踪跟拍与零模糊 empty FBO 跳过；桌面歌词迁入 `BroadcastChannel` 零阻塞推送；修复后台切回前台后飞入字号塌缩、活字字盘自适应缩放与歌词索引自愈。
 - **音源与功能收口**：自建服务收敛至 QQ / 酷狗 / 网易云三平台（移除 `qishui` / 3300 端口）并支持设置页上游参数自定义；新增歌词海报、声音手账 / 听歌统计、歌手主页、MV 背景与 Anime4K 实时超分、`tsc` 类型检查全仓 P0–P6（基线 0）。
+
+---
+
+## 24. v3.1.0 与 Aria 4.0 工作区线（2026-11 ~ 12）：统一工作区、23 种模式、后端拆分与体验收口
+
+### 24.1 Aria 4.0 三空间信息架构与新分片
+- **统一工作区壳层**（`315-workspace-hub.js` + `styles/aria4-shell.css` + `styles/workspace-hub.css`）：常驻左侧导航、贴底通栏 ↔ 悬浮底栏丝滑变形过渡（独立透明阴影代理层交叉淡变，避免圆角/阴影跳变）、底栏单行歌词 `#ariaWsNowLyric` 垂直交叉滑动（`ariaWsLyricOut` + `ariaWsLyricIn`）。
+- **核心新工作区**：
+  - `337-home-workspace.js`：首页唱片架（最近播放、推荐权重降重 `utils/recencyWeight.js`、直接进入歌单后返回首页上下文）；
+  - `338-local-library.js`：独立本地曲库（列表 / 专辑 / 歌手 / 文件夹）；
+  - `339-unified-search.js`：统一搜索分类栏、最佳匹配卡与本地结果；
+  - `335-stage-control-panel.js`：播放页右侧 6 页签统一控制面板（样式 / 队列 / 歌词 / 声音 / 详情 / 设备），M3E 浅深色适配与滑块/分段按钮对齐；
+  - `336-visual-studio.js`：左侧栏唯一统一「视觉工坊」一级工作区（与设置共享 `#appearancePanel` 与 `previewEngineInstance`，防关闭设置误杀工坊预览），分段标签复用 `.source-toggle` + `.aria-seg-thumb`，补齐预览播放波形进度条。
+- **扩展生态与社交能力**：`326-sources-manager.js`（11 平台按需音源中心）、`327-mod-marketplace.js`（零服务器模组市场）、`328-mv-exporter.js`（高潮 30 秒 MV 导出）、`329-lyric-notes.js`（歌词批注手账）、`330-listen-together.js`（一起听共振空间）、`331-addons-manager.js`（按需扩展包、应用内更新、更新日志弹窗与 Windows 全局热键）。
+- **设置导航精简**：`settingsNav.js` 从 13 页收敛为 **3 大组 × 9 页**（外观与界面 / 背景与 MV / 歌词与字体 / 播放体验 / 声音与设备 / 音源与服务 / AI 情绪分析 / 性能与存储 / 快捷键与关于）。
+
+### 24.2 视觉模式扩至 4 大家族 × 23 种模式
+- 在 v3.0 14 模式基础上新增 9 种：`automaton`（机械诗）、`sumi`（浮墨）、`weave`（织声）、`shadowplay`（走马影）、`linebreak`（折行）、`echomap`（回声地图）、`mist`（雾窗）、`hakoniwa`（箱庭）、`voxelium`（方庭）。
+- 完整 4 大家族分布：**经典歌词 3** / **空间粒子 4** / **动态分镜 4** / **版画建筑 12**（以 `web/src/config/appearanceSchema.js` 为唯一事实源）。
+- 官方外观模组统一名称：`Aria 原生液态玻璃`（`aria-original-ui`）、`Material 3 Expressive`（简称 M3E，`google-material-ui`）、`iOS 26 Liquid Glass`（`ios26-liquid-glass`）；`modRuntime.js` 同模组重载改为原地复用 `<style data-aria-mod>` 与变量增量更新，避免切歌/切色全树 `@property` 重算掉帧。
+
+### 24.3 后端拆分、动态端口与可靠性
+- **`backend/` 纯标准库子包**：`audio/{meta,range}.py`、`http/{static_files,validation}.py`、`resolver/{migu,qq_qrc_client,rankings}.py`、`updater/{helpers,release}.py`，配合根目录 `server.py`、`addons_manager.py`、`mods_manager.py`、`extra_sources.py`、`room_bus.py`、`port_utils.py`。
+- **动态端口**：`src-tauri/src/server_port.rs` 与 `port_utils.py` 默认选 `8001`，冲突自动顺延并通过 `ARIA_PORT` 传递子进程；页面 URL 仍强制 `localhost`（`localhost-origin.mjs` 门禁）。
+- **新增 API 域**：`/api/update/{check,status,download,cancel,launch}`、`/api/addons/*`、`/api/mods/*`、`/api/room/*`、`/api/sources/*`、`/api/ai-audio/*`、`/api/local-music/{poll-external,open-external,external-file}`、`/api/cover`。
+- **CI 补齐**：`.github/workflows/ci.yml` 包含 `lint`、`pv-regression`（18 个 Python `unittest`、全量 JS 单测、Playwright E2E 与全部棘轮）与 `rust-audio-test`；`test-registry.mjs --check` 实测 211 / 未登记 0 / 空转 0 / 豁免 1。
+
+### 24.4 音频体验、情感词、外链与更新日志弹窗（2026-12）
+- **音量曲线与歌曲音量平衡**：`utils/volumeCurve.js` 调整 `DB_MIN` `-60 → -30`（解决 40% 以下几乎无声），拖拽音量条改用 `is-dragging` 禁过渡并延后落盘消除卡顿；`core/equalizer.js` 接入 `appSettings.audio.loudnessNorm` + `loudnessStrength`（`gentle` / `normal` / `strong`）压缩器响度归一化。
+- **情感词发光与性能**：修复浅色模式下 `.word.word-emotion > .word-highlight` 与 `.lrc-emotion-word` 被 `filter: none !important` 清掉的问题，改为双层情感色 `drop-shadow` + 浅色柔光；`96-automix.js` 改为直写 `.cover-area`（30fps 节流）替代每帧写 `<html>` 继承变量；`100-cover-background.js` 离屏预烘焙降为 `128×128`（低配 `96×96`）。
+- **应用内更新卡片与更新日志弹窗**：`331-addons-manager.js` 统一使用 `.setting-btn` 与对称 `.aria-meta-group` 布局（修复底部圆角不同心与未定义 `.settings-action-btn` 退化为原生控件的问题）；「查看更新日志」改为复用 `.aria-dialog-overlay` + `openOverlay` 的应用内 Markdown 弹窗（`.aria-changelog-dialog`，支持 `Esc` / 遮罩关闭与「在浏览器中打开」）。
+- **系统浏览器外链修复**：`src-tauri/tauri.conf.json` 的 `app-local` 与 `server-remote` capabilities 补齐 `"opener:default"`（放行 `http:` / `https:` / `mailto:` / `tel:`）；`200-settings-panel.js` 加固 `openExternalUrl()`（协议白名单 + `opener.openUrl` → `shell.open` → `window.open` → 复制链接提示兜底 + 全局委托），`335-stage-control-panel.js` 同步改用 `Aria.openExternalUrl()`。
+
+---
+
+## 25. v3.2.0 正式版收口（2026-12-27）：桌面窗口/歌词重写、队列指针拖拽、窄窗与门禁清零
+
+- **版本同步**：`server.py` `SERVER_VERSION` 升至 **`3.2.0`**，同步 `package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`、`web/src/config/settingsSchema.js`；`v3.2.0` 发行包全量包含 4 大家族 × 23 种模式。
+- **桌面歌词与小组件稳定性**（`src-tauri/src/lib.rs`）：新增 `shared_browser_args(&app)`（统一复用主窗口 `additional_browser_args`，根治 WebView2 `ERROR_INVALID_STATE` 与 `already exists`）、`finalize_overlay_window` 与 `probe_existing_overlay`（销毁失效僵尸句柄）。Rust 单测 `src-tauri` **26/26**、`aria-audio` **89/89** 全绿。
+- **桌面歌词连续单调时钟与防闪烁**（`web/src/app/250-desktop-lyrics.js` + `web/lyrics.html`）：主窗口播放期上报高精度 `audio.currentTime * 1000`、`rate` 与 `sentAt`（100ms 间隔）；歌词窗口改用连续单调本地时钟（PLL 漂移纠偏、连续播放期间禁回退、0.05% 精度）、`will-change: clip-path` 独立合成层、首帧同步裁剪初始化（消除换行 1 帧全亮闪烁）与样式缓存。Playwright 实测单调推进 `[89.95 → 78.85 → 67.75 → 59.4 → 48.3 → 37.2]`、乱序包零回退、零 `pageerror`。
+- **工作区与播放交互精修**：
+  - 顶栏按钮收口锁定为 `desktopLyricsBtn` + `openViewModeBtn`，移除冗余「自定义工具栏」UI；
+  - 右侧舞台控制面板队列改用 Pointer Events 拖拽（`setPointerCapture` + 边缘自动滚动 + 移除 `content-visibility: auto`）；
+  - 修复窄窗（`680×900`）对称居中与 M3E 布局塌缩；
+  - 歌词手动滚动自动解除模糊/淡化/边缘遮罩（`@property --lyric-edge-alpha`）并交接精灵缓存，悬停恢复非线性缓动过渡。
+- **全量 CI 门禁清零**：修复 `core/shapeField.js` 裸 `globalThis` 写入（迁为模块私有变量）、补齐 `director/llmClient.js` 与 `director/profiles.js` 12 条 `STATIC_PHRASE_MAP` 译文、补全 `equalizer.js` / `playlistGallery.js` / `zipStore.js` / `playlistDetailShell.js` JSDoc 与类型守卫（`tsconfig.json` 排除纯画布渲染模块 `activeLineSprite.js` / `flyinLayout.js` / `flyinBackdropCanvas.js`）、壳层非白名单缓动曲线与冗余 `will-change` 清零。实测 ESLint `0 error`、TSC 棘轮 `0/0`、Motion `0/0/0/4`、i18n `13/13`、Python `221/221`、test-registry `216/0/0/1`、settings-contract `12/12`、localhost-origin `0`。

@@ -57,6 +57,7 @@ const TAG = 'modsApi';
  * @property {boolean} [safeMode]
  * @property {Array<{ id: string, name: string, tokens: Record<string, string>, window: Record<string, any>, css: string }>} appearanceMods
  * @property {Array<{ id: string, name: string, author: string, modeId: string, title: string, desc: string, previewGradient: string, entryHtml: string, settingsSchema: ModSchemaField[], settings: Record<string, any> }>} visualizers
+ * @property {Array<{ id: string, name: string, author: string, modeId: string, builtinMode: string, title: string, desc: string, enabled: boolean }>} [builtinVisualizers]
  * @property {Array<{ id: string, name: string, rawThemeMod: Record<string, any> }>} recipes
  */
 
@@ -119,6 +120,7 @@ export async function fetchActiveModBundle() {
         safeMode: Boolean(r.safeMode),
         appearanceMods: Array.isArray(r.appearanceMods) ? r.appearanceMods : [],
         visualizers: Array.isArray(r.visualizers) ? r.visualizers : [],
+        builtinVisualizers: Array.isArray(r.builtinVisualizers) ? r.builtinVisualizers : [],
         recipes: Array.isArray(r.recipes) ? r.recipes : [],
     };
 }
@@ -130,6 +132,7 @@ export async function fetchModCatalog(force = false) {
     return {
         ok: Boolean(r.ok),
         mods: Array.isArray(r.mods) ? /** @type {ModSummary[]} */ (r.mods) : [],
+        awesome: Array.isArray(r.awesome) ? r.awesome : [],
         registries: Array.isArray(r.registries) ? r.registries : [],
         err: String(r.err || ''),
     };

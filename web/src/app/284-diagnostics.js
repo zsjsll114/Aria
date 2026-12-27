@@ -41,7 +41,7 @@ import { getActiveAudio } from '../core/dualDeck.js';
    translatePhrase() 非英文模式原样返回，所以 tx() 只是个别名，读起来顺一点。 */
 const tx = translatePhrase;
 
-/* 自建 vendor 副进程端口：/api/selfhost/status 不带 port 字段，按 AGENTS 固定端口表补 */
+/* 兼容未返回实际端口的旧服务。 */
 const VENDOR_PORTS = { kugou: 3100, qq: 3200, netease: 3201 };
 const VENDOR_NAMES = { kugou: '酷狗 KuGouMusicApi', qq: 'QQ qq-music-api-node', netease: '网易云音乐 NeteaseCloudMusicApi' };
 const VFX_KEYS = ['renderScale', 'coverBlur', 'glassBlur', 'lyricBlur', 'textBlur', 'pvBloom', 'flyinGlow', 'wcParticles', 'tunnelParticles', 'dimParticles'];
@@ -389,7 +389,7 @@ async function collectVendor() {
         logCatch('diagnostics', e);
     }
     const ok = !!st;
-    rows.push(row('主服务 :8001', ok ? tx('正常返回') : `${tx('无响应（未启动 / 绿色版路径异常）')}${err ? ` — ${err}` : ''}`, ok ? OK : BAD));
+    rows.push(row(`${tx('本机主服务')} :${window.location.port || 8001}`, ok ? tx('正常返回') : `${tx('无响应（未启动 / 绿色版路径异常）')}${err ? ` — ${err}` : ''}`, ok ? OK : BAD));
     rows.push(row('配置后端标记', `${String(readGlobal('_isLocalBackendAvailable'))} (null=尚未确认)`,
         readGlobal('_isLocalBackendAvailable') === false ? WARN : DIM));
     for (const key of ['qq', 'kugou', 'netease']) {
@@ -401,7 +401,7 @@ async function collectVendor() {
         bits.push(`${tx('平台开关')} ${selfhostEnabled(key) ? tx('已启用') : tx('未启用')}`);
         if (s && s.hasSource === false) bits.push(tx('本地组件缺失（未运行安装脚本）'));
         if (s && s.uid) bits.push(`uid ${s.uid}`);
-        bits.push(`:${VENDOR_PORTS[key]}`);
+        bits.push(`:${Number(s?.port) || VENDOR_PORTS[key]}`);
         rows.push(row(VENDOR_NAMES[key], bits.join(' · '), (s && s.alive && s.loggedIn) ? OK : (s && s.alive ? WARN : BAD)));
     }
     return { section: section('vendor', '本机服务与 vendor', rows,
@@ -553,11 +553,15 @@ async function refresh() {
     const body = bodyEl();
     if (!body) return;
     const token = ++renderToken;
-    body.innerHTML = `<div class="diag-loading">${esc(tx('采集中…'))}</div>`;
+    body.setAttribute('aria-busy', 'true');
+    body.innerHTML = (typeof Aria !== 'undefined' && typeof Aria.__skeleton === 'function')
+        ? Aria.__skeleton('diag', 3)
+        : `<div class="diag-loading">${esc(tx('采集中…'))}</div>`;
     try {
         const sections = await collectSections();
         if (token !== renderToken) return;
         currentText = sectionsToText(sections);
+        body.removeAttribute('aria-busy');
         body.innerHTML = renderSections(sections);
         body.scrollTop = 0;
     } catch (e) {
@@ -565,6 +569,7 @@ async function refresh() {
         if (token !== renderToken) return;
         const msg = (e && e.message) || String(e);
         currentText = `Aria diagnostics failed: ${msg}`;
+        body.removeAttribute('aria-busy');
         body.innerHTML = `<div class="diag-loading t-bad">${esc(tx('采集失败'))}: ${esc(msg)}</div>`;
     }
 }

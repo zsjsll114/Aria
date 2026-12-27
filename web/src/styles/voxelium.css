@@ -1,0 +1,275 @@
+/* ============================================================
+ * voxelium.css — 「方庭 · Voxelium」MC 主世界玻璃生态龛舞台样式
+ *
+ * 纪律遵守：
+ *   1. 隐藏 .player-controls-wrapper / .lyrics-area-wrapper，保留顶栏按钮与底栏播控；
+ *   2. 降级规则统一锚定在 html#ariaRoot 上（AGENTS.md 约束 12）；
+ *   3. 浅色晴日场景自动切换深墨高对比字体与柔和按钮胶囊。
+ * ============================================================ */
+
+.player-container.view-voxelium,
+.preview-player.view-voxelium {
+    position: relative;
+    overflow: hidden;
+    padding: 0 !important;
+    width: 100%;
+    height: 100%;
+    flex-direction: column;
+    background: #120f18 !important;
+}
+
+.player-container.view-voxelium.vox-light-scene,
+.preview-player.view-voxelium.vox-light-scene {
+    background: #c8e0f2 !important;
+}
+
+body.mv-bg-on .player-container:not(.preview-player).view-voxelium {
+    background: transparent !important;
+}
+
+.player-container.view-voxelium .player-controls-wrapper,
+.player-container.view-voxelium .lyrics-area-wrapper,
+.preview-player.view-voxelium .cover-area,
+.preview-player.view-voxelium .preview-cover-area,
+.preview-player.view-voxelium .lyrics-container,
+.preview-player.view-voxelium .preview-lyrics-container,
+.preview-player.view-voxelium .scroll-container,
+.preview-player.view-voxelium .preview-lyrics-scroll,
+.preview-player.view-voxelium .preview-wireframes {
+    display: none !important;
+}
+
+body:not(.mv-bg-on) .player-container.view-voxelium .blur-background,
+body:not(.mv-bg-on) .player-container.view-voxelium .color-overlay {
+    display: none !important;
+}
+
+.player-container.view-voxelium .top-action-buttons {
+    display: flex !important;
+    position: absolute !important;
+    top: calc(var(--titlebar-top-offset, 0px) + clamp(10px, 2vh, 30px)) !important;
+    right: clamp(10px, 2vw, 30px) !important;
+    z-index: 100 !important;
+    pointer-events: auto !important;
+}
+
+.player-container.view-voxelium.vox-light-scene .top-action-buttons .icon-action-btn {
+    background: rgba(24, 32, 42, 0.36);
+    border-color: rgba(255, 255, 255, 0.38);
+    color: #ffffff;
+}
+
+.player-container.view-voxelium .bottom-control-bar {
+    display: flex !important;
+    position: absolute !important;
+    bottom: 20px !important;
+    left: 50% !important;
+    transform: translateX(-50%) !important;
+    z-index: 90 !important;
+    margin: 0 !important;
+    background: rgba(16, 18, 26, 0.58) !important;
+    backdrop-filter: blur(24px) saturate(165%) !important;
+    -webkit-backdrop-filter: blur(24px) saturate(165%) !important;
+    border: 1px solid rgba(255, 255, 255, 0.16) !important;
+    border-radius: 24px !important;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.34) !important;
+    pointer-events: auto !important;
+}
+
+.player-container.view-voxelium .flyin-translation-area {
+    display: none !important;
+}
+
+html#ariaRoot.is-software-renderer .player-container.view-voxelium .bottom-control-bar,
+html#ariaRoot body.perf-low .player-container.view-voxelium .bottom-control-bar,
+html#ariaRoot body.perf-minimal .player-container.view-voxelium .bottom-control-bar {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    background: rgba(18, 20, 28, 0.94) !important;
+}
+
+/* ==================== 舞台容器与画布 ==================== */
+.visualizer-stage-voxelium,
+.vox-stage {
+    position: absolute !important;
+    inset: 0 !important;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    z-index: 10;
+    pointer-events: none;
+    user-select: none;
+    font-family: var(--vis-font-family, var(--app-font-family, "Noto Serif SC", "Songti SC", "Noto Sans SC", serif)) !important;
+    --vox-lit: #fbf7ee;
+    --vox-base: rgba(250, 246, 238, 0.66);
+    --vox-sub: rgba(246, 242, 234, 0.92);
+    --vox-prev: rgba(247, 243, 236, 0.68);
+    --vox-shadow: 0 1px 4px rgba(0, 0, 0, 0.36), 0 3px 18px rgba(0, 0, 0, 0.32);
+    --vox-pill-bg: rgba(14, 16, 24, 0.52);
+    --vox-pill-border: rgba(255, 255, 255, 0.20);
+    --vox-pill-ink: rgba(246, 239, 224, 0.90);
+    --vox-accent: #f2a452;
+    --vox-emotion: #ff7d4d;
+    --vox-scale: 1;
+    --vox-emo-glow: 10px;
+    --vox-rail-offset: 0px;
+}
+
+body.aria-ws-ready:not(.aria-ws-nav-suppressed) .player-container:not(.preview-player) .vox-stage {
+    --vox-rail-offset: 56px;
+}
+
+html#ariaRoot.is-zen body.aria-ws-ready .player-container:not(.preview-player) .vox-stage {
+    --vox-rail-offset: 0px;
+}
+
+.vox-stage.is-light-scene {
+    --vox-lit: #0c141d;
+    --vox-base: rgba(16, 26, 38, 0.64);
+    --vox-sub: rgba(14, 24, 36, 0.90);
+    --vox-prev: rgba(18, 28, 42, 0.60);
+    --vox-shadow: 0 1px 14px rgba(255, 255, 255, 0.92);
+    --vox-pill-bg: rgba(255, 255, 255, 0.78);
+    --vox-pill-border: rgba(24, 36, 50, 0.20);
+    --vox-pill-ink: rgba(16, 26, 38, 0.90);
+}
+
+.vox-canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+    pointer-events: auto;
+    cursor: grab;
+    touch-action: none;
+}
+
+.vox-canvas.is-dragging {
+    cursor: grabbing;
+}
+
+.preview-player .vox-canvas {
+    pointer-events: none;
+    cursor: default;
+}
+
+.vox-vignette {
+    position: absolute;
+    inset: 0;
+    z-index: 4;
+    pointer-events: none;
+    background: radial-gradient(ellipse 84% 76% at 54% 52%, transparent 54%, rgba(0, 0, 0, 0.32) 100%);
+}
+
+.vox-stage.is-light-scene .vox-vignette {
+    background: radial-gradient(ellipse 86% 78% at 54% 52%, transparent 56%, rgba(132, 168, 200, 0.22) 100%);
+}
+
+.vox-scene-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 12px;
+    border-radius: 6px;
+    background: var(--vox-pill-bg);
+    border: 1px solid var(--vox-pill-border);
+    color: var(--vox-pill-ink);
+    font-size: 11.5px;
+    letter-spacing: 0.10em;
+    font-family: "Consolas", "Noto Sans SC", monospace;
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+}
+
+html#ariaRoot.is-software-renderer .vox-scene-badge,
+html#ariaRoot body.perf-low .vox-scene-badge {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+}
+
+.vox-badge-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 1px;
+    background: var(--vox-accent);
+    box-shadow: 0 0 8px var(--vox-accent);
+    flex-shrink: 0;
+}
+
+.vox-badge-weather {
+    opacity: 0.72;
+    padding-left: 6px;
+    border-left: 1px solid var(--vox-pill-border);
+}
+
+.vox-badge-weather:empty {
+    display: none;
+}
+
+/* 逐字填色用行内元素，交给浏览器处理英文词界、行首标点和断行空格。 */
+.vox-unit {
+    font-weight: inherit;
+    display: inline;
+    white-space: normal;
+    --vox-p: 0%;
+    color: transparent;
+    background-image: linear-gradient(
+        90deg,
+        var(--vox-user-hl, var(--vox-lit)) 0%,
+        var(--vox-user-hl, var(--vox-lit)) var(--vox-p),
+        var(--vox-base) var(--vox-p),
+        var(--vox-base) 100%
+    );
+    -webkit-background-clip: text;
+    background-clip: text;
+}
+
+.vox-unit.is-title {
+    color: var(--vox-lit);
+    background: none;
+    -webkit-background-clip: initial;
+    background-clip: initial;
+}
+
+.vox-unit.is-emo {
+    background-image: linear-gradient(
+        90deg,
+        var(--vox-emo-c, var(--vox-emotion)) 0%,
+        var(--vox-emo-c, var(--vox-emotion)) var(--vox-p),
+        color-mix(in srgb, var(--vox-emo-c, var(--vox-emotion)) 48%, var(--vox-base)) var(--vox-p),
+        color-mix(in srgb, var(--vox-emo-c, var(--vox-emotion)) 48%, var(--vox-base)) 100%
+    );
+}
+
+.vox-unit.is-emo.is-singing,
+.vox-unit.is-emo.is-lit {
+    filter: drop-shadow(0 0 var(--vox-emo-glow) var(--vox-emo-c, var(--vox-emotion)));
+}
+
+
+.vox-hint {
+    position: absolute;
+    right: clamp(18px, 2.4vw, 34px);
+    bottom: clamp(104px, 13vh, 136px);
+    z-index: 12;
+    padding: 4px 10px;
+    border-radius: 6px;
+    background: var(--vox-pill-bg);
+    border: 1px solid var(--vox-pill-border);
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    color: var(--vox-pill-ink);
+    opacity: 0.82;
+    pointer-events: none;
+}
+
+.preview-player .vox-hint,
+.preview-player .vox-scene-badge {
+    display: none;
+}
+
+/* ==================== 视觉工坊卡片缩略图 ==================== */
+.view-mode-preview-voxelium {
+    background: #69777c url("../img/modes/voxelium-creek.svg") center / cover no-repeat;
+}

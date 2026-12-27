@@ -77,7 +77,7 @@ function _applyAIPageAssignment(blocks, lineAnalyses, shotIndex) {
   const shotGroups = [];
 
   for (let bi = 0; bi < totalBlocks; bi++) {
-    const block = blocks[bi];
+    const _block = blocks[bi];
     let assigned = false;
 
     // 查找包含此词块的 AI 分组
@@ -174,7 +174,7 @@ function _ruleBasedSegment(blocks, shotIndex) {
   let start = 0;
 
   while (start < total) {
-    let end = Math.min(start + MIN_WORDS_PER_PAGE, total);
+    let end;
     const searchEnd = Math.min(start + MAX_WORDS_PER_PAGE, total);
     let bestBreak = -1;
     let bestScore = -1;

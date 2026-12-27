@@ -108,9 +108,9 @@ html#ariaRoot body.perf-minimal .player-container.view-hakoniwa .bottom-control-
     user-select: none;
     font-family: var(--vis-font-family, var(--app-font-family, "Noto Serif SC", "Songti SC", "Noto Sans SC", serif)) !important;
     --hako-lit: #f8f4ea;
-    --hako-base: rgba(244, 238, 224, 0.34);
+    --hako-base: rgba(244, 238, 224, 0.66);
     --hako-sub: rgba(238, 232, 218, 0.78);
-    --hako-prev: rgba(232, 226, 212, 0.36);
+    --hako-prev: rgba(242, 237, 225, 0.68);
     --hako-divider: rgba(246, 236, 214, 0.28);
     --hako-shadow: 0 2px 18px rgba(0, 0, 0, 0.62);
     --hako-pill-bg: rgba(10, 14, 22, 0.44);
@@ -139,9 +139,9 @@ html#ariaRoot.is-zen body.aria-ws-ready .player-container:not(.preview-player) .
 
 .hako-stage.is-light-scene {
     --hako-lit: #1b222c;
-    --hako-base: rgba(34, 42, 54, 0.32);
+    --hako-base: rgba(34, 42, 54, 0.64);
     --hako-sub: rgba(36, 44, 56, 0.76);
-    --hako-prev: rgba(42, 50, 62, 0.38);
+    --hako-prev: rgba(30, 38, 50, 0.62);
     --hako-divider: rgba(32, 40, 52, 0.22);
     --hako-shadow: 0 1px 12px rgba(255, 255, 255, 0.78);
     --hako-pill-bg: rgba(255, 255, 255, 0.62);
@@ -181,53 +181,65 @@ html#ariaRoot.is-zen body.aria-ws-ready .player-container:not(.preview-player) .
     background: radial-gradient(ellipse 86% 78% at 56% 54%, transparent 56%, rgba(164, 182, 202, 0.22) 100%);
 }
 
-/* ==================== 画册非对称留白歌词排版 ==================== */
-.hako-lyrics-wrap {
+/* 近景会填满视口，沿文字所在边缘柔化光源与建筑细节。 */
+.hako-stage {
+    --hako-paper: 10 19 30;
+}
+
+.hako-stage.is-light-scene {
+    --hako-paper: 230 239 245;
+}
+
+.hako-vignette::after {
+    content: '';
     position: absolute;
-    z-index: 12;
-    pointer-events: none;
-    display: flex;
-    flex-direction: column;
-    transition: opacity 0.45s var(--e-enter-soft), transform 0.55s var(--e-enter-soft);
+    inset: 0;
+    opacity: 0;
+    transition: opacity var(--d-layer) var(--e-enter-soft);
+    background: linear-gradient(to right, rgb(var(--hako-paper) / 90%) 0%, rgb(var(--hako-paper) / 82%) 31%, transparent 56%);
 }
 
-/* 布局 1：左上留白区（自动避让左侧 56px 导轨与顶部 48px 标题栏，绝不被侧栏遮挡） */
-.hako-stage.hako-pos-top-left .hako-lyrics-wrap {
-    top: calc(var(--titlebar-top-offset, 48px) + clamp(18px, 3.6vh, 44px));
-    left: calc(var(--hako-rail-offset, 0px) + clamp(26px, 3.2vw, 54px));
-    max-width: min(calc(46vw - var(--hako-rail-offset, 0px)), 540px);
-    align-items: flex-start;
-    text-align: left;
+.hako-close .hako-vignette::after,
+.hako-stage:not(.hako-pos-top-left) .hako-vignette::after {
+    opacity: 1;
 }
 
-/* 布局 2：上方居中留白（相对右侧可见舞台区居中） */
-.hako-stage.hako-pos-top-center .hako-lyrics-wrap {
-    top: calc(var(--titlebar-top-offset, 48px) + clamp(16px, 3.2vh, 38px));
-    left: calc(50% + var(--hako-rail-offset, 0px) * 0.5);
-    transform: translateX(-50%);
-    width: min(calc(76vw - var(--hako-rail-offset, 0px)), 840px);
-    align-items: center;
-    text-align: center;
+.hako-pos-minimal .hako-vignette::after {
+    background: linear-gradient(to top, rgb(var(--hako-paper) / 92%) var(--diorama-controls),
+        rgb(var(--hako-paper) / 78%) calc(var(--diorama-controls) + 9cqh), transparent calc(var(--diorama-controls) + 23cqh));
 }
 
-/* 布局 3：极简底部字幕（最大化展示整块 3D 手办模型） */
-.hako-stage.hako-pos-minimal .hako-lyrics-wrap {
-    bottom: clamp(114px, 14.5vh, 152px);
-    left: calc(50% + var(--hako-rail-offset, 0px) * 0.5);
-    transform: translateX(-50%);
-    width: min(calc(78vw - var(--hako-rail-offset, 0px)), 800px);
-    align-items: center;
-    text-align: center;
+.hako-pos-top-center .hako-vignette::after {
+    background: linear-gradient(to bottom, rgb(var(--hako-paper) / 86%) calc(var(--diorama-top) + 15cqh), transparent calc(var(--diorama-top) + 32cqh));
 }
 
-.hako-stage.hako-pos-minimal .hako-scene-pill,
-.hako-stage.hako-pos-minimal .hako-prev-line,
-.hako-stage.hako-pos-minimal .hako-divider {
-    display: none;
+/* 窄窗文案落到底座之外；渐变的终点跟着真实字幕高度，而不是固定遮住模型。 */
+@container diorama (aspect-ratio < 6/5) or (width < 760px) {
+    .hako-stage:not(.hako-pos-minimal, .hako-poster) .hako-vignette::after {
+        opacity: 1;
+        background: linear-gradient(to bottom,
+            rgb(var(--hako-paper) / 88%) var(--hako-caption-end, calc(var(--diorama-top) + 15cqh)),
+            transparent calc(var(--hako-caption-end, calc(var(--diorama-top) + 15cqh)) + 4cqh));
+    }
+
+    .hako-pos-minimal:not(.hako-poster) .hako-vignette::after {
+        background: linear-gradient(to bottom,
+            transparent calc(var(--hako-caption-top, 75cqh) - 5cqh),
+            rgb(var(--hako-paper) / 75%) var(--hako-caption-top, 75cqh),
+            rgb(var(--hako-paper) / 92%) var(--hako-controls-top, 90cqh));
+    }
 }
 
-.hako-stage.hako-pos-minimal .hako-active-line {
-    font-size: calc(clamp(20px, 2.2vw, 30px) * var(--hako-scale, 1));
+/* 极窄窗口的工具条横跨顶部，场景标签不与它争抢第一行。 */
+@container diorama (width < 560px) {
+    .hako-stage .hako-scene-pill {
+        display: none;
+    }
+}
+
+/* 箱庭的底部字幕也遵循原有的罗马音开关，方庭继续使用自己的极简排版。 */
+.hako-pos-minimal .hako-romaji:not(:empty) {
+    display: block;
 }
 
 .hako-scene-pill {
@@ -235,7 +247,6 @@ html#ariaRoot.is-zen body.aria-ws-ready .player-container:not(.preview-player) .
     align-items: center;
     gap: 8px;
     padding: 4px 12px;
-    margin-bottom: 12px;
     border-radius: 999px;
     background: var(--hako-pill-bg);
     border: 1px solid var(--hako-pill-border);
@@ -253,89 +264,74 @@ html#ariaRoot.is-zen body.aria-ws-ready .player-container:not(.preview-player) .
     background: var(--hako-accent);
 }
 
-.hako-prev-line {
-    font-size: calc(clamp(13px, 1.15vw, 16px) * var(--hako-scale, 1));
-    font-weight: 500;
-    color: var(--hako-prev);
-    margin-bottom: 6px;
-    line-height: 1.4;
-    transition: opacity 0.35s ease;
-}
-
 .hako-active-line {
-    font-size: calc(clamp(26px, 3.1vw, 44px) * var(--hako-scale, 1));
-    font-weight: 700;
-    line-height: 1.34;
-    letter-spacing: 0.03em;
     color: var(--hako-lit);
 }
 
-.hako-active-line.is-entering {
-    animation: hakoLineDissolve 0.44s var(--e-enter-soft) both;
-}
-
-.hako-space {
-    white-space: pre;
-}
-
+/* 每个时间单元只排一次文字，填色随文本自然断行。 */
 .hako-u {
-    position: relative;
-    display: inline-block;
-    white-space: pre-wrap;
-    transition: transform 0.24s var(--e-enter-soft);
+    font-weight: inherit;
+    --hako-fill: var(--hako-lit);
+    color: transparent;
+    background-image: linear-gradient(90deg,
+        var(--hako-fill) var(--hako-progress, 0%),
+        var(--hako-base) var(--hako-progress, 0%));
+    -webkit-background-clip: text;
+    background-clip: text;
 }
 
-.hako-u.is-sweeping {
-    transform: translateY(-1.5px);
+.hako-u.is-emotion {
+    --hako-fill: var(--hako-emotion);
 }
 
-.hako-u-base {
-    color: var(--hako-base);
-    text-shadow: var(--hako-shadow);
-}
-
-.hako-u-lit {
-    position: absolute;
-    inset: 0;
-    color: var(--hako-lit);
-    clip-path: inset(0 100% 0 0);
-    text-shadow: var(--hako-shadow);
-}
-
-.hako-u.is-emotion .hako-u-lit {
-    color: var(--hako-emotion);
-    text-shadow:
-        0 0 var(--emotion-glow, 10px) color-mix(in srgb, var(--hako-emotion) 48%, transparent),
+.hako-u.is-emotion.is-sung {
+    text-shadow: 0 0 var(--emotion-glow, 10px) color-mix(in srgb, var(--hako-emotion) 48%, transparent),
         var(--hako-shadow);
 }
 
-.hako-divider {
-    width: 44px;
-    height: 1.5px;
-    margin: 12px 0 9px;
-    background: var(--hako-divider);
+/* 海报只保留目标句和分隔线，离屏画布不预留播放器控件的位置。 */
+.hako-stage.hako-poster {
+    --diorama-top: 0px;
+    --diorama-controls: 0px;
+    --diorama-rail-offset: 0px;
 }
 
-.hako-subtitles {
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
+.hako-poster :is(.hako-loading-pill, .hako-orbit-hint, .hako-scene-pill, .diorama-context) {
+    display: none;
 }
 
-.hako-trans {
-    font-size: calc(clamp(14px, 1.25vw, 18px) * var(--hako-scale, 1));
-    font-weight: 500;
-    color: var(--hako-sub);
-    letter-spacing: 0.04em;
-    line-height: 1.45;
-    text-shadow: var(--hako-shadow);
+.hako-stage.hako-poster.hako-pos-top-left .hako-lyrics-wrap {
+    display: block;
+    top: 26px;
+    bottom: auto;
+    left: 28px;
+    width: min(68%, 18em);
 }
 
-.hako-romaji {
-    font-size: calc(clamp(11px, 0.95vw, 13px) * var(--hako-scale, 1));
-    color: var(--hako-prev);
-    letter-spacing: 0.07em;
-    text-shadow: var(--hako-shadow);
+.hako-poster:not(.hako-pos-minimal) .hako-divider {
+    display: block;
+    width: 68px;
+    height: 3px;
+    margin: 4px 0;
+    border-radius: 2px;
+    background: var(--hako-accent, var(--hako-divider));
+}
+
+.hako-poster.hako-pos-top-center .hako-divider {
+    justify-self: center;
+}
+
+.hako-poster.hako-pos-top-left::after {
+    content: '';
+    position: absolute;
+    inset: 0 22% 48% 0;
+    z-index: 5;
+    pointer-events: none;
+    background: radial-gradient(ellipse 94% 88% at 8% 8%, rgb(10 14 24 / 62%), transparent);
+}
+
+.hako-poster.hako-pos-top-left.is-light-scene::after {
+    background: radial-gradient(ellipse 96% 90% at 8% 8%, rgb(224 234 242 / 92%), transparent);
 }
 
 /* 右下角微缩把玩轻量提示（交互一次后自动淡出） */
@@ -404,78 +400,10 @@ html#ariaRoot.is-zen body.aria-ws-ready .player-container:not(.preview-player) .
     50% { opacity: 1; transform: scale(1.15); }
 }
 
-.preview-player .hako-active-line {
-    font-size: clamp(14px, 2.8vw, 22px);
-}
-
 .hako-stage.vis-rtl .hako-lyrics-wrap {
     direction: rtl;
 }
 
-@keyframes hakoLineDissolve {
-    from {
-        opacity: 0;
-        transform: translateY(8px);
-    }
-    to {
-        opacity: 1;
-        transform: translateY(0);
-    }
-}
-
-/* ==================== 样式切换弹窗缩略预览卡片 ==================== */
 .view-mode-preview-hakoniwa {
-    position: relative;
-    overflow: hidden;
-    background: linear-gradient(155deg, #c6d7e6 0%, #8fa9bf 46%, #18202c 100%) !important;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-}
-
-.vm-hako-slab {
-    position: relative;
-    width: 86px;
-    height: 54px;
-    transform: perspective(260px) rotateX(48deg) rotateZ(-34deg);
-    background: linear-gradient(135deg, #626974 0%, #454b54 100%);
-    border: 1.5px solid rgba(255, 255, 255, 0.35);
-    box-shadow: -5px 8px 0 #343840, 0 12px 20px rgba(0, 0, 0, 0.42);
-}
-
-.vm-hako-house {
-    position: absolute;
-    left: 10px;
-    top: 8px;
-    width: 28px;
-    height: 30px;
-    background: linear-gradient(180deg, #ede5d4 0%, #c6bcab 100%);
-    border: 1px solid #444954;
-    box-shadow: inset 0 6px 0 #556572;
-}
-
-.vm-hako-glass {
-    position: absolute;
-    right: 9px;
-    top: 10px;
-    width: 34px;
-    height: 28px;
-    background: linear-gradient(135deg, rgba(226, 246, 255, 0.72), rgba(114, 178, 126, 0.65));
-    border: 1.5px solid #f4f1ea;
-    box-shadow: inset 0 -6px 0 #a8644c;
-}
-
-.vm-hako-tag {
-    position: relative;
-    z-index: 3;
-    padding: 2px 9px;
-    border-radius: 999px;
-    background: rgba(16, 20, 28, 0.62);
-    border: 1px solid rgba(255, 255, 255, 0.24);
-    font-size: 9px;
-    font-weight: 700;
-    letter-spacing: 0.16em;
-    color: #f6efe2;
+    background: #3f496d url("../img/modes/hakoniwa.svg") center / cover no-repeat;
 }

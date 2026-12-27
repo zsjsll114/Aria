@@ -22,11 +22,16 @@ export function cleanQQMusicMetadata(lrcText) {
 
 /**
  * @param {string} lrcText
+ * @param {string} [metadataText] 清理过元数据的译文和音译仍要从原始文件读时间偏移
  * @returns {Array<any>}
  */
-export function parseLrc(lrcText) {
+export function parseLrc(lrcText, metadataText = lrcText) {
     if (!lrcText || typeof lrcText !== 'string') return [];
     const lines = lrcText.replace(/\r\n/g, '\n').split('\n');
+    // LRC offset 正数表示提前，和播放器的手动偏移互相独立；只认独占一行的毫秒整数。
+    const tag = metadataText.match(/^\s*\[offset\s*:\s*([+-]?\d+)\s*\]\s*$/im);
+    const rawOffset = Number(tag?.[1] || 0);
+    const offset = Math.abs(rawOffset) <= 30000 ? rawOffset : 0;
     const parsed = [];
     for (const rawLine of lines) {
         const line = rawLine.trim();
@@ -46,7 +51,7 @@ export function parseLrc(lrcText) {
                 ms = msStr.length === 1 ? parsedMs * 100 : (msStr.length === 2 ? parsedMs * 10 : parsedMs);
             }
             const time = min * 60000 + sec * 1000 + ms;
-            timeTags.push(time);
+            timeTags.push(Math.max(0, time - offset));
             lastTagEnd = tagRegex.lastIndex;
         }
         if (timeTags.length > 0) {

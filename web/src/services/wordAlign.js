@@ -49,7 +49,7 @@ function hash32(s) {
 /** @param {any[]} lines @returns {string} */
 export function lyricSignature(lines) {
     if (!Array.isArray(lines) || !lines.length) return 'empty';
-    const acc = lines.map(l => `${Math.round(Number(l.start) || 0)}|${String(l.text != null ? l.text : (l.original || ''))}`).join('\u0001');
+    const acc = lines.map(l => `${Math.round(Number(l.start) || 0)}|${Math.round(Number(l.end) || 0)}|${String(l.text != null ? l.text : (l.original || ''))}`).join('\u0001');
     return `${lines.length}:${hash32(acc)}`;
 }
 
@@ -64,7 +64,7 @@ export function wordAlignKey(song, lines) {
 /** 有没有需要对齐的行（即存在被摊平出来的合成逐字） */
 /** @param {any[]} lines @returns {boolean} */
 export function needsAlign(lines) {
-    return Array.isArray(lines) && lines.some(l => isSyntheticWordLine(l));
+    return Array.isArray(lines) && lines.some(l => isSyntheticWordLine(l) && l.wordTimingSource !== 'offline');
 }
 
 /**
@@ -84,9 +84,17 @@ export function applyAlignment(lines, wordsByLine) {
     if (!Array.isArray(lines)) return lines;
     return lines.map((line, i) => {
         const words = wordsByLine && wordsByLine[i];
-        if (!Array.isArray(words) || !words.length) return line;
+        if (!Array.isArray(words) || !words.length || line?.wordTimingSource === 'offline'
+            || hasRealWordTiming([line])) return line;
         const tokens = tokenizeForKaraoke(String(line.text != null ? line.text : (line.original || '')));
-        const dev = maxDeviationFromEvenSplit(words, tokens, Number(line.start) || 0, Number(line.end) || 0);
+        // 旧缓存或哈希冲突也不能把别的字画出来，或把不同版本的时间塞到当前行外。
+        const start = Number(line.start), end = Number(line.end);
+        if (!(end > start) || tokens.length !== words.length || tokens.some((token, j) => {
+            const w = words[j];
+            return token.text !== w?.text || !Number.isFinite(w.start) || !Number.isFinite(w.end)
+                || w.start < (words[j - 1]?.end ?? start) || w.end <= w.start || w.end > end + 1;
+        })) return line;
+        const dev = maxDeviationFromEvenSplit(words, tokens, start, end);
         /* 标记仍是 synthesized；dev 只作为诊断量随行带出，便于以后换更好的对齐器时比较 */
         return Object.assign({}, line, { words, wordTiming: SYNTHESIZED, wordAlignDeviationMs: dev });
     });
@@ -197,13 +205,14 @@ let words = null;
  */
 export async function alignLyrics({ lines, audioUrl, song, isStale }) {
     if (!needsAlign(lines)) return null;
-    if (hasRealWordTiming(lines) && !needsAlign(lines)) return null;
     const key = wordAlignKey(song, lines);
 
     const cached = await wordTimingCacheGet(key);
     if (cached && Array.isArray(cached.wordsByLine)) {
         if (typeof isStale === 'function' && isStale()) return null;
-        return { lines: applyAlignment(lines, cached.wordsByLine), fromCache: true, aligned: cached.wordsByLine.filter(Boolean).length };
+        const restored = applyAlignment(lines, cached.wordsByLine);
+        const aligned = restored.filter((line, i) => line !== lines[i]).length;
+        if (aligned) return { lines: restored, fromCache: true, aligned };
     }
 
     /* isStale 未传时让键「缺席」而非显式 undefined（exactOptionalPropertyTypes） */

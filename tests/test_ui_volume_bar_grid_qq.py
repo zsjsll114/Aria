@@ -363,36 +363,40 @@ def run_tests(base_url):
         }""")
         page.wait_for_timeout(300)
 
-        # 点击宫格切换按钮
-        page.click("#favoritesList [data-song-view-btn='1']")
-        page.wait_for_timeout(200)
+        # 夹具宽度 1280px；四视图工具栏的经典宫格是独立网格，不再切换整页 display:grid。
+        classic_grid = ".pl-song-lattice-grid[data-view-mode='classic']"
+        classic_button = ".pl-song-view-controls [data-song-view='classic']"
+        page.locator("#favoritesList " + classic_button).click()
+        page.locator("#favoritesList[data-song-view-mode='classic'] " + classic_grid).wait_for()
         fav_grid = page.evaluate("""() => {
             const list = document.getElementById('favoritesList');
             const head = list.querySelector('.rank-list-head');
             const hero = list.querySelector('.pl-detail-hero') || head;
             const btn = document.getElementById('favPlayAllBtn');
-            const item = list.querySelector('.result-item');
-            const lr = list.getBoundingClientRect();
+            const grid = list.querySelector('.pl-song-lattice-grid[data-view-mode="classic"]');
             const hr = head.getBoundingClientRect();
             const heror = hero.getBoundingClientRect();
             const br = btn.getBoundingClientRect();
-            const ir = item.getBoundingClientRect();
-            const cs = getComputedStyle(list);
+            const cs = getComputedStyle(grid);
             return {
-                hasGrid: list.classList.contains('song-grid-view'),
+                hasGrid: list.dataset.songViewMode === 'classic' && list.classList.contains('is-song-gallery-active'),
                 display: cs.display,
                 cols: cs.gridTemplateColumns.trim().split(/\\s+/).length,
+                items: grid.children.length,
+                gridW: grid.getBoundingClientRect().width,
                 headW: hr.width, heroW: heror.width, listClientW: list.clientWidth,
-                headH: hr.height, btnH: br.height, itemH: ir.height,
+                headH: hr.height, btnH: br.height,
             };
         }""")
         check(
             "favorites_grid_head_not_stretched",
             fav_grid["hasGrid"]
             and fav_grid["display"] == "grid"
-            and fav_grid["cols"] == 3
-            and fav_grid["btnH"] <= 56
-            and fav_grid["headH"] <= 56
+            and fav_grid["cols"] == 5
+            and fav_grid["items"] == 2
+            and fav_grid["gridW"] >= fav_grid["listClientW"] * 0.85
+            and 0 < fav_grid["btnH"] <= 56
+            and 0 < fav_grid["headH"] <= 56
             and fav_grid["heroW"] >= fav_grid["listClientW"] * 0.85
             and fav_grid["headW"] >= fav_grid["listClientW"] * 0.60,
             fav_grid,
@@ -411,7 +415,8 @@ def run_tests(base_url):
             const list = document.getElementById('favoritesList');
             const emptyEl = list.querySelector('.aria-empty-state, .empty-hint');
             return {
-                hasGrid: list.classList.contains('song-grid-view'),
+                hasGrid: list.matches('.song-grid-view, .is-song-gallery-active')
+                    || !!list.querySelector('.pl-song-gallery-host:not([hidden])'),
                 display: getComputedStyle(list).display,
                 emptyW: emptyEl ? emptyEl.getBoundingClientRect().width : 0,
                 listClientW: list.clientWidth,
@@ -431,7 +436,8 @@ def run_tests(base_url):
             const shell = list.querySelector('.pl-hub-shell');
             const card = list.querySelector('.custom-playlist-item');
             return {
-                hasGrid: list.classList.contains('song-grid-view'),
+                hasGrid: list.matches('.song-grid-view, .is-song-gallery-active')
+                    || !!list.querySelector('.pl-song-gallery-host:not([hidden])'),
                 shellW: shell ? shell.getBoundingClientRect().width : 0,
                 cardW: card ? card.getBoundingClientRect().width : 0,
                 listClientW: list.clientWidth,
@@ -441,17 +447,20 @@ def run_tests(base_url):
 
         # 打开「有歌歌单」
         page.click("#playlistsList .custom-playlist-item[data-pid='pl_filled']")
-        page.wait_for_timeout(250)
+        page.locator("#playlistsList[data-song-view-mode='classic'] " + classic_grid).wait_for()
         pl_filled = page.evaluate("""() => {
             const list = document.getElementById('playlistsList');
             const head = list.querySelector('.rank-list-head');
             const hero = list.querySelector('.pl-detail-hero') || head;
             const btn = document.getElementById('playAllBtn');
-            const cs = getComputedStyle(list);
+            const grid = list.querySelector('.pl-song-lattice-grid[data-view-mode="classic"]');
+            const cs = getComputedStyle(grid);
             return {
-                hasGrid: list.classList.contains('song-grid-view'),
+                hasGrid: list.dataset.songViewMode === 'classic' && list.classList.contains('is-song-gallery-active'),
                 display: cs.display,
                 cols: cs.gridTemplateColumns.trim().split(/\\s+/).length,
+                items: grid.children.length,
+                gridW: grid.getBoundingClientRect().width,
                 headH: head?.getBoundingClientRect().height || 0,
                 btnH: btn?.getBoundingClientRect().height || 0,
                 headW: head?.getBoundingClientRect().width || 0,
@@ -461,7 +470,12 @@ def run_tests(base_url):
         }""")
         check(
             "playlist_detail_grid_head_compact",
-            pl_filled["hasGrid"] and pl_filled["display"] == "grid" and pl_filled["cols"] == 3 and pl_filled["btnH"] <= 56 and pl_filled["heroW"] >= pl_filled["listClientW"] * 0.85 and pl_filled["headW"] >= pl_filled["listClientW"] * 0.60,
+            pl_filled["hasGrid"] and pl_filled["display"] == "grid"
+            and pl_filled["cols"] == 5 and pl_filled["items"] == 2
+            and 0 < pl_filled["btnH"] <= 56 and 0 < pl_filled["headH"] <= 56
+            and pl_filled["gridW"] >= pl_filled["listClientW"] * 0.85
+            and pl_filled["heroW"] >= pl_filled["listClientW"] * 0.85
+            and pl_filled["headW"] >= pl_filled["listClientW"] * 0.60,
             pl_filled,
         )
 
@@ -473,7 +487,8 @@ def run_tests(base_url):
             const shell = list.querySelector('.pl-hub-shell');
             const card = list.querySelector('.custom-playlist-item');
             return {
-                hasGrid: list.classList.contains('song-grid-view'),
+                hasGrid: list.matches('.song-grid-view, .is-song-gallery-active')
+                    || !!list.querySelector('.pl-song-gallery-host:not([hidden])'),
                 display: getComputedStyle(list).display,
                 shellW: shell ? shell.getBoundingClientRect().width : 0,
                 cardW: card ? card.getBoundingClientRect().width : 0,
@@ -493,7 +508,8 @@ def run_tests(base_url):
             const list = document.getElementById('playlistsList');
             const hint = list.querySelector('.empty-hint');
             return {
-                hasGrid: list.classList.contains('song-grid-view'),
+                hasGrid: list.matches('.song-grid-view, .is-song-gallery-active')
+                    || !!list.querySelector('.pl-song-gallery-host:not([hidden])'),
                 display: getComputedStyle(list).display,
                 hintW: hint ? hint.getBoundingClientRect().width : 0,
                 listClientW: list.clientWidth,
@@ -510,7 +526,8 @@ def run_tests(base_url):
             const list = document.getElementById('playlistsList');
             const hint = list.querySelector('.empty-hint');
             return {
-                hasGrid: list.classList.contains('song-grid-view'),
+                hasGrid: list.matches('.song-grid-view, .is-song-gallery-active')
+                    || !!list.querySelector('.pl-song-gallery-host:not([hidden])'),
                 display: getComputedStyle(list).display,
                 hintW: hint ? hint.getBoundingClientRect().width : 0,
                 listClientW: list.clientWidth,
@@ -528,10 +545,11 @@ def run_tests(base_url):
         page.click("#playlistsList .selfplat-entry[data-selfplat='qq']")
         page.wait_for_selector("#playlistsList .rank-board-card", timeout=10000)
         page.click("#playlistsList .rank-board-card[data-i='0']")
-        page.wait_for_selector("#playlistsList .result-item", timeout=10000)
+        page.locator("#playlistsList[data-song-view-mode='classic'] " + classic_grid + " > *").first.wait_for(timeout=10000)
         qq_pl_liked = page.evaluate("""() => {
             const list = document.getElementById('playlistsList');
-            const items = Array.from(list.querySelectorAll('.result-item')).map(el => el.textContent.trim());
+            const grid = list.querySelector('.pl-song-lattice-grid[data-view-mode="classic"]');
+            const items = Array.from(grid.children).map(el => el.textContent.trim());
             const head = list.querySelector('.rank-list-head');
             const btn = document.getElementById('selfPlatPlayAll');
             return {
@@ -544,7 +562,8 @@ def run_tests(base_url):
         }""")
         check(
             "qq_playlist_liked_populated_ok",
-            (not qq_pl_liked["hasErr"]) and qq_pl_liked["count"] == 2 and qq_pl_liked["hasSunny"] and qq_pl_liked["btnH"] <= 56,
+            (not qq_pl_liked["hasErr"]) and qq_pl_liked["count"] == 2
+            and qq_pl_liked["hasSunny"] and 0 < qq_pl_liked["btnH"] <= 56,
             qq_pl_liked,
         )
         page.click("#ariaWsRailStageBtn")
@@ -552,18 +571,19 @@ def run_tests(base_url):
 
         # 4b) #selfFavOverlay -> QQ 音乐「我喜欢的歌」有曲目 + 空歌单切换
         page.evaluate("window.openSelfFavorites('qq')")
-        page.wait_for_selector("#selfFavList .result-item", timeout=10000)
+        page.locator("#selfFavList[data-song-view-mode='classic'] " + classic_grid + " > *").first.wait_for(timeout=10000)
         sf_pop = page.evaluate("""() => {
             const list = document.getElementById('selfFavList');
             const head = list.querySelector('.rank-list-head');
             const bar = list.querySelector('.rank-playall');
             return {
                 hasErr: !!list.querySelector('.rank-error'),
-                items: list.querySelectorAll('.result-item').length,
-                hasHead: !!head,
+                items: list.querySelector('.pl-song-lattice-grid[data-view-mode="classic"]')?.children.length || 0,
+                hasHead: (head?.getBoundingClientRect().height || 0) > 0,
                 barH: bar?.getBoundingClientRect().height || 0,
-                hasToggle: !!head?.querySelector('[data-song-view-btn="1"]'),
-                hasGrid: list.classList.contains('song-grid-view'),
+                hasToggle: (list.querySelector('.pl-song-view-controls [data-song-view="classic"]')
+                    ?.getBoundingClientRect().height || 0) > 0,
+                hasGrid: list.dataset.songViewMode === 'classic' && list.classList.contains('is-song-gallery-active'),
             };
         }""")
         check(
@@ -579,7 +599,8 @@ def run_tests(base_url):
             const list = document.getElementById('selfFavList');
             const grid = list.querySelector('.rank-board-grid');
             return {
-                hasGrid: list.classList.contains('song-grid-view'),
+                hasGrid: list.matches('.song-grid-view, .is-song-gallery-active')
+                    || !!list.querySelector('.pl-song-gallery-host:not([hidden])'),
                 gridW: grid ? grid.getBoundingClientRect().width : 0,
                 listClientW: list.clientWidth,
             };
@@ -596,7 +617,8 @@ def run_tests(base_url):
             return {
                 hasErr: !!list.querySelector('.rank-error'),
                 emptyText: list.querySelector('.rank-empty')?.textContent || '',
-                hasGrid: list.classList.contains('song-grid-view'),
+                hasGrid: list.matches('.song-grid-view, .is-song-gallery-active')
+                    || !!list.querySelector('.pl-song-gallery-host:not([hidden])'),
             };
         }""")
         check(
@@ -699,7 +721,9 @@ def run_tests(base_url):
         page.click("#searchOverlay .source-btn[data-source='tencent']")
         page.fill("#ariaGlobalSearchInput", "晴天")
         page.press("#ariaGlobalSearchInput", "Enter")
-        page.wait_for_selector("#searchResults .result-item", timeout=10000)
+        # 搜索与收藏共享视图偏好；此段验证列表中的旧结果/缓存，先用真实控件回到列表。
+        page.locator('#searchResults .pl-song-view-controls [data-song-view="list"]').click(timeout=10000)
+        page.locator("#searchResults[data-song-view-mode='list'] .result-item").first.wait_for(timeout=10000)
 
         qq_search_count = page.locator("#searchResults .result-item").count()
         page.click("#searchOverlay .source-btn[data-source='netease']")

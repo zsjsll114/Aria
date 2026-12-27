@@ -21,7 +21,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import {
+import ChorusDetector, {
     fft,
     hannWindow,
     cosineSim,
@@ -31,6 +31,40 @@ import {
 const SR = 16000;
 const HOP = 512;
 const BANDS = 16;
+
+test('副歌分析借用播放上下文，Worker 失败时原声道仍可用', async () => {
+    const samples = new Float32Array([0.25, 0.5, 0.75]);
+    let opened = 0, closed = 0;
+    class Decoder {
+        constructor() { opened++; }
+        async decodeAudioData() {
+            return { sampleRate: SR, duration: 1, getChannelData: () => samples };
+        }
+        async close() { closed++; }
+    }
+    const prevWindow = globalThis.window;
+    const prevFetch = globalThis.fetch;
+    const worker = ChorusDetector._detectViaWorker;
+    const fallback = ChorusDetector._detectMainThread;
+    try {
+        const shared = new Decoder();
+        globalThis.window = { AudioContext: Decoder, audioCtx: shared };
+        globalThis.fetch = async () => new Response(new Uint8Array([1]));
+        ChorusDetector._detectViaWorker = async () => { throw new Error('unavailable'); };
+        ChorusDetector._detectMainThread = data => data;
+        assert.equal(await ChorusDetector.detect('fixture'), samples);
+        assert.deepEqual([opened, closed], [1, 0]);
+        shared.state = 'closed';
+        assert.equal(await ChorusDetector.detect('fixture'), samples);
+        assert.deepEqual([opened, closed], [2, 1]);
+    } finally {
+        if (prevWindow === undefined) delete globalThis.window;
+        else globalThis.window = prevWindow;
+        globalThis.fetch = prevFetch;
+        ChorusDetector._detectViaWorker = worker;
+        ChorusDetector._detectMainThread = fallback;
+    }
+});
 
 /** 可复现伪随机：LCG（不用 Math.random，失败可复现） */
 function lcg(seed) {

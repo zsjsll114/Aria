@@ -9,6 +9,9 @@ import { escapeHtml } from '../utils/formatters.js';
 import { channelMeta, describeBadge, describeDetail, getResolveTrace, onResolveChange, qualityLabel } from '../services/playSource.js';
 import { getLanguage, translatePhrase } from '../core/i18n.js';
 import { logCatch } from '../services/log.js';
+import { state } from '../infrastructure/state.js';
+import { getActiveAudio } from '../core/dualDeck.js';
+import { isNativeDeck } from '../core/nativeDeck.js';
 
 const tx = translatePhrase;
 
@@ -104,6 +107,95 @@ function translateDetailValue(val) {
     return s;
 }
 
+function fmtSampleRate(sr) {
+    const n = Number(sr) || 0;
+    if (n <= 0) return '';
+    return `${(n / 1000).toFixed(n % 1000 === 0 ? 0 : 1)} kHz`;
+}
+
+function fmtSampleFmt(fmt) {
+    const f = String(fmt || '').toLowerCase();
+    if (f === 'f32') return '32-bit Float';
+    if (f === 'i24' || f === 's24') return '24-bit PCM';
+    if (f === 'i16' || f === 's16') return '16-bit PCM';
+    return f ? f.toUpperCase() : '';
+}
+
+function buildSignalPathHtml(hit, csd, isEn) {
+    let activeEl = null;
+    try { activeEl = getActiveAudio(); } catch (e) { logCatch('playSource', e); }
+    const native = isNativeDeck(activeEl);
+    const nativeMode = native ? String(activeEl.outputMode || 'shared') : '';
+    const nativeRate = native ? Number(activeEl.sampleRate || 0) : 0;
+    const nativeFmt = native ? fmtSampleFmt(activeEl.sampleFormat) : '';
+    const webCtxRate = (!native && state && state.audioContext && Number(state.audioContext.sampleRate)) || 0;
+    const rateVal = (activeEl && Number.isFinite(Number(activeEl.playbackRate)) && Number(activeEl.playbackRate) > 0)
+        ? Number(activeEl.playbackRate)
+        : 1;
+    const rateChanged = Math.abs(rateVal - 1) >= 0.005;
+
+    const eqGains = (state && Array.isArray(state.eqGains)) ? state.eqGains : [];
+    const eqNonZero = eqGains.filter((g) => Math.abs(Number(g) || 0) >= 0.1).length;
+    const eqActive = Boolean(state && state.eqInited && eqNonZero > 0);
+    const audioCfg = (typeof globalThis !== 'undefined' && globalThis.appSettings && globalThis.appSettings.audio) || {};
+    const spatialOn = Boolean(audioCfg.spatialAudio);
+    const stageOn = Boolean(audioCfg.virtualStage);
+    const loudnessOn = Boolean(audioCfg.loudnessNorm);
+
+    const isBitPerfect = native && nativeMode === 'exclusive' && !eqActive && !spatialOn && !stageOn && !rateChanged;
+
+    const meta = hit ? channelMeta(hit.channelId) : null;
+    const srcName = meta ? tx(meta.name) : (csd.source === 'local' ? tx('本地文件') : tx('未指定来源'));
+    const qText = (hit && qualityLabel(hit.quality)) ? tx(qualityLabel(hit.quality)) : '';
+    const srText = fmtSampleRate(nativeRate || webCtxRate);
+    const step1Sub = [srcName, qText, srText, nativeFmt].filter(Boolean).join(' · ') || tx('等待音频加载');
+
+    const decTitle = native ? tx('Rust 原生音频解码 (aria-audio)') : tx('浏览器媒体引擎解码');
+    const decSub = rateChanged
+        ? (isEn ? `Resampled playback rate ${rateVal.toFixed(2)}×` : `分数重采样变速 ${rateVal.toFixed(2)}×`)
+        : (isEn ? '1.00× Original speed' : '1.00× 原速直通');
+
+    const dspTags = [];
+    if (eqActive) dspTags.push(isEn ? `10-Band EQ (${eqNonZero} bands)` : `10 段均衡器（${eqNonZero} 频段调节）`);
+    if (spatialOn) dspTags.push(tx('空间音频'));
+    if (stageOn) dspTags.push(tx('虚拟声场'));
+    if (!native && loudnessOn) dspTags.push(tx('响度归一化'));
+    const dspSub = dspTags.length ? dspTags.join(' + ') : tx('全旁路直通（无染色）');
+
+    const volPct = Math.round(typeof globalThis !== 'undefined' && Number.isFinite(Number(globalThis.volume))
+        ? Number(globalThis.volume)
+        : (Number.isFinite(Number(state && state.volume)) ? Number(state.volume) : 80));
+    let outTitle;
+    if (native && nativeMode === 'exclusive') outTitle = tx('WASAPI 独占直通');
+    else if (native) outTitle = tx('WASAPI 共享模式');
+    else outTitle = tx('WebAudio / 系统混音器');
+    const outSub = [
+        native && nativeMode === 'exclusive' ? tx('绕过系统混音器') : tx('经由操作系统混音输出'),
+        `${tx('音量')} ${volPct}%`,
+    ].join(' · ');
+
+    const pillText = isBitPerfect
+        ? 'Bit-Perfect'
+        : (native ? (isEn ? 'Native Engine' : '原生引擎') : (isEn ? 'Standard Path' : '标准链路'));
+
+    const nodes = [
+        { n: '1', label: tx('音源与格式'), sub: step1Sub },
+        { n: '2', label: decTitle, sub: decSub },
+        { n: '3', label: tx('音效处理 (DSP)'), sub: dspSub },
+        { n: '4', label: outTitle, sub: outSub },
+    ];
+
+    return `<div class="ps-signal-card">
+        <div class="ps-signal-head">
+            <span class="ps-signal-title">${escapeHtml(tx('音频信号链路'))}</span>
+            <span class="ps-signal-pill${isBitPerfect ? ' is-bitperfect' : ''}"><span class="ps-signal-dot" aria-hidden="true"></span>${escapeHtml(pillText)}</span>
+        </div>
+        <div class="ps-signal-chain">${nodes.map((nd) => (
+            `<div class="ps-signal-node"><span class="ps-signal-step">${escapeHtml(nd.n)}</span><div class="ps-signal-body"><div class="ps-signal-label">${escapeHtml(nd.label)}</div><div class="ps-signal-sub">${escapeHtml(nd.sub)}</div></div></div>`
+        )).join('')}</div>
+    </div>`;
+}
+
 /** 打开取链详情面板 */
 export function showPlaySourceModal() {
     const overlay = document.getElementById('playSourceOverlay');
@@ -117,6 +209,8 @@ export function showPlaySourceModal() {
     const songArtist = csd.artist || '';
 
     let html = `<div class="ps-hint">${escapeHtml(songTitle)}${songArtist ? ' - ' + escapeHtml(songArtist) : ''}</div>`;
+
+    html += buildSignalPathHtml(hit, csd, isEn);
 
     html += '<div class="ps-rows">' + (rows.length
         ? rows.map(r => `<div class="k">${escapeHtml(tx(r.k))}</div><div class="v">${escapeHtml(translateDetailValue(r.v))}</div>`).join('')

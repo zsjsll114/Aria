@@ -23,19 +23,22 @@ rem ================= 0. tool check =================
 where pyinstaller >nul 2>&1 || (echo [ERROR] pyinstaller not found on PATH ^(pip install pyinstaller^) & goto fail)
 
 rem ================= 0.1 args =================
-rem   build_portable.bat [skip-tauri] [--with-local-fonts]
+rem   build_portable.bat [skip-tauri] [--with-local-fonts] [--no-installer]
 rem     skip-tauri          no Aria.exe (web-only package)
 rem     --with-local-fonts  FAT mode: also put the author's private fonts (the ones
 rem                         .gitignore hides, measured 89MB) into the main package.
 rem                         Default ships only the repo-tracked fonts and packs the
 rem                         rest into dist\AriaFonts-Extra.zip - together they equal
 rem                         everything on disk, nothing is lost.
+rem     --no-installer      skip building slim zip, release-assets and Setup .exe
 set "SKIP_TAURI="
 set "WITH_LOCAL_FONTS="
+set "NO_INSTALLER="
 :parse_args
 if "%~1"=="" goto args_done
 if /i "%~1"=="skip-tauri" set "SKIP_TAURI=skip-tauri"
 if /i "%~1"=="--with-local-fonts" set "WITH_LOCAL_FONTS=1"
+if /i "%~1"=="--no-installer" set "NO_INSTALLER=1"
 shift
 goto parse_args
 :args_done
@@ -188,9 +191,12 @@ if not defined NODE_SRC for /f "delims=" %%i in ('where node 2^>nul') do if not 
 if not defined NODE_SRC (echo [ERROR] no node.exe source - place one at dist_runtime\node.exe & goto fail)
 copy /y "%NODE_SRC%" "%OUT%\runtime\node.exe" >nul
 
-rem --- shazam sidecar + vendor loopback guard + local AI audio worker ---
+rem --- shazam sidecar + vendor loopback guard + extra on-demand source hosts + local AI audio worker ---
 copy /y "%ROOT%scripts\shazam-server.mjs" "%OUT%\scripts\shazam-server.mjs" >nul
 if exist "%ROOT%scripts\vendor-loopback-guard.cjs" copy /y "%ROOT%scripts\vendor-loopback-guard.cjs" "%OUT%\scripts\vendor-loopback-guard.cjs" >nul
+for %%S in (bodian-server.mjs ytmusic-server.mjs spotify-server.mjs lx-source-host.mjs) do (
+    if exist "%ROOT%scripts\%%S" copy /y "%ROOT%scripts\%%S" "%OUT%\scripts\%%S" >nul
+)
 if exist "%ROOT%scripts\ai_audio_worker.py" copy /y "%ROOT%scripts\ai_audio_worker.py" "%OUT%\scripts\ai_audio_worker.py" >nul
 if exist "%ROOT%scripts\export_mini_bs_roformer_onnx.py" copy /y "%ROOT%scripts\export_mini_bs_roformer_onnx.py" "%OUT%\scripts\export_mini_bs_roformer_onnx.py" >nul
 if exist "%ROOT%scripts\setup-ai-audio.bat" copy /y "%ROOT%scripts\setup-ai-audio.bat" "%OUT%\scripts\setup-ai-audio.bat" >nul
@@ -199,7 +205,7 @@ if exist "%ROOT%mods" (
     if errorlevel 8 (echo [ERROR] mods copy failed & goto fail)
     echo       mods: bundled built-in appearance mods
 )
-robocopy "%ROOT%node_modules\shazamio-core" "%OUT%\node_modules\shazamio-core" /E /NFL /NDL /NJH /NJS /NP >nul
+robocopy "%ROOT%node_modules\shazamio-core" "%OUT%\node_modules\shazamio-core" /E /XD web /NFL /NDL /NJH /NJS /NP >nul
 if errorlevel 8 (echo [ERROR] shazamio-core copy failed & goto fail)
 robocopy "%ROOT%node_modules\@ffmpeg-installer" "%OUT%\node_modules\@ffmpeg-installer" /E /NFL /NDL /NJH /NJS /NP >nul
 if errorlevel 8 (echo [ERROR] ffmpeg-installer copy failed & goto fail)
@@ -224,8 +230,16 @@ robocopy "%ROOT%_eval\qq-music-api-node" "%OUT%\_eval\qq-music-api-node" /E /XD 
 if errorlevel 8 (echo [ERROR] qq vendor copy failed & goto fail)
 robocopy "%ROOT%_eval\KuGouMusicApi" "%OUT%\_eval\KuGouMusicApi" /E /XD .git .github docs examples test tests __tests__ /XF *.md *.map /NFL /NDL /NJH /NJS /NP >nul
 if errorlevel 8 (echo [ERROR] kugou vendor copy failed & goto fail)
-robocopy "%ROOT%_eval\NeteaseCloudMusicApi" "%OUT%\_eval\NeteaseCloudMusicApi" /E /XD .git .github docs example module_example static test tests __tests__ /XF *.md *.map /NFL /NDL /NJH /NJS /NP >nul
+robocopy "%ROOT%_eval\NeteaseCloudMusicApi" "%OUT%\_eval\NeteaseCloudMusicApi" /E /XD .git .github docs example module_example static test tests __tests__ /XF *.md *.map xml2js.bc.js /NFL /NDL /NJH /NJS /NP >nul
 if errorlevel 8 (echo [ERROR] netease vendor copy failed & goto fail)
+rem --- on-demand extra sources (bodian / qishui / spotify / ytmusic) ---
+for %%E in (bodian-music-api qishui-api spotify-api ytmusic-api) do (
+    if exist "%ROOT%_eval\%%E" (
+        robocopy "%ROOT%_eval\%%E" "%OUT%\_eval\%%E" /E /XD .git .github docs example examples test tests __tests__ coverage /XF *.md *.map /NFL /NDL /NJH /NJS /NP >nul
+        if errorlevel 8 (echo [ERROR] %%E vendor copy failed & goto fail)
+    )
+)
+if exist "%ROOT%dist\release-assets\addons_manifest.json" copy /y "%ROOT%dist\release-assets\addons_manifest.json" "%OUT%\addons_manifest.json" >nul
 
 rem --- icons + launchers + readme ---
 robocopy "%ROOT%src-tauri\icons" "%OUT%\src-tauri\icons" /E /NFL /NDL /NJH /NJS /NP >nul
@@ -247,6 +261,10 @@ for %%F in (
   "%OUT%\mods\ios26-liquid-glass\theme.css"
   "%OUT%\runtime\node.exe"
   "%OUT%\scripts\shazam-server.mjs"
+  "%OUT%\scripts\bodian-server.mjs"
+  "%OUT%\scripts\ytmusic-server.mjs"
+  "%OUT%\scripts\spotify-server.mjs"
+  "%OUT%\scripts\lx-source-host.mjs"
   "%OUT%\scripts\ai_audio_worker.py"
   "%OUT%\node_modules\shazamio-core\package.json"
   "%OUT%\node_modules\@ffmpeg-installer\win32-x64\ffmpeg.exe"
@@ -254,6 +272,10 @@ for %%F in (
   "%OUT%\_eval\qq-music-api-node\node_modules\tsx\dist\cli.mjs"
   "%OUT%\_eval\KuGouMusicApi\app.js"
   "%OUT%\_eval\NeteaseCloudMusicApi\app.js"
+  "%OUT%\_eval\bodian-music-api\index.cjs"
+  "%OUT%\_eval\qishui-api\app.js"
+  "%OUT%\_eval\spotify-api\package.json"
+  "%OUT%\_eval\ytmusic-api\package.json"
   "%OUT%\StartAria.bat"
   "%OUT%\README.txt"
 ) do (
@@ -287,11 +309,19 @@ for %%M in (
   "AriaPortable/web/index.html"
   "AriaPortable/runtime/node.exe"
   "AriaPortable/scripts/shazam-server.mjs"
+  "AriaPortable/scripts/bodian-server.mjs"
+  "AriaPortable/scripts/ytmusic-server.mjs"
+  "AriaPortable/scripts/spotify-server.mjs"
+  "AriaPortable/scripts/lx-source-host.mjs"
   "AriaPortable/node_modules/shazamio-core/package.json"
   "AriaPortable/node_modules/@ffmpeg-installer/win32-x64/ffmpeg.exe"
   "AriaPortable/_eval/qq-music-api-node/src/app.ts"
   "AriaPortable/_eval/KuGouMusicApi/app.js"
   "AriaPortable/_eval/NeteaseCloudMusicApi/app.js"
+  "AriaPortable/_eval/bodian-music-api/index.cjs"
+  "AriaPortable/_eval/qishui-api/app.js"
+  "AriaPortable/_eval/spotify-api/package.json"
+  "AriaPortable/_eval/ytmusic-api/package.json"
   "AriaPortable/StartAria.bat"
   "AriaPortable/README.txt"
 ) do (
@@ -312,6 +342,19 @@ echo     cache:audio+local_music: !cnt!
 if defined BAD (echo.
   echo [ERROR] zip member check failed & goto fail)
 
+rem ================= 7. slim zip + release addon packs + standalone Setup .exe =================
+if defined NO_INSTALLER goto installer_done
+where python >nul 2>&1
+if errorlevel 1 (
+    echo       [WARN] python not on PATH - skipping release-assets and Setup .exe
+    goto installer_done
+)
+echo.
+echo [7/7] Building slim portable zip, release-assets and standalone Setup .exe ...
+python "%ROOT%scripts\build_release_and_installer.py" --skip-server
+if errorlevel 1 (echo [ERROR] release/installer build failed & goto fail)
+:installer_done
+
 rem ================= 3.5 put the preserved install data back (AFTER the zip, so the
 rem   distributed package stays clean while the local folder keeps working) =================
 if not defined HAD_USERDATA goto userdata_done
@@ -324,8 +367,11 @@ echo       restored local install data into %OUT% ^(not in the zip^)
 echo.
 echo ==========================================
 echo   BUILD DONE.
-echo   Package: %ZIP%
-echo   Folder : %OUT%
+echo   Portable : %ZIP%
+echo   Slim ZIP : %ROOT%dist\Aria-Portable-Slim.zip
+echo   Setup EXE: %ROOT%dist\Aria-Setup-*-x64.exe
+echo   Addons   : %ROOT%dist\release-assets\
+echo   Folder   : %OUT%
 echo ==========================================
 goto :eof
 

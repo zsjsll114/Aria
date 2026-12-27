@@ -48,6 +48,8 @@ import {
 import { saveTrackHarmonicMeta } from '../core/harmonicSort.js';
 import { detectPitchYIN, gradeFromScore, scorePitchSample } from '../core/pitchCoach.js';
 import { isInstrumentalTrack } from '../core/spectralEmotion.js';
+import { graftWordTiming, hasRealWordTiming } from '../parsers/lyricMatch.js';
+import { pendingWordUpgrade } from './293-word-upgrade.js';
 import { logCatch, logInfo, logWarn } from '../services/log.js';
 
 const TAG = 'stemMixerUI';
@@ -64,11 +66,33 @@ let _analysisData = null;
 let _analysisTrackSrc = '';
 /** @type {AbortController|null} */
 let _activeAbort = null;
-/** @type {Map<string, { originalLyrics: any[], alignedLyrics: any[], activeMode: 'aligned'|'original', confidence: number, engine: string }>} */
+/** @type {Map<string, { gen: number, url: string, displayed: any[], originalLyrics: any[], alignedLyrics: any[], activeMode: 'aligned'|'original', confidence: number, engine: string }>} */
 const _alignStore = new Map();
+const _alignListeners = new Set();
 let _alignBusy = false;
 let _alignProgress = 0;
 let _alignMessage = '';
+
+export function subscribeOfflineWordAlign(fn) {
+    if (typeof fn !== 'function') return () => {};
+    _alignListeners.add(fn);
+    return () => { _alignListeners.delete(fn); };
+}
+
+function _notifyAlignListeners() {
+    if (_alignListeners.size === 0) return;
+    const snap = getOfflineWordAlignState();
+    for (const fn of _alignListeners) {
+        try { fn(snap); } catch (e) { logCatch(TAG, e); }
+    }
+}
+
+function _getAlignStepIndex(pct, busy) {
+    if (!busy) return -1;
+    if (pct >= 65) return 2;
+    if (pct >= 58) return 1;
+    return 0;
+}
 /** @type {number} */
 let _stageRaf = 0;
 let _dragStem = '';
@@ -137,6 +161,7 @@ function _ensurePanel() {
             <button type="button" class="stem-tab" data-stem-tab="pitch" role="tab">${esc(tx('练歌打分'))}</button>
         </div>
         <div class="stem-progress" id="stemProgressWrap" style="display:none;">
+            <button type="button" class="ls-align-cancel-btn" id="stemCancelJobBtn" style="display:none;float:right;">${esc(tx('取消'))}</button>
             <div class="stem-progress-text" id="stemProgressText"></div>
             <div class="stem-progress-track"><div class="stem-progress-fill" id="stemProgressFill"></div></div>
         </div>
@@ -306,6 +331,7 @@ function _ensurePanel() {
     });
     panel.querySelector('#stemPitchResetScoreBtn')?.addEventListener('click', () => { _resetPitchSession(); });
     panel.querySelector('#stemRunSeparateBtn')?.addEventListener('click', () => { void runSeparateAndMix(false); });
+    panel.querySelector('#stemCancelJobBtn')?.addEventListener('click', () => _activeAbort?.abort());
     panel.querySelector('#stemRunAlignBtn')?.addEventListener('click', () => { void runOfflineWordAlign(); });
     panel.querySelector('#stemAlignToggleBtn')?.addEventListener('click', () => { toggleOfflineWordAlignMode(); });
     panel.querySelector('#stemAiAlignBtn')?.addEventListener('click', () => { void runOfflineWordAlign(); });
@@ -627,9 +653,16 @@ function _cloneLyricsList(list) {
     });
 }
 
+// 同曲重新取链、手动换词或逐字补齐，都不能复用上一版的离线结果。
+function currentAlignment(key) {
+    const entry = key ? _alignStore.get(key) : null;
+    return entry && entry.gen === globalThis.playbackGeneration && entry.url === _resolveCurrentAudioUrl()
+        && entry.displayed === globalThis.lyrics ? entry : null;
+}
+
 export function getOfflineWordAlignState() {
     const key = _currentTrackKey();
-    const entry = key ? _alignStore.get(key) : null;
+    const entry = currentAlignment(key);
     return {
         trackKey: key,
         busy: _alignBusy,
@@ -650,7 +683,7 @@ export function cancelOfflineWordAlign() {
 
 export function toggleOfflineWordAlignMode(targetMode) {
     const key = _currentTrackKey();
-    const entry = key ? _alignStore.get(key) : null;
+    const entry = currentAlignment(key);
     if (!entry || !entry.alignedLyrics.length) {
         showToast(tx('当前歌曲尚未执行本地逐字歌词分析'));
         return false;
@@ -662,6 +695,7 @@ export function toggleOfflineWordAlignMode(targetMode) {
     const nextList = _cloneLyricsList(nextMode === 'aligned' ? entry.alignedLyrics : entry.originalLyrics);
     state.lyrics = nextList;
     renderLyrics(nextList);
+    entry.displayed = globalThis.lyrics;
     try { updateLyricsHighlight(); } catch (e) { logCatch(TAG, e); }
     _syncAlignUi();
     showToast(nextMode === 'aligned' ? tx('已切换为本地逐字歌词') : tx('已切换为原版歌词'));
@@ -671,7 +705,7 @@ export function toggleOfflineWordAlignMode(targetMode) {
 function _syncAlignUi() {
     const st = getOfflineWordAlignState();
     const pct = Math.max(0, Math.min(100, Math.round((st.progress || 0) * 100)));
-    const confPct = Math.round((st.confidence || 0.85) * 100);
+    const confPct = Math.round(st.confidence * 100);
     /* 清理任何历史残留的右下角浮窗 */
     const staleHud = typeof document !== 'undefined' ? document.getElementById('ariaAlignHud') : null;
     if (staleHud) staleHud.remove();
@@ -685,8 +719,12 @@ function _syncAlignUi() {
         const lsProg = lsBar.querySelector('#lsAlignProgWrap');
         const lsFill = lsBar.querySelector('#lsAlignProgFill');
         const lsTxt = lsBar.querySelector('#lsAlignProgTxt');
+        const lsPct = lsBar.querySelector('#lsAlignProgPct');
         const lsCancel = lsBar.querySelector('#lsAlignCancelBtn');
+        const curLyrics = Array.isArray(globalThis.lyrics) ? globalThis.lyrics : [];
+        const hideForWordTimed = curLyrics.length > 0 && hasRealWordTiming(curLyrics) && !st.hasAligned && !st.busy;
         if (lsBtn) {
+            /** @type {HTMLElement} */ (lsBtn).style.display = hideForWordTimed ? 'none' : '';
             lsBtn.textContent = st.busy
                 ? `${tx('分析中')} ${pct}%`
                 : (st.hasAligned ? tx('重新本地逐字分析') : tx('本地逐字歌词分析'));
@@ -701,10 +739,20 @@ function _syncAlignUi() {
                 b.classList.toggle('active', b.getAttribute('data-ls-align-mode') === st.activeMode);
             });
         }
-        if (lsProg) /** @type {HTMLElement} */ (lsProg).style.display = st.busy ? 'flex' : 'none';
-        if (lsFill) /** @type {HTMLElement} */ (lsFill).style.width = `${pct}%`;
-        if (lsTxt) lsTxt.textContent = `${st.message || tx('正在分析...')} (${pct}%)`;
+        if (lsProg) {
+            /** @type {HTMLElement} */ (lsProg).style.display = st.busy ? 'flex' : 'none';
+            lsProg.classList.toggle('is-indeterminate', st.busy && pct <= 8);
+        }
+        if (lsFill) /** @type {HTMLElement} */ (lsFill).style.width = `${Math.max(st.busy ? 6 : 0, pct)}%`;
+        if (lsTxt) lsTxt.textContent = st.message || tx('正在分析本地逐字歌词...');
+        if (lsPct) lsPct.textContent = `${pct}%`;
         if (lsCancel) /** @type {HTMLElement} */ (lsCancel).style.display = st.busy ? 'inline-flex' : 'none';
+        const stepIdx = _getAlignStepIndex(pct, st.busy);
+        lsBar.querySelectorAll('[data-align-step]').forEach((el) => {
+            const idx = parseInt(el.getAttribute('data-align-step') || '-1', 10);
+            el.classList.toggle('is-active', stepIdx === idx);
+            el.classList.toggle('is-done', stepIdx > idx);
+        });
     }
 
     /* 同步音轨混音台内的切换按钮 */
@@ -713,9 +761,12 @@ function _syncAlignUi() {
         stemToggleBtn.style.display = st.hasAligned ? '' : 'none';
         stemToggleBtn.textContent = st.activeMode === 'aligned' ? tx('切回原版歌词') : tx('启用本地逐字');
     }
+    _notifyAlignListeners();
 }
 
 function _setProgress(visible, ratio, text) {
+    const cancel = document.getElementById('stemCancelJobBtn');
+    if (cancel) cancel.style.display = visible && _activeAbort ? 'inline-flex' : 'none';
     const wrap = document.getElementById('stemProgressWrap');
     const fill = document.getElementById('stemProgressFill');
     const msg = document.getElementById('stemProgressText');
@@ -1286,6 +1337,7 @@ async function runSeparateAndMix(enableSpatialAfter = false) {
             signal: _activeAbort.signal,
             onProgress: (p, msg) => _setProgress(true, p * 0.85, msg || '正在分轨...'),
         });
+        _activeAbort = null; // 网络任务已结束，后续混音切换不能中途取消。
         _lastEngineLabel = res.engine || 'ai-worker';
         _setProgress(true, 0.90, '正在同步解码多路音轨到 3D 混音总线...');
         await activateStemMix(trackKey, res.stems, (done, total) => {
@@ -1299,8 +1351,12 @@ async function runSeparateAndMix(enableSpatialAfter = false) {
         _renderFaders();
         showToast(`分轨完成（${Object.keys(res.stems || {}).length} 轨，${res.elapsedSec || 0}s）`);
     } catch (e) {
-        logWarn(TAG, '多音轨分离失败:', e);
         _setProgress(false, 0, '');
+        if (e?.name === 'AbortError') {
+            showToast(tx('已取消'));
+            return;
+        }
+        logWarn(TAG, '多音轨分离失败:', e);
         showToast('音轨分离失败: ' + (e && e.message ? e.message : '未知错误'));
     } finally {
         _busy = false;
@@ -1308,7 +1364,7 @@ async function runSeparateAndMix(enableSpatialAfter = false) {
     }
 }
 
-export async function runOfflineWordAlign() {
+export async function runOfflineWordAlign({ automatic = false } = {}) {
     if (_busy) {
         if (_alignBusy) {
             showToast(tx('本地逐字歌词分析正在进行中...'));
@@ -1317,16 +1373,26 @@ export async function runOfflineWordAlign() {
     }
     const url = _resolveCurrentAudioUrl();
     const trackKey = _currentTrackKey();
-    const existing = trackKey ? _alignStore.get(trackKey) : null;
-    const baseLyrics = (existing && existing.originalLyrics && existing.originalLyrics.length)
-        ? _cloneLyricsList(existing.originalLyrics)
-        : _cloneLyricsList((typeof globalThis !== 'undefined' && Array.isArray(globalThis.lyrics)) ? globalThis.lyrics : []);
+    const gen = globalThis.playbackGeneration;
+    const snapshot = globalThis.lyrics;
+    const source = globalThis.lyricSourceOverride;
+    const existing = currentAlignment(trackKey);
+    const baseLyrics = _cloneLyricsList(existing?.originalLyrics || snapshot);
+    const stale = () => gen !== globalThis.playbackGeneration || trackKey !== _currentTrackKey()
+        || url !== _resolveCurrentAudioUrl() || snapshot !== globalThis.lyrics
+        || source !== globalThis.lyricSourceOverride
+        || (automatic && (!globalThis.appSettings?.interface?.autoLocalWordAlign || !!source));
+    if (automatic && (stale() || hasRealWordTiming(baseLyrics))) return false;
     if (!url) {
         showToast(tx('请先播放一首歌曲再执行离线逐字对齐'));
         return false;
     }
     if (!baseLyrics.length) {
         showToast(tx('当前歌曲暂无行级歌词可供对齐'));
+        return false;
+    }
+    if (baseLyrics.every(line => hasRealWordTiming([line]))) {
+        if (!automatic) showToast(tx('当前歌词已有逐字时间，已保留原版歌词'));
         return false;
     }
     _busy = true;
@@ -1340,39 +1406,32 @@ export async function runOfflineWordAlign() {
             audioUrl: url,
             lines: baseLyrics,
             signal: _activeAbort.signal,
-            onProgress: (p, msg) => _setProgress(true, p, msg || tx('正在逐行强制对齐...')),
+            onProgress: (p, msg) => { if (!stale()) _setProgress(true, p, msg || tx('正在逐行强制对齐...')); },
         });
+        // 播放代际不变也可能已经换成 QQ 真逐字。旧任务不能落缓存、改提示或写回。
+        if (stale() || _activeAbort.signal.aborted || (automatic && pendingWordUpgrade())) return false;
         const alignedLines = Array.isArray(res && res.lines) ? res.lines : [];
         if (!alignedLines.length) throw new Error('未返回有效逐字时间戳');
 
-        const merged = baseLyrics.map((orig, idx) => {
-            const al = alignedLines[idx];
-            if (!al || !Array.isArray(al.words) || !al.words.length) return orig;
-            const next = Object.assign({}, orig, {
-                start: al.start,
-                end: al.end,
-                wordTiming: 'aligned',
-                words: al.words.map((w) => ({
-                    text: w.text,
-                    start: w.start,
-                    end: w.end,
-                    synthetic: false,
-                })),
-            });
-            return next;
-        });
-        const conf = Number(res.avgConfidence) || 0.85;
+        const merged = graftWordTiming(baseLyrics, alignedLines, 'offline');
+        if (!merged) {
+            if (!automatic) showToast(tx('没有与当前原词匹配的新增逐字时间，已保留原版歌词'));
+            return false;
+        }
+        const conf = Math.max(0, Math.min(1, Number(res.avgConfidence) || 0));
+        state.lyrics = merged;
+        renderLyrics(merged);
         if (trackKey) {
+            _alignStore.clear();
             _alignStore.set(trackKey, {
-                originalLyrics: _cloneLyricsList(baseLyrics),
+                gen, url, displayed: globalThis.lyrics,
+                originalLyrics: baseLyrics,
                 alignedLyrics: _cloneLyricsList(merged),
                 activeMode: 'aligned',
                 confidence: conf,
                 engine: String(res.engine || ''),
             });
         }
-        state.lyrics = _cloneLyricsList(merged);
-        renderLyrics(state.lyrics);
         try {
             updateLyricsHighlight();
         } catch (e) {
@@ -1383,11 +1442,12 @@ export async function runOfflineWordAlign() {
         _alignMessage = '';
         _setProgress(false, 1, '');
         _syncAlignUi();
-        const pct = Math.round(conf * 100);
-        logInfo(TAG, `离线逐字对齐成功：${merged.length} 行，匹配度 ${pct}% (${res.engine || ''})`);
-        showToast(`离线逐字歌词已生效（${merged.length} 行，匹配度 ${pct}%）`);
+        const count = merged.filter(l => l.wordTimingSource === 'offline').length;
+        logInfo(TAG, `离线逐字对齐：${count} 行，置信度 ${Math.round(conf * 100)}% (${res.engine || ''})`);
+        showToast(`${tx('已为原词补充离线估算时间')} (${count})`);
         return true;
     } catch (e) {
+        if (stale()) return false;
         const isAbort = Boolean(e && (e.name === 'AbortError' || String(e.message || '').includes('已取消')));
         if (!isAbort) logWarn(TAG, '离线逐字对齐失败:', e);
         _alignBusy = false;
@@ -1398,6 +1458,7 @@ export async function runOfflineWordAlign() {
         showToast(isAbort ? tx('已取消本地逐字歌词分析') : ('离线逐字对齐失败: ' + (e && e.message ? e.message : '未知错误')));
         return false;
     } finally {
+        if (_alignBusy) _setProgress(false, 0, '');
         _busy = false;
         _alignBusy = false;
         _activeAbort = null;
@@ -1472,12 +1533,19 @@ function _mountUiEntryButtons() {
                 <button type="button" id="lsOfflineAlignBtn" class="setting-btn primary ls-align-run-btn">${esc(tx('本地逐字歌词分析'))}</button>
                 <button type="button" id="lsOpenMixerBtn" class="setting-btn ls-align-mixer-btn">${esc(tx('音轨混音台'))}</button>
             </div>
-            <div class="ls-align-prog" id="lsAlignProgWrap" style="display:none;">
+            <div class="ls-align-prog" id="lsAlignProgWrap" style="display:none;" role="progressbar" aria-valuemin="0" aria-valuemax="100">
                 <div class="ls-align-prog-head">
+                    <span class="ls-align-dot" aria-hidden="true"></span>
                     <span class="ls-align-prog-txt" id="lsAlignProgTxt"></span>
+                    <span class="ls-align-pct" id="lsAlignProgPct">0%</span>
                     <button type="button" class="ls-align-cancel-btn" id="lsAlignCancelBtn" style="display:none;">${esc(tx('取消'))}</button>
                 </div>
                 <div class="ls-align-prog-track"><div class="ls-align-prog-fill" id="lsAlignProgFill"></div></div>
+                <div class="ls-align-steps">
+                    <span class="ls-align-step" data-align-step="0">${esc(tx('提取干声'))}</span>
+                    <span class="ls-align-step" data-align-step="1">${esc(tx('声学包络'))}</span>
+                    <span class="ls-align-step" data-align-step="2">${esc(tx('逐行对齐'))}</span>
+                </div>
             </div>
         `;
         bar.querySelector('#lsOfflineAlignBtn')?.addEventListener('click', () => {
@@ -1501,13 +1569,8 @@ function _mountUiEntryButtons() {
 }
 
 /* 切歌自动释放上一首的多轨解码缓冲与副歌循环 */
-const _autoAlignAttempted = new Set();
+let _autoAlignAttemptedGen = null;
 let _autoAlignTimer = 0;
-
-function _hasRealWordTiming(list) {
-    if (!Array.isArray(list) || !list.length) return false;
-    return list.some((line) => Array.isArray(line && line.words) && line.words.length > 0 && line.words.some((w) => w && !w.synthetic));
-}
 
 function _scheduleAutoLocalWordAlign() {
     if (_autoAlignTimer) {
@@ -1515,21 +1578,24 @@ function _scheduleAutoLocalWordAlign() {
         _autoAlignTimer = 0;
     }
     if (!globalThis.appSettings?.interface?.autoLocalWordAlign) return;
-    _autoAlignTimer = setTimeout(() => {
+    const gen = globalThis.playbackGeneration;
+    const key = _currentTrackKey();
+    const url = _resolveCurrentAudioUrl();
+    _autoAlignTimer = setTimeout(async () => {
         _autoAlignTimer = 0;
-        if (!globalThis.appSettings?.interface?.autoLocalWordAlign) return;
-        if (_busy || _alignBusy) return;
-        const key = _currentTrackKey();
-        if (!key || _autoAlignAttempted.has(key) || _alignStore.has(key)) return;
+        const pending = pendingWordUpgrade();
+        if (pending) await pending;
+        if (gen !== globalThis.playbackGeneration || key !== _currentTrackKey() || url !== _resolveCurrentAudioUrl()
+            || !globalThis.appSettings?.interface?.autoLocalWordAlign || globalThis.lyricSourceOverride) return;
+        if (_busy || _alignBusy || !key || _autoAlignAttemptedGen === gen || currentAlignment(key)) return;
         const list = Array.isArray(globalThis.lyrics) ? globalThis.lyrics : [];
-        if (!list.length || _hasRealWordTiming(list)) return;
+        if (!list.length || hasRealWordTiming(list)) return;
         if (isInstrumentalTrack({ songData: globalThis.currentSongData, lyrics: list }).isInstrumental) {
             logInfo(TAG, '[AutoAlign] 检测到纯音乐/伴奏，跳过自动离线逐字对齐');
-            _autoAlignAttempted.add(key);
             return;
         }
-        _autoAlignAttempted.add(key);
-        void runOfflineWordAlign();
+        _autoAlignAttemptedGen = gen;
+        void runOfflineWordAlign({ automatic: true });
     }, 1200);
 }
 
@@ -1579,6 +1645,7 @@ if (typeof window !== 'undefined') {
         window.Aria.getOfflineWordAlignState = getOfflineWordAlignState;
         window.Aria.toggleOfflineWordAlignMode = toggleOfflineWordAlignMode;
         window.Aria.cancelOfflineWordAlign = cancelOfflineWordAlign;
+        window.Aria.subscribeOfflineWordAlign = subscribeOfflineWordAlign;
         window.Aria.runTrackAnalysis = runTrackAnalysis;
         window.Aria.getStemMixerState = getStemMixerState;
     }

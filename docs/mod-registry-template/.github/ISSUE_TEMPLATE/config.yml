@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Aria 主仓库
+    url: https://github.com/zsjsll114/Aria
+    about: 关于播放器本体的 Bug 或功能建议请提交至主仓库

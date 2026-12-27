@@ -95,7 +95,7 @@ export const buildSonnetTextView = (
     const zDepth = resolveSonnetSegmentDepth(placement.role);
 
     const blurAmount = Math.abs(zDepth) * fontSize * 0.12;
-    const isBlurry = blurAmount > 2;
+    const _isBlurry = blurAmount > 2;
 
     const baseDropShadow = options.glowEnabled && !isDecoration ? {
         color: glowColor,

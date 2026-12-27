@@ -8,6 +8,7 @@ import urllib.parse
 import shutil
 import threading
 import time
+from collections import Counter
 
 # ★ PyInstaller 打包（绿色版）时：EXE 所在目录 == 绿色版根目录（local_music 数据目录相对它找）
 if getattr(sys, 'frozen', False):
@@ -48,48 +49,50 @@ def sanitize_filename(name):
 def list_local_songs():
     """扫描 local_music 目录，返回所有结构化单曲"""
     songs = []
-    if not os.path.exists(LOCAL_MUSIC_DIR):
+    try:
+        with os.scandir(LOCAL_MUSIC_DIR) as directory:
+            folders = sorted(directory, key=lambda entry: entry.name)
+    except (FileNotFoundError, NotADirectoryError):
         return songs
 
     audio_exts = {'.mp3', '.flac', '.wav', '.m4a', '.ogg', '.aac'}
+    cover_names = {'cover.jpg', 'cover.png', 'cover.jpeg', 'cover.webp'}
 
-    for folder_name in sorted(os.listdir(LOCAL_MUSIC_DIR)):
-        folder_path = os.path.join(LOCAL_MUSIC_DIR, folder_name)
-        if not os.path.isdir(folder_path):
+    for folder in folders:
+        folder_name = folder.name
+        audio_file = cover_file = elrc_file = lrc_file = meta_path = None
+        try:
+            if not folder.is_dir():
+                continue
+            # 复用目录项类型；每首歌只扫一遍目录，不再逐个探测固定文件。
+            with os.scandir(folder.path) as directory:
+                for entry in directory:
+                    name = entry.name
+                    if name == 'lyrics.elrc':
+                        elrc_file = name
+                    elif name == 'lyrics.lrc':
+                        lrc_file = name
+                    elif name == 'metadata.json' or (meta_path is None and os.path.normcase(name) == 'metadata.json'):
+                        meta_path = entry.path
+                    elif cover_file is None and name.lower() in cover_names:
+                        cover_file = name
+                    elif audio_file is None and os.path.splitext(name)[1].lower() in audio_exts and entry.is_file():
+                        audio_file = name
+            if audio_file is None:
+                continue
+            updated_at = os.path.getmtime(folder.path)
+        except OSError:
+            # 扫描与文件搬移/删除并发时，只跳过这个已无法读取的目录。
             continue
 
-        files = os.listdir(folder_path)
-        
-        # 查找音频文件
-        audio_file = None
-        for f in files:
-            ext = os.path.splitext(f)[1].lower()
-            if ext in audio_exts:
-                audio_file = f
-                break
-
-        if not audio_file:
-            continue
-
-        # 查找封面文件
-        cover_file = None
-        for f in files:
-            if f.lower() in ('cover.jpg', 'cover.png', 'cover.jpeg', 'cover.webp'):
-                cover_file = f
-                break
-
-        # 查找歌词文件
-        elrc_file = 'lyrics.elrc' if 'lyrics.elrc' in files else None
-        lrc_file = 'lyrics.lrc' if 'lyrics.lrc' in files else None
-
-        # 读取 metadata.json
-        meta_path = os.path.join(folder_path, 'metadata.json')
         metadata = {}
-        if os.path.exists(meta_path):
+        if meta_path is not None:
             try:
                 with open(meta_path, 'r', encoding='utf-8') as mf:
-                    metadata = json.load(mf)
-            except Exception:
+                    loaded = json.load(mf)
+                    if isinstance(loaded, dict):
+                        metadata = loaded
+            except (OSError, ValueError):
                 pass
 
         # 解析歌手与歌名
@@ -125,7 +128,7 @@ def list_local_songs():
             'hasWordLevel': has_word_level,
             'matchScore': match_score,
             'source': metadata.get('source', 'local'),
-            'updatedAt': os.path.getmtime(folder_path)
+            'updatedAt': updated_at
         }
         songs.append(song_info)
 
@@ -489,22 +492,30 @@ FONT_DIR = os.path.join(BASE_DIR, 'web', 'src', 'font')
 os.makedirs(FONT_DIR, exist_ok=True)
 
 def list_local_fonts():
-    """扫描 src/font 目录，返回所有本地字体文件列表"""
+    """扫描 src/font 与 cache/addons/fonts 目录，返回所有本地及按需安装字体文件列表"""
     fonts = []
-    if not os.path.exists(FONT_DIR):
-        return fonts
+    seen = set()
     valid_exts = {'.ttf', '.otf', '.woff', '.woff2'}
-    for f in sorted(os.listdir(FONT_DIR)):
-        ext = os.path.splitext(f)[1].lower()
-        if ext in valid_exts:
-            full_path = os.path.join(FONT_DIR, f)
-            size = os.path.getsize(full_path)
-            fonts.append({
-                'fileName': f,
-                'name': os.path.splitext(f)[0],
-                'size': size,
-                'url': f'/src/font/{urllib.parse.quote(f)}'
-            })
+    addon_font_dir = os.path.join(BASE_DIR, 'cache', 'addons', 'fonts')
+    for fdir in (FONT_DIR, addon_font_dir):
+        if not os.path.exists(fdir):
+            continue
+        for f in sorted(os.listdir(fdir)):
+            if f in seen:
+                continue
+            ext = os.path.splitext(f)[1].lower()
+            if ext in valid_exts:
+                full_path = os.path.join(fdir, f)
+                if not os.path.isfile(full_path):
+                    continue
+                seen.add(f)
+                size = os.path.getsize(full_path)
+                fonts.append({
+                    'fileName': f,
+                    'name': os.path.splitext(f)[0],
+                    'size': size,
+                    'url': f'/src/font/{urllib.parse.quote(f)}'
+                })
     return fonts
 
 def handle_save_font(data_dict):
@@ -550,7 +561,7 @@ USER_CONFIG_FILE = _resolve_user_file('ARIA_USER_CONFIG_FILE', 'user_config.json
 _USER_CONFIG_LOCK = threading.Lock()
 
 
-def _atomic_write_json(target_path, data):
+def _atomic_write_json(target_path, data, *, backup=True):
     """线程安全原子写盘：唯一临时文件 + flush/fsync + .bak 备份 + os.replace。"""
     parent = os.path.dirname(os.path.abspath(target_path))
     if parent:
@@ -564,7 +575,7 @@ def _atomic_write_json(target_path, data):
                 os.fsync(f.fileno())
             except OSError:
                 pass
-        if os.path.exists(target_path):
+        if backup and os.path.exists(target_path):
             try:
                 shutil.copy2(target_path, f"{target_path}.bak")
             except OSError:
@@ -581,48 +592,52 @@ def _atomic_write_json(target_path, data):
 def load_user_config():
     """读取本地 user_config.json；若主文件异常损坏，先留档 .corrupt 再尝试从 .bak 恢复，绝不直接覆写清空歌单与收藏。"""
     with _USER_CONFIG_LOCK:
-        if os.path.exists(USER_CONFIG_FILE):
-            try:
-                with open(USER_CONFIG_FILE, 'r', encoding='utf-8') as f:
-                    config = json.load(f)
-                    if isinstance(config, dict):
-                        _restore_ai_credentials(config)
-                        return config
-            except Exception as e:
-                print(f"[Config] 读取 user_config.json 失败: {e}")
-                # 保留损坏现场，防止静默清空用户歌单/收藏
-                try:
-                    corrupt_copy = f"{USER_CONFIG_FILE}.corrupt.{int(time.time())}"
-                    shutil.copy2(USER_CONFIG_FILE, corrupt_copy)
-                    print(f"[Config] 已备份损坏配置文件至 {corrupt_copy}")
-                except OSError:
-                    pass
-                bak_file = f"{USER_CONFIG_FILE}.bak"
-                if os.path.exists(bak_file):
-                    try:
-                        with open(bak_file, 'r', encoding='utf-8') as bf:
-                            bak_cfg = json.load(bf)
-                        if isinstance(bak_cfg, dict):
-                            _restore_ai_credentials(bak_cfg)
-                            _atomic_write_json(USER_CONFIG_FILE, bak_cfg)
-                            print("[Config] 已自动从 user_config.json.bak 恢复用户配置")
-                            return bak_cfg
-                    except Exception as be:
-                        print(f"[Config] 从备份恢复失败: {be}")
-        # 自动创建初始 user_config.json 模板
-        init_data = {
-            'settings': {},
-            'playlists': [],
-            'favorites': [],
-            'eq': {},
-            'performance': {},
-            'lastUpdated': int(time.time() * 1000)
-        }
+        return _load_user_config_locked()
+
+
+def _load_user_config_locked():
+    if os.path.exists(USER_CONFIG_FILE):
         try:
-            _atomic_write_json(USER_CONFIG_FILE, init_data)
+            with open(USER_CONFIG_FILE, 'r', encoding='utf-8') as f:
+                config = json.load(f)
+                if isinstance(config, dict):
+                    _restore_ai_credentials(config)
+                    return config
         except Exception as e:
-            print(f"[Config] 初始化 user_config.json 失败: {e}")
-        return init_data
+            print(f"[Config] 读取 user_config.json 失败: {e}")
+            # 保留损坏现场，防止静默清空用户歌单/收藏
+            try:
+                corrupt_copy = f"{USER_CONFIG_FILE}.corrupt.{int(time.time())}"
+                shutil.copy2(USER_CONFIG_FILE, corrupt_copy)
+                print(f"[Config] 已备份损坏配置文件至 {corrupt_copy}")
+            except OSError:
+                pass
+            bak_file = f"{USER_CONFIG_FILE}.bak"
+            if os.path.exists(bak_file):
+                try:
+                    with open(bak_file, 'r', encoding='utf-8') as bf:
+                        bak_cfg = json.load(bf)
+                    if isinstance(bak_cfg, dict):
+                        _restore_ai_credentials(bak_cfg)
+                        _atomic_write_json(USER_CONFIG_FILE, bak_cfg)
+                        print("[Config] 已自动从 user_config.json.bak 恢复用户配置")
+                        return bak_cfg
+                except Exception as be:
+                    print(f"[Config] 从备份恢复失败: {be}")
+    # 自动创建初始 user_config.json 模板
+    init_data = {
+        'settings': {},
+        'playlists': [],
+        'favorites': [],
+        'eq': {},
+        'performance': {},
+        'lastUpdated': int(time.time() * 1000)
+    }
+    try:
+        _atomic_write_json(USER_CONFIG_FILE, init_data)
+    except Exception as e:
+        print(f"[Config] 初始化 user_config.json 失败: {e}")
+    return init_data
 
 
 def save_user_config(config_dict):
@@ -630,8 +645,14 @@ def save_user_config(config_dict):
     if not isinstance(config_dict, dict):
         raise ValueError("Config data must be a JSON object")
 
+    # 退出页面的增量保存与全量保存可能并发。读、合并、备份、替换必须共用一把锁。
+    with _USER_CONFIG_LOCK:
+        return _save_user_config_locked(config_dict)
+
+
+def _save_user_config_locked(config_dict):
     if config_dict.get('settingsOnlyPatch') is True:
-        base_config = load_user_config()
+        base_config = _load_user_config_locked()
         if not isinstance(base_config, dict):
             base_config = {}
         patch_settings = config_dict.get('settings')
@@ -653,8 +674,7 @@ def save_user_config(config_dict):
     except Exception as e:
         print(f"[Config] AI 凭据备份失败（不影响主配置保存）: {e}")
 
-    with _USER_CONFIG_LOCK:
-        _atomic_write_json(USER_CONFIG_FILE, config_dict)
+    _atomic_write_json(USER_CONFIG_FILE, config_dict)
     return {'success': True, 'savedAt': config_dict.get('lastUpdated')}
 
 
@@ -695,11 +715,7 @@ def _backup_ai_credentials(config_dict):
             if isinstance(conf, dict) and any(conf.get(k) for k in ('apiKey', 'apiBase', 'model')):
                 merged_provider_configs[prov] = {**(merged_provider_configs.get(prov) or {}), **conf}
         merged['providerConfigs'] = merged_provider_configs
-    os.makedirs(os.path.dirname(AI_CREDENTIALS_FILE), exist_ok=True)
-    tmp_file = f"{AI_CREDENTIALS_FILE}.tmp"
-    with open(tmp_file, 'w', encoding='utf-8') as f:
-        json.dump(merged, f, ensure_ascii=False, indent=2)
-    os.replace(tmp_file, AI_CREDENTIALS_FILE)
+    _atomic_write_json(AI_CREDENTIALS_FILE, merged, backup=False)
 
 
 def _restore_ai_credentials(config):
@@ -784,45 +800,74 @@ def save_recognize_cache(cache_dict):
         raise ValueError("Recognize cache must be a JSON object")
     # 裁剪：仅保留 isrc 主键（形如 [A-Z]{2}[A-Z0-9]{8,}），其余键忽略
     cleaned = {k: v for k, v in cache_dict.items() if isinstance(v, dict)}
-    tmp_file = f"{RECOGNIZE_CACHE_FILE}.tmp"
-    with open(tmp_file, 'w', encoding='utf-8') as f:
-        json.dump(cleaned, f, ensure_ascii=False, indent=2)
-    os.replace(tmp_file, RECOGNIZE_CACHE_FILE)
+    _atomic_write_json(RECOGNIZE_CACHE_FILE, cleaned, backup=False)
     return {'success': True, 'count': len(cleaned)}
 
-# ==================== 在线音频临时短时缓存 (防 QQ 音乐 URL 失效 / 单曲轮转) ====================
+# ==================== 在线音频缓存 ====================
 AUDIO_CACHE_DIR = os.path.join(USER_DATA_DIR, 'audio_cache') if USER_DATA_DIR else os.path.join(BASE_DIR, 'cache', 'audio')
 os.makedirs(AUDIO_CACHE_DIR, exist_ok=True)
-# 未晋升的 .tmp 残留超时（崩溃/中断下载留下的僵尸文件，超时直接清理）
 AUDIO_TMP_STALE_HOURS = 1
+AUDIO_CACHE_TRACKS = 3
+AUDIO_CACHE_BYTES = 512 * 1024 * 1024
+AUDIO_CACHE_LOCK = threading.Lock()
+AUDIO_CACHE_WRITERS = set()
+AUDIO_CACHE_READERS = Counter()
 
-def cleanup_audio_cache(keep_id=None):
-    """清理 cache/audio/ 下的旧缓存：
-    1) 僵尸 .tmp 残留（mtime 超过 AUDIO_TMP_STALE_HOURS 未晋升，服务崩溃/中断下载遗留）直接删；
-    2) 删除所有非当前播放歌曲的缓存文件（含其 .tmp/.meta/.ok 伴生文件），
-       保持「只留当前歌曲 + 正在下载的 .tmp」的轮转语义——单曲缓存天然有界，
-       不会无限增长（旧版本残留的大文件正是由中断下载的僵尸 .tmp 造成）。
-    keep_id: 当前歌曲 id，其同名文件（含伴生文件）一律保留。
-    """
-    if not os.path.exists(AUDIO_CACHE_DIR):
-        return
-    now = time.time()
-    stale_sec = AUDIO_TMP_STALE_HOURS * 3600
-    keep_prefix = str(keep_id) if keep_id else None
-    for fname in os.listdir(AUDIO_CACHE_DIR):
-        fpath = os.path.join(AUDIO_CACHE_DIR, fname)
-        if not os.path.isfile(fpath):
-            continue
+
+def cleanup_audio_cache(keep_id=None, *, rotate=False):
+    """自动轮转按最近使用保留完整曲目。手动清理只保留指定曲目和使用中的文件。"""
+    with AUDIO_CACHE_LOCK:
         try:
-            if fname.endswith('.tmp') and (now - os.path.getmtime(fpath)) > stale_sec:
-                os.remove(fpath)
-                print(f"[AudioCache] 清理僵尸 .tmp 残留: {fname}")
+            names = os.listdir(AUDIO_CACHE_DIR)
+        except OSError:
+            return
+        protected = set(AUDIO_CACHE_READERS) | AUDIO_CACHE_WRITERS
+        if keep_id:
+            protected.add(str(keep_id))
+        groups = {}
+        stale = time.time() - AUDIO_TMP_STALE_HOURS * 3600
+        for name in names:
+            key, sep, suffix = name.rpartition('.mp3')
+            if not sep or suffix not in ('', '.meta', '.ok', '.tmp', '.dl.tmp'):
                 continue
-            if keep_prefix and fname.startswith(keep_prefix):
+            path = os.path.join(AUDIO_CACHE_DIR, name)
+            if key in protected:
                 continue
-            os.remove(fpath)
-        except Exception as e:
-            print(f"[AudioCache] 删除旧缓存失败 {fname}: {e}")
+            try:
+                stat = os.stat(path)
+                if suffix.endswith('.tmp'):
+                    # 兼容旧下载器的 .dl.tmp。活跃流式写入已在上面排除。
+                    if not rotate or stat.st_mtime < stale:
+                        os.remove(path)
+                    continue
+                groups.setdefault(key, {})[suffix] = (path, stat)
+            except OSError:
+                continue
+
+        keep = set()
+        if rotate:
+            # 写入者与读者都不参与淘汰。当前刚晋升的文件计入容量。
+            remaining = AUDIO_CACHE_BYTES
+            if keep_id:
+                try:
+                    remaining -= os.path.getsize(os.path.join(AUDIO_CACHE_DIR, f'{keep_id}.mp3'))
+                except OSError:
+                    pass
+            complete = [(files['.ok'][1].st_mtime_ns, key, files[''][1].st_size)
+                        for key, files in groups.items() if '' in files and '.ok' in files]
+            for _, key, size in sorted(complete, reverse=True):
+                if len(keep) >= AUDIO_CACHE_TRACKS - bool(keep_id):
+                    break
+                if size <= remaining:
+                    keep.add(key)
+                    remaining -= size
+        for key, files in groups.items():
+            if key not in keep:
+                for path, _ in files.values():
+                    try:
+                        os.remove(path)
+                    except OSError as exc:
+                        print(f"[AudioCache] 删除旧缓存失败 {os.path.basename(path)}: {exc}")
 
 def get_or_cache_audio_file(audio_url, song_id):
     """
@@ -836,7 +881,7 @@ def get_or_cache_audio_file(audio_url, song_id):
     cache_path = os.path.join(AUDIO_CACHE_DIR, f"{clean_id}.mp3")
     
     # 轮转清理：清理其他旧歌曲缓存
-    cleanup_audio_cache(keep_id=clean_id)
+    cleanup_audio_cache(keep_id=clean_id, rotate=True)
     
     # 如果已存在且文件大小大于 10KB 则直接复用
     if os.path.exists(cache_path) and os.path.getsize(cache_path) > 10240:

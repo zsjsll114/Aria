@@ -16,23 +16,78 @@ globalThis.isPlaying = false;
 
 globalThis.scrollTimeout = null;
 
+export function syncSongLoadingState(active) {
+    isLoadingSong = Boolean(active);
+    if (typeof document !== 'undefined') document.body?.classList.toggle('aria-audio-loading', isLoadingSong);
+}
+
+/* 所有切歌入口都必须先取得自己的代际，再开始取词。Automix 交接没有新的 play 事件，
+   本地 LRC 还可能晚于下次点击返回；不能靠曲名、URL 或当前 audio 元素判断请求归属。 */
+export function beginTrackPlayback(track, { online = false, preloadOnly = false, timeMs = 0 } = {}) {
+    const gen = ++playbackGeneration;
+    syncSongLoadingState(online);
+    if (typeof cancelAiAnalysis === 'function') cancelAiAnalysis();
+    if (!preloadOnly) resetTrackLyrics(track, timeMs);
+    return gen;
+}
+
+/* 同一代际内还可能手动换源或重绘。迟到的原词不能覆盖已选歌词，翻译也只能合并到发起时那一版。 */
+export function acceptsTrackLyrics(gen, baseLyrics = lyrics) {
+    return gen === playbackGeneration && !lyricSourceOverride && lyrics === baseLyrics;
+}
+
+/* 歌单身份决定收藏和偏移，实际取到的歌词可能来自另一平台。只记录本代成功
+   解析的原词来源，不把逐字的节拍提供方当作原词来源，也不写入最近播放。 */
+let resolvedLyrics = null;
+export function rememberLyricOrigin(gen, track) {
+    if (gen === playbackGeneration) resolvedLyrics = track ? { gen, track } : null;
+}
+export function lyricOrigin() {
+    return resolvedLyrics?.gen === globalThis.playbackGeneration ? resolvedLyrics?.track : null;
+}
+
+export function resetTrackLyrics(track, timeMs = 0) {
+    resolvedLyrics = null;
+    lyrics = [];
+    if (typeof Aria !== 'undefined') Aria.__ariaLyrics = lyrics;
+    currentTime = timeMs;
+    activeLineIndex = -1;
+    aiEmotionWords = [];
+    lyricSourceOverride = null;
+    if (typeof document !== 'undefined') document.getElementById('lyricsScroll')?.replaceChildren();
+    try {
+        globalThis.mainVisManager?.beginTrack(track, lyrics, timeMs / 1000);
+    } catch (e) { logCatch('playbackState', e); }
+}
+
 /* 当前歌曲的歌词偏移（ms） */
 const LYRIC_OFFSET_STORAGE_KEY = 'lyrics_player_offsets';
+/** @type {Record<string, number> | null} */
+let _lyricOffsetsCache = null;
 
-/* 获取某首歌的歌词偏移 */
+function _loadLyricOffsetsCache() {
+    if (_lyricOffsetsCache) return _lyricOffsetsCache;
+    try {
+        const parsed = JSON.parse(localStorage.getItem(LYRIC_OFFSET_STORAGE_KEY) || '{}');
+        _lyricOffsetsCache = (parsed && typeof parsed === 'object') ? parsed : {};
+    } catch {
+        _lyricOffsetsCache = {};
+    }
+    return _lyricOffsetsCache;
+}
+
+/* 获取某首歌的歌词偏移（内存缓存，避免每次切歌同步 JSON.parse localStorage） */
 function getLyricOffset(songKey) {
             if (!songKey) return 0;
-            try {
-                const data = JSON.parse(localStorage.getItem(LYRIC_OFFSET_STORAGE_KEY) || '{}');
-                return data[songKey] || 0;
-            } catch { return 0; }
+            const data = _loadLyricOffsetsCache();
+            return data[songKey] || 0;
         }
 
 /* 保存某首歌的歌词偏移 */
 function saveLyricOffset(songKey, offsetMs) {
             if (!songKey) return;
             try {
-                const data = JSON.parse(localStorage.getItem(LYRIC_OFFSET_STORAGE_KEY) || '{}');
+                const data = _loadLyricOffsetsCache();
                 if (offsetMs === 0) {
                     delete data[songKey];
                 } else {
@@ -76,14 +131,10 @@ function initLyricOffsetControl() {
             const input = typeof document !== 'undefined' ? document.getElementById('lyricOffsetInput') : null;
             if (!upBtn || !downBtn || !input) return;
 
-            /* 上箭头 = 提前（减少延迟/增加提前量） */
-            upBtn?.addEventListener('click', () => {
-                setLyricOffset((lyricOffset / 1000) - 0.1);
-            });
-            /* 下箭头 = 延迟（增加延迟量） */
-            downBtn?.addEventListener('click', () => {
-                setLyricOffset((lyricOffset / 1000) + 0.1);
-            });
+            /* 高亮时钟 = 播放时间 + 偏移，正值让歌词提前；与数字输入框的 ↑/↓ 同向。 */
+            const step = direction => setLyricOffset((lyricOffset + direction * 100) / 1000);
+            upBtn.addEventListener('click', () => step(1));
+            downBtn.addEventListener('click', () => step(-1));
             /* 直接输入 */
             input?.addEventListener('change', () => {
                 const val = parseFloat(input.value);
@@ -101,8 +152,7 @@ function initLyricOffsetControl() {
             /* 滚轮调节 */
             input?.addEventListener('wheel', (e) => {
                 e.preventDefault();
-                const delta = e.deltaY < 0 ? -0.1 : 0.1;
-                setLyricOffset((lyricOffset / 1000) + delta);
+                if (e.deltaY) step(-Math.sign(e.deltaY));
             }, { passive: false });
         }
 

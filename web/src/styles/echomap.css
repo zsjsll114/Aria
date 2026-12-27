@@ -1,0 +1,301 @@
+/* Echo Map — fixed reading margin, independent of the camera transform. */
+:is(.player-container, .preview-player).view-echomap {
+    position: relative;
+    overflow: hidden;
+    padding: 0 !important;
+    background: #112c3a !important;
+}
+.player-container.view-echomap :is(.player-controls-wrapper, .lyrics-area-wrapper, .flyin-translation-area, .blur-background, .color-overlay),
+.preview-player.view-echomap :is(.cover-area, .preview-cover-area, .lyrics-container, .preview-lyrics-container, .scroll-container, .preview-lyrics-scroll, .preview-wireframes) {
+    display: none !important;
+}
+.player-container.view-echomap .top-action-buttons {
+    display: flex !important;
+    position: absolute;
+    top: calc(var(--titlebar-top-offset, 0px) + clamp(10px, 2vh, 30px));
+    right: clamp(10px, 2vw, 30px);
+    z-index: 100;
+}
+.player-container.view-echomap .bottom-control-bar {
+    display: flex !important;
+    position: absolute;
+    bottom: 20px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 90;
+    margin: 0;
+    pointer-events: auto;
+}
+.player-container.view-echomap:has(.echo-light) :is(.top-action-buttons,.bottom-control-bar) {
+    background: rgb(21 46 48 / 86%) !important;
+}
+.player-container.view-echomap .lyric-offset-control {
+    background: rgb(15 35 45 / 80%);
+    border-color: rgb(255 253 226 / 28%);
+}
+.player-container.view-echomap :is(.lyric-offset-btn, .lyric-offset-input, .lyric-offset-unit) {
+    color: #fcf6de;
+}
+html#ariaRoot.is-software-renderer .player-container.view-echomap .bottom-control-bar,
+html#ariaRoot body:is(.perf-low, .perf-minimal) .player-container.view-echomap .bottom-control-bar {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+}
+.view-mode-preview-echomap {
+    background: #e5e6c9 url("../img/modes/echomap.svg") center / cover no-repeat;
+}
+.visualizer-stage-echomap {
+    --em-paper: #112c3a;
+    --em-ink: #f8efd4;
+    --em-quiet: #c4d9d6;
+    --em-accent: #ffba81;
+    --em-sung: #edc9a6;
+    --em-waiting: #8aa6ab;
+    --echo-font: Georgia, "Noto Serif SC", "Songti SC", SimSun, serif;
+    --echo-ui: "Segoe UI", "Microsoft YaHei UI", sans-serif;
+    color: var(--em-ink);
+    font-family: var(--echo-ui);
+    background: var(--em-paper);
+    direction: ltr;
+    contain: layout paint;
+}
+.visualizer-stage-echomap [hidden] { display: none !important; }
+.visualizer-stage-echomap .echo-map,
+.visualizer-stage-echomap .echo-pins {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+}
+.visualizer-stage-echomap .echo-caption {
+    position: absolute;
+    inset-inline: var(--echo-edge) var(--echo-text-end, var(--echo-edge));
+    bottom: var(--echo-foot);
+    height: var(--echo-title-h);
+    display: flex;
+    flex-direction: column;
+    overflow: auto;
+    overscroll-behavior: contain;
+    pointer-events: auto;
+    scrollbar-width: thin;
+}
+.visualizer-stage-echomap .echo-text {
+    margin-block: auto;
+    color: var(--em-ink);
+    font-family: var(--echo-font);
+    text-align: center;
+    line-height: 1.26;
+    text-wrap: balance;
+    overflow-wrap: anywhere;
+    font-kerning: normal;
+    text-shadow: none;
+}
+.visualizer-stage-echomap .echo-original { font-weight: 600; }
+.visualizer-stage-echomap .echo-original[data-ink="line"] { color: var(--em-accent); }
+.visualizer-stage-echomap .echo-original[data-ink="words"] { color: var(--em-waiting); }
+.visualizer-stage-echomap .echo-original .echo-word { font: inherit; }
+.visualizer-stage-echomap .echo-original[data-ink="line"] .echo-emo { color: var(--em-emo, var(--em-accent)); }
+.visualizer-stage-echomap .echo-word[data-word-ink="sung"] { color: var(--em-sung); }
+.visualizer-stage-echomap .echo-word[data-emotion="1"][data-word-ink="sung"] { color: var(--em-emo, var(--em-accent)); }
+.visualizer-stage-echomap .echo-word[data-word-ink="current"] { color: var(--em-accent); }
+.visualizer-stage-echomap .echo-word[data-emotion="1"][data-word-ink="current"] { color: var(--em-emo, var(--em-accent)); }
+
+/* Paint the same shaped text run, not a second copy. Keep the inline
+   background sliced so wrapping a long word doesn't restart its sweep. */
+@supports (background-clip: text) or (-webkit-background-clip: text) {
+    @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+        /* Let serifs and accents overhang the glyph advance. Offset the
+           padding so the text wraps as before, with no new scrollbars. */
+        .visualizer-stage-echomap .echo-caption {
+            --echo-gutter: min(22px, var(--echo-edge), var(--echo-text-end, var(--echo-edge)));
+            margin-inline: calc(-1 * var(--echo-gutter));
+            padding-inline: var(--echo-gutter);
+        }
+        .visualizer-stage-echomap .echo-word {
+            --echo-bleed: min(.38em, var(--echo-gutter));
+            margin-inline: calc(-1 * var(--echo-bleed));
+            padding-inline: var(--echo-bleed);
+        }
+        .visualizer-stage-echomap .echo-word[data-word-ink="current"] {
+            --echo-flow: 0%;
+            /* Default-mode 14px feather, tapered at both ends so the
+               first and last frames meet the neighbouring solid inks. */
+            --echo-soft: min(14px, .42em, var(--echo-flow), 100% - var(--echo-flow));
+            /* The timed sweep still spans the original, unpadded run. */
+            background-origin: content-box;
+            background-repeat: no-repeat;
+            background-color: var(--em-waiting);
+            background-image: linear-gradient(to right,
+                var(--em-sung) calc(var(--echo-flow) - var(--echo-soft)),
+                var(--em-accent) var(--echo-flow),
+                var(--em-waiting) calc(var(--echo-flow) + var(--echo-soft)));
+            -webkit-background-clip: text;
+            background-clip: text;
+            color: transparent;
+        }
+        .visualizer-stage-echomap .echo-word[data-emotion="1"][data-word-ink="current"] {
+            background-image: linear-gradient(to right,
+                var(--em-emo, var(--em-accent)) calc(var(--echo-flow) - var(--echo-soft)),
+                var(--em-emo, var(--em-accent)) var(--echo-flow),
+                var(--em-waiting) calc(var(--echo-flow) + var(--echo-soft)));
+        }
+    }
+}
+@media (forced-colors: active) {
+    .visualizer-stage-echomap :is(.echo-original[data-ink="line"], .echo-word[data-word-ink="current"]) {
+        text-decoration: underline;
+        text-underline-offset: .14em;
+    }
+}
+.visualizer-stage-echomap .echo-translation,
+.visualizer-stage-echomap .echo-romaji {
+    color: var(--em-quiet);
+    font-family: "Segoe UI", Arial, "Microsoft YaHei", sans-serif;
+    font-weight: 400;
+    font-size: max(13px, .47em);
+    line-height: 1.35;
+    margin-top: .26em;
+}
+.visualizer-stage-echomap .echo-translation:empty,
+.visualizer-stage-echomap .echo-romaji:empty { display: none; }
+.visualizer-stage-echomap .echo-romaji { font-style: italic; }
+.preview-player .visualizer-stage-echomap .echo-caption { pointer-events: none; }
+.preview-player .visualizer-stage-echomap :is(.echo-translation,.echo-romaji) { font-size: max(8px, .52em); }
+
+.visualizer-stage-echomap button {
+    appearance: none;
+    pointer-events: auto;
+    touch-action: manipulation;
+    cursor: pointer;
+    color: var(--em-ink);
+    font: 600 13px/1.25 var(--echo-ui);
+    font-variant-numeric: tabular-nums;
+    background: transparent;
+    margin: 0;
+    padding: 0;
+    min-width: 44px;
+    min-height: 44px;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+}
+.visualizer-stage-echomap button:focus-visible,
+.visualizer-stage-echomap button.kb-nav-selected {
+    outline: 2px solid var(--em-accent);
+    outline-offset: -3px;
+}
+.visualizer-stage-echomap .echo-tools {
+    position: absolute;
+    inset-inline: var(--echo-edge);
+    bottom: calc(var(--echo-foot) + var(--echo-title-h));
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: clamp(3px, .8vw, 13px);
+    height: 44px;
+}
+.visualizer-stage-echomap .echo-tools::before,
+.visualizer-stage-echomap .echo-tools::after {
+    content: "";
+    height: 1px;
+    flex: 1 1 10%;
+    max-width: 100px;
+    background: var(--em-quiet);
+    opacity: .6;
+}
+.visualizer-stage-echomap .echo-tools button {
+    padding-inline: 7px;
+    white-space: nowrap;
+}
+.visualizer-stage-echomap .echo-tools button[aria-expanded="true"],
+.visualizer-stage-echomap .echo-tools .echo-returns,
+.visualizer-stage-echomap button:hover { color: var(--em-accent); }
+.visualizer-stage-echomap .echo-pin {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+}
+.visualizer-stage-echomap .echo-pin:hover {
+    outline: 2px solid var(--em-accent);
+    outline-offset: -3px;
+}
+.visualizer-stage-echomap .echo-index {
+    pointer-events: auto;
+    position: absolute;
+    right: var(--echo-edge);
+    top: var(--echo-head);
+    width: min(405px, calc(100% - 2 * var(--echo-edge)));
+    height: var(--echo-map-h);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 44px;
+    grid-template-rows: 44px minmax(0, 1fr);
+    background: var(--em-paper);
+    border: 1px solid var(--em-quiet);
+    color: var(--em-ink);
+    box-shadow: 0 8px 32px rgb(0 0 0 / 18%);
+}
+.visualizer-stage-echomap .echo-heading {
+    align-self: center;
+    font-size: 14px;
+    padding-inline: 14px;
+    font-weight: 600;
+}
+.visualizer-stage-echomap .echo-close { font-size: 20px; }
+.visualizer-stage-echomap .echo-rows {
+    position: relative;
+    grid-column: 1 / -1;
+    overflow: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--em-quiet) transparent;
+    overscroll-behavior: contain;
+    border-top: 1px solid var(--em-quiet);
+}
+.visualizer-stage-echomap .echo-row {
+    width: 100%;
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+    text-align: left;
+    padding: 12px 14px;
+}
+.visualizer-stage-echomap .echo-row[aria-current] {
+    color: var(--em-accent);
+    box-shadow: inset 3px 0 var(--em-accent);
+}
+.visualizer-stage-echomap .echo-stamp {
+    font: 12px/1.3 Consolas, monospace;
+    white-space: pre;
+}
+.visualizer-stage-echomap .echo-row-text {
+    text-align: start;
+    font: 15px/1.3 var(--echo-font);
+    overflow-wrap: anywhere;
+}
+/* Keep the mode's transport clear of the app's permanent side rail and
+   queue handle. Wrap controls instead of clipping play/previous/next. */
+@media (max-width: 1060px) {
+    body.aria-ws-ready .player-container.view-echomap .bottom-control-bar {
+        width: calc(100% - 136px);
+        padding-inline: 8px;
+    }
+    .player-container.view-echomap .bottom-controls-row { flex-wrap: wrap; }
+}
+@media (max-width: 700px) {
+    body.aria-ws-ready .player-container.view-echomap .top-action-buttons {
+        left: 64px !important;
+    }
+    .player-container.view-echomap .bottom-controls-row { gap: 4px; }
+    .player-container.view-echomap .bottom-btn { padding-inline: 6px; }
+    .player-container.view-echomap .bottom-control-bar { bottom: 10px; }
+}
+@media (max-width: 520px) {
+    .visualizer-stage-echomap .echo-tools { inset-inline: var(--echo-edge) 8px; gap: 0; }
+    .visualizer-stage-echomap .echo-index { width: calc(100% - 2 * var(--echo-edge)); }
+    .visualizer-stage-echomap .echo-row { flex-wrap: wrap; row-gap: 2px; }
+    .visualizer-stage-echomap .echo-tools button { font-size: 12px; padding-inline: 4px; }
+    .visualizer-stage-echomap .echo-row { padding-inline: 9px; }
+    .visualizer-stage-echomap .echo-stamp { font-size: 11px; }
+}

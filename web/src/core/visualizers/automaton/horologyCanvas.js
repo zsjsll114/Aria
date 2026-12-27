@@ -1,18 +1,39 @@
-/* ============================================================
- * horologyCanvas.js — 「机械诗 · Automaton v4」精密制表工程图纸 × 尼尔动态结构引擎
- *
- * 视觉哲学（对标《尼尔：机械纪元》YoRHa 制图界面 × 瑞士高级制表专利图纸 × Aria「画册 · Folio」）：
- *   1. 彻底零廉价 3D 渐变、零发光球、零小方块堆叠；
- *   2. 预烘焙档案级制图纸张/阳极金属底板 + 细微颗粒 + 45° 建筑剖面平行排线（Architectural Hatching）；
- *   3. 巨型破框精密制表爆炸图（随当前分镜在左/右/下黄金锚点间阻尼滑移，与巨幅歌词负空间严密咬合）：
- *      - 巨幅分度盘外圈（360° 游标刻度 + 虚线分度圆 + 经纬基准十字线）；
- *      - 专利蓝图风镂空啮合齿圈（单色精绘齿廓 + 45° 剖面斜线填充 + 中心轴线 + 尺寸引出标注线）；
- *      - 实时谐振游丝摆轮（阿基米德螺旋游丝 + 擒纵叉机械卡点脉冲）；
- *      - 动态连接「机械枢轴 ↔ 当前歌词区」的工程引线与实心朱红/黄铜定位节点！
- *   4. 离屏预烘焙齿轮蓝图精灵 + 纸张纹理，虚拟机 CPU 软渲染单帧 < 1.0ms 稳跑 60fps+。
- * ============================================================ */
-
+/* 机械诗 · 刻度乐章。纸张、刻度和齿轮烘焙在各自的离屏画布上。 */
 const TWO_PI = Math.PI * 2;
+
+// CSS 图框和机芯共享同一个坐标系，不能用窗口 vh 猜缩略预览的尺寸。
+export function plateBounds(w, h, preview = false) {
+    const compact = h < 440 || preview;
+    const top = preview ? 10 : Math.min(Math.max(110, Math.round(h * 0.132)), Math.round(h * 0.30));
+    const bottom = preview ? 10 : Math.min(Math.max(118, Math.round(h * 0.165)), Math.round(h * 0.32));
+    const left = preview ? 10 : Math.min(Math.max(68, Math.round(w * 0.05)), Math.round(w * 0.19));
+    const right = preview ? 10 : Math.min(Math.max(72, Math.round(w * 0.055)), Math.round(w * 0.19));
+    const fieldHeight = Math.max(1, h - top - bottom - (compact ? 0 : 62));
+    const stacked = w - left - right < 620 && fieldHeight > 280;
+    const watchHeight = stacked ? Math.round(Math.min(fieldHeight * 0.34, (w - left - right) * 0.58)) : 0;
+    return { top, bottom, left, right, compact, stacked, watchHeight, fieldHeight };
+}
+
+function circle(ctx, r, color, width = 1, x = 0, y = 0) {
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, TWO_PI);
+    if (width) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = width;
+        ctx.stroke();
+    } else {
+        ctx.fillStyle = color;
+        ctx.fill();
+    }
+}
+
+function jewel(ctx, x, y, r, theme) {
+    circle(ctx, r, theme.paperA, 0, x, y);
+    circle(ctx, r, theme.inkMuted, 1, x, y);
+    circle(ctx, r * 0.74, theme.accentSoft, 0, x, y);
+    circle(ctx, r * 0.48, theme.accent, 0, x, y);
+    circle(ctx, r * 0.16, theme.emotionInk, 0, x - r * 0.15, y - r * 0.16);
+}
 
 export class HorologyCanvasRenderer {
     constructor(canvas) {
@@ -22,8 +43,7 @@ export class HorologyCanvasRenderer {
         this.h = 600;
         this.dpr = 1;
         this._phase = 0;
-        this._mechX = 0.78;
-        this._mechY = 0.50;
+        this.box = plateBounds(this.w, this.h);
         this._plateCanvas = null;
         this._plateKey = '';
         this._grainPat = null;
@@ -37,11 +57,12 @@ export class HorologyCanvasRenderer {
         return Boolean(this.ctx);
     }
 
-    resize(w, h, maxDpr = 1.5) {
+    resize(w, h, maxDpr = 1.5, preview = false) {
         if (!this.canvas) return;
         this.dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
         this.w = Math.max(1, Math.round(w));
         this.h = Math.max(1, Math.round(h));
+        this.box = plateBounds(this.w, this.h, preview);
         const pw = Math.round(this.w * this.dpr);
         const ph = Math.round(this.h * this.dpr);
         if (this.canvas.width !== pw || this.canvas.height !== ph) {
@@ -50,6 +71,7 @@ export class HorologyCanvasRenderer {
             this._plateKey = '';
             this._wheelCache.clear();
         }
+        return this.box;
     }
 
     _ensureGrain(octx, theme) {
@@ -81,7 +103,7 @@ export class HorologyCanvasRenderer {
 
     /* 离屏预烘焙：博物馆档案制图纸底面 + 精细工程比例尺边框 + 尼尔/瑞士印刷对位十字 */
     _ensurePaperPlate(theme) {
-        const key = `${this.w}x${this.h}|${theme.key}|${this.dpr.toFixed(2)}`;
+        const key = `${this.w}x${this.h}|${this.box.top}|${theme.key}|${this.dpr.toFixed(2)}`;
         if (this._plateCanvas && this._plateKey === key) return this._plateCanvas;
         if (typeof document === 'undefined') return null;
 
@@ -110,10 +132,8 @@ export class HorologyCanvasRenderer {
         }
 
         // 2. 精密制图外图框（Engineering Drawing Border）+ 黄金辅助虚线（避让右上按钮与右侧 0.0s 偏移胶囊）
-        const mL = Math.max(32, Math.round(w * 0.044));
-        const mR = Math.max(66, Math.round(w * 0.052));
-        const mTop = Math.max(84, Math.round(h * 0.118));
-        const mBot = Math.min(h - 108, Math.round(h * 0.845));
+        const { left: mL, right: mR, top: mTop, bottom, compact } = this.box;
+        const mBot = h - bottom;
         const bw = w - mL - mR;
         const bh = mBot - mTop;
 
@@ -121,51 +141,28 @@ export class HorologyCanvasRenderer {
         octx.lineWidth = 1;
         octx.strokeRect(mL + 0.5, mTop + 0.5, bw, bh);
 
-        // 顶部与底部极细平行双线（专利图纸图签栏风格）
-        octx.beginPath();
-        octx.moveTo(mL, mTop + 34); octx.lineTo(w - mR, mTop + 34);
-        octx.moveTo(mL, mBot - 28); octx.lineTo(w - mR, mBot - 28);
-        octx.stroke();
-
-        // 纵向黄金分割制图虚线（极淡，构成建筑韵律）
-        octx.save();
-        octx.setLineDash([3, 7]);
-        octx.beginPath();
-        const gx1 = Math.round(mL + bw * 0.382);
-        const gx2 = Math.round(mL + bw * 0.618);
-        octx.moveTo(gx1 + 0.5, mTop + 34); octx.lineTo(gx1 + 0.5, mBot - 28);
-        octx.moveTo(gx2 + 0.5, mTop + 34); octx.lineTo(gx2 + 0.5, mBot - 28);
-        octx.strokeStyle = theme.draftLine;
-        octx.stroke();
-        octx.restore();
-
-        // 左边缘垂直精密游标刻度尺（尼尔/瑞士制表卡尺风）
-        octx.beginPath();
-        const vTicks = 36;
-        for (let i = 0; i <= vTicks; i++) {
-            const y = mTop + 34 + (i / vTicks) * (bh - 62);
-            const major = i % 6 === 0;
-            octx.moveTo(mL, y);
-            octx.lineTo(mL + (major ? 10 : 4.5), y);
+        if (!compact) {
+            // 图签与底栏。轮廓避开正文，不让斜线和粗分隔线穿过字。
+            octx.beginPath();
+            octx.moveTo(mL, mTop + 34); octx.lineTo(w - mR, mTop + 34);
+            octx.moveTo(mL, mBot - 28); octx.lineTo(w - mR, mBot - 28);
+            octx.stroke();
+            octx.beginPath();
+            for (let i = 0; i <= 40; i++) {
+                const y = mTop + 34 + (i / 40) * (bh - 62);
+                const len = i % 5 === 0 ? 10 : 4;
+                octx.moveTo(mL, y); octx.lineTo(mL + len, y);
+                octx.moveTo(w - mR, y); octx.lineTo(w - mR - len, y);
+            }
+            octx.stroke();
+            octx.beginPath();
+            for (let x = w - mR - bw * 0.25; x < w - mR - 25; x += 7) {
+                octx.moveTo(x, mBot - 4);
+                octx.lineTo(x + 20, mBot - 24);
+            }
+            octx.strokeStyle = theme.hatchLine;
+            octx.stroke();
         }
-        octx.strokeStyle = theme.draftLine;
-        octx.lineWidth = 0.9;
-        octx.stroke();
-
-        // 底部图签区 45° 建筑剖面平行排线（Architectural Hatching Strip）
-        octx.save();
-        octx.beginPath();
-        octx.rect(mL + bw * 0.68, mBot - 28, bw * 0.32, 28);
-        octx.clip();
-        octx.beginPath();
-        for (let hx = mL + bw * 0.66; hx < w - mR + 32; hx += 7) {
-            octx.moveTo(hx, mBot);
-            octx.lineTo(hx + 28, mBot - 28);
-        }
-        octx.strokeStyle = theme.hatchLine;
-        octx.lineWidth = 1;
-        octx.stroke();
-        octx.restore();
 
         // 四角印刷级裁切对位十字 + 实心角标
         octx.strokeStyle = theme.draftStrong;
@@ -187,7 +184,7 @@ export class HorologyCanvasRenderer {
     /* 离屏预烘焙：专利制表图纸风技术齿圈（单色精绘齿廓 + 虚线分度圆 + 45° 剖面斜线，绝非卡通金属球） */
     _ensureBlueprintWheel(teeth, pitchR, spokes, theme, withHatch = true) {
         if (typeof document === 'undefined') return null;
-        const rQ = Math.max(36, Math.round(pitchR));
+        const rQ = Math.max(8, Math.round(pitchR));
         const key = `${teeth}|${rQ}|${spokes}|${withHatch ? 1 : 0}|${theme.key}|${this.dpr.toFixed(2)}`;
         let entry = this._wheelCache.get(key);
         if (entry) return entry;
@@ -195,9 +192,9 @@ export class HorologyCanvasRenderer {
 
         const mod = (rQ * 2) / teeth;
         const rOut = rQ + mod * 0.78;
-        const rRoot = Math.max(12, rQ - mod * 0.96);
-        const rInner = rRoot * 0.78;
-        const rHub = Math.max(12, rRoot * 0.24);
+        const rRoot = rQ - mod * 0.96;
+        const rInner = rRoot * 0.84;
+        const rHub = rRoot * 0.24;
         const half = Math.ceil(rOut + 22);
         const size = half * 2;
 
@@ -233,7 +230,7 @@ export class HorologyCanvasRenderer {
 
         if (rInner > rHub + 10) {
             const spA = TWO_PI / spokes;
-            const gapH = spA * 0.36;
+            const gapH = spA * 0.41;
             for (let s = 0; s < spokes; s++) {
                 const cA = s * spA;
                 const aS = cA - gapH;
@@ -247,10 +244,18 @@ export class HorologyCanvasRenderer {
         }
 
         // 极淡档案图纸底色填充 + 锐利制图针管笔轮廓线（必须在 withHatch beginPath 前描边！）
-        sctx.fillStyle = theme.draftFill;
+        sctx.fillStyle = theme.paperA;
         sctx.fill('evenodd');
-
-        sctx.strokeStyle = theme.draftStrong;
+        const metal = sctx.createLinearGradient(-rQ, -rQ, rQ, rQ);
+        metal.addColorStop(0, theme.draftStrong);
+        metal.addColorStop(0.22, theme.accentSoft);
+        metal.addColorStop(0.42, theme.draftFill);
+        metal.addColorStop(0.59, theme.draftStrong);
+        metal.addColorStop(0.84, theme.draftFill);
+        metal.addColorStop(1, theme.inkDim);
+        sctx.fillStyle = metal;
+        sctx.fill('evenodd');
+        sctx.strokeStyle = theme.inkMuted;
         sctx.lineWidth = 1.15;
         sctx.stroke();
 
@@ -259,7 +264,7 @@ export class HorologyCanvasRenderer {
             sctx.save();
             sctx.clip('evenodd');
             sctx.beginPath();
-            for (let x = -rOut * 1.8; x <= rOut * 1.8; x += 8) {
+            for (let x = -rOut * 2.4; x <= rOut * 1.2; x += 5) {
                 sctx.moveTo(x, -rOut * 1.1);
                 sctx.lineTo(x + rOut * 1.3, rOut * 1.1);
             }
@@ -279,19 +284,20 @@ export class HorologyCanvasRenderer {
         sctx.stroke();
         sctx.restore();
 
-        // 3. 中心十字轴线与双圈红宝石基准点（极克制 2.5px 实心点，绝非大红球）
-        sctx.beginPath();
-        sctx.moveTo(-rHub * 1.6, 0); sctx.lineTo(rHub * 1.6, 0);
-        sctx.moveTo(0, -rHub * 1.6); sctx.lineTo(0, rHub * 1.6);
-        sctx.arc(0, 0, rHub * 0.72, 0, TWO_PI);
-        sctx.strokeStyle = theme.draftStrong;
-        sctx.lineWidth = 0.9;
-        sctx.stroke();
-
-        sctx.beginPath();
-        sctx.arc(0, 0, 3.4, 0, TWO_PI);
-        sctx.fillStyle = theme.accent;
-        sctx.fill();
+        // 凹刻双线与轮辐铆钉。只烘焙一次，不在每帧重描齿廓。
+        circle(sctx, rRoot * 0.98, theme.draftStrong);
+        circle(sctx, rInner * 1.04, theme.draftStrong);
+        circle(sctx, rHub * 1.15, theme.inkMuted);
+        if (rQ > 48) {
+            for (let i = 0; i < spokes; i++) {
+                const theta = TWO_PI * (i + 0.5) / spokes;
+                const x = Math.cos(theta) * rRoot * 0.91;
+                const y = Math.sin(theta) * rRoot * 0.91;
+                circle(sctx, rQ * 0.024, theme.paperB, 0, x, y);
+                circle(sctx, rQ * 0.024, theme.inkMuted, 1, x, y);
+            }
+        }
+        jewel(sctx, 0, 0, rHub * 0.68, theme);
 
         sctx.restore();
         entry = { canvas: off, half, size };
@@ -299,178 +305,218 @@ export class HorologyCanvasRenderer {
         return entry;
     }
 
-    render({ dt, time, theme, complexity, audioBass, audioBins, impulse, progress, mechAnchorX = 0.78, mechAnchorY = 0.50, lyricAnchorX = 0.34, lyricAnchorY = 0.48, wordProgress = 0 }) {
+    _chapterRing(r, theme, low) {
+        const key = ['chapter', theme.key, r, this.dpr, low].join('|');
+        if (this._wheelCache.has(key)) return this._wheelCache.get(key);
+        if (this._wheelCache.size > 12) this._wheelCache.clear();
+        const off = document.createElement('canvas');
+        const half = r + 6;
+        off.width = off.height = Math.ceil(half * 2 * this.dpr);
+        const ctx = off.getContext('2d');
+        if (!ctx) return null;
+        ctx.scale(this.dpr, this.dpr);
+        ctx.translate(half, half);
+        circle(ctx, r * 0.99, theme.draftFill, 0);
+        circle(ctx, r, theme.draftStrong);
+        circle(ctx, r * 0.975, theme.draftLine);
+        circle(ctx, r * 0.842, theme.draftStrong);
+        circle(ctx, r * 0.825, theme.draftLine);
+        // 同心章环：12 个楔形时标，60 个分标，外圈细分刻度。
+        const fine = !low && r > 104;
+        const n = fine ? 240 : 60;
+        for (let i = 0; i < n; i++) {
+            const major = i % (n / 12) === 0;
+            const minute = i % (n / 60) === 0;
+            const tick = major ? 0.10 : (minute ? 0.05 : 0.023);
+            ctx.fillStyle = major ? theme.inkMuted : (minute ? theme.draftStrong : theme.draftLine);
+            const width = major ? Math.max(1.7, r * 0.018) : 1;
+            ctx.fillRect(-width / 2, -r * 0.96, width, r * tick);
+            ctx.rotate(TWO_PI / n);
+        }
+        if (fine) {
+            // 交织车花纹位于最深层。所有主题共用几何，墨色取自当前机芯涂装。
+            ctx.beginPath();
+            for (let j = 0; j < 16; j++) {
+                const a = j * TWO_PI / 16;
+                ctx.moveTo(Math.cos(a) * r * 0.80, Math.sin(a) * r * 0.80);
+                ctx.ellipse(0, 0, r * 0.80, r * 0.61, a, 0, TWO_PI);
+            }
+            ctx.strokeStyle = theme.hatchLine;
+            ctx.lineWidth = 0.64;
+            ctx.stroke();
+        }
+        const plate = { canvas: off, half, size: half * 2 };
+        this._wheelCache.set(key, plate);
+        return plate;
+    }
+
+    _wheel(teeth, r, spokes, theme, hatch, x, y, angle) {
+        const wheel = this._ensureBlueprintWheel(teeth, r, spokes, theme, hatch);
+        if (!wheel) return;
+        const ctx = this.ctx;
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(angle);
+        ctx.drawImage(wheel.canvas, -wheel.half, -wheel.half, wheel.size, wheel.size);
+        ctx.restore();
+    }
+
+    _bridge(x1, y1, x2, y2, width, theme) {
+        const ctx = this.ctx;
+        ctx.save();
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        for (const [size, ink] of [[width + 2, theme.inkMuted], [width, theme.paperA], [width * 0.7, theme.accentSoft], [1, theme.draftStrong]]) {
+            ctx.lineWidth = size;
+            ctx.strokeStyle = ink;
+            ctx.stroke();
+        }
+        jewel(ctx, x1, y1, width * 0.65, theme);
+        jewel(ctx, x2, y2, width * 0.65, theme);
+        ctx.restore();
+    }
+
+    _drawMovement(x, y, radius, state, mirror = 1) {
+        const { theme, complexity, low, time, audioBass, impulse, wordProgress, movement } = state;
+        const r = Math.floor(radius);
+        if (r < 20) return;
+        const ctx = this.ctx;
+        ctx.save();
+        ctx.translate(x, y);
+        const ring = this._chapterRing(r, theme, low);
+        if (ring) ctx.drawImage(ring.canvas, -ring.half, -ring.half, ring.size, ring.size);
+        const swing = Math.sin(time * 3.3) * (0.31 + 0.065 * audioBass + impulse * 0.035);
+        const angle = this._phase * 0.48 * mirror;
+        const detailed = complexity >= 0.7 && r >= 76;
+        const width = Math.max(3, r * 0.055);
+        if (movement === 'pendulum') {
+            // 间奏与收束：悬摆只在留白侧摆动，轴上的小轮缓转。
+            this._wheel(36, r * 0.37, 5, theme, !low, 0, -r * 0.35, angle);
+            ctx.save();
+            ctx.translate(0, -r * 0.35);
+            ctx.rotate(swing);
+            this._bridge(0, 0, 0, r * 0.86, width, theme);
+            circle(ctx, r * 0.23, theme.paperA, 0, 0, r * 0.86);
+            this._wheel(28, r * 0.225, 6, theme, false, 0, r * 0.86, -angle);
+            ctx.restore();
+        } else {
+            // 双轮用同一模数。阶梯句转为纵向擒纵，主歌采用斜向开芯。
+            const upright = movement === 'escapement';
+            const tilt = upright ? Math.PI / 2 : (mirror === 1 ? 2.30 : Math.PI - 2.30);
+            const main = r * (complexity < 0.35 ? 0.65 : 0.478);
+            const small = main * 24 / 44;
+            const ax = -Math.cos(tilt) * (complexity < 0.35 ? 0 : r * 0.20);
+            const ay = -Math.sin(tilt) * (complexity < 0.35 ? 0 : r * 0.20);
+            const bx = ax + Math.cos(tilt) * (main + small);
+            const by = ay + Math.sin(tilt) * (main + small);
+            if (complexity >= 0.95 && !low && r > 100) {
+                // 透过桥板能看到的第三枚轮，偏置在相反一侧。
+                const q = upright ? 2.63 : tilt + 1.49;
+                this._wheel(18, main * 18 / 44, 4, theme, false,
+                    ax + Math.cos(q) * main * 62 / 44, ay + Math.sin(q) * main * 62 / 44, -angle * 44 / 18);
+            }
+            this._wheel(44, main, upright ? 8 : 6, theme, !low, ax, ay, angle);
+            if (complexity >= 0.35) {
+                // 齿顶相位以啮合线为基准，接触点保持相反的切向运动。
+                const pinion = tilt + Math.PI + (tilt - angle) * 44 / 24 - TWO_PI * 0.36 / 24;
+                this._wheel(24, small, 5, theme, false, bx, by, pinion);
+                if (detailed) {
+                    ctx.beginPath();
+                    for (let i = 0; i <= 112; i++) {
+                        const t = i / 112;
+                        const a = t * 4 * TWO_PI + swing;
+                        const sr = small * (0.13 + t * (0.52 + swing * 0.12));
+                        const sx = bx + Math.cos(a) * sr, sy = by + Math.sin(a) * sr;
+                        if (i) ctx.lineTo(sx, sy);
+                        else ctx.moveTo(sx, sy);
+                    }
+                    ctx.strokeStyle = theme.accent;
+                    ctx.lineWidth = 1.1;
+                    ctx.stroke();
+                    this._bridge(ax, ay, upright ? -r * 0.64 : r * 0.62, upright ? -r * 0.52 : r * 0.46, width, theme);
+                    if (complexity >= 1.18 && !low) this._bridge(bx, by, -r * 0.62, -r * 0.48, width * 0.72, theme);
+                }
+            }
+        }
+
+        // 每句走完一周，句尾停针。表针和刻度读取同一个歌词时钟，不靠动画帧计时。
+        if (detailed && !low) {
+            let last = -1;
+            for (const marker of state.markers || []) {
+                if (!marker.strong && marker.at - last < 0.018) continue;
+                last = marker.at;
+                const theta = marker.at * TWO_PI;
+                const color = marker.at <= wordProgress ? theme.accent : theme.inkMuted;
+                circle(ctx, marker.strong ? 3.2 : 1.65, color, 0,
+                    Math.sin(theta) * r * 0.884, -Math.cos(theta) * r * 0.884);
+            }
+        }
+        const sweep = wordProgress * TWO_PI;
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.985, -Math.PI / 2, -Math.PI / 2 + sweep);
+        ctx.lineWidth = Math.max(1.65, r * 0.014);
+        ctx.strokeStyle = theme.accent;
+        ctx.stroke();
+        ctx.rotate(sweep);
+        ctx.beginPath();
+        ctx.moveTo(0, -r * 0.97);
+        ctx.lineTo(width * 0.22, 0);
+        ctx.lineTo(0, r * 0.23);
+        ctx.lineTo(-width * 0.22, 0);
+        ctx.closePath();
+        ctx.fillStyle = theme.accent;
+        ctx.fill();
+        circle(ctx, width * 0.46, theme.accent, 1.7, 0, r * 0.22);
+        jewel(ctx, 0, 0, width * 0.83, theme);
+        ctx.restore();
+    }
+
+    render(state) {
+        const { dt, theme, complexity, audioBass, impulse, progress, side } = state;
         const ctx = this.ctx;
         if (!ctx || !theme) return;
-        const w = this.w;
-        const h = this.h;
-        const minDim = Math.min(w, h);
-
-        // 平滑阻尼追踪分镜机械重心
-        const kLerp = Math.min(1, dt * 3.2);
-        this._mechX += (mechAnchorX - this._mechX) * kLerp;
-        this._mechY += (mechAnchorY - this._mechY) * kLerp;
-        this._phase += dt * (0.18 + audioBass * 0.44 + impulse * 1.65);
-
+        const { left, right, top, bottom, fieldHeight, watchHeight, compact, stacked } = this.box;
+        const bw = this.w - left - right;
+        const y0 = top + (compact ? 0 : 34);
+        this._phase += dt * (0.18 + audioBass * 0.44 + impulse * 0.82);
         ctx.save();
         ctx.scale(this.dpr, this.dpr);
-
-        // 1. 贴入预烘焙制图纸底板（1 次 drawImage）
         const plate = this._ensurePaperPlate(theme);
-        if (plate) {
-            ctx.drawImage(plate, 0, 0, w, h);
-        } else {
+        if (plate) ctx.drawImage(plate, 0, 0, this.w, this.h);
+        else {
             ctx.fillStyle = theme.paperA;
-            ctx.fillRect(0, 0, w, h);
+            ctx.fillRect(0, 0, this.w, this.h);
         }
-
-        const mL = Math.max(32, Math.round(w * 0.044));
-        const mR = Math.max(66, Math.round(w * 0.052));
-        const mTop = Math.max(84, Math.round(h * 0.118));
-        const mBot = Math.min(h - 108, Math.round(h * 0.845));
-        const bw = w - mL - mR;
-
-        // 2. 巨型破框精密制表结构图（主分度大环 + 双啮合专利蓝图齿轮 + 游丝摆轮）
         if (complexity > 0.06) {
-            const cx = w * this._mechX;
-            const cy = h * this._mechY;
-            const rProtractor = minDim * 0.54;
-            const scale = Math.max(0.65, Math.min(1.25, minDim / 720));
-            const mod = 7.4 * scale;
-
-            // 外围破框巨型精密分度圆（360° 极细角度刻线 + 音频微呼吸刻度）
-            ctx.save();
-            ctx.translate(cx, cy);
-            ctx.rotate(this._phase * 0.14);
-
-            ctx.beginPath();
-            ctx.arc(0, 0, rProtractor, 0, TWO_PI);
-            ctx.moveTo(rProtractor * 0.94, 0);
-            ctx.arc(0, 0, rProtractor * 0.94, 0, TWO_PI);
-            ctx.strokeStyle = theme.draftLine;
-            ctx.lineWidth = 1;
-            ctx.stroke();
-
-            // 72 格精密分度刻度（合批 2 次 stroke）
-            const binLen = audioBins ? audioBins.length : 0;
-            ctx.beginPath();
-            for (let i = 0; i < 72; i++) {
-                const a = (i / 72) * TWO_PI;
-                const ca = Math.cos(a);
-                const sa = Math.sin(a);
-                const v = binLen > 0 ? (audioBins[i % binLen] || 0) / 255 : 0;
-                const r0 = rProtractor * (i % 6 === 0 ? 0.90 : 0.94);
-                const r1 = rProtractor + v * 12 * complexity;
-                ctx.moveTo(ca * r0, sa * r0);
-                ctx.lineTo(ca * r1, sa * r1);
-            }
-            ctx.strokeStyle = theme.draftStrong;
-            ctx.lineWidth = 0.95;
-            ctx.stroke();
-            ctx.restore();
-
-            // 主副专利蓝图啮合齿轮（真齿比反向啮合 + 45° 建筑剖面斜线）
-            const n1 = 44;
-            const r1 = (n1 * mod) * 0.5;
-            const n2 = 24;
-            const r2 = (n2 * mod) * 0.5;
-            const meshAng = this._mechX > 0.5 ? 2.38 : 0.76;
-            const x2 = cx + Math.cos(meshAng) * (r1 + r2);
-            const y2 = cy + Math.sin(meshAng) * (r1 + r2);
-            const w1 = this._phase * 0.45;
-            const w2 = -w1 * (n1 / n2) + Math.PI / n2;
-
-            const g1 = this._ensureBlueprintWheel(n1, r1, 6, theme, true);
-            if (g1) {
+            const cy = y0 + fieldHeight / 2;
+            // 换侧不从歌词上横穿；所有机芯都被约束在排版留出的区域。
+            if (stacked) {
+                this._drawMovement(left + bw / 2, y0 + watchHeight / 2, watchHeight * 0.44, state);
+            } else if (side === 0) {
+                const radius = Math.min(bw * 0.17, fieldHeight * 0.44);
                 ctx.save();
-                ctx.translate(cx, cy);
-                ctx.rotate(w1);
-                ctx.drawImage(g1.canvas, -g1.half, -g1.half, g1.size, g1.size);
-                ctx.restore();
-            }
-
-            if (complexity >= 0.35) {
-                const g2 = this._ensureBlueprintWheel(n2, r2, 5, theme, false);
-                if (g2) {
-                    ctx.save();
-                    ctx.translate(x2, y2);
-                    ctx.rotate(w2);
-                    ctx.drawImage(g2.canvas, -g2.half, -g2.half, g2.size, g2.size);
-                    ctx.restore();
-                }
-
-                // 副轮中心谐振阿基米德游丝（高精度 144 段丝滑螺旋）
-                const swing = Math.sin(time * 4.2) * (0.85 + audioBass * 0.35 + impulse * 0.42);
-                ctx.save();
-                ctx.translate(x2, y2);
                 ctx.beginPath();
-                const spSteps = 144;
-                const spMax = r2 * 0.58;
-                for (let i = 0; i <= spSteps; i++) {
-                    const t = i / spSteps;
-                    const a = t * 4.2 * TWO_PI + swing * 0.35;
-                    const rr = 6 + t * spMax * (1 + Math.sin(swing) * 0.08);
-                    const px = Math.cos(a) * rr;
-                    const py = Math.sin(a) * rr;
-                    if (i === 0) ctx.moveTo(px, py);
-                    else ctx.lineTo(px, py);
-                }
-                ctx.strokeStyle = theme.accent;
-                ctx.globalAlpha = 0.84;
-                ctx.lineWidth = 1.3;
-                ctx.stroke();
+                ctx.rect(left, y0, bw, fieldHeight);
+                ctx.clip();
+                this._drawMovement(left, cy, radius, state, -1);
+                ctx.translate(left * 2 + bw, 0);
+                ctx.scale(-1, 1);
+                this._drawMovement(left, cy, radius, state, -1);
                 ctx.restore();
+            } else {
+                const cx = left + bw * (0.5 + side * 0.295);
+                this._drawMovement(cx, cy, Math.min(bw * 0.171, fieldHeight * 0.448), state, side);
             }
-
-            // 3. 工程尺寸标注引线：优雅连接「主齿轮枢轴 ↔ 歌词排版锚点」（尼尔/制图灵魂！）
-            const lx = w * lyricAnchorX;
-            const ly = h * lyricAnchorY;
-            const elbowX = cx + (lx - cx) * 0.32;
-            ctx.save();
-            ctx.beginPath();
-            ctx.moveTo(cx, cy);
-            ctx.lineTo(elbowX, ly);
-            ctx.lineTo(lx, ly);
-            ctx.strokeStyle = theme.draftLine;
-            ctx.lineWidth = 0.9;
-            ctx.stroke();
-
-            // 折点空心圆与端点朱红/黄铜微定位点
-            ctx.beginPath();
-            ctx.arc(elbowX, ly, 2.8, 0, TWO_PI);
-            ctx.fillStyle = theme.paperA;
-            ctx.fill();
-            ctx.strokeStyle = theme.draftStrong;
-            ctx.lineWidth = 1;
-            ctx.stroke();
-
-            ctx.beginPath();
-            ctx.arc(lx, ly, 3.0, 0, TWO_PI);
-            ctx.fillStyle = theme.accent;
-            ctx.fill();
-            ctx.restore();
         }
-
-        // 4. 底部图签栏上的精密游标进度条 + 乐句实时微进度刻度
-        if (progress > 0.001) {
-            const pW = bw * 0.68 * Math.min(1, progress);
+        if (!compact) {
+            const y = this.h - bottom - 28;
+            const x = left + bw * progress;
             ctx.fillStyle = theme.accent;
-            ctx.fillRect(mL, mBot - 28.5, pW, 2);
-            // 游标指针竖齿
-            ctx.fillRect(mL + pW - 1, mBot - 33, 2, 10);
+            ctx.fillRect(left, y - 1, x - left, 2);
+            ctx.fillRect(x - 1, y - 4, 2, 8);
         }
-
-        // 顶部右端微细乐句扫频指示尺（避让右上角悬浮按钮胶囊，紧邻图签时钟右侧）
-        if (wordProgress > 0.001) {
-            const barW = Math.min(132, bw * 0.11);
-            const bx = w - mR - barW - 148;
-            const by = mTop + 17;
-            ctx.fillStyle = theme.draftLine;
-            ctx.fillRect(bx, by, barW, 1.5);
-            ctx.fillStyle = theme.accent;
-            ctx.fillRect(bx, by - 0.5, barW * Math.min(1, wordProgress), 2.5);
-        }
-
         ctx.restore();
     }
 

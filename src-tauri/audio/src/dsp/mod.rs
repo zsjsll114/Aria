@@ -22,10 +22,38 @@
 pub mod biquad;
 pub mod eq;
 pub mod spatial;
-pub mod spatial_tuning;
+// Keep the generated IR tables and interpolation algorithm reproducible.
+// Validate allocation sizes at the public boundary, outside the generator.
+#[path = "spatial_tuning.rs"]
+mod generated_tuning;
+
+pub mod spatial_tuning {
+    pub use super::generated_tuning::*;
+
+    pub fn resample_linear(src: &[f32], from_rate: u32, to_rate: u32) -> Vec<f32> {
+        if !(1..=crate::MAX_SAMPLE_RATE).contains(&from_rate)
+            || !(1..=crate::MAX_SAMPLE_RATE).contains(&to_rate)
+            || src.len() as f64 * to_rate as f64 / from_rate as f64 > (IR_TAPS * 128) as f64
+        {
+            return src.to_vec();
+        }
+        super::generated_tuning::resample_linear(src, from_rate, to_rate)
+    }
+}
 
 pub use eq::{EqChain, EqSettings, EQ_BANDS, EQ_BAND_COUNT, EQ_MAX_GAIN_DB};
 pub use spatial::{SpatialChain, SpatialSettings};
 pub use spatial_tuning::{
     IR_DEFAULT, IR_ORDER, IR_TAPS, SPATIAL_DEFAULT, SPATIAL_LEVELS, STAGE_DEFAULT, STAGE_LEVELS,
 };
+
+// Only active effects use this. Leave bypassed samples bit-for-bit intact.
+// Keep ample headroom for FIR sums and boosts without storing corrupt PCM.
+#[inline]
+fn clean_sample(v: f32) -> f32 {
+    if v.is_normal() && v.abs() < 1.0e12 {
+        v
+    } else {
+        0.0
+    }
+}

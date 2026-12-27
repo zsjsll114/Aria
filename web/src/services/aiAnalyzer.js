@@ -11,6 +11,7 @@ import { getBlurBgLayers } from '../infrastructure/dom.js';
 import { state } from '../infrastructure/state.js';
 import { formatTime } from '../utils/formatters.js';
 import { normalizeEmotionColor } from '../utils/colorUtils.js';
+import { deriveEmotionGradient, deriveSubtleLyricTint, diversifyEmotionPalette, interpolateHexColor } from '../utils/colorUtils.js';
 import ChorusDetector from '../core/chorusDetector.js';
 import { detectChorusFromLyrics, fuseChorusSources } from '../core/chorusFusion.js';
 import { saveTrackHarmonicMeta } from '../core/harmonicSort.js';
@@ -19,6 +20,7 @@ import { GEMINI_DEFAULT_MODEL, cleanApiBase, formatGeminiError, testGeminiConnec
 import { aiCacheCount, aiCacheGet, aiCacheSet, chorusCacheGet, chorusCacheSet } from './aiCache.js';
 import { buildEmotionSystemPrompt, buildAIRequest, extractAIStreamChunk, extractAIResponseText, computeEmotionWordQuota, enforceEmotionWordQuota } from '../core/aiAnalyzer.js';
 import { computeLineAcousticProfile, isInstrumentalTrack, modulateEmotionWordsWithSpectrum } from '../core/spectralEmotion.js';
+import { setAcousticDirectorContext } from '../core/musicalDirector.js';
 import { generateLineAnalyses } from '../core/proceduralLayout.js';
 import { registerAudioListener } from '../core/dualDeck.js';
 import { t } from '../core/i18n.js';
@@ -76,6 +78,17 @@ function _setChorusState(cur, full, rhythm, spectralProfile) {
     _audioRhythm = rhythm || null;
     if (spectralProfile !== undefined) {
         _audioSpectralProfile = Array.isArray(spectralProfile) ? spectralProfile : [];
+    }
+    setAcousticDirectorContext({
+        chorusSegments: _fullChorusSegments.length > 0 ? _fullChorusSegments : _currentChorusSegments,
+        spectralProfile: _audioSpectralProfile,
+    });
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+        try {
+            window.dispatchEvent(new CustomEvent('aria:musical-context-updated'));
+        } catch (e) {
+            logCatch('aiAnalyzer', e);
+        }
     }
     if (typeof _hooks.setChorusState === 'function') {
         _hooks.setChorusState(_currentChorusSegments, _fullChorusSegments, _audioRhythm);
@@ -155,10 +168,10 @@ function _setPlaylistsHint(text) {
                     const lines = [];
                     for (let i = 0; i < lyrics.length; i++) {
                         const l = state.lyrics[i];
-                        let text = '';
-                        let duration = 0;
-                        let lineStart = 0;
-                        let lineEnd = 0;
+                        let text;
+                        let duration;
+                        let lineStart;
+                        let lineEnd;
                         if (l.words && l.words.length > 0) {
                             text = '';
                             for (let j = 0; j < l.words.length; j++) {
@@ -846,10 +859,12 @@ function _setPlaylistsHint(text) {
                             const dedupeKey = word.toLowerCase();
                             if (seenWords.has(dedupeKey)) continue;
                             seenWords.add(dedupeKey);
+                            const rawEnd = ew.color_end || ew.colorEnd || null;
                             cleanedWords.push({
                                 word: word,
                                 /* 机制兜底：LLM 即使输出荧光色也压回高级感（S≤0.75 + 亮度可读带） */
                                 color: normalizeEmotionColor(ew.color),
+                                ...(rawEnd ? { color_end: normalizeEmotionColor(rawEnd) } : {}),
                                 emotion: ew.emotion || '',
                                 line: typeof ew.line === 'number' ? ew.line : null
                             });
@@ -874,7 +889,7 @@ function _tryParseStreamEmotionWords(raw) {
     /* 逐级补全括号：JSON 被截断在任意位置时，依次闭合 }/]/引号直到可解析 */
     const candidates = [raw, raw + '}', raw + '}}', raw + ']', raw + '"}', raw + '"}]', raw + '"]}', raw + ']"}'];
     for (let n = 0; n < candidates.length; n++) {
-        let obj = null;
+        let obj;
         try { obj = JSON.parse(candidates[n]); } catch (_e) { continue; }
         if (!obj || typeof obj !== 'object') continue;
         const w = (obj.emotion_words)
@@ -895,7 +910,14 @@ function _scheduleStreamEmotion(content) {
             const words = _tryParseStreamEmotionWords(content.trim());
             if (!words || !words.length) return;
             const normRaw = words
-                .map(w => (typeof w === 'string' ? { word: w, color: normalizeEmotionColor('#ff2a6d') } : { word: w && w.word, color: normalizeEmotionColor((w && w.color) || '#ff2a6d'), line: typeof (w && w.line) === 'number' ? w.line : null }))
+                .map(w => (typeof w === 'string'
+                    ? { word: w, color: normalizeEmotionColor('#ff2a6d') }
+                    : {
+                        word: w && w.word,
+                        color: normalizeEmotionColor((w && w.color) || '#ff2a6d'),
+                        ...((w && (w.color_end || w.colorEnd)) ? { color_end: normalizeEmotionColor(w.color_end || w.colorEnd) } : {}),
+                        line: typeof (w && w.line) === 'number' ? w.line : null
+                    }))
                 .filter(w => w.word && String(w.word).trim());
             const norm = _modulateEmotionWords(normRaw, _emotionStreamLyrics);
             if (!norm.length) return;
@@ -921,7 +943,11 @@ if (themeObj && Array.isArray(themeObj.emotion_words)) {
            #ai-emotion-word-style 提供；不先注入则 class 无样式，情感词要等蒙德里安
            完成才可见——已抽为 ensureEmotionWordStyle 提前调用） */
         if (typeof ensureEmotionWordStyle === 'function') ensureEmotionWordStyle();
-        if (typeof applyEmotionWordColors === 'function') applyEmotionWordColors();
+        applySubtleLyricTint(themeObj);
+        if (typeof applyEmotionWordColors === 'function') {
+            applyEmotionWordColors.__t = 0;
+            applyEmotionWordColors();
+        }
         
         logInfo('settingsPanel', '[AI] 情感词已即时着色', themeObj.emotion_words.length, '条');
     } catch (e) { logWarn('settingsPanel', '[AI] 即时情感词着色失败:', e); }
@@ -997,7 +1023,25 @@ if (statusDetail) statusDetail.textContent = themeObj.description || `${t('ai.mo
                 }
             }
 
-            /* ★ 情感词 CSS 规则（.word-emotion / .lrc-emotion-word 着色样式）的创建/刷新函数。
+            /* ★ 歌词高亮极淡微染色：结合 AI 情绪色与专辑封面主色，让暗底白字 / 亮底黑字带有极轻微的主题呼吸感 */
+function applySubtleLyricTint(themeObj) {
+    if (typeof document === 'undefined' || !document.documentElement) return;
+    const root = document.documentElement;
+    const coverAccent = root.style.getPropertyValue('--cover-accent').trim()
+        || root.style.getPropertyValue('--cover-primary').trim()
+        || '';
+    const anchor = (themeObj && (themeObj.lyric_tint || themeObj.lyricTint || themeObj.primary_color || themeObj.secondary_color))
+        || coverAccent;
+    if (!anchor) {
+        root.style.removeProperty('--aria-lyric-tint-dark');
+        root.style.removeProperty('--aria-lyric-tint-light');
+        return;
+    }
+    root.style.setProperty('--aria-lyric-tint-dark', deriveSubtleLyricTint(anchor, false));
+    root.style.setProperty('--aria-lyric-tint-light', deriveSubtleLyricTint(anchor, true));
+}
+
+/* ★ 情感词 CSS 规则（.word-emotion / .lrc-emotion-word 着色样式）的创建/刷新函数。
    提取自 applyAITheme：即时上色块（第一路情绪结果就绪时）必须先调用它，
    否则 applyEmotionWordColors 只加 class 没有对应 CSS，情感词要等第二路蒙德里安
    applyAITheme 执行后才可见（原 bug：情感词延迟到蒙德里安完成后才上色）。 */
@@ -1020,7 +1064,7 @@ function ensureEmotionWordStyle() {
 .width-wrap { overflow: visible !important; }
 
 /* 逐字歌词：未高亮底层完全继承普通词颜色与发光（浅色模式保留柔和白晕、深色模式与普通词一致），
-   不再写 text-shadow:none 导致情感词在扫过前“缺发光”；高亮色与情感色光晕挂在 .word-highlight 上随 --reveal 从左到右平滑晕染 */
+   不再写 text-shadow:none 导致情感词在扫过前“缺发光”；高亮色与情感渐变光晕挂在 .word-highlight 上随 --reveal 从左到右平滑晕染 */
 .word.word-emotion > span:last-child {
     color: inherit;
     opacity: 1;
@@ -1035,26 +1079,37 @@ function ensureEmotionWordStyle() {
     padding-right: 0.5em;
     overflow: visible !important;
     contain: none !important;
-    color: var(--highlight-color, #fff) !important;
-    transition: color 0.25s ease, text-shadow 0.25s ease;
+    color: var(--highlight-color, var(--aria-lyric-tint-dark, #fff)) !important;
+    transition: color 0.25s ease, filter 0.25s ease, text-shadow 0.25s ease;
 }
 
-/* 逐字扫过情感词（深色模式）：纯同色柔和渐变光晕，随频谱节奏倍率 --emotion-glow-scale 动态呼吸 */
+/* 逐字扫过情感词（深色模式）：同色系丝绒明暗过渡 + 双层通透微光（内层贴字芯、外层柔光晕），随 --emotion-glow 滑杆缩放 */
 .line.active .word.word-emotion > .word-highlight {
-    color: var(--emotion-color) !important;
-    text-shadow:
-        0 1px 2px rgba(0, 0, 0, 0.28),
-        0 0 calc(var(--emotion-glow, 10px) * var(--emotion-glow-scale, 1) * 0.85) color-mix(in srgb, var(--emotion-color) 55%, transparent),
-        0 0 calc(var(--emotion-glow, 10px) * var(--emotion-glow-scale, 1) * 1.7) color-mix(in srgb, var(--emotion-color) 26%, transparent) !important;
+    background-image: linear-gradient(var(--emotion-angle, 122deg), var(--emotion-color) 0%, var(--emotion-color-end, var(--emotion-color)) 100%) !important;
+    -webkit-background-clip: text !important;
+    background-clip: text !important;
+    -webkit-text-fill-color: transparent !important;
+    color: transparent !important;
+    text-shadow: none !important;
+    filter: drop-shadow(0 0 calc(var(--emotion-glow, 10px) * var(--emotion-glow-scale, 1) * 0.45) color-mix(in srgb, var(--emotion-color) 62%, transparent))
+            drop-shadow(0 0 calc(var(--emotion-glow, 10px) * var(--emotion-glow-scale, 1) * 1.15) color-mix(in srgb, var(--emotion-color-end, var(--emotion-color)) 52%, transparent)) !important;
 }
 
-/* 逐字扫过情感词（浅色模式）：纯同色柔和扩散光晕 + 略加深高饱字芯形成自然明暗层次（无白边描框） */
+/* 逐字扫过情感词（浅色模式）：锐利彩墨渐变字芯 + 情感色柔光 + 浅白衬光晕，与普通词白晕自然衔接不发空 */
 html#ariaRoot[data-aria-mod-mode="light"] .line.active .word.word-emotion > .word-highlight,
 body.light-theme .line.active .word.word-emotion > .word-highlight {
-    color: color-mix(in srgb, var(--emotion-color) 76%, #14101f 24%) !important;
-    text-shadow:
-        0 0 calc(var(--emotion-glow, 10px) * var(--emotion-glow-scale, 1) * 0.9) color-mix(in srgb, var(--emotion-color) 52%, transparent),
-        0 0 calc(var(--emotion-glow, 10px) * var(--emotion-glow-scale, 1) * 1.85) color-mix(in srgb, var(--emotion-color) 26%, transparent) !important;
+    background-image: linear-gradient(
+        var(--emotion-angle, 122deg),
+        var(--emotion-color-light, color-mix(in srgb, var(--emotion-color) 76%, #14101f 24%)) 0%,
+        var(--emotion-color-light-end, color-mix(in srgb, var(--emotion-color-end, var(--emotion-color)) 76%, #14101f 24%)) 100%
+    ) !important;
+    -webkit-background-clip: text !important;
+    background-clip: text !important;
+    -webkit-text-fill-color: transparent !important;
+    color: transparent !important;
+    text-shadow: none !important;
+    filter: drop-shadow(0 0 calc(var(--emotion-glow, 10px) * var(--emotion-glow-scale, 1) * 0.78) color-mix(in srgb, var(--emotion-color-end, var(--emotion-color)) 68%, transparent))
+            drop-shadow(0 1px 8px rgba(255, 255, 255, 0.78)) !important;
 }
 
 /* 整词完全扫过后隐去底层未高亮白晕，防止底影透出混浊情感色光 */
@@ -1065,41 +1120,61 @@ body.light-theme .line.active .word.word-emotion > .word-highlight {
 /* ★ 词云模式特化性能保障：词云画布整屏逐帧进行 3D 摄像机与 zoom 补间，
    发光收敛为轻量单层 + 独立合成层（translateZ），避免 Skia 每帧对模糊文本重栅格 */
 .view-wordcloud .line.active .word.word-emotion > .word-highlight {
-    text-shadow:
-        0 0 9px color-mix(in srgb, var(--emotion-color) 58%, transparent) !important;
+    filter: drop-shadow(0 0 calc(var(--emotion-glow, 10px) * var(--emotion-glow-scale, 1) * 0.90) color-mix(in srgb, var(--emotion-color) 62%, transparent)) !important;
     will-change: transform, opacity;
     transform: translateZ(0);
 }
 
-/* 纯文本歌词：未高亮行完全继承普通词样式与发光，进入当前高亮行后呈现清晰情感色与光晕 */
+/* 纯文本歌词：未高亮行完全继承普通词样式与发光，进入当前高亮行后呈现清晰双色渐变与柔和光晕 */
 .lrc-emotion-word {
     color: inherit;
     opacity: 1;
     text-shadow: inherit;
-    transition: opacity 0.25s ease, text-shadow 0.25s ease, color 0.25s ease;
+    transition: opacity 0.25s ease, filter 0.25s ease, color 0.25s ease;
     font-weight: inherit;
     overflow: visible !important;
+    display: inline-block;
 }
 .line.active .lrc-emotion-word {
-    color: var(--emotion-color) !important;
+    background-image: linear-gradient(var(--emotion-angle, 122deg), var(--emotion-color) 0%, var(--emotion-color-end, var(--emotion-color)) 100%) !important;
+    -webkit-background-clip: text !important;
+    background-clip: text !important;
+    -webkit-text-fill-color: transparent !important;
+    color: transparent !important;
     opacity: 1 !important;
-    text-shadow:
-        0 1px 2px rgba(0, 0, 0, 0.28),
-        0 0 calc(var(--emotion-glow, 10px) * var(--emotion-glow-scale, 1) * 0.85) color-mix(in srgb, var(--emotion-color) 55%, transparent),
-        0 0 calc(var(--emotion-glow, 10px) * var(--emotion-glow-scale, 1) * 1.7) color-mix(in srgb, var(--emotion-color) 26%, transparent) !important;
+    text-shadow: none !important;
+    filter: drop-shadow(0 0 calc(var(--emotion-glow, 10px) * var(--emotion-glow-scale, 1) * 0.45) color-mix(in srgb, var(--emotion-color) 62%, transparent))
+            drop-shadow(0 0 calc(var(--emotion-glow, 10px) * var(--emotion-glow-scale, 1) * 1.15) color-mix(in srgb, var(--emotion-color-end, var(--emotion-color)) 52%, transparent)) !important;
 }
 html#ariaRoot[data-aria-mod-mode="light"] .line.active .lrc-emotion-word,
 body.light-theme .line.active .lrc-emotion-word {
-    color: color-mix(in srgb, var(--emotion-color) 76%, #14101f 24%) !important;
-    text-shadow:
-        0 0 calc(var(--emotion-glow, 10px) * var(--emotion-glow-scale, 1) * 0.9) color-mix(in srgb, var(--emotion-color) 52%, transparent),
-        0 0 calc(var(--emotion-glow, 10px) * var(--emotion-glow-scale, 1) * 1.85) color-mix(in srgb, var(--emotion-color) 26%, transparent) !important;
+    background-image: linear-gradient(
+        var(--emotion-angle, 122deg),
+        var(--emotion-color-light, color-mix(in srgb, var(--emotion-color) 76%, #14101f 24%)) 0%,
+        var(--emotion-color-light-end, color-mix(in srgb, var(--emotion-color-end, var(--emotion-color)) 76%, #14101f 24%)) 100%
+    ) !important;
+    -webkit-background-clip: text !important;
+    background-clip: text !important;
+    -webkit-text-fill-color: transparent !important;
+    color: transparent !important;
+    text-shadow: none !important;
+    filter: drop-shadow(0 0 calc(var(--emotion-glow, 10px) * var(--emotion-glow-scale, 1) * 0.78) color-mix(in srgb, var(--emotion-color-end, var(--emotion-color)) 68%, transparent))
+            drop-shadow(0 1px 8px rgba(255, 255, 255, 0.78)) !important;
 }
 .view-wordcloud .line.active .lrc-emotion-word {
-    text-shadow:
-        0 0 9px color-mix(in srgb, var(--emotion-color) 58%, transparent) !important;
+    filter: drop-shadow(0 0 calc(var(--emotion-glow, 10px) * var(--emotion-glow-scale, 1) * 0.90) color-mix(in srgb, var(--emotion-color) 62%, transparent)) !important;
     will-change: transform, opacity;
     transform: translateZ(0);
+}
+
+/* 低性能/软件渲染器降级：保留平滑渐变色，去掉昂贵 drop-shadow 滤波（置于浅色规则之后并对齐特异性确保压过浅色发光） */
+html#ariaRoot body.perf-low .line.active .word.word-emotion > .word-highlight,
+html#ariaRoot body.perf-minimal .line.active .word.word-emotion > .word-highlight,
+html#ariaRoot.is-software-renderer .line.active .word.word-emotion > .word-highlight,
+html#ariaRoot body.perf-low .line.active .lrc-emotion-word,
+html#ariaRoot body.perf-minimal .line.active .lrc-emotion-word,
+html#ariaRoot.is-software-renderer .line.active .lrc-emotion-word {
+    filter: none !important;
 }
 `;
 }
@@ -1126,6 +1201,10 @@ body.light-theme .line.active .lrc-emotion-word {
                 mainScroll.querySelectorAll('.word-emotion').forEach(el => {
                     el.classList.remove('word-emotion');
                     el.style.removeProperty('--emotion-color');
+                    el.style.removeProperty('--emotion-color-end');
+                    el.style.removeProperty('--emotion-color-light');
+                    el.style.removeProperty('--emotion-color-light-end');
+                    el.style.removeProperty('--emotion-angle');
                     el.style.removeProperty('--emotion-glow-scale');
                 });
                 mainScroll.querySelectorAll('.lrc-emotion-word').forEach(el => {
@@ -1154,16 +1233,26 @@ body.light-theme .line.active .lrc-emotion-word {
                 /* 情感词组计数器，用于标记同一情感词的多个 word 元素（整组同时激活） */
                 let emotionGroupCounter = 0;
 
-                /* 构建查找表：word → color + 目标声学爆发行（lines），按词长度降序排列（优先匹配长词） */
-                const emotionEntries = state.aiEmotionWords
-                    .filter(ew => ew.word && ew.color)
-                    .map(ew => ({
-                        word: ew.word,
-                        color: ew.color,
-                        line: typeof ew.line === 'number' ? ew.line : null,
-                        lineSet: Array.isArray(ew.lines) && ew.lines.length > 0 ? new Set(ew.lines) : null,
-                        glowScale: Number.isFinite(ew.glowScale) ? ew.glowScale : 1,
-                    }))
+                /* 构建查找表：先过色板去扎堆护栏，再按词种分化丝绒渐变(深/浅) + 角度，告别全曲同质化 */
+                const diversifiedWords = diversifyEmotionPalette(state.aiEmotionWords.filter(ew => ew && ew.word && ew.color));
+                const emotionEntries = diversifiedWords
+                    .map((ew, idx) => {
+                        const rawEnd = ew.color_end || ew.colorEnd || null;
+                        const gradOpts = { seed: String(ew.word || ''), variant: idx % 3 };
+                        const gradDark = deriveEmotionGradient(ew.color, rawEnd, false, gradOpts);
+                        const gradLight = deriveEmotionGradient(ew.color, rawEnd, true, gradOpts);
+                        return {
+                            word: ew.word,
+                            color: gradDark.start,
+                            colorEnd: gradDark.end,
+                            colorLight: gradLight.start,
+                            colorLightEnd: gradLight.end,
+                            angle: gradDark.angle || 122,
+                            line: typeof ew.line === 'number' ? ew.line : null,
+                            lineSet: Array.isArray(ew.lines) && ew.lines.length > 0 ? new Set(ew.lines) : null,
+                            glowScale: Number.isFinite(ew.glowScale) ? ew.glowScale : 1,
+                        };
+                    })
                     .sort((a, b) => b.word.length - a.word.length);
                 if (emotionEntries.length === 0) {
                     logInfo('settingsPanel', '[EmotionWord] emotionEntries为空（过滤后无有效条目），跳过应用');
@@ -1232,7 +1321,7 @@ body.light-theme .line.active .lrc-emotion-word {
                     }
                     if (!fullText) continue;
 
-                    for (const { word, color, lineSet, glowScale } of emotionEntries) {
+                    for (const { word, color, colorEnd, colorLight, colorLightEnd, angle, lineSet, glowScale } of emotionEntries) {
                         if (!word) continue;
                         if (lineSet && !lineSet.has(lineIdx)) continue;
 
@@ -1285,6 +1374,7 @@ body.light-theme .line.active .lrc-emotion-word {
                                 continue;
                             }
                             const groupIdx = emotionGroupCounter++;
+                            const totalSpans = Math.max(1, endWordIdx - startWordIdx + 1);
                             for (let wi = startWordIdx; wi <= endWordIdx; wi++) {
                                 const wordEl = words[wi];
                                 if (wordEl && !wordEl.classList.contains('word-emotion')) {
@@ -1301,7 +1391,19 @@ body.light-theme .line.active .lrc-emotion-word {
                                             continue;
                                         }
                                     }
-                                    wordEl.style.setProperty('--emotion-color', color);
+                                    /* 多字情感词（如中文 2~4 字）按字位切分起止渐变段，整词连成一道连续流光 */
+                                    const segIdx = wi - startWordIdx;
+                                    const t0 = totalSpans > 1 ? segIdx / totalSpans : 0;
+                                    const t1 = totalSpans > 1 ? (segIdx + 1) / totalSpans : 1;
+                                    const c0 = totalSpans > 1 ? interpolateHexColor(color, colorEnd, t0) : color;
+                                    const c1 = totalSpans > 1 ? interpolateHexColor(color, colorEnd, t1) : colorEnd;
+                                    const l0 = totalSpans > 1 ? interpolateHexColor(colorLight, colorLightEnd, t0) : colorLight;
+                                    const l1 = totalSpans > 1 ? interpolateHexColor(colorLight, colorLightEnd, t1) : colorLightEnd;
+                                    wordEl.style.setProperty('--emotion-color', c0);
+                                    wordEl.style.setProperty('--emotion-color-end', c1);
+                                    wordEl.style.setProperty('--emotion-color-light', l0);
+                                    wordEl.style.setProperty('--emotion-color-light-end', l1);
+                                    wordEl.style.setProperty('--emotion-angle', `${totalSpans > 1 ? 102 : angle}deg`);
                                     wordEl.style.setProperty('--emotion-glow-scale', String(glowScale));
                                     wordEl.classList.add('word-emotion');
                                     wordEl.dataset.emotionGroup = groupIdx;
@@ -1327,7 +1429,7 @@ body.light-theme .line.active .lrc-emotion-word {
                         : elIdx;
                     let html = origEl.innerHTML;
                     /* 按词长度降序处理，优先匹配长词（避免短词破坏长词匹配） */
-                    for (const { word, color, lineSet, glowScale } of emotionEntries) {
+                    for (const { word, color, colorEnd, colorLight, colorLightEnd, angle, lineSet, glowScale } of emotionEntries) {
                         if (!word) continue;
                         if (lineSet && Number.isFinite(domLineIdx) && !lineSet.has(domLineIdx)) continue;
 
@@ -1344,7 +1446,7 @@ body.light-theme .line.active .lrc-emotion-word {
                             const lastGt = before.lastIndexOf('>');
                             if (lastLt > lastGt) return match; /* 在标签内，跳过 */
                             replaced = true;
-                            return `<span class="lrc-emotion-word" style="--emotion-color: ${color}; --emotion-glow-scale: ${glowScale};">${match}</span>`;
+                            return `<span class="lrc-emotion-word" style="--emotion-color: ${color}; --emotion-color-end: ${colorEnd}; --emotion-color-light: ${colorLight}; --emotion-color-light-end: ${colorLightEnd}; --emotion-angle: ${angle}deg; --emotion-glow-scale: ${glowScale};">${match}</span>`;
                         });
                     }
                     origEl.innerHTML = html;
@@ -1389,7 +1491,9 @@ body.light-theme .line.active .lrc-emotion-word {
                     const sec = ((aEl && typeof aEl.currentTime === 'number') ? aEl.currentTime : 0) + ((Number(state.lyricOffset) || 0) / 1000);
                     if (typeof mainVisManager.update === 'function') mainVisManager.update(Math.max(0, sec));
                 }
-                let emotionStyle = ensureEmotionWordStyle();
+                ensureEmotionWordStyle();
+                applySubtleLyricTint(themeObj);
+                applyEmotionWordColors.__t = 0;
                 applyEmotionWordColors();
 
                 /* 记录当前 AI 主题并同步刷新设置界面中的主题色块与语句 */
@@ -1461,7 +1565,6 @@ body.light-theme .line.active .lrc-emotion-word {
 
             /* 恢复到手动设置的主题（清除 AI 主题） */
             function resetAITheme() {
-                const root = document.documentElement;
                 document.body.classList.add('ai-theme-transition');
 
                 /* 移除所有 AI 主题相关 class */

@@ -51,9 +51,8 @@
     background:
         radial-gradient(46% 68% at 24% 24%, rgba(var(--gal-aura-rgb), 0.22) 0%, rgba(var(--gal-aura-rgb), 0.06) 46%, transparent 78%),
         radial-gradient(44% 64% at 76% 28%, rgba(var(--gal-aura-rgb), 0.14) 0%, transparent 76%);
-    -webkit-mask-image: linear-gradient(180deg, transparent 0%, rgba(0, 0, 0, 0.9) 14%, rgba(0, 0, 0, 0.7) 54%, transparent 100%);
-    mask-image: linear-gradient(180deg, transparent 0%, rgba(0, 0, 0, 0.9) 14%, rgba(0, 0, 0, 0.7) 54%, transparent 100%);
     opacity: 0.92;
+    contain: strict;
     transition: opacity var(--d-slow) var(--e-enter-soft);
 }
 
@@ -220,8 +219,6 @@
     transform: translate3d(0, 0, 0);
     transition:
         transform 280ms var(--e-enter),
-        width 280ms var(--e-enter),
-        height 240ms var(--e-enter-soft),
         opacity 140ms ease;
 }
 
@@ -286,14 +283,14 @@
 
 /* 视图面板轻量淡入过渡（不位移、不抖动） */
 .pl-gal-canvas,
-.pl-song-lattice-grid:not([hidden]),
-.pl-song-stage-wrap:not([hidden]),
+.pl-song-lattice-grid:not([hidden]):not(.is-no-fade),
+.pl-song-stage-wrap:not([hidden]):not(.is-no-fade),
 .pl-uni-stage-wrap:not([hidden]) {
     animation: plViewSwapFade 200ms var(--e-enter-soft) both;
 }
 
 @keyframes plViewSwapFade {
-    from { opacity: 0.35; }
+    from { opacity: 0.85; }
     to { opacity: 1; }
 }
 
@@ -412,8 +409,6 @@ html#ariaRoot .pl-sleeve-card {
     box-shadow: none !important;
     display: block !important;
     overflow: visible !important;
-    contain: none !important;
-    content-visibility: visible !important;
     aspect-ratio: auto !important;
     transform: none !important;
     --rx: 0deg;
@@ -571,10 +566,8 @@ html#ariaRoot .is-sleeve-grid .pl-sleeve-card:active {
     font-weight: 600;
     letter-spacing: 0.02em;
     color: rgba(255, 255, 255, 0.94);
-    background: rgba(12, 15, 22, 0.58);
+    background: rgba(12, 15, 22, 0.72);
     border: 1px solid rgba(255, 255, 255, 0.14);
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
     pointer-events: none;
 }
 
@@ -1389,7 +1382,7 @@ html#ariaRoot body.perf-minimal .pl-sleeve-glint {
 
 html#ariaRoot body.perf-minimal .pl-seg-thumb,
 html#ariaRoot.is-software-renderer .pl-seg-thumb {
-    transition: transform 180ms ease, width 180ms ease !important;
+    transition: transform 180ms ease !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1444,8 +1437,7 @@ html#ariaRoot.is-software-renderer .pl-seg-thumb {
     background:
         radial-gradient(46% 74% at 18% 30%, rgba(var(--detail-aura-rgb), 0.25) 0%, rgba(var(--detail-aura-rgb), 0.07) 48%, transparent 78%),
         radial-gradient(42% 62% at 78% 24%, rgba(var(--detail-aura-rgb), 0.14) 0%, transparent 76%);
-    -webkit-mask-image: linear-gradient(180deg, transparent 0%, rgba(0, 0, 0, 0.9) 14%, rgba(0, 0, 0, 0.7) 56%, transparent 100%);
-    mask-image: linear-gradient(180deg, transparent 0%, rgba(0, 0, 0, 0.9) 14%, rgba(0, 0, 0, 0.7) 56%, transparent 100%);
+    contain: strict;
 }
 
 .pl-detail-hero-wrap,
@@ -1474,8 +1466,8 @@ html#ariaRoot.is-software-renderer .pl-seg-thumb {
 }
 
 @keyframes plDetailHeroIn {
-    from { opacity: 0; transform: translateY(8px); }
-    to { opacity: 1; transform: translateY(0); }
+    from { opacity: 0.78; transform: translate3d(0, 5px, 0); }
+    to { opacity: 1; transform: none; }
 }
 
 .pl-detail-hero {
@@ -1682,8 +1674,8 @@ html#ariaRoot.is-software-renderer .pl-seg-thumb {
 }
 
 @keyframes plTrackRowIn {
-    from { opacity: 0; transform: translateY(6px); }
-    to { opacity: 1; transform: translateY(0); }
+    from { opacity: 0.72; transform: translate3d(0, 4px, 0); }
+    to { opacity: 1; transform: none; }
 }
 
 .pl-detail-enhanced:not(.song-view-cards) .pl-track-row {
@@ -1782,8 +1774,7 @@ html#ariaRoot.is-software-renderer .pl-seg-thumb {
     background:
         radial-gradient(46% 68% at 24% 26%, rgba(var(--gal-aura-rgb), 0.2) 0%, rgba(var(--gal-aura-rgb), 0.05) 48%, transparent 78%),
         radial-gradient(44% 62% at 76% 28%, rgba(var(--gal-aura-rgb), 0.13) 0%, transparent 76%);
-    -webkit-mask-image: linear-gradient(180deg, transparent 0%, rgba(0, 0, 0, 0.9) 14%, rgba(0, 0, 0, 0.68) 54%, transparent 100%);
-    mask-image: linear-gradient(180deg, transparent 0%, rgba(0, 0, 0, 0.9) 14%, rgba(0, 0, 0, 0.68) 54%, transparent 100%);
+    contain: strict;
 }
 
 .pl-uni-aura-host > *:not(.pl-uni-aura) {
@@ -2086,26 +2077,57 @@ html#ariaRoot body.perf-minimal .pl-gal-root.is-returning {
     gap: 20px;
 }
 
-/* 歌曲卡片虚拟化跳过离屏布局/绘制，避免 100~500 首大歌单滚动掉帧 */
-.pl-song-sleeve-card {
+/* 歌曲卡片、歌单卡与榜单卡虚拟化跳过离屏布局/绘制，避免大歌单/广场高负载掉帧 */
+html#ariaRoot .pl-song-sleeve-card,
+html#ariaRoot .hp-card.pl-sleeve-card,
+html#ariaRoot .rank-board-card.pl-sleeve-card {
     content-visibility: auto;
+    contain: layout style;
     contain-intrinsic-size: 186px 248px;
 }
 
-.pl-song-lattice-grid[data-density="compact"] .pl-song-sleeve-card {
+html#ariaRoot .pl-song-sleeve-card[hidden] {
+    display: none !important;
+}
+
+html#ariaRoot .pl-song-lattice-grid[data-density="compact"] .pl-song-sleeve-card,
+html#ariaRoot .is-sleeve-grid[data-density="compact"] .pl-sleeve-card {
     contain-intrinsic-size: 146px 206px;
 }
 
-.pl-song-lattice-grid[data-density="poster"] .pl-song-sleeve-card {
+html#ariaRoot .pl-song-lattice-grid[data-density="poster"] .pl-song-sleeve-card,
+html#ariaRoot .is-sleeve-grid[data-density="poster"] .pl-sleeve-card {
     contain-intrinsic-size: 236px 298px;
 }
 
-.pl-song-sleeve-card:hover,
-.pl-song-sleeve-card:focus-within {
+html#ariaRoot .pl-song-sleeve-card:hover,
+html#ariaRoot .pl-song-sleeve-card:focus-within,
+html#ariaRoot .hp-card.pl-sleeve-card:hover,
+html#ariaRoot .hp-card.pl-sleeve-card:focus-within,
+html#ariaRoot .rank-board-card.pl-sleeve-card:hover,
+html#ariaRoot .rank-board-card.pl-sleeve-card:focus-within {
+    content-visibility: visible;
+}
+
+.pl-detail-enhanced .pl-track-row {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 62px;
+}
+
+.pl-detail-enhanced .pl-track-row:hover,
+.pl-detail-enhanced .pl-track-row:focus-within {
     content-visibility: visible;
 }
 
 /* 歌曲卡片徽章与声波角标禁用逐卡 backdrop-filter，杜绝数百个实时模糊层拖垮帧率 */
+#rankList .pl-song-sleeve-card:not(:hover):not(:focus-visible):not(.is-tilting) .pl-sleeve-inner {
+    transform: none;
+}
+#rankList .pl-art-mosaic,
+#rankList .is-mosaic-underlay {
+    transform: translateZ(0);
+    backface-visibility: hidden;
+}
 .pl-song-sleeve-card .pl-sleeve-badge,
 .pl-song-stage-wrap .pl-sleeve-badge {
     backdrop-filter: none;
@@ -2115,6 +2137,14 @@ html#ariaRoot body.perf-minimal .pl-gal-root.is-returning {
 
 .pl-song-sleeve-body {
     gap: 4px;
+}
+
+/* 卡片底色由 inner 消费。切源改色时，避免把新色值一路继承到每个 SVG 和文本节点。
+   快捷按钮仅在悬停时使用卡片色，进入时再恢复封面分支的继承。 */
+.pl-song-sleeve-card .pl-sleeve-body,
+.pl-song-sleeve-card .pl-sleeve-glint,
+.pl-song-sleeve-card:not(:hover):not(:focus-within) .pl-sleeve-art {
+    --card-aura-rgb: initial;
 }
 
 .pl-song-sleeve-card.is-playing-song .pl-sleeve-inner {

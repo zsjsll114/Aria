@@ -175,33 +175,37 @@ function applyLyricSetting(name, value) {
                 const controls = appearanceControlsEl || (typeof document !== 'undefined' ? document.getElementById('lyricStyleControls') : null);
                 if (!controls) return;
 
-                /* 模式切换按钮委托监听（避免重复绑定，永久有效） */
+                /* 模式切换按钮委托监听（避免重复绑定，永久有效；rAF 合并连续快切，避免点击帧被 WebGL 编译阻塞） */
                 if (!controls._hasModeDelegation) {
                     controls._hasModeDelegation = true;
+                    let _workshopSwitchGen = 0;
+                    let _workshopSwitchRaf = 0;
                     controls.addEventListener('click', (e) => {
                         const btn = e.target.closest('.appearance-mode-btn');
                         if (!btn) return;
                         const mode = btn.dataset.mode;
                         if (!mode) return;
 
-                        // 1. 更新按钮高亮
+                        // 1. 首帧即刻更新按钮高亮与右侧参数区块（< 4ms 响应，绝不卡手）
                         controls.querySelectorAll('.appearance-mode-btn').forEach(b => b.classList.remove('active'));
                         btn.classList.add('active');
-
-                        // 2. 切换右侧参数面板
                         showModeSection(mode);
 
-                        // 3. 同步参数数值
-                        syncModeSectionValues(mode);
-
-                        // 4. 安全通知左侧预览引擎
-                        try {
-                            if (previewEngineInstance && typeof previewEngineInstance.setMode === 'function') {
-                                previewEngineInstance.setMode(mode);
+                        // 2. 合并连续点击：下一帧再同步表单值并挂载预览引擎，跳过被迅速划过的中间模式
+                        const gen = ++_workshopSwitchGen;
+                        if (_workshopSwitchRaf) cancelAnimationFrame(_workshopSwitchRaf);
+                        _workshopSwitchRaf = requestAnimationFrame(() => {
+                            _workshopSwitchRaf = 0;
+                            if (gen !== _workshopSwitchGen) return;
+                            try { syncModeSectionValues(mode); } catch (err) { logCatch('settingsAppearance', err); }
+                            try {
+                                if (previewEngineInstance && typeof previewEngineInstance.setMode === 'function') {
+                                    previewEngineInstance.setMode(mode);
+                                }
+                            } catch (err) {
+                                logWarn('settingsPanel', '[PreviewEngine] setMode error:', err);
                             }
-                        } catch (err) {
-                            logWarn('settingsPanel', '[PreviewEngine] setMode error:', err);
-                        }
+                        });
                     });
                 }
 
@@ -221,6 +225,8 @@ function applyLyricSetting(name, value) {
                         if (valEl) {
                             if (varName === 'fontSize') {
                                 valEl.textContent = val.toFixed(2) + 'x';
+                            } else if (varName === 'lyricSpringSpeed') {
+                                valEl.textContent = val.toFixed(1);
                             } else {
                                 const u = (valEl?.textContent || '').replace(/^-?[\d.]+/, '').trim() || '';
                                 valEl.textContent = val + u;
@@ -442,6 +448,8 @@ function applyLyricSetting(name, value) {
                             /* ★ fontSize 现在是倍率，单位 'x' 而非 'px' */
                             if (vn === 'fontSize') {
                                 ve.textContent = parseFloat(mv[vn]).toFixed(2) + 'x';
+                            } else if (vn === 'lyricSpringSpeed') {
+                                ve.textContent = parseFloat(mv[vn]).toFixed(1);
                             } else {
                                 const u = (ve.textContent || '').replace(/^-?[\d.]+/, '').trim() || '';
                                 ve.textContent = mv[vn] + u;

@@ -3092,7 +3092,7 @@ export function buildBotanicalDewOrbMesh(radius = 0.34, suspensionLen = 0.45) {
     const mb = new MeshBuilder();
     const ring = buildOrnateGimbalRing({ radius, width: 0.026, thick: 0.042, segments: 48, matId: MAT_METAL });
     const appendRot = (rx, rz) => {
-        const base = mb.positions.length / 3;
+        const base = mb.vertexCount;
         const cx = Math.cos(rx), sx = Math.sin(rx);
         const cz = Math.cos(rz), sz = Math.sin(rz);
         for (let i = 0; i < ring.vertexCount; i++) {
@@ -3106,7 +3106,7 @@ export function buildBotanicalDewOrbMesh(radius = 0.34, suspensionLen = 0.45) {
                 ring.uvs[i * 2], ring.uvs[i * 2 + 1], ring.matIds[i],
             );
         }
-        for (let i = 0; i < ring.indices.length; i++) mb.indices.push(base + ring.indices[i]);
+        for (let i = 0; i < ring.indices.length; i++) mb.pushIndex(base + ring.indices[i]);
     };
     appendRot(0, 0);
     appendRot(Math.PI * 0.5, 0.45);
@@ -3169,7 +3169,7 @@ export function buildGothicCoronaChandelierMesh(radius = 0.56, suspensionLen = 0
     const bayStep = (Math.PI * 2) / bays;
     for (let k = 0; k < bays; k++) {
         const a = k * bayStep;
-        const aNext = (k + 1) * bayStep;
+        const _aNext = (k + 1) * bayStep;
         const cx = Math.cos(a) * radius;
         const cz = Math.sin(a) * radius;
         // 环周微型尖塔柱垛（隔一座做高尖塔，隔一座置纤细蜡烛）

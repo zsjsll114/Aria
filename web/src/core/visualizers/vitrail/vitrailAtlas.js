@@ -127,7 +127,7 @@ export function computeSdfFromAlpha(alphaBuf, w, h, spread = 12, scratch = null)
             const yp = Math.min(h - 1, y + 1);
             const gx = (tmpGrid[y * w + xp] - tmpGrid[y * w + xm]) * 0.5;
             const gy = (tmpGrid[yp * w + x] - tmpGrid[ym * w + x]) * 0.5;
-            const gLen = Math.hypot(gx, gy);
+            const gLen = Math.sqrt(gx * gx + gy * gy);
             const nx = gLen > 0.005 ? gx / gLen : 0;
             const ny = gLen > 0.005 ? gy / gLen : 0;
 

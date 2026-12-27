@@ -21,6 +21,7 @@
 
     <header class="rm-head">
         <!-- 断线时必须常驻可见，而不是点了没反应：状态 pill + 可选提示行 -->
+        <span class="rm-brand" aria-hidden="true">Aria</span>
         <span class="rm-pill" id="rmStatus" role="status" aria-live="polite">连接中…</span>
         <span class="rm-addr" id="rmAddr"></span>
         <button class="rm-queue-btn" id="rmQueueBtn" type="button" aria-label="播放队列">
@@ -40,6 +41,7 @@
             </div>
         </div>
         <div class="rm-meta">
+            <span class="rm-meter" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
             <div class="rm-title" id="rmTitle">—</div>
             <div class="rm-artist" id="rmArtist">—</div>
         </div>
@@ -69,9 +71,9 @@
         </div>
 
         <div class="rm-vol" id="rmVolRow">
-            <button class="rm-mini" id="rmVolDown" type="button" aria-label="音量减">−</button>
+            <button class="rm-mini" id="rmVolDown" type="button" aria-label="音量减"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9v6h4l6 5V4L7 9H3zm13 0a4 4 0 0 1 0 6l-1-1.5a2 2 0 0 0 0-3z"/></svg></button>
             <span class="rm-track" id="rmVolTrack"><i class="rm-fill" id="rmVolFill"></i></span>
-            <button class="rm-mini" id="rmVolUp" type="button" aria-label="音量加">＋</button>
+            <button class="rm-mini" id="rmVolUp" type="button" aria-label="音量加"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 9v6h4l6 5V4L6 9H2zm13-1a5 5 0 0 1 0 8l-1-1.6a3 3 0 0 0 0-4.8zm2-4a10 10 0 0 1 0 16l-1-1.7a8 8 0 0 0 0-12.6z"/></svg></button>
             <span class="rm-volnum" id="rmVolNum">—</span>
         </div>
     </section>
@@ -196,25 +198,31 @@ async function poll() {
 }
 
 function applyState(p) {
+    const before = S.p;
     S.p = p;
     S.recvAt = Date.now();
-    if (p.sig === S.lastSig) return;
+    if (before && p.sig && p.sig === S.lastSig) return;
     S.lastSig = p.sig || '';
 
     document.body.classList.toggle('is-playing', !!p.playing);
     document.body.classList.toggle('is-idle', !p.t);
     el.title.textContent = p.t || L('未播放');
     el.artist.textContent = p.a || '';
-    el.volFill.style.width = Math.max(0, Math.min(100, p.vol || 0)) + '%';
-    el.volNum.textContent = p.vol == null ? '—' : String(Math.round(p.vol));
+    if (S.drag !== 'vol') {
+        el.volFill.style.width = Math.max(0, Math.min(100, p.vol || 0)) + '%';
+        el.volNum.textContent = p.vol == null ? '—' : String(Math.round(p.vol));
+    }
     /* 主题色只接受 #rgb/#rrggbb 形状：它来自总线，属于外部数据，不能直接进 CSS 变量 */
     const th = String(p.th || '');
-    document.documentElement.style.setProperty('--accent', /^#[0-9a-fA-F]{3,8}$/.test(th) ? th : '#68C79F');
+    document.documentElement.style.setProperty('--track-color', /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(th) ? th : '#68C79F');
     setCover(p.c);
     renderQueue(p);
     document.title = p.t ? (p.playing ? '▶ ' : '⏸ ') + p.t : document.title;
-    S.lastLineKey = '';   /* 载荷一变就作废歌词窗口缓存，下一帧重建 */
-    S.idx = -1;
+    /* 调音量或暂停时保留原来的歌词节点和动画进度。 */
+    if (!before || before.t !== p.t || before.a !== p.a || before.qi !== p.qi) {
+        S.lastLineKey = '';
+        S.idx = -1;
+    }
 }
 
 /* 封面 URL 收口：只放行 http(s)（外部数据，直接进 <img src>，约束 8 的 URL 侧），
@@ -322,11 +330,23 @@ function buildActiveLine(txt) {
     d.dataset.act = '1';
     const chars = Array.from(txt);
     if (S.words && S.words.length && S.words.length <= CHAR_CAP) {
+        // 每个字保留独立时间轴，英文单词整体换行。
+        let group = null;
         for (const ch of S.words) {
             const s = spanReveal(ch.x);
             s.dataset.s = String(ch.s);
             s.dataset.e = String(ch.e);
-            d.appendChild(s);
+            if (/[\p{Script=Latin}\p{N}'’]/u.test(ch.x)) {
+                if (!group) {
+                    group = document.createElement('span');
+                    group.className = 'rm-token';
+                    d.appendChild(group);
+                }
+                group.appendChild(s);
+            } else {
+                group = null;
+                d.appendChild(s);
+            }
         }
     } else if (chars.length && chars.length <= CHAR_CAP) {
         d.appendChild(spanReveal(txt));   /* 没有逐字轴：整行当一个「词」按行时长扫过 */
@@ -348,17 +368,17 @@ function renderLyric(pos) {
     }
     const idx = activeIndexOf(lines, pos);
     S.idx = idx;
-    const key = idx + '|' + (p.li || 0) + '|' + ((p.w || []).length) + '|' + lines.length;
+    const key = [idx, p.li, p.w?.length, lines.length, lines[idx].x, p.tr, p.ls, p.ln].join('|');
     if (key === S.lastLineKey) { sweepLyric(pos); return; }
     S.lastLineKey = key;
     S.words = (p.li === idx && Array.isArray(p.w) && p.w.length) ? expandWords(p.w) : null;
 
-    const from = Math.max(0, idx - 1);
+    const from = idx;
     const to = Math.min(lines.length - 1, idx + 5);
     const frag = document.createDocumentFragment();
     for (let i = from; i <= to; i++) {
         frag.appendChild(i === idx ? buildActiveLine(lines[i].x) : plainLine(lines[i].x, 'rm-line'));
-        if (i === idx && p.tr) frag.appendChild(plainLine(p.tr, 'rm-line is-active is-tr'));
+        if (i === idx && p.tr && (p.li == null || p.li === idx)) frag.appendChild(plainLine(p.tr, 'rm-line is-active is-tr'));
     }
     el.lines.replaceChildren(frag);
     sweepLyric(pos);
@@ -368,7 +388,7 @@ function renderLyric(pos) {
 function sweepLyric(pos) {
     const act = el.lines.querySelector('[data-act="1"]');
     if (!act) return;
-    if (S.words) {
+    if (S.words && S.words.length <= CHAR_CAP) {
         for (const s of act.querySelectorAll('.rw')) {
             const h = s.lastElementChild;
             if (!h) continue;
@@ -443,6 +463,7 @@ el.queueOverlay.addEventListener('click', (e) => { if (e.target === el.queueOver
 /* ---------------- 发指令 ---------------- */
 
 async function send(cmd, arg) {
+    const wasPlaying = S.p?.playing;
     try {
         const r = await fetch(`${BUS}/cmd`, {
             method: 'POST',
@@ -457,7 +478,7 @@ async function send(cmd, arg) {
         describeConn();
         /* 状态回传要一个往返（≤250ms 轮询 + 主窗长轮询被立即唤醒），
            这期间先按乐观值画，避免「点了要等一下才动」 */
-        if (cmd === 'toggle') {
+        if (cmd === 'toggle' && S.p?.playing === wasPlaying) {
             const want = !(S.p && S.p.playing);
             document.body.classList.toggle('is-playing', want);
         }
@@ -492,6 +513,7 @@ function bindSlider(row, track, name, onFrac) {
         onFrac(f, true);
     };
     const start = (clientX, ev) => {
+        if (ev.target.closest('button') || S.drag) return;
         dragging = true;
         S.drag = name;      /* 'seek' | 'vol'：rAF 循环据此暂停远端回写 */
         move(clientX);

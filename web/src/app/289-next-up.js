@@ -214,16 +214,25 @@ function isSuppressed() {
    飞入/词云还在底部让位给翻译区 —— 高度与可见性都不固定，所以每次浮出实测一次上沿，
    把条顶到它们之上。★ 必须用尺寸判定可见性：约束 14① 记录过同类教训
    （display:none 的元素 rect 是 0×0，offsetParent 判定不可靠）。 */
-function measureOccupiedLift(d) {
+function measureOccupiedLift(d, horizBounds = null) {
     const vh = (typeof window !== 'undefined' && window.innerHeight) || 800;
     let lift = 0;
-    ['bottomControlBar', 'flyinTranslationArea'].forEach((id) => {
+    ['bottomControlBar', 'ariaWsBottomBar', 'flyinTranslationArea'].forEach((id) => {
         const el = d.getElementById(id);
-        if (!el) return;
+        if (!el || (el.classList && el.classList.contains('is-collapsed'))) return;
         try {
+            if (typeof getComputedStyle === 'function') {
+                const cs = getComputedStyle(el);
+                if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) <= 0.05) return;
+            }
             const r = el.getBoundingClientRect();
-            if (!r || r.height <= 0 || r.top >= vh || r.bottom <= 0) return;
-            const need = vh - r.top + 8;
+            if (!r || r.width <= 0 || r.height <= 0 || r.top >= vh || r.bottom <= 0) return;
+            /* ★ 停靠左下角且与居中悬浮底栏在水平方向无重叠时，直接与底栏齐平落底（bottom ~20px），
+               不再白白抬高悬空；窗口变窄即将相撞时再自动上抬避让 */
+            if (horizBounds && (horizBounds.right + 14 <= r.left || horizBounds.left - 14 >= r.right)) {
+                return;
+            }
+            const need = vh - r.top + 12;
             if (need > lift) lift = need;
         } catch (e) { logCatch(TAG, e); }
     });
@@ -236,19 +245,35 @@ function applyAnchor() {
     const refs = _refs;
     if (!d || !refs || !refs.layer) return;
     try {
-        /* 横向默认整窗居中；view-cover 下左列（封面+主控制区）占着左半边，
-           居中会压到它的底部控件上 → 改成在歌词列里居中 */
-        let center = ((typeof window !== 'undefined' && window.innerWidth) || 1280) / 2;
-        let avail = center * 2 - 32;
-        const wrap = d.querySelector('.lyrics-area-wrapper');
-        const r = wrap && wrap.getBoundingClientRect ? wrap.getBoundingClientRect() : null;
-        if (r && r.width > 0) {
-            center = r.left + r.width / 2;
-            avail = r.width - 24;
+        const vw = (typeof window !== 'undefined' && window.innerWidth) || 1280;
+        const wsReady = d.body && d.body.classList.contains('aria-ws-ready');
+        const pc = d.querySelector('.player-container:not(.preview-player)');
+        const isNonCoverStage = Boolean(wsReady && pc && !pc.classList.contains('view-cover'));
+        let horizBounds = null;
+        if (isNonCoverStage) {
+            /* 非默认封面模式下交由 CSS left: 72px/104px 贴左下停靠，不再用行内 left 覆盖居中压住悬浮栏 */
+            refs.layer.style.left = '';
+            const maxW = Math.round(Math.min(440, Math.max(240, vw - 110)));
+            refs.layer.style.maxWidth = maxW + 'px';
+            const isM3Rail = d.documentElement && d.documentElement.getAttribute('data-aria-mod-rail') === 'm3-rail';
+            const leftX = isM3Rail ? 104 : 72;
+            const curW = Math.min(maxW, (refs.bar && refs.bar.offsetWidth) || refs.layer.offsetWidth || 300);
+            horizBounds = { left: leftX, right: leftX + curW };
+        } else {
+            /* 横向默认整窗居中；view-cover 下左列（封面+主控制区）占着左半边，
+               居中会压到它的底部控件上 → 改成在歌词列里居中 */
+            let center = vw / 2;
+            let avail = center * 2 - 32;
+            const wrap = d.querySelector('.lyrics-area-wrapper');
+            const r = wrap && wrap.getBoundingClientRect ? wrap.getBoundingClientRect() : null;
+            if (r && r.width > 0) {
+                center = r.left + r.width / 2;
+                avail = r.width - 24;
+            }
+            refs.layer.style.left = Math.round(center) + 'px';
+            refs.layer.style.maxWidth = Math.round(Math.min(560, Math.max(240, avail))) + 'px';
         }
-        refs.layer.style.left = Math.round(center) + 'px';
-        refs.layer.style.maxWidth = Math.round(Math.min(560, Math.max(240, avail))) + 'px';
-        refs.layer.style.setProperty('--nu-lift', measureOccupiedLift(d) + 'px');
+        refs.layer.style.setProperty('--nu-lift', measureOccupiedLift(d, horizBounds) + 'px');
     } catch (e) { logCatch(TAG, e); }
 }
 
@@ -432,7 +457,8 @@ function takeSnapshot(prefs) {
 function applyCrossingUi(p, prefs) {
     const refs = ensureRefs();
     if (!refs) return;
-    if (!_crossingOn) {
+    const entering = !_crossingOn;
+    if (entering) {
         _crossingOn = true;
         _lastCountShown = -1;
         refs.layer.classList.add('nu-crossing');
@@ -458,6 +484,8 @@ function applyCrossingUi(p, prefs) {
     refs.bar.setAttribute('aria-label', noteText);
     refs.layer.classList.add('nu-on');
     refs.layer.setAttribute('aria-hidden', 'false');
+    /* ★ 在精简掉倒计时/换一首按钮、填入歌名后再量宽度定位，避免按旧宽误判与底栏重叠而白白抬高 */
+    if (entering) applyAnchor();
     _revealed = { key: 'automix-crossing', signature: 'automix-crossing', summary: '过渡中' };
 }
 

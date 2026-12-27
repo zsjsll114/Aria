@@ -2,7 +2,7 @@
  * 293-word-upgrade.js — 行级歌词自动升级成真逐字（todos #12 开关2）
  *
  * 当前歌词只有行级时间戳、且用户开了 autoUpgradeWordLyrics 时：
- * 去其它音源找一份**文本对得上**的逐字歌词，找到就整份换掉。
+ * 从其他音源借用可核对的逐字时间，保留本源的文字、分行与行起点。
  *
  * ★ 为什么放在这里而不是各歌词加载点：和约束 17（逐字兜底）、约束 18（频谱对齐）
  *   同一个理由——renderLyrics 是 23 个调用点的唯一咽喉，接在这里一次覆盖全部来源。
@@ -11,10 +11,11 @@
  *   自动替换必须过 lyricMatchRate 这道文本核对，否则会把另一首歌的节拍贴过来——
  *   那比没有逐字糟得多。
  * ============================================================ */
-import { hasRealWordTiming, lyricMatchRate } from '../parsers/lyricMatch.js';
+import { alignWordCandidate, graftWordTiming, hasRealWordTiming, lyricMatchRate } from '../parsers/lyricMatch.js';
 import { WORD_UPGRADE_MIN_COVERAGE, WORD_UPGRADE_MIN_LINES, WORD_UPGRADE_MIN_MATCH_RATE, orderWordCandidateSources, wordUpgradeWanted } from '../config/wordPerChar.js';
 import { selfhostEnabled } from './selfhost-runtime.js';
 import { platformKeyOf } from '../services/playSource.js';
+import { lyricOrigin } from './40-playback-state.js';
 import { isInstrumentalTrack } from '../core/spectralEmotion.js';
 import { logCatch, logInfo } from '../services/log.js';
 
@@ -40,6 +41,19 @@ let _scheduledKey = null;
 let _scheduledTitle = null;
 let _scheduledTimer = null;
 let _upgradeGen = 0;
+let _pendingUpgrade = null;
+
+/* 开启两种自动增强时，先等平台逐字；没有匹配结果才让离线对齐兜底。 */
+export function pendingWordUpgrade() {
+    return _pendingUpgrade?.trackGen === globalThis.playbackGeneration
+        && wordUpgradeWanted(globalThis.appSettings) ? _pendingUpgrade?.done : null;
+}
+
+function finishWordUpgrade(gen) {
+    if (_pendingUpgrade?.gen !== gen) return;
+    _pendingUpgrade.resolve();
+    _pendingUpgrade = null;
+}
 
 /* ★ 抓词/应用两个能力由 170 注入，而不是本分片 import 170。
    20-lyrics-render → 293 → 170 → 20 会成环（ESM 能跑但求值顺序有坑），
@@ -56,7 +70,6 @@ export function bindSourceAccessors(fetchFn, applyFn) {
 function normTextKey(s) {
     return String(s || '')
         .toLowerCase()
-        .replace(/[([（【][^)\]）】]*[)\]）】]/g, '')
         .replace(/\s+/g, '')
         .trim();
 }
@@ -110,11 +123,17 @@ function expectedDurMs() {
 }
 
 /** 挑第一个「有真逐字 且 字流双向覆盖达标」的来源 */
-async function pickWordSource(currentLines, myGen) {
+async function pickWordSource(currentLines, myGen, trackGen) {
     if (!_fetchSource || !_applySource) return null;
-    const override = (typeof globalThis !== 'undefined' && globalThis.lyricSourceOverride) || null;
+    const key = songKey(), origin = lyricOrigin();
+    const audioUrl = globalThis.audio?.src;
+    const stale = () => myGen !== _upgradeGen || trackGen !== globalThis.playbackGeneration
+        || songKey() !== key || origin !== lyricOrigin() || audioUrl !== globalThis.audio?.src
+        || !wordUpgradeWanted(globalThis.appSettings) || !!globalThis.lyricSourceOverride
+        || globalThis.lyrics !== currentLines || hasRealWordTiming(currentLines);
+    if (stale()) return null;
     const csd = (typeof globalThis !== 'undefined' && globalThis.currentSongData) || {};
-    const curSongPlat = platformKeyOf(csd.source || '');
+    const curSongPlat = platformKeyOf(origin?.source || csd.source || '');
     let ordered = orderWordCandidateSources(CANDIDATE_SOURCES, (platform) => {
         try {
             return selfhostEnabled(platform);
@@ -125,7 +144,7 @@ async function pickWordSource(currentLines, myGen) {
     });
     /* 当前歌原来源已经给过行级词且未覆盖源时，把它排在其余主力逐字源（酷狗/QQ/网易云）之后、外网 AMLL 之前 */
     const PRIMARY_WORD_SOURCES = new Set(['kugou', 'tencent', 'netease']);
-    if (!override && curSongPlat && PRIMARY_WORD_SOURCES.has(curSongPlat) && ordered.includes(curSongPlat)) {
+    if (curSongPlat && PRIMARY_WORD_SOURCES.has(curSongPlat) && ordered.includes(curSongPlat)) {
         const rest = ordered.filter(s => s !== curSongPlat);
         const lastPrimaryIdx = rest.reduce((mx, s, idx) => (PRIMARY_WORD_SOURCES.has(s) ? idx : mx), -1);
         rest.splice(lastPrimaryIdx + 1, 0, curSongPlat);
@@ -142,24 +161,22 @@ async function pickWordSource(currentLines, myGen) {
         logInfo(TAG, `[WordUpgrade] 当前歌词只有 ${currentLines.length} 行（${nonEmptyChars}字），样本太小不自动换`);
         return null;
     }
-    const skipExtraTrans = !(typeof globalThis !== 'undefined' && globalThis.appSettings && globalThis.appSettings.lyrics && globalThis.appSettings.lyrics.showTranslation);
     logInfo(TAG, `[WordUpgrade] 候选顺序：${ordered.join(' → ')}`);
     for (const src of ordered) {
-        if (myGen !== _upgradeGen) return null;
-        if (src === override) continue;
+        if (stale()) return null;
         let parts;
         try {
             parts = await _fetchSource(src, {
                 referenceLines: currentLines,
                 requireWordTiming: true,
                 durationSec: durMs > 0 ? durMs / 1000 : 0,
-                skipExtraTrans,
+                skipExtraTrans: true,
             });
         } catch (e) {
             logCatch(TAG, e);
             continue;                       /* 这个源挂了继续下一个，不影响当前播放 */
         }
-        if (myGen !== _upgradeGen) return null;
+        if (stale()) return null;
         const originals = (parts && parts.originals) || [];
         if (!originals.length || !hasRealWordTiming(originals)) continue;
         const { rate, coverage, revCoverage = coverage, matched, total } = lyricMatchRate(currentLines, originals);
@@ -176,7 +193,12 @@ async function pickWordSource(currentLines, myGen) {
                 continue;
             }
         }
-        if (_applySource(src, parts, { upgradeRate: coverage })) {
+        const aligned = alignWordCandidate(currentLines, parts);
+        if (!aligned) continue;
+        const upgraded = graftWordTiming(currentLines, aligned.originals, src);
+        if (!upgraded) continue;
+        if (stale()) return null;
+        if (_applySource(src, { originals: upgraded }, { upgradeRate: coverage })) {
             return { src, rate, coverage };
         }
     }
@@ -189,7 +211,7 @@ async function pickWordSource(currentLines, myGen) {
  */
 export function maybeUpgradeToWordLyrics(lines) {
     if (typeof window === 'undefined') return;
-    if (!wordUpgradeWanted(globalThis.appSettings)) return;
+    if (!wordUpgradeWanted(globalThis.appSettings) || globalThis.lyricSourceOverride) return;
     if (!Array.isArray(lines) || lines.length < 2) return;
     /* 纯音乐/伴奏/仅有制作名单或纯音乐提示的曲目绝不自动跨源换逐字歌词 */
     const instGuard = isInstrumentalTrack({
@@ -206,33 +228,37 @@ export function maybeUpgradeToWordLyrics(lines) {
     const titleKey = songTitleKey();
     if (!key || _tried.has(key)) return;
     if (titleKey && _triedByTitle.has(titleKey)) return;
-    if (_scheduledTimer && (_scheduledTitle && titleKey ? _scheduledTitle === titleKey : _scheduledKey === key)) return;
+    if (_pendingUpgrade?.trackGen === globalThis.playbackGeneration && _scheduledTimer && (_scheduledTitle && titleKey ? _scheduledTitle === titleKey : _scheduledKey === key)) return;
     if (_scheduledTimer) {
         clearTimeout(_scheduledTimer);
         _scheduledTimer = null;
     }
+    finishWordUpgrade(_upgradeGen);
     const myGen = ++_upgradeGen;
+    const trackGen = globalThis.playbackGeneration;
     _scheduledKey = key;
     _scheduledTitle = titleKey;
     const snapshot = lines;
-    _scheduledTimer = setTimeout(() => {
+    const pending = { gen: myGen, trackGen };
+    pending.done = new Promise(resolve => { pending.resolve = resolve; });
+    _pendingUpgrade = pending;
+    _scheduledTimer = setTimeout(async () => {
         _scheduledTimer = null;
         _scheduledKey = null;
         _scheduledTitle = null;
-        if (myGen !== _upgradeGen) return;
-        if (!isSameSongTrack(titleKey, key)) return;
-        const cur = Array.isArray(globalThis.lyrics) && globalThis.lyrics.length ? globalThis.lyrics : snapshot;
-        const liveKey = songKey();
-        const liveTitle = songTitleKey();
-        if (hasRealWordTiming(cur)) { remember(liveKey || key, liveTitle || titleKey); return; }
-        remember(liveKey || key, liveTitle || titleKey);
-        pickWordSource(cur, myGen)
-            .then(hit => {
-                if (myGen !== _upgradeGen) return;
-                if (hit) logInfo(TAG, `[WordUpgrade] ${hit.src} 命中，覆盖 ${(hit.coverage * 100).toFixed(0)}%`);
-                else logInfo(TAG, '[WordUpgrade] 各来源都没有够格的逐字歌词');
-            })
-            .catch(e => logCatch(TAG, e));
+        try {
+            if (myGen !== _upgradeGen || trackGen !== globalThis.playbackGeneration
+                || !isSameSongTrack(titleKey, key) || globalThis.lyricSourceOverride
+                || !wordUpgradeWanted(globalThis.appSettings)) return;
+            const cur = Array.isArray(globalThis.lyrics) && globalThis.lyrics.length ? globalThis.lyrics : snapshot;
+            if (hasRealWordTiming(cur)) return;
+            remember(songKey() || key, songTitleKey() || titleKey);
+            const hit = await pickWordSource(cur, myGen, trackGen);
+            if (myGen !== _upgradeGen || trackGen !== globalThis.playbackGeneration) return;
+            if (hit) logInfo(TAG, `[WordUpgrade] ${hit.src} 命中，覆盖 ${(hit.coverage * 100).toFixed(0)}%`);
+            else logInfo(TAG, '[WordUpgrade] 各来源都没有符合时间轴的逐字歌词');
+        } catch (e) { logCatch(TAG, e); }
+        finally { finishWordUpgrade(myGen); }
     }, UPGRADE_DELAY_MS);
 }
 
@@ -240,6 +266,7 @@ export function maybeUpgradeToWordLyrics(lines) {
 export function resetWordUpgradeTracker() {
     _tried.clear();
     _triedByTitle.clear();
+    finishWordUpgrade(_upgradeGen);
     _upgradeGen++;
     if (_scheduledTimer) {
         clearTimeout(_scheduledTimer);

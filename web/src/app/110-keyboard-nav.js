@@ -485,4 +485,16 @@ if (typeof document !== "undefined") document.addEventListener('keydown', functi
             });
         });
 
+/* 鼠标点击后按非 Tab 快捷键不弹出残留 :focus-visible 边框；真正按 Tab 立即恢复键盘焦点环 */
+if (typeof document !== 'undefined' && document.documentElement) {
+    document.addEventListener('pointerdown', () => {
+        document.documentElement.classList.add('aria-pointer-focus');
+    }, { capture: true, passive: true });
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Tab') {
+            document.documentElement.classList.remove('aria-pointer-focus');
+        }
+    }, { capture: true, passive: true });
+}
+
 export { KB_CLUSTER_SELECTOR, KB_INTERACTIVE_SELECTOR, getKbFocusGroups, kbAdjustSelectedSlider, kbApplySelected, kbClearSelected, kbEnterNavMode, kbExitNavMode, kbIsVisible, kbResetTimer, kbUpdateSliderAria };

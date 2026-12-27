@@ -1,0 +1,29 @@
+name: 更新已有模组
+description: 为已收录在 mods/community 或 mods/beta 的模组提交新版本
+labels: [mod-update]
+body:
+  - type: input
+    id: mod_id
+    attributes:
+      label: 模组 ID
+      placeholder: my-aria-mod
+    validations:
+      required: true
+  - type: input
+    id: repo
+    attributes:
+      label: 公开仓库地址（HTTPS）
+    validations:
+      required: true
+  - type: input
+    id: commit
+    attributes:
+      label: 新版本提交 SHA（40 位完整 commit hash）
+    validations:
+      required: true
+  - type: textarea
+    id: changelog
+    attributes:
+      label: 更新内容
+    validations:
+      required: true

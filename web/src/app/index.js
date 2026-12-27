@@ -6,6 +6,8 @@
 import './000-aria-ns.js';  /* ★ 必须第一个：先建立 window.Aria 命名空间，其余分片再迁移 __ 工具键 */
 import './000-tooltip.js';
 import './005-skeleton.js';
+import './005b-ink-image.js';
+import '../ui/sharedTransition.js';
 import './006-layouts.js';
 import './007-static-overlays.js';  /* 静态骨架浮层的可访问性收编：必须在 021 之前，早于任何分片操作浮层 */
 import './021-aria-dialog.js';
@@ -96,4 +98,11 @@ import './327-mod-marketplace.js';   /* 零服务器模组市场（L1 配方 / L
 import './328-mv-exporter.js';       /* 高潮 30 秒 MV 一键导出器（自动定位高潮 + 本地离线录制 .webm） */
 import './329-lyric-notes.js';       /* 歌词批注手账（时间戳私人批注 + 播放浮现玻璃书签 + Markdown 导出） */
 import './330-listen-together.js';   /* 一起听 · 共振空间（多端进度同步 + 漂浮歌词弹幕与心情印章） */
+import './331-addons-manager.js';    /* 按需扩展组件与 AI 模型管理（GitHub Releases + HuggingFace 镜像） */
+import './335-stage-control-panel.js'; /* Aria 4.0 正在播放右侧统一控制面板 + 命令总线 + 作用域预设引擎 */
+import './336-visual-studio.js';       /* Aria 4.0 视觉工坊一级工作区（23 模式画廊 + 真实时工坊 + 作用域绑定） */
+import './337-home-workspace.js';      /* Aria 4.0 首页工作区（上次听到这里 + 本周手账 + 每日推荐 + 常听歌手 + 最近播放） */
+import './338-local-library.js';       /* Aria 4.0 独立本地音乐库五维工作区（歌曲/专辑/歌手/文件夹/最近添加 + 拖拽加歌） */
+import './339-unified-search.js';      /* Aria 4.0 统一搜索分类栏（综合最佳匹配与版本折叠 / 本地曲库 / 歌词直达） */
+import './340-ai-director.js';         /* AI 全域歌词导演（两阶段简报与选模 / 23 模式+模组画像 / 口味学习 / 行边界切镜） */
 import './999-global-audit.js';

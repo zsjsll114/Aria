@@ -379,7 +379,7 @@ export class PVLyricLayout {
    * 多情感词主次层级自适应字阶、精准 AI 情感词匹配与长竖排柱子决策 (全语言通用)
    * @private
    */
-  _assignBlockStyles(blocks, emotionMap, sceneIndex, defaultThemeColor, lineInScene = 0, totalLinesInScene = 1, isVerticalLine = false, heroPillar = false) {
+  _assignBlockStyles(blocks, emotionMap, sceneIndex, defaultThemeColor, _lineInScene = 0, _totalLinesInScene = 1, isVerticalLine = false, heroPillar = false) {
     if (!blocks || blocks.length === 0) return [];
 
     const totalBlocks = blocks.length;
@@ -441,7 +441,7 @@ export class PVLyricLayout {
     let emotionOrder = 0;
     return blocks.map((b, idx) => {
       const meta = blockMetadata[idx];
-      let scale = 'minor';
+      let scale;
       let isVertical = Boolean(isVerticalLine); // 若整行定义为竖排大柱，则词块竖向流转；横排行保持横向自然阅读流
 
       if (heroIndices.has(idx)) {

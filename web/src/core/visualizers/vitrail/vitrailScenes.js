@@ -258,7 +258,7 @@ function buildAstrolabeGlobeMesh(outerR = 1.05, suspensionLen = 0) {
     const mb = new MeshBuilder();
     const ringOuter = buildOrnateGimbalRing({ radius: outerR, width: 0.065, thick: 0.11, segments: 56, matId: MAT_METAL });
     const appendBuf = (buf, rx = 0, ry = 0, rz = 0) => {
-        const base = mb.positions.length / 3;
+        const base = mb.vertexCount;
         const cx = Math.cos(rx), sx = Math.sin(rx);
         const cy = Math.cos(ry), sy = Math.sin(ry);
         const cz = Math.cos(rz), sz = Math.sin(rz);
@@ -273,7 +273,7 @@ function buildAstrolabeGlobeMesh(outerR = 1.05, suspensionLen = 0) {
             mb.addVertex(p[0], p[1], p[2], n[0], n[1], n[2], buf.uvs[i * 2], buf.uvs[i * 2 + 1], buf.matIds[i]);
         }
         for (let i = 0; i < buf.indices.length; i++) {
-            mb.indices.push(base + buf.indices[i]);
+            mb.pushIndex(base + buf.indices[i]);
         }
     };
     appendBuf(ringOuter, 0, 0, 0);

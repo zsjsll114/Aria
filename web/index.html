@@ -40,6 +40,7 @@
          无论冷启动从 dist-stub/splash.html 导航切入，还是 F5/Ctrl+R 刷新页面，
          首字节解析即铺满原窗口尺寸，零白屏、零闪烁、自动跟随当前社区外观模组。 -->
     <style id="aria-splash-style">
+      html, body { background: var(--splash-bg, #0e1017); }
       html.aria-desktop { border-radius: 12px; overflow: hidden; background: var(--splash-bg, #0e1017); }
       html#ariaRoot.is-wallpaper-mirror { border-radius: 0 !important; overflow: hidden !important; }
       html#ariaRoot.aria-desktop #appTitlebar { display: flex !important; }
@@ -59,8 +60,8 @@
           #0e1017
         );
         opacity: 1;
-        transform: scale(1);
-        transition: opacity 0.28s cubic-bezier(0.22, 1, 0.36, 1), transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+        will-change: opacity;
+        transition: opacity 0.24s cubic-bezier(0.2, 0, 0, 1);
         user-select: none;
         -webkit-user-select: none;
       }
@@ -70,7 +71,6 @@
       }
       .aria-splash-screen.is-leaving {
         opacity: 0;
-        transform: scale(1.018);
         pointer-events: none;
       }
       .aria-splash-logo-wrap {
@@ -264,48 +264,59 @@
     <link rel="stylesheet" href="src/styles/player.css">
     <link rel="stylesheet" href="src/styles/controls.css">
     <link rel="stylesheet" href="src/styles/viewmode.css">
-    <link rel="stylesheet" href="src/styles/pv.css">
-    <link rel="stylesheet" href="src/styles/pv-tunnel.css?v=tunnel_fix_2">
-    <link rel="stylesheet" href="src/styles/letterpress.css?v=lp_4">
-    <link rel="stylesheet" href="src/styles/jizura.css?v=jizura_1">
-    <link rel="stylesheet" href="src/styles/prism.css?v=prism_1">
-    <link rel="stylesheet" href="src/styles/astrolabe.css?v=astrolabe_1">
-    <link rel="stylesheet" href="src/styles/vitrail.css?v=vitrail_1">
-    <link rel="stylesheet" href="src/styles/focalcut.css?v=focalcut_1">
-    <link rel="stylesheet" href="src/styles/sumi.css?v=sumi_1">
-    <link rel="stylesheet" href="src/styles/automaton.css?v=automaton_1">
-    <link rel="stylesheet" href="src/styles/hakoniwa.css?v=hakoniwa_1">
+    <!-- ★ 视觉模式专用样式非阻塞异步加载（2026-12-24 冷启动优化）：
+         首屏封面/经典歌词模式仅阻塞核心壳样式；其余 18 个视觉模式样式保留原 DOM 级联顺序，
+         以 media="print" onload="this.media='all'" 异步加载，消除首屏渲染阻塞瀑布流。 -->
+    <link rel="stylesheet" href="src/styles/pv.css" media="print" onload="this.media='all'">
+    <link rel="stylesheet" href="src/styles/pv-tunnel.css?v=tunnel_fix_2" media="print" onload="this.media='all'">
+    <link rel="stylesheet" href="src/styles/letterpress.css?v=lp_4" media="print" onload="this.media='all'">
+    <link rel="stylesheet" href="src/styles/jizura.css?v=jizura_1" media="print" onload="this.media='all'">
+    <link rel="stylesheet" href="src/styles/prism.css?v=prism_1" media="print" onload="this.media='all'">
+    <link rel="stylesheet" href="src/styles/astrolabe.css?v=astrolabe_1" media="print" onload="this.media='all'">
+    <link rel="stylesheet" href="src/styles/vitrail.css?v=vitrail_1" media="print" onload="this.media='all'">
+    <link rel="stylesheet" href="src/styles/focalcut.css?v=focalcut_1" media="print" onload="this.media='all'">
+    <link rel="stylesheet" href="src/styles/sumi.css?v=sumi_1" media="print" onload="this.media='all'">
+    <link rel="stylesheet" href="src/styles/automaton.css?v=automaton_1" media="print" onload="this.media='all'">
+    <link rel="stylesheet" href="src/styles/weave.css?v=4" media="print" onload="this.media='all'">
+    <link rel="stylesheet" href="src/styles/mist.css?v=1" media="print" onload="this.media='all'">
+    <link rel="stylesheet" href="src/styles/linebreak.css?v=2" media="print" onload="this.media='all'">
+    <link rel="stylesheet" href="src/styles/shadowplay.css?v=1" media="print" onload="this.media='all'">
+    <link rel="stylesheet" href="src/styles/echomap.css?v=1" media="print" onload="this.media='all'">
+    <link rel="stylesheet" href="src/styles/hakoniwa.css?v=hakoniwa_2" media="print" onload="this.media='all'">
+    <link rel="stylesheet" href="src/styles/voxelium.css?v=voxelium_2" media="print" onload="this.media='all'">
+    <link rel="stylesheet" href="src/styles/diorama-lyrics.css?v=1" media="print" onload="this.media='all'">
 
     <link rel="stylesheet" href="src/styles/visualizers.css">
     <link rel="stylesheet" href="src/styles/appearance.css">
     <link rel="stylesheet" href="src/styles/responsive.css">
     <link rel="stylesheet" href="src/styles/touch.css">
     <link rel="stylesheet" href="src/styles/rankings.css">
-    <link rel="stylesheet" href="src/styles/sleep-timer.css">
+    <link rel="stylesheet" href="src/styles/sleep-timer.css" media="print" onload="this.media='all'">
     <link rel="stylesheet" href="src/styles/zen.css">
     <link rel="stylesheet" href="src/styles/osd.css">
-    <link rel="stylesheet" href="src/styles/diagnostics.css">
+    <link rel="stylesheet" href="src/styles/diagnostics.css" media="print" onload="this.media='all'">
     <link rel="stylesheet" href="src/styles/readability.css">
     <link rel="stylesheet" href="src/styles/next-up.css">
-    <link rel="stylesheet" href="src/styles/poster.css">
+    <link rel="stylesheet" href="src/styles/poster.css" media="print" onload="this.media='all'">
     <!-- 288 歌词内搜索 / 290 视觉配方：分片自挂载，但样式必须在这里 link，
          否则浮层只借到 .search-modal 的玻璃底，内部结构完全裸奔（不能滚、无间距）。 -->
-    <link rel="stylesheet" href="src/styles/lyric-search.css">
-    <link rel="stylesheet" href="src/styles/vfx-recipe.css">
+    <link rel="stylesheet" href="src/styles/lyric-search.css" media="print" onload="this.media='all'">
+    <link rel="stylesheet" href="src/styles/vfx-recipe.css" media="print" onload="this.media='all'">
     <!-- MV 动态背景 + 搜索页「歌手 / MV」卡片行（2026-10-03） -->
     <link rel="stylesheet" href="src/styles/mv.css">
     <!-- 292 可自定义工具栏：隐藏态 .tb-ctl-hidden + 设置页「界面控件」那一组 -->
     <link rel="stylesheet" href="src/styles/toolbar.css">
     <!-- 297 歌手页：从歌曲卡片的歌手名点进来的全屏页 -->
-    <link rel="stylesheet" href="src/styles/artist.css">
+    <link rel="stylesheet" href="src/styles/artist.css" media="print" onload="this.media='all'">
     <link rel="stylesheet" href="src/styles/settings.css">
     <link rel="stylesheet" href="src/styles/workspace-hub.css">
+    <link rel="stylesheet" href="src/styles/aria4-shell.css">
     <link rel="stylesheet" href="src/styles/playlist-gallery.css">
     <link rel="stylesheet" href="src/styles/native-obsidian.css">
-    <link rel="stylesheet" href="src/styles/roaming.css">
-    <link rel="stylesheet" href="src/styles/hot-playlists.css">
-    <link rel="stylesheet" href="src/styles/sources-manager.css">
-    <link rel="stylesheet" href="src/styles/mod-marketplace.css">
+    <link rel="stylesheet" href="src/styles/roaming.css" media="print" onload="this.media='all'">
+    <link rel="stylesheet" href="src/styles/hot-playlists.css" media="print" onload="this.media='all'">
+    <link rel="stylesheet" href="src/styles/sources-manager.css" media="print" onload="this.media='all'">
+    <link rel="stylesheet" href="src/styles/mod-marketplace.css" media="print" onload="this.media='all'">
     <style>
     /* ★ 流光隧道修复：PV区域覆盖标题栏（栅格密度由 JS 按色块概率控制） */
     .tunnel-view-container {
@@ -632,7 +643,7 @@
                 </svg>
             </button>
             <div class="lyric-offset-input-wrap">
-                <input type="number" class="lyric-offset-input" id="lyricOffsetInput" value="0.0" step="0.1" min="-10" max="10" title="歌词偏移（秒），正=延迟，负=提前">
+                <input type="number" class="lyric-offset-input" id="lyricOffsetInput" value="0.0" step="0.1" min="-10" max="10" title="歌词偏移（秒），正=提前，负=延迟">
                 <span class="lyric-offset-unit">s</span>
             </div>
             <button class="lyric-offset-btn" id="lyricOffsetDown" title="歌词延迟">
@@ -851,11 +862,15 @@
                             <line x1="28" y1="74" x2="232" y2="74" stroke="rgba(255,255,255,0.06)" stroke-width="1"/>
                         </svg>
                         <div class="vm-flyin-chars">
-                            <span class="vm-fc-ch lit">风</span>
-                            <span class="vm-fc-ch lit">起</span>
-                            <span class="vm-fc-ch hero">星</span>
-                            <span class="vm-fc-ch rising">海</span>
-                            <span class="vm-fc-ch entering">落</span>
+                            <div class="vm-flyin-row is-top">
+                                <span class="vm-fc-ch lit">风</span>
+                                <span class="vm-fc-ch lit">起</span>
+                            </div>
+                            <div class="vm-flyin-row is-bot">
+                                <span class="vm-fc-ch hero">星</span>
+                                <span class="vm-fc-ch rising">海</span>
+                                <span class="vm-fc-ch entering">落</span>
+                            </div>
                         </div>
                         <div class="vm-flyin-sub">WHEN THE WIND RISES</div>
                     </div>
@@ -1219,15 +1234,9 @@
                     </div>
                 </div>
                 <div class="view-mode-card" data-mode="sumi" onclick="(function(){var c=document.getElementById('lyricStyleControls');if(!c)return;c.querySelectorAll('.appearance-mode-btn').forEach(function(b){b.classList.toggle('active',b.dataset.mode==='sumi')});c.querySelectorAll('[data-mode-section]').forEach(function(s){if(s.dataset.modeSection==='sumi'){s.classList.add('active');s.style.setProperty('display','block','important');}else{s.classList.remove('active');s.style.setProperty('display','none','important');}});if(window.switchAppearanceMode)window.switchAppearanceMode('sumi');})();">
-                    <div class="view-mode-preview view-mode-preview-sumi">
-                        <div class="vm-sumi-wash" aria-hidden="true"></div>
-                        <div class="vm-sumi-mount" aria-hidden="true"></div>
-                        <div class="vm-sumi-cols">
-                            <span class="vm-sumi-col-dim">山色空蒙</span>
-                            <span class="vm-sumi-col-main">浮墨落宣</span>
-                            <span class="vm-sumi-col-dim">清风入画</span>
-                        </div>
-                        <span class="vm-sumi-seal" aria-hidden="true">浮墨</span>
+                    <div class="view-mode-preview view-mode-preview-sumi" aria-hidden="true">
+                        <span class="vm-sumi-col-main">浮墨落宣</span>
+                        <span class="vm-sumi-seal">浮墨</span>
                     </div>
                     <div class="view-mode-info">
                         <div class="view-mode-name">浮墨 · Sumi</div>
@@ -1261,16 +1270,82 @@
                     </div>
                 </div>
                 <div class="view-mode-card" data-mode="hakoniwa" onclick="(function(){var c=document.getElementById('lyricStyleControls');if(!c)return;c.querySelectorAll('.appearance-mode-btn').forEach(function(b){b.classList.toggle('active',b.dataset.mode==='hakoniwa')});c.querySelectorAll('[data-mode-section]').forEach(function(s){if(s.dataset.modeSection==='hakoniwa'){s.classList.add('active');s.style.setProperty('display','block','important');}else{s.classList.remove('active');s.style.setProperty('display','none','important');}});if(window.switchAppearanceMode)window.switchAppearanceMode('hakoniwa');})();">
-                    <div class="view-mode-preview view-mode-preview-hakoniwa">
-                        <div class="vm-hako-slab" aria-hidden="true">
-                            <div class="vm-hako-house"></div>
-                            <div class="vm-hako-glass"></div>
-                        </div>
-                        <div class="vm-hako-tag">HAKONIWA · 3D DIORAMA</div>
-                    </div>
+                    <div class="view-mode-preview view-mode-preview-hakoniwa" aria-hidden="true"></div>
                     <div class="view-mode-info">
                         <div class="view-mode-name">箱庭 · Hakoniwa</div>
-                        <div class="view-mode-desc">四套精工 3D 微缩场景切块 × 活体招牌歌名联动 × 360° 手办把玩运镜</div>
+                        <div class="view-mode-desc">十套 3D 微缩世界 × 随乐运镜 × 活体招牌联动</div>
+                    </div>
+                    <div class="view-mode-check">
+                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+                            <polyline points="20 6 9 17 4 12"></polyline>
+                        </svg>
+                    </div>
+                </div>
+                <div class="view-mode-card" data-mode="voxelium" onclick="(function(){var c=document.getElementById('lyricStyleControls');if(!c)return;c.querySelectorAll('.appearance-mode-btn').forEach(function(b){b.classList.toggle('active',b.dataset.mode==='voxelium')});c.querySelectorAll('[data-mode-section]').forEach(function(s){if(s.dataset.modeSection==='voxelium'){s.classList.add('active');s.style.setProperty('display','block','important');}else{s.classList.remove('active');s.style.setProperty('display','none','important');}});if(window.switchAppearanceMode)window.switchAppearanceMode('voxelium');})();">
+                    <div class="view-mode-preview view-mode-preview-voxelium" aria-hidden="true"></div>
+                    <div class="view-mode-info">
+                        <div class="view-mode-name">方庭 · Voxelium</div>
+                        <div class="view-mode-desc">MC 主世界玻璃生态龛 × 真实结构光影 × 情绪天气转场</div>
+                    </div>
+                    <div class="view-mode-check">
+                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+                            <polyline points="20 6 9 17 4 12"></polyline>
+                        </svg>
+                    </div>
+                </div>
+                <div class="view-mode-card" data-mode="weave" onclick="(function(){var c=document.getElementById('lyricStyleControls');if(!c)return;c.querySelectorAll('.appearance-mode-btn').forEach(function(b){b.classList.toggle('active',b.dataset.mode==='weave')});c.querySelectorAll('[data-mode-section]').forEach(function(s){if(s.dataset.modeSection==='weave'){s.classList.add('active');s.style.setProperty('display','block','important');}else{s.classList.remove('active');s.style.setProperty('display','none','important');}});if(window.switchAppearanceMode)window.switchAppearanceMode('weave');})();">
+                    <div class="view-mode-preview view-mode-preview-weave" aria-hidden="true"></div>
+                    <div class="view-mode-info">
+                        <div class="view-mode-name">织声 · Weave</div>
+                        <div class="view-mode-desc">逐字点亮针织歌词，织出歌中的风景</div>
+                    </div>
+                    <div class="view-mode-check">
+                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+                            <polyline points="20 6 9 17 4 12"></polyline>
+                        </svg>
+                    </div>
+                </div>
+                <button type="button" class="view-mode-card" data-mode="shadowplay">
+                    <span class="view-mode-preview view-mode-preview-shadowplay" aria-hidden="true"></span>
+                    <span class="view-mode-info">
+                        <span class="view-mode-name">走马影 · Shadowplay</span>
+                        <span class="view-mode-desc">七幕皮影随歌词换景，短句不催切</span>
+                    </span>
+                    <span class="view-mode-check" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+                            <polyline points="20 6 9 17 4 12"></polyline>
+                        </svg>
+                    </span>
+                </button>
+                <button type="button" class="view-mode-card" data-mode="linebreak">
+                    <span class="view-mode-preview view-mode-preview-linebreak" aria-hidden="true"></span>
+                    <span class="view-mode-info">
+                        <span class="view-mode-name">折行 · Linebreak</span>
+                        <span class="view-mode-desc">歌词依句意折行，纸上风景随乐段切换</span>
+                    </span>
+                    <span class="view-mode-check" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+                            <polyline points="20 6 9 17 4 12"></polyline>
+                        </svg>
+                    </span>
+                </button>
+                <div class="view-mode-card" data-mode="echomap" role="button" tabindex="0" onclick="document.querySelector('#lyricStyleControls .appearance-mode-btn[data-mode=echomap]')?.click()">
+                    <div class="view-mode-preview view-mode-preview-echomap" aria-hidden="true"></div>
+                    <div class="view-mode-info">
+                        <div class="view-mode-name">回声地图 · Echo Map</div>
+                        <div class="view-mode-desc">沿等高线读歌词，重唱时回到同一处地标</div>
+                    </div>
+                    <div class="view-mode-check">
+                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <polyline points="20 6 9 17 4 12"></polyline>
+                        </svg>
+                    </div>
+                </div>
+                <div class="view-mode-card" data-mode="mist" onclick="(function(){var c=document.getElementById('lyricStyleControls');if(!c)return;c.querySelectorAll('.appearance-mode-btn').forEach(function(b){b.classList.toggle('active',b.dataset.mode==='mist')});c.querySelectorAll('[data-mode-section]').forEach(function(s){if(s.dataset.modeSection==='mist'){s.classList.add('active');s.style.setProperty('display','block','important');}else{s.classList.remove('active');s.style.setProperty('display','none','important');}});if(window.switchAppearanceMode)window.switchAppearanceMode('mist');})();">
+                    <div class="view-mode-preview view-mode-preview-mist" aria-hidden="true"></div>
+                    <div class="view-mode-info">
+                        <div class="view-mode-name">雾窗 · Mist</div>
+                        <div class="view-mode-desc">雨滴滑过车窗，歌声在雾气中写下歌词</div>
                     </div>
                     <div class="view-mode-check">
                         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
@@ -2000,6 +2075,7 @@
             var dismissed = false;
             var domReady = document.readyState !== 'loading';
             var bootReady = false;
+            var modReady = false;
 
             var notifyPageLoaded = function () {
                 if (pageSent) return;
@@ -2024,12 +2100,17 @@
             };
 
             var tryDismiss = function () {
-                if (dismissed || !domReady || !bootReady) return;
+                if (dismissed || !domReady || !bootReady || !modReady) return;
                 requestAnimationFrame(function () { requestAnimationFrame(dismissSplash); });
             };
 
             window.__notifyAriaBootReady = function () {
                 bootReady = true;
+                tryDismiss();
+            };
+
+            window.__notifyAriaModReady = function () {
+                modReady = true;
                 tryDismiss();
             };
 

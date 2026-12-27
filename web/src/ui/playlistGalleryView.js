@@ -441,8 +441,10 @@ export function mountPlaylistGallery(opts) {
 
   const root = /** @type {HTMLElement|null} */ (container.querySelector('.pl-gal-root'));
   if (!root) return;
+  /* ★ 氛围主色过渡锚定在零子节点的 .pl-gal-aura 叶节点，杜绝 60~300Hz 整树卡片样式重算 */
+  const auraLeaf = /** @type {HTMLElement|null} */ (root.querySelector(':scope > .pl-gal-aura')) || root;
 
-  /* ---------- 氛围主色动态联动（60fps 缓出混色过渡 + 竞态防抖） ---------- */
+  /* ---------- 氛围主色动态联动（叶节点缓出混色过渡 + 竞态防抖） ---------- */
   let auraSeq = 0;
   const applyItemAura = (/** @type {import('../core/playlistGallery.js').GalleryItem|undefined} */ item, /** @type {HTMLImageElement|null} */ imgEl = null, instant = false) => {
     if (!item || !root) return;
@@ -450,12 +452,12 @@ export function mountPlaylistGallery(opts) {
     const degraded = instant || isMotionDegraded();
     /* 无封面时平滑切至预设主色；有封面时待采样后单次平滑混色（避免先跳到 fallback 再二次跳色） */
     if (!item.cover) {
-      transitionAuraRgb(root, '--gal-aura-rgb', item.fallbackRgb, { durationMs: 460, instant: degraded });
+      transitionAuraRgb(auraLeaf, '--gal-aura-rgb', item.fallbackRgb, { durationMs: 460, instant: degraded });
       return;
     }
     resolveCoverAuraRgb(item.cover, item.fallbackRgb, imgEl).then((rgb) => {
-      if (seq !== auraSeq || !root.isConnected) return;
-      transitionAuraRgb(root, '--gal-aura-rgb', rgb, { durationMs: 480, instant: degraded });
+      if (seq !== auraSeq || !auraLeaf.isConnected) return;
+      transitionAuraRgb(auraLeaf, '--gal-aura-rgb', rgb, { durationMs: 480, instant: degraded });
     }).catch((e) => logCatch('playlistGallery', e));
   };
 
@@ -471,11 +473,13 @@ export function mountPlaylistGallery(opts) {
   if (denWrapEl && prevDenVis !== null) {
     denWrapEl.style.transition = 'none';
     denWrapEl.classList.toggle('is-collapsed', !prevDenVis);
-    void denWrapEl.offsetWidth;
     requestAnimationFrame(() => {
       if (!denWrapEl.isConnected) return;
-      denWrapEl.style.transition = '';
-      denWrapEl.classList.toggle('is-collapsed', !showDensityNow);
+      requestAnimationFrame(() => {
+        if (!denWrapEl.isConnected) return;
+        denWrapEl.style.transition = '';
+        denWrapEl.classList.toggle('is-collapsed', !showDensityNow);
+      });
     });
   }
   syncSegmentedThumb(/** @type {HTMLElement|null} */ (root.querySelector('.pl-gal-seg')), { persistKey: 'pl-hub-view' });
@@ -723,6 +727,8 @@ export function mountPlaylistGallery(opts) {
   if (prefs.viewStyle === 'lattice') {
     /** @type {HTMLElement|null} */
     let activeTiltCard = null;
+    /** @type {DOMRect|null} */
+    let activeTiltRect = null;
     let rafId = 0;
     let pendingX = 0;
     let pendingY = 0;
@@ -739,7 +745,7 @@ export function mountPlaylistGallery(opts) {
     const flushTilt = () => {
       rafId = 0;
       if (!activeTiltCard || !activeTiltCard.isConnected || isMotionDegraded()) return;
-      const rect = activeTiltCard.getBoundingClientRect();
+      const rect = activeTiltRect || (activeTiltRect = activeTiltCard.getBoundingClientRect());
       const { rx, ry, gx, gy } = computeCardTilt(pendingX, pendingY, rect, 7.2);
       activeTiltCard.style.setProperty('--rx', `${rx}deg`);
       activeTiltCard.style.setProperty('--ry', `${ry}deg`);
@@ -753,6 +759,7 @@ export function mountPlaylistGallery(opts) {
       if (card !== activeTiltCard) {
         resetTilt(activeTiltCard);
         activeTiltCard = card;
+        activeTiltRect = card ? card.getBoundingClientRect() : null;
         if (card) {
           const item = itemById.get(card.getAttribute('data-gal-id') || '');
           const img = /** @type {HTMLImageElement|null} */ (card.querySelector('.pl-sleeve-art img'));
@@ -770,7 +777,21 @@ export function mountPlaylistGallery(opts) {
       if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
       resetTilt(activeTiltCard);
       activeTiltCard = null;
+      activeTiltRect = null;
     });
+
+    if (typeof window !== 'undefined') {
+      const clearTiltRect = () => {
+        if (!root.isConnected) {
+          window.removeEventListener('resize', clearTiltRect);
+          container.removeEventListener?.('scroll', clearTiltRect);
+          return;
+        }
+        activeTiltRect = null;
+      };
+      window.addEventListener('resize', clearTiltRect, { passive: true });
+      container.addEventListener?.('scroll', clearTiltRect, { passive: true });
+    }
 
     /* 键盘聚焦卡片也能联动氛围色 & Enter 打开 */
     root.addEventListener('focusin', (e) => {

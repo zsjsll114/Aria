@@ -60,3 +60,9 @@ test('⑥ tauri.conf.json 非法 JSON → 报 error 而不是静默通过', () =
     assert.equal(r.ok, false);
     assert.ok(r.error && r.error.includes('JSON'), r.error);
 });
+
+test('动态端口的页面 URL 也必须走 localhost', () => {
+    const libRs = 'tauri::Url::parse(&format!("http://127.0.0.1:{}/lyrics.html", server_port()))';
+    assert.equal(scan({ tauriConf: OK_CONF, libRs }).violations.length, 1);
+    assert.ok(scan({ tauriConf: OK_CONF, libRs: libRs.replace('127.0.0.1', 'localhost') }).ok);
+});

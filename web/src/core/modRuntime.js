@@ -172,6 +172,8 @@ let _cleanupFns = [];
  * @returns {{ clearedStyles: number, clearedProps: number, ranCleanups: number }}
  */
 export function clearAllAppearanceMods(opts) {
+    const preserveStyles = Boolean(opts && /** @type {any} */ (opts)._preserveStyles);
+    const preserveRootState = Boolean(opts && /** @type {any} */ (opts)._preserveRootState);
     let ranCleanups = 0;
     const fns = _cleanupFns.slice();
     _cleanupFns = [];
@@ -189,10 +191,12 @@ export function clearAllAppearanceMods(opts) {
 
     let clearedStyles = 0;
     if (typeof doc.querySelectorAll === 'function') {
-        doc.querySelectorAll('style[data-aria-mod]').forEach((el) => {
-            el.remove();
-            clearedStyles++;
-        });
+        if (!preserveStyles) {
+            doc.querySelectorAll('style[data-aria-mod]').forEach((el) => {
+                el.remove();
+                clearedStyles++;
+            });
+        }
         doc.querySelectorAll('[data-aria-mod-svg], [data-aria-mod-el]').forEach((el) => {
             el.remove();
         });
@@ -201,7 +205,7 @@ export function clearAllAppearanceMods(opts) {
 
     let clearedProps = 0;
     const root = doc.documentElement;
-    if (root) {
+    if (root && !preserveRootState) {
         for (const prop of _appliedProps) {
             try {
                 root.style.removeProperty(prop);
@@ -214,11 +218,13 @@ export function clearAllAppearanceMods(opts) {
             } catch (e) { logCatch(TAG, e); }
         }
     }
-    _appliedProps = [];
-    _appliedAttrs = [];
+    if (!preserveRootState) {
+        _appliedProps = [];
+        _appliedAttrs = [];
+    }
 
     const body = doc.body;
-    if (body) {
+    if (body && !preserveRootState) {
         body.style.removeProperty('--titlebar-height');
         body.style.removeProperty('--titlebar-top-offset');
         body.style.removeProperty('--aria-ws-rail-w');
@@ -226,7 +232,7 @@ export function clearAllAppearanceMods(opts) {
 
     try {
         const g = /** @type {any} */ (globalThis);
-        if (typeof g.__updateBrandColor === 'function') {
+        if (!preserveRootState && typeof g.__updateBrandColor === 'function') {
             g.__updateBrandColor();
         }
     } catch (e) { logCatch(TAG, e); }
@@ -493,11 +499,33 @@ export function applyActiveAppearanceMods(appearanceMods, opts) {
     const doc = (opts && opts.doc) || (typeof document !== 'undefined' ? document : null);
     if (!doc) return { mounted: [], rejected: [], appliedProps: 0 };
 
-    clearAllAppearanceMods(/** @type {any} */ ({ doc, _keepSplashSnapshot: true }));
+    const list = Array.isArray(appearanceMods) ? appearanceMods : [];
+    const nextIds = list.map((m) => (m && m.id) || '').filter(Boolean);
+    const prevIds = _mountedModIds.slice();
+    const isSameModRemount = prevIds.length > 0
+        && prevIds.length === nextIds.length
+        && prevIds.every((id, idx) => id === nextIds[idx]);
+    const prevProps = isSameModRemount ? _appliedProps.slice() : [];
+    const prevAttrs = isSameModRemount ? _appliedAttrs.slice() : [];
+
+    clearAllAppearanceMods(/** @type {any} */ ({
+        doc,
+        _keepSplashSnapshot: true,
+        _preserveStyles: isSameModRemount,
+        _preserveRootState: isSameModRemount,
+    }));
     const root = doc.documentElement;
     const body = doc.body;
     const head = doc.head || root;
-    const list = Array.isArray(appearanceMods) ? appearanceMods : [];
+
+    /** @type {Map<string, HTMLStyleElement>} */
+    const existingStyles = new Map();
+    if (isSameModRemount && typeof doc.querySelectorAll === 'function') {
+        doc.querySelectorAll('style[data-aria-mod]').forEach((el) => {
+            const id = el.getAttribute && el.getAttribute('data-aria-mod');
+            if (id) existingStyles.set(id, /** @type {HTMLStyleElement} */ (el));
+        });
+    }
 
     /** @type {string[]} */
     const mounted = [];
@@ -535,10 +563,16 @@ export function applyActiveAppearanceMods(appearanceMods, opts) {
                 rejected.push({ id: mod.id, errors: check.errors });
                 continue;
             }
-            const styleEl = doc.createElement('style');
-            styleEl.setAttribute('data-aria-mod', mod.id);
-            styleEl.textContent = css;
-            head.appendChild(styleEl);
+            const reused = existingStyles.get(mod.id);
+            if (reused) {
+                existingStyles.delete(mod.id);
+                if (reused.textContent !== css) reused.textContent = css;
+            } else {
+                const styleEl = doc.createElement('style');
+                styleEl.setAttribute('data-aria-mod', mod.id);
+                styleEl.textContent = css;
+                head.appendChild(styleEl);
+            }
         }
 
         if (SAFE_ATTR_RE.test(mod.id)) {
@@ -618,6 +652,29 @@ export function applyActiveAppearanceMods(appearanceMods, opts) {
         }
 
         mounted.push(mod.id);
+    }
+
+    if (isSameModRemount) {
+        for (const staleStyle of existingStyles.values()) {
+            try { staleStyle.remove(); } catch (e) { logCatch(TAG, e); }
+        }
+        if (root) {
+            for (const prop of prevProps) {
+                if (!propSet.has(prop)) {
+                    try { root.style.removeProperty(prop); } catch (e) { logCatch(TAG, e); }
+                }
+            }
+            for (const attr of prevAttrs) {
+                if (!attrSet.has(attr)) {
+                    try { root.removeAttribute(attr); } catch (e) { logCatch(TAG, e); }
+                }
+            }
+        }
+        if (body) {
+            if (!propSet.has('--titlebar-height')) body.style.removeProperty('--titlebar-height');
+            if (!propSet.has('--titlebar-top-offset')) body.style.removeProperty('--titlebar-top-offset');
+            if (!propSet.has('--aria-ws-rail-w')) body.style.removeProperty('--aria-ws-rail-w');
+        }
     }
 
     _appliedProps = Array.from(propSet);

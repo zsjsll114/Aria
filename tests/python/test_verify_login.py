@@ -11,6 +11,7 @@ selfhost_service._verify_login 三平台判定：
 """
 import os
 import sys
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -113,6 +114,77 @@ class TestVerifyLogin(unittest.TestCase):
             rec['at'] = time.time() - (selfhost_service._LOGIN_FAIL_TTL + 5)
             self.assertFalse(selfhost_service._verify_login('qq'))
             self.assertEqual(fake.call_count, 2)
+
+    def test_concurrent_verify_login_coalesces_singleflight(self):
+        """并发同平台同会话的 _verify_login 只发起一次上游校验。"""
+        calls = 0
+        call_lock = threading.Lock()
+        entered = threading.Event()
+        release = threading.Event()
+
+        def fake_proxy(*args, **kwargs):
+            nonlocal calls
+            with call_lock:
+                calls += 1
+            entered.set()
+            release.wait(2.0)
+            return (200, {'data': {'nickname': '并发用户'}}, None)
+
+        results = []
+        errors = []
+
+        def worker():
+            try:
+                results.append(selfhost_service._verify_login('kugou'))
+            except Exception as ex:
+                errors.append(ex)
+
+        with patch('selfhost_service.proxy_request', side_effect=fake_proxy):
+            threads = [threading.Thread(target=worker) for _ in range(3)]
+            for t in threads:
+                t.start()
+            self.assertTrue(entered.wait(2.0))
+            time.sleep(0.05)
+            release.set()
+            for t in threads:
+                t.join(2.0)
+
+        self.assertEqual(errors, [])
+        self.assertEqual(results, [True, True, True])
+        self.assertEqual(calls, 1)
+
+    def test_verify_login_nonblocking_returns_snapshot_and_refreshes_async(self):
+        """status_all 轮询路径调用 _verify_login_nonblocking 时绝不阻塞等待上游超时。"""
+        entered = threading.Event()
+        release = threading.Event()
+        calls = 0
+
+        def slow_proxy(*args, **kwargs):
+            nonlocal calls
+            calls += 1
+            entered.set()
+            release.wait(2.0)
+            return (200, {'data': {'nickname': '异步用户'}}, None)
+
+        svc = selfhost_service._STATE['kugou']
+        orig_cookie = svc.cookie
+        svc.cookie = 'token=abc'
+        try:
+            with patch('selfhost_service.proxy_request', side_effect=slow_proxy):
+                t0 = time.monotonic()
+                snap1 = selfhost_service._verify_login_nonblocking('kugou')
+                elapsed_ms = (time.monotonic() - t0) * 1000
+                self.assertTrue(snap1)
+                self.assertLess(elapsed_ms, 80, f'非阻塞校验竟耗时 {elapsed_ms:.1f}ms')
+                self.assertTrue(entered.wait(1.0))
+                # 第二次并发轮询不应再起第二个后台刷新线程
+                self.assertTrue(selfhost_service._verify_login_nonblocking('kugou'))
+                release.set()
+                time.sleep(0.05)
+            self.assertEqual(calls, 1)
+        finally:
+            release.set()
+            svc.cookie = orig_cookie
 
 
 if __name__ == '__main__':

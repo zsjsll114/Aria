@@ -1,242 +1,184 @@
 <div align="center">
 
-<img src="src-tauri/icons/icon.png" width="110" alt="Aria">
-
 # Aria 歌词播放器
 
-**简体中文** | [English](README.en.md)
+**逐字同步 · 23 种歌词视觉舞台 · 统一桌面工作区 · 多源播放与原生声学引擎**
 
-**多源在线音乐播放器：QQ / 酷狗 / 网易 / 酷我搜索，17 种歌词视觉模式，视觉工坊，桌面歌词，手机遥控，AI 情绪分析**
+[![Release](https://img.shields.io/github/v/release/zsjsll114/Aria?label=Release&color=0ea5e9)](https://github.com/zsjsll114/Aria/releases/latest)
+[![CI](https://github.com/zsjsll114/Aria/actions/workflows/ci.yml/badge.svg)](https://github.com/zsjsll114/Aria/actions/workflows/ci.yml)
+[![License](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
+[![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20%C2%B7%20Web-475569)](#quick-start)
 
-网页版 + Tauri 2 桌面壳，面向长时间听歌的个人使用。
-
-[![Release](https://img.shields.io/github/v/release/zsjsll114/Aria)](https://github.com/zsjsll114/Aria/releases/latest)
-[![Download](https://img.shields.io/badge/download-portable%20zip-2ea44f)](https://github.com/zsjsll114/Aria/releases/latest)
-[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
-[![CI](https://img.shields.io/github/actions/workflow/status/zsjsll114/Aria/ci.yml?branch=main&label=CI)](https://github.com/zsjsll114/Aria/actions/workflows/ci.yml)
-[![Platform](https://img.shields.io/badge/platform-Windows-blue)]()
-[![Node](https://img.shields.io/badge/node-20.19%2B%20or%2022.13%2B-green)]()
-[![Python](https://img.shields.io/badge/python-3.10%2B-green)]()
-
-[17 种歌词视觉](#17-种歌词视觉) ·
-[v3.0 更新亮点](#v30-更新亮点) ·
-[核心能力](#核心能力) ·
-[快速开始](#快速开始) ·
-[常见问题](#常见问题) ·
-[架构](#架构简述) ·
-[许可证](#许可证)
+[下载 v3.2.0](https://github.com/zsjsll114/Aria/releases/latest) · [English](README.en.md) · [样式图鉴](docs/screenshots/README.md) · [架构 Wiki](https://github.com/zsjsll114/Aria/wiki) · [反馈问题](.github/ISSUE_TEMPLATE/bug_report.md)
 
 </div>
 
+![Aria 正在播放 Billie Eilish 的 BIRDS OF A FEATHER，左侧为封面与播放控制，右侧为逐字同步歌词](docs/screenshots/aria-cover.jpg)
+
+<p align="center"><sub>BIRDS OF A FEATHER · Billie Eilish　|　默认模式 · 思源宋体 · Material 3 Expressive 动态深色</sub></p>
+
+Aria 是一款面向「认真听歌与读词」场景的开源桌面音乐播放器（**Tauri 2 + Python 纯标准库 + 原生 ES Module 舞台渲染**）。它支持本地音乐与多源在线检索播放，把同一首歌呈现在 **4 大家族 × 23 种** 可随时热切换的歌词视觉舞台里，并内置桌面歌词、桌面小组件、手机遥控、声音手账、AI 情绪分析、10 段均衡器、空间音频、歌曲音量平衡与 Windows WASAPI 独占输出。
+
 ---
 
-仅供个人使用。仓库不含任何音频、歌词或封面内容；在线音源接口由第三方开源项目在本机运行时提供，详见文末[免责声明](#第三方音源与免责声明)。
+## v3.2.0 核心亮点
 
-## 17 种歌词视觉
+- **4 大家族 × 23 种歌词视觉模式全量实装**：正式纳入 **方庭（Voxelium）**、**走马影（Shadowplay）**、**回声地图（Echo Map）**、**机械诗（Automaton）**、**浮墨（Sumi）**、**织声（Weave）**、**折行（Linebreak）**、**雾窗（Mist）**、**箱庭（Hakoniwa）**，切歌不中断、随时热切换。
+- **统一桌面工作区与右侧 6 页签舞台控制面板**：新增首页唱片架、独立本地曲库、统一搜索栏、左侧一级「视觉工坊」、贴底通栏 ↔ 悬浮底栏丝滑变形；右侧面板集成 **样式 / 队列（支持指针拖拽排序）/ 歌词 / 声音 / 详情 / 设备**，窄屏（`680×900`）下自动居中适配。
+- **桌面歌词与小组件重写稳定性**：修复 WebView2 二次窗口参数不一致导致的启动崩溃与僵尸句柄；桌面歌词改用连续单调本地时钟（PLL 漂移纠偏 + 首帧裁剪初始化 + `will-change: clip-path`），消除逐字顿挫与换行闪烁。
+- **歌词阅读与滚动精修**：滚动时自动解除边缘淡化与模糊遮罩、悬停行非线性缓动回清晰、优化焦点行精灵切换交接；精简顶栏操作为「桌面歌词 + 切换样式」。
+- **声学与日常体验收口**：对数音量曲线重调至 `-30 dB`（低音量区间更易听）、新增「歌曲音量平衡」（温和 / 标准 / 强劲）、情感词双层柔光、三大官方外观模组热切换（Aria 原生液态玻璃 / Material 3 Expressive / iOS 26 Liquid Glass）、应用内更新与更新日志弹窗、`opener:default` 外链直达系统浏览器。
 
-四大视觉家族（经典歌词 / 空间粒子 / 动态分镜 / 版画建筑）共 17 种模式，在「选择样式」或「设置 → 视觉模式」工坊里随时切换与微调：
+---
 
-| 家族 | 模式 | 说明 |
-|---|---|---|
-| 经典歌词 | 默认模式 | 封面与歌词并排显示，毛玻璃完整控制栏，窄屏自动切双页布局 |
-| 经典歌词 | 拾光 · Lyrics | 全屏逐字歌词 + 耦合弹簧纵波滚动 + 毛玻璃底栏，支持原文 / 翻译 / 罗马音三行排版 |
-| 经典歌词 | 飞白 · Fly-In | 巨幕海报字号逐字飞入，情感词独立着色，几何图形场随曲目稳定生成 |
-| 空间粒子 | 云涌 · WordCloud | 黄金角星轨词云排版：天文坐标环、柔弧星光连线、四级光学景深虚化与纯 GPU 阻尼跟焦 |
-| 空间粒子 | 格律 · Mondrian | 蒙德里安色块几何拼画：按句意分块 + 8 种构图，词块贴合色块并碰撞避让 |
-| 空间粒子 | 穿行 · Dimension | 3D 纵深粒子流体与漂浮点阵立方体，景深与视差随主题色与情绪变换 |
-| 空间粒子 | 棱镜 · Prism | 多镜头光学晶体切面分镜：36 种几何折射构图、跨切面文字反色与光谱色散 |
-| 动态分镜 | 诗镜 · Verse | 多镜头歌词影像：巨字特写 / 杂志排版 / 碎片拼贴，逐字色散与运镜跟随 |
-| 动态分镜 | 画册 · Folio | 瑞士海报构成：54 种破框天体圆弧与包豪斯实色切面、8 种排版拓扑与正负形反色 |
-| 动态分镜 | 镜幕 · FocalCut | 2.5D 建筑展墙摄影棚：曜石暗房 / 策展纸白双极性、多机位分屏闪切与双层 `clip-path` 光学扫字 |
-| 版画建筑 | 活字 · Letterpress | 金属铅字字盘矩阵（随窗口缩放自适应重排）+ 棉纸压印上墨 + 朱文方章，段落情绪换纸色 |
-| 版画建筑 | 字面 · Jizura | 日系文字 PV 引擎（[JIZURA](https://github.com/852wa/JIZURA) 复刻，MIT）：27 套版式 × 860 部件自动分镜 |
-| 版画建筑 | 琉璃龛 · Vitrail | 原生 WebGL2 3D 光学圣殿：8 种建筑空间原型随章节巡游、双缓冲无缝转场与浮雕逐字光晕 |
-| 版画建筑 | 版画 · Tempera | 蛋彩网点印刷风歌词 PV：色块挖窗构图 + 歌词动态反色 + 121 种镜头变体 |
+<a id="quick-start"></a>
+## 快速上手
 
-<table>
-  <tr>
-    <td align="center" width="33%"><img src="docs/screenshots/vitrail.jpg" width="100%" alt="琉璃龛 · Vitrail"><br><sub><b>琉璃龛 · Vitrail</b></sub></td>
-    <td align="center" width="33%"><img src="docs/screenshots/focalcut.jpg" width="100%" alt="镜幕 · FocalCut"><br><sub><b>镜幕 · FocalCut</b></sub></td>
-    <td align="center" width="33%"><img src="docs/screenshots/prism.jpg" width="100%" alt="棱镜 · Prism"><br><sub><b>棱镜 · Prism</b></sub></td>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/screenshots/folio.jpg" width="100%" alt="画册 · Folio"><br><sub><b>画册 · Folio</b></sub></td>
-    <td align="center"><img src="docs/screenshots/letterpress.jpg" width="100%" alt="活字 · Letterpress"><br><sub><b>活字 · Letterpress</b></sub></td>
-    <td align="center"><img src="docs/screenshots/jizura.jpg" width="100%" alt="字面 · Jizura"><br><sub><b>字面 · Jizura</b></sub></td>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/screenshots/tempera.jpg" width="100%" alt="版画 · Tempera"><br><sub><b>版画 · Tempera</b></sub></td>
-    <td align="center"><img src="docs/screenshots/verse.jpg" width="100%" alt="诗镜 · Verse"><br><sub><b>诗镜 · Verse</b></sub></td>
-    <td align="center"><img src="docs/screenshots/dimension.jpg" width="100%" alt="穿行 · Dimension"><br><sub><b>穿行 · Dimension</b></sub></td>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/screenshots/wordcloud.jpg" width="100%" alt="云涌 · WordCloud"><br><sub><b>云涌 · WordCloud</b></sub></td>
-    <td align="center"><img src="docs/screenshots/mondrian.jpg" width="100%" alt="格律 · Mondrian"><br><sub><b>格律 · Mondrian</b></sub></td>
-    <td align="center"><img src="docs/screenshots/flyin.jpg" width="100%" alt="飞白 · Fly-In"><br><sub><b>飞白 · Fly-In</b></sub></td>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/screenshots/lyrics.jpg" width="100%" alt="拾光 · Lyrics"><br><sub><b>拾光 · Lyrics</b></sub></td>
-    <td align="center"><img src="docs/screenshots/cover.jpg" width="100%" alt="默认模式 · Default"><br><sub><b>默认模式 · Default</b></sub></td>
-    <td align="center"></td>
-  </tr>
-</table>
+### 1. 下载与启动（Windows 10/11）
 
-开启 AI 情绪分析效果更好：逐句情感标注与高潮识别会驱动视觉模式的情绪配色与构图。未配置 AI 也能用，各模式都有纯时间轴的兜底表现。
+前往 [GitHub Releases](https://github.com/zsjsll114/Aria/releases/latest) 的 **Assets** 选择适合的版本：
 
-阿拉伯语 / 希伯来语等 RTL 歌词在各视觉模式下自动从右往左点亮，无需手动设置。
+| 发行包 | 说明 |
+| --- | --- |
+| **`Aria-Setup-3.2.0-x64.exe`** | 安装版，自动创建快捷方式，适合长期桌面使用 |
+| **`Aria-Portable.zip`** | 完整绿色便携包（含 Tauri 桌面壳、`server.exe`、便携 `node.exe` 与三平台自建服务），完整解压到可写目录（如 `D:\Aria`）即可 |
+| **`Aria-Portable-Slim.zip`** | 精简便携包，按需在应用内下载扩展组件 |
+| **`AriaFonts-Extra.zip`**（若附带） | 额外字体包，合并到 `web/src/font/` 后重启生效 |
 
-## v3.0 更新亮点
+- 双击 **`Aria.exe`** 启动桌面版（无黑框、支持桌面歌词/小组件/WASAPI 独占/全局热键）。
+- 偏好浏览器使用则双击 **`StartAria.bat`**，打开控制台提示的「主界面地址」。两个入口二选一。
+- 只听本地音乐时，平台登录与 AI 密钥均可跳过。
 
-- **四大全新旗舰视觉模式**：新增原生 WebGL2 3D 圣殿「琉璃龛 · Vitrail」、光学折射分镜「棱镜 · Prism」、瑞士天体海报「画册 · Folio」与重构后的 2.5D 建筑展墙摄影棚「镜幕 · FocalCut」；同步重绘「云涌 · WordCloud」星轨螺旋景深排版、「格律 · Mondrian」夜间风格派色块、「活字 · Letterpress」字盘矩阵压印与全部 14 种模式预览卡。
-- **视觉工坊 & 全局真毛玻璃体系**：设置面板重构为声明式「视觉工坊」（4 大家族 × 14 模式宫格浮层 + 三层参数收纳 + 实时预览）；剥离 Chromium 嵌套 Backdrop Root，顶栏、底栏、设置浮层与下拉菜单全链路实现通透高斯模糊，低性能 / 软件渲染自动降级。
-- **后台恢复与帧率架构重构**：消除 60fps `:root` CSS 变量整页样式重算、空闲隐藏全屏模糊层空烧 GPU、`timeupdate` 异相双更新与桌面歌词同步刷盘卡顿；采用单 rAF 时钟锁相驱动并恢复「诗镜 · Verse」连续跟拍运镜与零模糊空 pass 跳过，强化后台切回前台后的歌词索引、飞入字号与视觉器视口自愈。
-- **听歌体验补强**：新增跟随当前视觉模式的歌词海报生成、声音手账 / 听歌统计报告、歌手主页、MV 背景与 Anime4K 实时超分、自建服务上游参数自定义（QQ / 酷狗 / 网易云）、专注模式顶栏无损收缩与完整双语（中 / 英）界面覆盖。
+### 2. 常用入口
 
-## 核心能力
+| 你想做什么 | 从这里开始 |
+| --- | --- |
+| 搜歌 / 换音源播放 | 按 <kbd>Ctrl</kbd> + <kbd>K</kbd>，输入歌名或歌手，在统一搜索页切换来源 |
+| 导入电脑里的歌曲 | 左栏「本地音乐」上传音频（或放入 `local_music/`），支持附带或替换 LRC |
+| 只记得一句词 / 听到片段 | 左栏「以词寻歌」输入词句，或点击「听歌识曲」（Shazam 指纹 + 兜底反查） |
+| 调整歌词样式与参数 | 右上角「切换样式」或左栏一级 **「视觉工坊」** 实时预览并保存各模式独立参数 |
+| 边工作边听歌 | 开启桌面歌词或桌面小组件；支持拖动、字号调节与鼠标穿透 |
+| 换装与字体 | 设置 →「外观与界面」切换官方模组或导入 `.aria-theme.json`；「歌词与字体」管理本地字体 |
 
-| 模块 | 说明 |
-|---|---|
-| 逐字歌词 | YRC / KRC / QRC 全格式逐字时间轴，原词 / 翻译 / 罗马音三行布局；无逐字时自动对齐补全，支持行级后台升级为真逐字 |
-| 多源搜索 | QQ 音乐 / 酷狗 / 网易云 / 酷我，本机自建服务第一优先、公网源池多梯队竞速兜底；自建服务支持高音质、每日推荐、云端歌单与接口参数自定义 |
-| AI 情绪分析 | Gemini（直连或反代 Worker）及 OpenAI 兼容接口：逐句情感标注、高潮段落识别，驱动视觉模式换构图与配色 |
-| 桌面歌词 | 独立透明窗口，自由拖动、点击穿透、`BroadcastChannel` + 同源存储低开销同步与逐字本地插值 |
-| 手机遥控器 | 同一局域网扫码或输入地址，用手机控制播放 / 切歌 / 音量（需 `--lan` 启动） |
-| 本地音乐 | 本机扫描 + Enhanced LRC 逐字歌词生成 + 听歌识曲（Shazam 声学指纹 + Vosk 转写反查） |
-| 歌单与数据 | 收藏 / 歌单 / 网易云 QQ 酷狗公开歌单导入 / 智能歌单 / 歌手主页 / 声音手账与听歌统计报告 |
-| 音频处理 | 10 段均衡器（支持导入 AutoEQ PEQ 与分享码）、空间音频（HRTF）/ 虚拟声场、WASAPI 独占输出（桌面版）、Automix 智能过渡、倍速（变速不变调）、A-B 循环、睡眠定时器 |
-| 体验细节 | 跟随模式的歌词海报、MV 背景与 Anime4K 实时超分、歌词内搜索、双语排版切换、下一首预告、OSD 提示、专注模式、视觉配方导入导出、主题色板、动效强度滑杆、工具栏自定义 |
+---
 
-## 快速开始
+## 外观模组与视觉舞台（4 大家族 × 23 种模式）
 
-### 绿色版（普通用户）
+| 先换界面模组（M3E / iOS 26 / 原生玻璃） | 再换字体与歌词细节 |
+| :--- | :--- |
+| ![外观与界面中正在使用 Material 3 Expressive](docs/screenshots/aria-settings.jpg) | ![歌词与字体页面的字体和显示选项](docs/screenshots/aria-lyrics-options.jpg) |
+| 在「设置 → 外观与界面」切换 **Aria 原生液态玻璃**、**Material 3 Expressive（M3E）** 或 **iOS 26 Liquid Glass**，动态配色自动随专辑封面取色。 | 在「歌词与字体」上传或选用 `.ttf / .otf / .woff2` 字体；逐字来源支持 QQ（QRC）、网易云（YRC）、酷狗（KRC）及普通 LRC。 |
 
-到 [Releases](../../releases) 下载 `Aria-Portable.zip`，解压到纯英文路径后：
+| **镜幕 FocalCut** · Sabrina Carpenter | **织声 Weave** · Wham! |
+| :--- | :--- |
+| ![镜幕，黑胶唱片旁的英文歌词](docs/screenshots/aria-focalcut.jpg) | ![织声，深蓝色织物上的金色字迹](docs/screenshots/aria-weave.jpg) |
+| **箱庭 Hakoniwa** · back number | **方庭 Voxelium** · サカナクション |
+| ![箱庭，凌晨便利店左侧的滚动歌词](docs/screenshots/aria-hakoniwa.jpg) | ![方庭，末地主岛下方的电影字幕](docs/screenshots/aria-voxelium.jpg) |
+| **浮墨 Sumi** · 毛不易 | **走马影 Shadowplay** · 毛不易 |
+| ![浮墨，竖排歌词下方有一叶小舟](docs/screenshots/aria-sumi.jpg) | ![走马影，柳枝下两个人偶提灯过桥](docs/screenshots/aria-shadowplay.jpg) |
 
-- `Aria.exe` —— 桌面窗口版（推荐）
-- `StartAria.bat` —— 浏览器网页版
+**[浏览全部 23 种样式的 1480×900 实机图鉴 →](docs/screenshots/README.md)**
 
-不用装 Python / Node，依赖全部内置。
+| 家族 | 模式清单（共 23 种） |
+| --- | --- |
+| **经典歌词（3）** | **默认**（封面与歌词并排）、**拾光**（沉浸逐字滚动）、**飞白**（诗意错落巨幕飞入） |
+| **空间粒子（4）** | **云涌**（星轨词云与景深）、**格律**（夜间蒙德里安色块）、**穿行**（3D 粒子流体）、**棱镜**（光学切面折射） |
+| **动态分镜（4）** | **诗镜**（多镜头歌词影像）、**画册**（瑞士天体海报）、**镜幕**（2.5D 建筑展墙）、**机械诗**（齿轮翻字牌） |
+| **版画建筑（12）** | **活字**（金属字盘矩阵与压印）、**字面**（日系动态文字 PV）、**琉璃龛**（WebGL2 3D 光学圣殿）、**版画**（蛋彩网点印刷）、**浮墨**（竖排水墨山水）、**织声**（针脚织物）、**走马影**（皮影灯戏）、**折行**（长句折纸排印）、**回声地图**（重唱地标地图）、**雾窗**（雨夜雾窗）、**箱庭**（微缩场景）、**方庭**（体素空间电影字幕） |
 
-### 从源码运行
+---
 
-前置：Python 3.10+（后端只用标准库）、Node.js 20.19+ 或 22.13+（建议 22 LTS）、Git。桌面壳需 Rust 工具链。
-Node 下限由两项依赖决定：QQ 音源镜像要求 `^20.17.0 || >=22.9.0`，仓库的 ESLint 10 要求 `^20.19.0 || ^22.13.0 || >=24`。
+## 功能一览
 
-```bat
-:: 1. 拉取音源服务到 _eval\（不入库，全新 clone 必须执行一次）
-scripts\setup-vendors.bat
+- **多源检索与曲库**：支持 QQ 音乐、酷狗、网易云、酷我（自建服务优先、公网兜底），另有按需开启的 11 平台扩展音源中心。登录自建服务后可浏览每日推荐、平台收藏与歌单；本地收藏与歌单可完全离线使用。
+- **听歌与创作工具**：单句循环 / A-B 循环、逐字时间偏移微调、歌词海报工坊、高潮 30 秒 MV 导出、歌词批注手账、声音手账与听歌统计 PNG 纪念卡、歌手主页、听歌漫游、一起听共振空间。
+- **专业声学链路**：10 段均衡器（AutoEQ 导入 / 分享码）、空间音频（HRTF）/ 虚拟声场、**歌曲音量平衡**、`-30 dB` 对数音量曲线、Automix 智能过渡、变速不变调、睡眠定时器，以及 Windows 桌面版 [WASAPI 独占输出](docs/原生输出-WASAPI独占.md)。
+- **AI 与扩展生态**：可选接入 Gemini 或 OpenAI 兼容接口进行歌词情绪分析与情感词上色（也可保持关闭，歌词仅留本地）；内置零服务器模组市场、按需 AI 模型/扩展包、应用内更新与更新日志弹窗。
 
-:: 2. 启动本地服务（默认只监听本机）
+| 播放体验 | 声音与设备 |
+| :--- | :--- |
+| ![播放体验设置](docs/screenshots/aria-playback-options.jpg) | ![输出设备、声场与独占输出设置](docs/screenshots/aria-audio-options.jpg) |
+
+<details>
+<summary>常用快捷键速查</summary>
+
+| 快捷键 | 动作 | 快捷键 | 动作 |
+| --- | --- | --- | --- |
+| <kbd>Space</kbd> | 播放 / 暂停 | <kbd>Ctrl</kbd> + <kbd>K</kbd> | 统一搜索 |
+| <kbd>←</kbd> / <kbd>→</kbd> | 上一首 / 下一首 | <kbd>F2</kbd> / <kbd>F3</kbd> | 减小 / 增大音量 |
+| <kbd>F</kbd> | 收藏当前曲目 | <kbd>L</kbd> | 显示 / 隐藏歌词 |
+| <kbd>M</kbd> | 打开舞台控制 / 更多操作 | — | 可在「设置 → 快捷键与关于」查看与定制 |
+
+</details>
+
+---
+
+## 从源码运行与构建
+
+### 网页版（最低仅需 Python 3.10+）
+
+```powershell
+git clone https://github.com/zsjsll114/Aria.git
+cd Aria
 python server.py
-
-:: 3a. 网页版：浏览器打开 http://localhost:8001
-:: 3b. 桌面版：双击 restart-aria.bat（重启 + 增量 cargo build，首次会自动编译）
 ```
 
-macOS / Linux 没有 bat，按脚本内容手动执行即可。
+访问终端打印的「主界面地址」（默认 `http://localhost:8001/index.html`，端口冲突时自动顺延，可用 `ARIA_PORT` 指定）。**请使用 `localhost` 而非 `127.0.0.1`**，部分 AI 反代网关会严格校验浏览器 `Origin`。
 
-## 使用须知
+<details>
+<summary>配置 QQ / 酷狗 / 网易云本机自建服务</summary>
 
-1. **大陆用户若经 Cloudflare Worker 反代使用 AI，页面地址必须用 `http://localhost:8001`**：Worker 按页面来源（Origin）校验，`127.0.0.1` 会返回 `403 Forbidden`。直连 API（不经 Worker）不受此限制。
-2. **默认只监听本机。** 想用手机访问（含手机遥控器）时执行 `python server.py --lan`。这会把搜索、代理和配置接口（含 AI Key）暴露给同网段设备，只在自己家的 WiFi 里用，用完关掉。
-3. **自建音源服务需要单独登录。** 未登录时自动降级到免费源池：可搜索、可播放，但没有高音质、每日推荐与收藏歌单，登录与接口参数配置入口在「设置 → 自建服务」。
+需要 Git 与 Node.js（推荐 22.13+）：
 
-## 功能指南
+```powershell
+.\scripts\setup-vendors.bat
+python server.py
+```
 
-### 桌面歌词
+随后在「设置 → 音源与服务」查看三平台状态并登录。运行时 `_eval/` 目录默认不入库，所有 vendor 进程默认注入回环守卫，仅监听 `127.0.0.1`。
 
-右上角「桌面歌词」按钮开启。拖动文字条移动位置，✕ 关闭，锁型按钮切换点击穿透。位置在拖动结束后自动保存。字号、颜色、描边、中英文字体在「设置 → 歌词」里调。
+</details>
 
-### 手机遥控器
+<details>
+<summary>手机局域网遥控器（仅限可信家庭网络）</summary>
 
-`python server.py --lan` 启动后，手机浏览器访问 `http://<电脑局域网IP>:8001/remote.html`（启动时终端会打印可用地址）。可远程播放 / 暂停 / 切歌 / 调音量，歌词进度实时同步。
+1. 退出正在运行的 Aria，在根目录执行 `python server.py --lan`。
+2. 电脑打开终端显示的「主界面地址」并播放歌曲。
+3. 手机访问终端打印的「手机访问入口」，将末尾 `/index.html` 替换为 **`/remote.html`**（保留电脑局域网 IP 与实际端口）。
 
-### 字体
+> **安全提示**：`--lan` 会向局域网开放本地服务（含已登录音源与本地配置），切勿在公共 Wi-Fi 上开启或映射到公网。用完按 `Ctrl+C` 退出，下次无参启动即恢复仅本机访问。
 
-- 全局字体在「设置 → 字体」里选；各视觉模式可在「设置 → 视觉模式」对应模式的「独立背景与字体覆写」里单独覆盖。
-- **拖文件进字体文件夹即可**：把 `.ttf / .otf / .woff / .woff2` 放进 `web/src/font/`，刷新后自动出现在所有字体下拉里。
-- 字体管理器按 衬线 / 黑体 / 楷体 / 像素 / 等宽 自动分类，支持分组折叠。
-- 推荐字体（字库大、免费商用）：思源黑体（Noto Sans SC）、思源宋体、MiSans、HarmonyOS Sans、霞鹜文楷。
-- **建议优先使用静态字重版本**：可变字体（VF，文件名常带 `-VF`）在全屏大字场景渲染开销较高，低端设备可能出现掉帧。
+</details>
 
-### 歌单与收藏
+<details>
+<summary>编译 Tauri 2 桌面版与便携发行包</summary>
 
-收藏：任意列表的行尾收藏按钮。歌单：左侧「歌单」页新建 / 重命名 / 删除，支持从网易云 / QQ / 酷狗的公开歌单链接导入，登录自建服务后可直接浏览各平台「我喜欢的歌」与云端歌单。
+需准备好 Rust、Visual Studio C++ 构建工具与 WebView2：
 
-### AI 情绪分析
+- **开发调试**：根目录运行 `restart-aria.bat`（仅管理当前仓库构建的桌面端，加 `--rebuild` 强制重编）。
+- **生产便携包与安装器**：在**原生 cmd / PowerShell**（不要在 git-bash）中运行 `build_portable.bat`，自动完成 PyInstaller、`cargo build --release`、白名单组装、个人数据零污染校验、便携包压缩及安装器构建。详见 [打包分发方案](docs/打包分发方案.md)。
 
-「设置 → AI 分析」里填 API 密钥（支持 Gemini 官方与 OpenAI 兼容接口）。大陆网络建议配 Cloudflare Worker 反代（`docs/cf-gemini-auth-worker.js` 有现成脚本），直连可填官方地址。密钥只存在本机 `user_config.json`，不上传第三方。
+</details>
 
-## 已知限制
-
-- 多显示器 / 不同缩放率（DPR）组合未做完整测试，外接屏可能出现光标或定位偏移。
-- WebGL2 3D 视觉模式（如琉璃龛）在无独显或纯软件渲染环境下会自动关闭毛玻璃与高耗后处理以保证流畅；可在「设置 → 性能」手动调整档位。
-- 可变字体（VF）做全局字体时，全屏大字的插值渲染开销较高，低端设备建议用静态字重版本（如思源黑体 Bold），或把性能档调低。
-- 内嵌歌词（USLT / 多轨 AWLRC）的主轨识别在个别文件上可能选错轨道。
-
-## 关于开发方式
-
-产品形态、架构决策与代码审校由作者完成，实现、测试与文档在 AI 协助下产出。提 issue 时正常描述问题即可，不必区分由谁编写。
+---
 
 ## 常见问题
 
-- **打开白屏 / 连不上**：确认 server 窗口没关、8001 端口没被占用；桌面版看 `server_debug.log`。
-- **搜索没结果**：换一个音源试试；都失败大概率是第三方接口临时不可用，过会儿再试。
-- **高音质选项是灰的**：需要对应平台自建服务登录。
-- **AI 全部报 403**：页面地址不是 `localhost`，回到须知第 1 条。
-- **桌面歌词重启后位置不对**：拖动结束后等一下再关；仍不生效就锁定→解锁一次。
-- **手机遥控器连不上**：确认是用 `--lan` 启动的，且手机和电脑在同一 WiFi。
+| 现象 | 排查建议 |
+| --- | --- |
+| 白屏或连不上 | 确认便携包已完整解压；网页版打开终端显示的「主界面地址」；桌面版检查 `server_debug.log`。 |
+| 搜得到但播不了 | 先播放本地文件排查输出设备，再检查音源登录态或切换来源，可在「舞台控制 → 详情 / 取链详情」查看尝试链路。 |
+| 换了浏览器歌单没了 | 浏览器按源与端口隔离数据，回到原地址导出备份；桌面端与浏览器数据各自独立。 |
+| 高分屏或动画掉帧 | 在「设置 → 性能与存储」下调渲染档位，或在「视觉工坊」减少动效；大字号可换用静态权重字体。 |
+| 手机连不上遥控器 | 确认启动时带 `--lan`、电脑端页面保持开启、防火墙放行专用网络，并使用电脑局域网 IP + 实际端口 + `/remote.html`。 |
 
-反馈问题请用 [ISSUE 模板](.github/ISSUE_TEMPLATE/bug_report.md)，附上 console 报错与系统信息能快很多。
+更多文档：[Code Wiki 架构索引](CODE_WIKI.md) · [开发规范 AGENTS.md](AGENTS.md) · [歌词模式视觉规范](docs/歌词模式视觉规范.md) · [MOD 开发规范](docs/MOD开发规范.md) · [WASAPI 独占说明](docs/原生输出-WASAPI独占.md)
 
-## 架构简述
+---
 
-```
-Tauri 2 壳（src-tauri，Rust）── 加载 http://localhost:8001，拉起后端、识曲与 WASAPI 原生音频引擎
-        │
-Python 后端（server.py :8001，纯标准库）
-  ├ 静态服务 web/ + /proxy + /api/*（解析池 / 本地曲库 / 榜单 / 手机遥控 / 配置持久化）
-  ├ selfhost_service.py：三个 Node 音源服务（3100 酷狗 / 3200 QQ / 3201 网易，仅绑回环）
-  └ scripts/shazam-server.mjs：Shazam 声学识曲侧车（18089）
-```
+## 许可、免责与致谢
 
-前端为无框架分片模块（`web/src/app/*.js` 共 89 个文件按编号顺序加载），声明式设置与视觉工坊在 `web/src/config/` 与 `web/src/ui/`，歌词 / 视觉 / 音频与 Automix 引擎在 `web/src/core/`（含 `pvEngine` / `tunnelEngine` / `visualizers` / `automix`），API 与歌词解析在 `web/src/services/` 与 `web/src/parsers/`。详细架构见 [AGENTS.md](AGENTS.md) 与 [CODE_WIKI.md](CODE_WIKI.md)。
-
-## 第三方音源与免责声明
-
-`_eval/` 目录下是第三方音源 API 项目的本地镜像（KuGouMusicApi / NeteaseCloudMusicApi / qq-music-api-node），由 `scripts/setup-vendors.bat` 克隆并安装，**不属于本仓库的一部分**，各自遵循其原始许可证，由原项目独立维护。本项目只在本机 127.0.0.1 上调用它们，不修改上游逻辑（`patches/` 为对 QQ 镜像的本地修复）。
-
-在此基础上：
-
-1. 本仓库不包含、不分发任何音频、歌词或封面内容。媒体内容要么来自你本机已有的文件，要么由上述第三方接口在运行时返回。
-2. 第三方接口随时可能变更或失效，本项目不做任何可用性承诺。
-3. 本项目是个人学习与自用目的的播放器前端，请自行确认所在地区对相关服务的使用条款与版权规定，优先支持正版。请勿将本项目或其打包产物用于商业分发。
-
-## 致谢
-
-- [folia-major](https://github.com/chthollyphile/folia-major)（AGPL-3.0）—— **"诗镜 · Verse" 与 "版画 · Tempera" 两个视觉引擎的代码来源**（逐行保真移植，共 96 个文件），完整清单见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
-- [JPV Lyrics Motion Kit](https://github.com/donbeeshyvt-jpg/jpv-lyrics-motion-kit)（AGPL-3.0）—— 隧道模式逐字入场主题、PV 背景形状场与 Cadenza 逐字光束扫描的来源（改作）
-- [JIZURA](https://github.com/852wa/JIZURA)（MIT）—— 「字面 · Jizura」日系文字 PV 引擎来源（`web/src/vendor/jizura/engine/` 39 个引擎模块，MIT © 2026 hakoniwa）
-- [Anime4K](https://github.com/bloc97/Anime4K)（MIT）—— MV 实时超分着色器来源
-- [KuGouMusicApi](https://github.com/MakcRe/KuGouMusicApi) / [NeteaseCloudMusicApiBackup](https://github.com/nooblong/NeteaseCloudMusicApiBackup)（基于 Binaryify/NeteaseCloudMusicApi） / [qq-music-api](https://github.com/sansenjian/qq-music-api)（`qq-music-api-node`） —— 音源接口
-- [Tauri](https://tauri.app/) · [segmentit](https://github.com/nekobato/segmentit) · [kuromoji.js](https://github.com/takuyaa/kuromoji.js)
-- 字体：思源黑体 / 思源宋体（Noto CJK，SIL OFL）· 霞鹜系列 · 方舟像素 · Cubic 11
-
-## 许可证
-
-[AGPL-3.0](LICENSE)。本项目整体按 GNU Affero General Public License v3.0 发布。
-
-**为什么是 AGPL**：「诗镜 · Verse」（`web/src/core/visualizers/sonnet/`）与「版画 · Tempera」（`web/src/core/visualizers/tempera/`）两个视觉引擎及若干工具模块（`pixiTextureBudget.js`、`utils/lyrics/*` 等）**逐行移植**自 [chthollyphile/folia-major](https://github.com/chthollyphile/folia-major)（**AGPL-3.0**）；隧道模式的部分逐字入场主题改作自 JPV Lyrics Motion Kit（AGPL-3.0）。AGPL 的传染性使整体作品须按 AGPL-3.0 发布。
-
-- 第三方许可与**逐个文件的来源清单**：[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
-- 版权人自有部分（不源自上述项目的代码）同样可按 MIT 或其它条款单独授权；但**本仓库与其分发物是 AGPL-3.0 的组合作品**。
-- `_eval/` 下的音源接口项目是运行时另行获取的独立项目，不在本仓库许可范围内。
-
-## 相关文档
-
-- [AGENTS.md](AGENTS.md) —— 运行时架构与硬性约束速查
-- [CODE_WIKI.md](CODE_WIKI.md) —— 系统结构与模块演进历史
-- [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) —— 第三方代码许可与文件清单
-- [docs/打包分发方案.md](docs/打包分发方案.md) —— 绿色版打包
-- [docs/歌词模式视觉规范.md](docs/歌词模式视觉规范.md) —— 各歌词模式的排版与视觉规则
-- [docs/screenshots/README.md](docs/screenshots/README.md) —— 界面截图清单
+- Aria 不提供在线曲库，也不随安装包分发任何受版权保护的音频、歌词或封面；在线内容由各来源运行时返回，请仅使用有权播放的内容并遵守相关平台条款，请勿将本项目及其构建产物用于商业分发。
+- 本仓库及其构建产物按 **[GNU AGPL-3.0](LICENSE)** 发布；逐文件第三方来源与许可说明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+- 鸣谢：[folia-major](https://github.com/chthollyphile/folia-major)、[JPV Lyrics Motion Kit](https://github.com/donbeeshyvt-jpg/jpv-lyrics-motion-kit)、[JIZURA](https://github.com/852wa/JIZURA)、[Anime4K](https://github.com/bloc97/Anime4K)、[Tauri](https://tauri.app/)、[KuGouMusicApi](https://github.com/MakcRe/KuGouMusicApi)、[NeteaseCloudMusicApiBackup](https://github.com/nooblong/NeteaseCloudMusicApiBackup)、[qq-music-api](https://github.com/sansenjian/qq-music-api)、[segmentit](https://github.com/nekobato/segmentit)、[kuromoji.js](https://github.com/takuyaa/kuromoji.js) 及 Noto CJK / 霞鹜 / Ark Pixel / Cubic 11 等开源字体。
+- 质量门禁：支持 `npm run lint`、`node scripts/audits/*.mjs --check`、`python scripts/sync_version.py --check`、`node --test tests/js/test_*.js`、`python -m unittest discover -s tests/python` 与 `cargo test --lib`（完整流程见 [.github/workflows/ci.yml](.github/workflows/ci.yml)）。产品设计、架构与审校由作者主导，代码、测试与文档有 AI 协助。

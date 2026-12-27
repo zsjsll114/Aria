@@ -163,7 +163,7 @@ const tRatio = () => ({ type: 'ratio' });
 /** 与 index.html 的 .view-mode-card[data-mode] 卡片一致；220 的 switchView 只认这些。 */
 export const VIEW_MODES = [
     'cover', 'lyrics', 'flyin', 'wordcloud', 'pv', 'tunnel', 'dimension', 'letterpress', 'neon',
-    'tempera', 'jizura', 'prism', 'astrolabe', 'vitrail', 'focalcut', 'sumi', 'automaton', 'hakoniwa',
+    'tempera', 'jizura', 'prism', 'astrolabe', 'vitrail', 'focalcut', 'sumi', 'automaton', 'echomap', 'shadowplay', 'linebreak', 'mist', 'weave', 'hakoniwa', 'voxelium',
 ];
 
 /* ---------- 命名空间字段表 ---------- */
@@ -314,6 +314,10 @@ export const MODE_FIELD_POOL = {
     align: tEnum('left', 'center', 'right'),
     fontSize: tNum(0.2, 3),
     blurLevel: tInt(0, 8),
+    lyricLineGap: tInt(0, 36),
+    lyricStaggerMs: tInt(0, 120),
+    lyricSpringSpeed: tNum(4, 16),
+    lyricFocusPos: tInt(15, 60),
     highlightColor: tColor(),
     highlightInactiveColor: tColor(),
     inactiveColor: tColor(),
@@ -474,12 +478,36 @@ export const MODE_FIELD_POOL = {
     automatonGears: tNum(0, 1.5),
     automatonLens: tBool(),
     automatonTelemetry: tBool(),
-    hakoniwaScene: tEnum('auto', 'greenhouse', 'nightstop', 'subway', 'corner'),
+    echoMapPaper: tEnum('auto', 'atlas', 'blue', 'ochre'),
+    echoMapTour: tBool(),
+    echoMapLabels: tBool(),
+    echoMapRelief: tNum(0, 1.5),
+    mistScene: tEnum('city', 'lake', 'bay'),
+    mistRain: tNum(0, 1.5),
+    mistTravel: tBool(),
+    mistDrops: tBool(),
+    weaveMaterial: tEnum('silk', 'velvet', 'gold', 'gauze', 'aurora', 'carbon'),
+    weaveScene: tBool(),
+    weaveWidth: tNum(0.65, 1.6),
+    weaveMotion: tNum(0, 1.5),
+    hakoniwaScene: tEnum('auto', 'greenhouse', 'nightstop', 'subway', 'corner', 'lighthouse', 'cablecar', 'waterclock', 'nightmart', 'slipway', 'observatory'),
     hakoniwaCamera: tEnum('narrative', 'orbit', 'static'),
     hakoniwaStyle: tEnum('auto', 'ink', 'pbr'),
     hakoniwaDensity: tEnum('standard', 'ultra'),
     hakoniwaDiegetic: tBool(),
     hakoniwaLyricPos: tEnum('top-left', 'top-center', 'minimal'),
+    voxeliumScene: tEnum(
+        'auto', 'cottage', 'mineshaft', 'geode', 'coop', 'village', 'forest', 'valley', 'river',
+        'nether_portal', 'end_portal', 'end_island', 'end_city', 'bastion', 'stronghold', 'ghost_forest',
+    ),
+    voxeliumFrame: tEnum('glass', 'floating', 'open'),
+    voxeliumWeather: tEnum('auto', 'clear', 'rain', 'snow', 'fireflies', 'embers'),
+    voxeliumLighting: tEnum('auto', 'day', 'sunset', 'night', 'underground', 'nether', 'end'),
+    voxeliumEmotionSwitch: tBool(),
+    voxeliumTransition: tEnum('lift', 'dissolve', 'cut'),
+    voxeliumCamera: tEnum('narrative', 'orbit', 'static'),
+    voxeliumDiegetic: tBool(),
+    voxeliumLyricPos: tEnum('top-left', 'top-center', 'minimal'),
 };
 
 /**
@@ -488,10 +516,12 @@ export const MODE_FIELD_POOL = {
  * 不在表里的键不收集，是为了不让配方里堆一串没人读的键。
  */
 export const MODE_FIELDS_BY_MODE = {
-    cover: ['fontSize', 'blurLevel', 'highlightColor', 'highlightInactiveColor', 'inactiveColor',
+    cover: ['fontSize', 'blurLevel', 'lyricLineGap', 'lyricStaggerMs', 'lyricSpringSpeed', 'lyricFocusPos',
+        'highlightColor', 'highlightInactiveColor', 'inactiveColor',
         'align', 'showTranslation', 'showRomaji', 'themeColor', 'bgBlur', 'bgBrightness',
         'swayEnabled', 'swayAmp', 'swayDuration', 'fontFamily', 'emotionGlow'],
-    lyrics: ['fontSize', 'blurLevel', 'highlightColor', 'highlightInactiveColor', 'inactiveColor',
+    lyrics: ['fontSize', 'blurLevel', 'lyricLineGap', 'lyricStaggerMs', 'lyricSpringSpeed', 'lyricFocusPos',
+        'highlightColor', 'highlightInactiveColor', 'inactiveColor',
         'align', 'showTranslation', 'showRomaji', 'themeColor', 'bgBlur', 'bgBrightness',
         'swayEnabled', 'swayAmp', 'swayDuration', 'fontFamily', 'emotionGlow'],
     flyin: ['align', 'fontSize', 'blurLevel', 'flyinTranslateY', 'flyinScale', 'flyinGlow',
@@ -555,9 +585,21 @@ export const MODE_FIELDS_BY_MODE = {
     automaton: ['fontSize', 'highlightColor', 'themeColor', 'fontFamily', 'emotionGlow',
         'showTranslation', 'showRomaji', 'automatonTheme', 'automatonFlapSpeed',
         'automatonGears', 'automatonLens', 'automatonTelemetry'],
+    shadowplay: ['fontSize', 'fontFamily', 'showTranslation', 'showRomaji'],
+    linebreak: ['fontSize', 'fontFamily', 'showTranslation', 'showRomaji'],
+    echomap: ['fontSize', 'fontFamily', 'showTranslation', 'showRomaji',
+        'echoMapPaper', 'echoMapTour', 'echoMapLabels', 'echoMapRelief'],
+    mist: ['fontSize', 'highlightColor', 'fontFamily', 'showTranslation', 'showRomaji',
+        'mistScene', 'mistRain', 'mistTravel', 'mistDrops'],
+    weave: ['fontSize', 'highlightColor', 'fontFamily', 'showTranslation', 'showRomaji',
+        'weaveMaterial', 'weaveWidth', 'weaveMotion', 'weaveScene'],
     hakoniwa: ['fontSize', 'highlightColor', 'themeColor', 'fontFamily', 'emotionGlow',
         'showTranslation', 'showRomaji', 'hakoniwaScene', 'hakoniwaCamera',
         'hakoniwaStyle', 'hakoniwaDensity', 'hakoniwaDiegetic', 'hakoniwaLyricPos'],
+    voxelium: ['fontSize', 'highlightColor', 'themeColor', 'fontFamily', 'emotionGlow',
+        'showTranslation', 'showRomaji', 'voxeliumScene', 'voxeliumFrame',
+        'voxeliumWeather', 'voxeliumLighting', 'voxeliumEmotionSwitch',
+        'voxeliumTransition', 'voxeliumCamera', 'voxeliumDiegetic', 'voxeliumLyricPos'],
 };
 
 /** 配方的四个组，UI 说明与统计共用这一份顺序。 */
@@ -1266,6 +1308,7 @@ export function summarizeRecipe(recipe) {
 /** @param {string} input @returns {string} */
 export function sanitizeRecipeName(input) {
     let s = String(input == null ? '' : input);
+    // eslint-disable-next-line no-control-regex -- intentionally strip control chars from recipe names
     s = s.replace(/[\u0000-\u001f\u007f]/g, ' ');
     s = s.replace(/[{}<>"'`\\]/g, '');
     s = s.replace(/\s+/g, ' ').trim();
@@ -1415,6 +1458,7 @@ const MOD_DESC_MAX = 160;
  */
 function cleanModText(v, max) {
     if (typeof v !== 'string') return '';
+    // eslint-disable-next-line no-control-regex -- intentionally strip control chars from mod text
     return v.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, max);
 }
 

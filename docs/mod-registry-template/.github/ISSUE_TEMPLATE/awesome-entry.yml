@@ -1,0 +1,35 @@
+name: 登记 Awesome 外链
+description: 登记第三方音源、洛雪脚本、独立插件或工具（仅索引链接，不入库不签名）
+labels: [awesome-entry]
+body:
+  - type: input
+    id: name
+    attributes:
+      label: 项目名称
+    validations:
+      required: true
+  - type: input
+    id: id
+    attributes:
+      label: 唯一 ID（小写字母/数字/短横线）
+    validations:
+      required: true
+  - type: input
+    id: url
+    attributes:
+      label: 仓库地址（HTTPS）
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: 类型
+      options: [source, plugin, tool, other]
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: 一句话简介
+    validations:
+      required: true

@@ -23,8 +23,8 @@
             margin: 0 auto 20px;
             padding: 10px 18px 11px;
             background: rgba(14, 16, 22, 0.44);
-            backdrop-filter: blur(26px) saturate(175%);
-            -webkit-backdrop-filter: blur(26px) saturate(175%);
+            backdrop-filter: blur(14px) saturate(175%);
+            -webkit-backdrop-filter: blur(14px) saturate(175%);
             border-radius: 22px;
             border: 1px solid rgba(255, 255, 255, 0.13);
             box-shadow: 0 12px 32px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.12);
@@ -55,18 +55,18 @@
             to { transform: translateY(0); opacity: 1; }
         }
 
-        /* 左侧歌曲信息卡片 */
+        /* 左侧歌曲信息卡片：展开态保留 overflow:visible 让封面柔和阴影与律动微缩不被裁切 */
         .bottom-song-card {
             display: flex;
             align-items: center;
-            gap: 10px;
+            gap: 11px;
             flex: 0 0 auto;
-            width: 180px;
+            width: 184px;
             min-width: 148px;
-            max-width: 204px;
+            max-width: 208px;
             min-height: 0;
-            max-height: 56px;
-            overflow: hidden;
+            max-height: 64px;
+            overflow: visible;
             transform: translateX(0) scale(1);
             opacity: 1;
             transition: width var(--d-layer) var(--e-enter-soft),
@@ -80,14 +80,18 @@
                         padding var(--d-layer) var(--e-enter-soft);
         }
 
+        .bottom-control-bar.is-bar-animating .bottom-song-card {
+            overflow: hidden;
+        }
+
         .bottom-song-cover {
             width: 48px;
             height: 48px;
-            border-radius: 8px;
+            border-radius: 12px;
             object-fit: cover;
-            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+            box-shadow: 0 3px 10px rgba(0, 0, 0, 0.24);
             flex-shrink: 0;
-            transition: opacity 0.4s ease;
+            transition: opacity 0.3s ease, border-radius var(--d-base) var(--e-enter-soft), transform var(--d-fast) var(--e-enter-soft);
         }
 
         .bottom-song-info {
@@ -238,7 +242,8 @@
             border-radius: 999px;
             position: relative;
             z-index: 1;
-            transition: width 0.08s linear;
+            contain: layout style;
+            transition: none;
         }
 
         .bottom-progress-bar::after {
@@ -534,6 +539,7 @@
             margin: 0 !important;
             padding: 0 !important;
             gap: 0 !important;
+            overflow: hidden;
             opacity: 0;
             visibility: hidden;
             pointer-events: none;

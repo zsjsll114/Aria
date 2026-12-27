@@ -1,0 +1,145 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 480 300">
+  <defs>
+    <radialGradient id="sky" cx=".45" cy=".35" r=".72">
+      <stop stop-color="#938bab"/><stop offset=".65" stop-color="#545980"/><stop offset="1" stop-color="#202b4b"/>
+    </radialGradient>
+    <radialGradient id="shadow"><stop stop-color="#08112b"/><stop offset="1" stop-color="#08112b" stop-opacity="0"/></radialGradient>
+    <radialGradient id="light"><stop stop-color="#fff4b1" stop-opacity=".85"/><stop offset="1" stop-color="#ffc14d" stop-opacity="0"/></radialGradient>
+    <linearGradient id="paving" x2=".1" y2="1"><stop stop-color="#928c9a"/><stop offset="1" stop-color="#71697e"/></linearGradient>
+    <linearGradient id="window" x2="0" y2="1"><stop stop-color="#ff9a44"/><stop offset=".35" stop-color="#fff8ba"/><stop offset="1" stop-color="#ffa848"/></linearGradient>
+    <linearGradient id="paint" x2="0" y2="1"><stop stop-color="#995553"/><stop offset=".5" stop-color="#cf805d"/><stop offset="1" stop-color="#b25942"/></linearGradient>
+    <pattern id="brick" width="18" height="10" patternUnits="userSpaceOnUse">
+      <path d="M0 0h18M0 5h18M4 0v5m9 0v5" stroke="#ffc194" opacity=".38" stroke-width="1"/>
+    </pattern>
+    <pattern id="shelves" width="26" height="14" patternUnits="userSpaceOnUse">
+      <path fill="#672e29" d="M0 12h26v2H0Z"/><path fill="#b55933" d="M2 4h4v8H2zm15 0h6v8h-6z"/>
+      <path fill="#4d5444" d="M9 7h6v5H9zm2-3h2v4h-2z"/><path stroke="#ffdc7a" d="M2 8h4m11-1h6"/>
+    </pattern>
+    <pattern id="stripe" width="22" height="26" patternUnits="userSpaceOnUse"><path fill="#fdf1cf" d="M0 0h11v26H0Z"/></pattern>
+    <g id="pot">
+      <path fill="#462d38" d="M-13-1q12-5 27 0-11 6-27 0Z" opacity=".48"/>
+      <path fill="#be6850" d="M-9-13H9L6 0Q0 3-6 0Z"/><path fill="#ffac6d" d="M-10-14h20v4h-20zm3 6h3l2 8h-3z"/>
+      <path fill="#25464a" d="M-9-12q-6-5-3-10-4-9 4-10 4-7 11-3 8-1 7 5 9 7 1 12l-3 6Z"/>
+      <path fill="#478060" d="M-10-17q-8-5-3-11-1-5 5-6 6-8 14-1L5-24q-6-3-10 6Z"/>
+      <path fill="#8eae6d" d="M-11-27l-1-5 6-3 6-4 5 3-1 4-8-1-4 6z"/>
+    </g>
+    <g id="lantern">
+      <path d="M0-17V0" stroke="#271f37" stroke-width="2"/>
+      <ellipse rx="20" ry="23" fill="url(#light)" opacity=".74"/>
+      <rect x="-6" y="-10" width="12" height="19" rx="5" fill="#f8582d"/>
+      <path d="M-4-9h8m-8 18h8" stroke="#4f2940" stroke-width="3"/>
+      <path d="M-5-4h10M-5 0h10M-5 4h10" stroke="#ffb453" stroke-width="1.5"/>
+      <path d="M-2-6V5" stroke="#ffee94" stroke-width="2"/>
+    </g>
+    <g id="wheel"><circle r="8" fill="#192136"/><circle r="4" fill="#97afbc"/><circle r="2" fill="#324155"/></g>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h480v300H0z"/>
+  <g transform="translate(14.4 14) scale(.94)">
+  <ellipse cx="239" cy="211" rx="222" ry="89" fill="url(#shadow)"/>
+  <!-- Cutaway base, kerbstones and miniature road. -->
+  <path fill="#30364e" d="M32 175l208 94v15L32 190Z"/>
+  <path fill="#151d35" d="M240 269l208-94v15l-208 94Z"/>
+  <path fill="#364961" d="M32 175l208-94 208 94-208 94Z"/>
+  <path stroke="#a0acbf" stroke-width="2" d="M54 165l208 94m-20-12 181-82" fill="none"/>
+  <path stroke="#f1e1b4" stroke-width="3.5" stroke-dasharray="16 11" d="M269 246l165-74" fill="none"/>
+  <path stroke="#f4ebde" stroke-width="6" d="M168 230l23-10m-12 15 23-10m-12 15 23-10m-12 15 23-10m-12 15 23-10"/>
+  <path fill="#4d4b63" d="M76 156l164-74 164 74v6l-164 74-164-74Z"/>
+  <path fill="url(#paving)" d="M76 156l164-74 164 74-164 74Z"/>
+  <path stroke="#c9b6a7" d="M76 156l164 74 164-74" stroke-width="2" fill="none"/>
+  <path fill="#f7ba6c" opacity=".74" d="M106 166l61-10 100 42-38 25z"/>
+  <path fill="url(#light)" d="M120 172l68-29 106 61-46 26z"/>
+  <!-- Walls have separate local drawing planes, preserving the isometric projection. -->
+  <g transform="matrix(1 -.45 0 1 246 123)">
+    <path fill="#3f475a" d="M0 0h111v86H0Z"/>
+    <path fill="url(#brick)" opacity=".33" d="M0 0h111v86H0Z"/>
+    <path fill="#1f2b40" d="M6 7h98v20H6zm3 28h29v43H9zm37 0h52v34H46z"/>
+    <path fill="#ffcd83" d="M10 10h90v14H10Z"/>
+    <path stroke="#9b4a3a" stroke-width="3" d="M14 17h38m6 0h27"/>
+    <path fill="#ec6f47" d="M89 13h7v7h-7Z"/>
+    <path fill="url(#window)" d="M12 38h23v24H12zm37 1h46v26H49z"/>
+    <path fill="url(#shelves)" d="M49 45h46v20H49Z"/>
+    <path stroke="#38475b" stroke-width="3" d="M23 38v26m39-25v26m18-26v26"/>
+    <path stroke="#92a8ae" stroke-width="2" d="M11 66h6M4 32h98"/>
+    <path fill="#1b263e" d="M45 69h54v6H45z"/>
+    <path fill="#64787b" d="M45 67h54v3H45z"/>
+    <path fill="#546776" d="M102 28h5v56h-5z"/>
+    <path d="M108 28v55" stroke="#1e2739" stroke-width="3"/>
+  </g>
+  <g transform="matrix(1 .45 0 1 110 62)">
+    <path fill="url(#paint)" d="M0 0h136v86H0Z"/>
+    <path fill="url(#brick)" d="M0 0h136v86H0Z"/>
+    <rect x="5" y="5" width="126" height="19" rx="2" fill="#553742"/>
+    <rect x="7" y="6" width="122" height="15" rx="1" fill="#ffe8aa"/>
+    <path fill="#914738" d="M13 9h4v10h-4zm7 0h3v10h-3zm97 0h4v10h-4zm7 0h2v10h-2z"/>
+    <!-- Painted, unbranded shop fascia. -->
+    <g fill="none" stroke="#ad4138" stroke-width="2.5">
+      <path d="M45 18l4-9 4 9m-6.5-3h5M58 18V9h7v5h-7m4 0 4 4m6-9v9m6 0 4-9 4 9m-6.5-3h5"/>
+      <path d="M29 14h9m55 0h10" stroke-width="1.5"/>
+    </g>
+    <path fill="#57313a" d="M6 28h124v53H6Z"/>
+    <path fill="url(#window)" d="M9 34h43v36H9zm48 0h24v42H57zm29 0h41v36H86z"/>
+    <path fill="url(#shelves)" d="M9 46h43v24H9zm77 0h41v24H86z"/>
+    <path stroke="#5f3943" stroke-width="3" d="M30 35v35m39-35v43m39-43v35M9 43h118"/>
+    <path fill="#fff8cf" opacity=".7" d="M16 42h5L9 65v-8Zm86 0h7L94 67h-7ZM73 44h5L59 73v-9Z"/>
+    <path fill="#e9a273" d="M9 71h43v4H9zm77 0h41v4H86zM65 58h2v8h-2zm6 0h2v8h-2z"/>
+    <path fill="#411f2f" d="M-10 43h136l10-10H0Z" opacity=".55"/>
+    <g transform="matrix(1 0 -.65 1 0 25)">
+      <path fill="#ef6241" d="M0 0h136v14H0Z"/><path fill="url(#stripe)" d="M0 0h136v14H0Z"/>
+    </g>
+    <path fill="#bd3933" d="M-9 39h136v5H-9Z"/><path fill="url(#stripe)" d="M-9 39h136v5H-9Z" opacity=".65"/>
+  </g>
+  <path fill="#e7cdb7" d="M104 53l115-51 144 64-116 52Z"/>
+  <path fill="#475365" d="M114 53l105-46 134 59-106 47Z"/>
+  <path fill="#293547" d="M114 53l105-46 134 59-5 2-129-56-99 44Z"/>
+  <path fill="#423849" d="M104 53l143 65v9L104 62Z"/>
+  <path fill="#202b3e" d="M247 118l116-52v9l-116 52Z"/>
+  <path stroke="#ffbc81" stroke-width="2.6" d="M105 54l142 65 115-52" fill="none"/>
+  <g transform="matrix(1 .45 -1 .45 219 11)" stroke="#8394a4" opacity=".47" fill="none">
+    <path d="M22 0v99M45 0v99M68 0v99M91 0v99M114 0v99M0 20h132M0 40h132M0 60h132M0 80h132"/>
+  </g>
+  <!-- Roof fan box, flues and pipework. -->
+  <path fill="#27334b" d="M155 55l46-19 72 32-46 20Z"/>
+  <path fill="#c0b7a6" d="M160 39l55 24v16l-55-24Z"/>
+  <path fill="#637888" d="M215 63l34-15v16l-34 15Z"/>
+  <path fill="#e2d6bf" d="M160 39l34-15 55 24-34 15Z"/>
+  <path stroke="#6f6662" fill="none" d="M165 46l45 20m-45-17 45 20m-45-17 45 20" stroke-width="2"/>
+  <g transform="matrix(1 .45 -1 .45 195 39)" stroke="#2c3c52" fill="none">
+    <circle r="10" stroke-width="3"/><circle r="4" stroke-width="6"/><path d="M-10 0H10M0-10V10"/>
+  </g>
+  <g transform="matrix(1 .45 -1 .45 216 48)" stroke="#2c3c52" fill="none">
+    <circle r="10" stroke-width="3"/><circle r="4" stroke-width="6"/><path d="M-10 0H10M0-10V10"/>
+  </g>
+  <path stroke="#20263c" stroke-width="6" fill="none" d="M229 73l30 13 33-15v-9"/>
+  <path stroke="#bcc4c5" stroke-width="4" fill="none" d="M229 71l30 13 32-15v-8"/>
+  <path fill="#424254" d="M281 72V38h17v34l-8 3Z"/><path fill="#8d99a5" d="M281 38h8v36l-8-2Z"/>
+  <ellipse fill="#d1cbc1" cx="289" cy="38" rx="11" ry="5"/><ellipse fill="#232d42" cx="289" cy="38" rx="8" ry="3"/>
+  <path fill="#d3baa6" d="M157 183l31 14-9 4-31-14Z"/><path fill="#8e7e76" d="M148 187l31 14v4l-31-14Z"/>
+  <use xlink:href="#lantern" x="112" y="123"/><use xlink:href="#lantern" x="227" y="175"/>
+  <use xlink:href="#pot" transform="translate(118 165) scale(.86)"/>
+  <use xlink:href="#pot" transform="translate(137 180) scale(.53)"/>
+  <use xlink:href="#pot" transform="translate(240 217) scale(.63)"/>
+  <use xlink:href="#pot" transform="translate(356 160) scale(1.25)"/>
+  <use xlink:href="#pot" transform="translate(330 174) scale(.78)"/>
+  <!-- Lamplight and a small, two-tone cab. -->
+  <path fill="none" stroke="#29334a" stroke-width="5" d="M89 165V49h25m-32 15h14"/>
+  <path fill="none" stroke="#7d92a1" stroke-width="1.7" d="M87 160V47h26"/>
+  <path d="M92 64l17-15" stroke="#252b3d" stroke-width="2"/>
+  <path d="M103 53q6-12 17-4l3 5z" fill="#38475a"/>
+  <ellipse cx="113" cy="54" rx="9" ry="3" fill="#fffdd9"/>
+  <circle cx="113" cy="56" r="30" fill="url(#light)"/>
+  <path fill="none" stroke="#1d293c" stroke-width="2" d="M88 64Q40 93-20 72M88 60Q33 87-22 57"/>
+  <path fill="#151e35" d="M259 224l61-27 37 16-61 28Z"/>
+  <path fill="#f6ad48" d="M263 207l58-26 32 14-59 27Z"/>
+  <path fill="#d67a30" d="M294 222l59-27v14l-59 27z"/>
+  <path fill="#f3972f" d="M263 207l31 15v14l-31-14z"/>
+  <path fill="#292f45" d="M274 203l12-21 26 12-9 22Z"/>
+  <path fill="#2d435c" d="M303 216l9-22 24-11 7 15z"/>
+  <path d="M280 202l9-17 9 4-14 15zm30 10 8-19 7-3-9 19Z" fill="#8cabb3"/>
+  <path fill="#fff2c6" d="M284 182l27-12 27 12-26 13Z"/>
+  <path stroke="#eac399" stroke-width="2" d="M324 188l2 18"/>
+  <path fill="#efa644" d="M304 183v-6l9-4 5 3v6l-8 3Z"/><path stroke="#fff4b8" stroke-width="3" d="M309 182l7-3M266 215l6 3m12 6 6 3"/>
+  <path stroke="#27334e" stroke-width="2.6" d="M274 221l8 4M263 222l31 14 59-27" fill="none"/>
+  <use xlink:href="#wheel" transform="matrix(.9 -.4 0 1 307 230)"/><use xlink:href="#wheel" transform="matrix(.9 -.4 0 1 342 214)"/>
+  <ellipse cx="259" cy="225" rx="20" ry="12" fill="url(#light)" opacity=".72"/>
+  </g>
+</svg>

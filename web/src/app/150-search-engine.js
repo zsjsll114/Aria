@@ -176,6 +176,10 @@ function setSearchSource(src) {
     if (!isSearchSource(src)) return false;
     searchSourceUserChosen = true;
     if (src === searchSource) { syncSearchSourceUI(); return false; }
+    if (searchResultsEl) {
+        searchScrollBySrc.set(searchSource, searchResultsEl.scrollTop || 0);
+        searchPrevCovers = (typeof Aria !== 'undefined' && Aria.inkImage?.capturePrevCovers?.(searchResultsEl, 120)) || [];
+    }
     searchSource = src;
     syncSearchSourceUI();
     refreshSearchSourceView();
@@ -188,6 +192,25 @@ function getActiveSearchWord() {
     const globalWord = hasGlobal ? String(globalEl.value || '').trim() : '';
     const localWord = searchInput ? searchInput.value.trim() : '';
     return globalVisible ? globalWord : (localWord || globalWord);
+}
+
+let searchPendingSourceFx = false;
+let searchPrevCovers = [];
+const searchScrollBySrc = new Map();
+
+function applySearchSourceFx() {
+    if (!searchResultsEl || typeof Aria === 'undefined' || !Aria.inkImage) {
+        searchPendingSourceFx = false;
+        searchPrevCovers = [];
+        return;
+    }
+    const hasSaved = searchScrollBySrc.has(searchSource);
+    const savedTop = searchScrollBySrc.get(searchSource) || 0;
+    const prevCovers = searchPrevCovers;
+    searchPendingSourceFx = false;
+    searchPrevCovers = [];
+    Aria.inkImage.replayContainer?.(searchResultsEl, { max: 20, prevCovers, savedTop, preloadAll: true });
+    Aria.inkImage.scrollToMatch?.(searchResultsEl, { savedTop, hasSaved, preferPlaying: !hasSaved });
 }
 
 function refreshSearchSourceView() {
@@ -206,15 +229,20 @@ function refreshSearchSourceView() {
     if (loaded.length) {
         searchResultsCache = loaded;
         hideSearchHistory();
+        searchPendingSourceFx = true;
         renderSearchResults(loaded);
+        applySearchSourceFx();
         /* 切回一个「歌曲有缓存但卡片还没拉过」的源时补拉（缓存命中不经过 goToSearchPage） */
         ensureSearchExtras(searchSource, c.keyword, loaded);
     } else if (word && word === lastSubmittedSearchWord) {
-        /* 已显式提交过的关键词切到无缓存音源 → 先清空旧源结果再自动向目标源发起检索 */
+        /* 已显式提交过的关键词切到无缓存音源 → 先清空旧源结果再自动向目标源发起检索（结果返回后补播水墨过渡） */
         searchResultsCache = [];
+        searchPendingSourceFx = true;
         hideResults();
         searchSongs();
     } else {
+        searchPendingSourceFx = false;
+        searchPrevCovers = [];
         searchResultsCache = [];
         hideResults();
         updateSearchView();
@@ -559,6 +587,7 @@ async function goToSearchPage(p) {
         if (p === 1) ensureSearchExtras(reqSource, reqWord, list || []);
         if (searchResultsCache.length) {
             renderSearchResults(searchResultsCache);
+            if (searchPendingSourceFx) applySearchSourceFx();
         } else if (p === 1) {
             Aria.__clearSongView?.(searchResultsEl);
             showResults(
@@ -1139,7 +1168,7 @@ function renderSearchResults(list) {
                     <button class="page-btn" data-page="${curPage + 1}" ${(cache && cache.lastFull) ? '' : 'disabled'}>下一页</button>
                 </div>`;
             }
-            showResults(html);
+            showResults(html, { skipScrollReset: searchPendingSourceFx });
             enhanceTracklistOnly(searchResultsEl, {
                 songs: pageList,
                 cover: (pageList.find(s => s && s.cover) || {}).cover || '',
@@ -1169,13 +1198,16 @@ searchResultsEl?.addEventListener('click', (e) => {
             const aCard = e.target.closest('.artist-card');
             if (aCard) {
                 e.stopPropagation();
-                if (typeof Aria !== 'undefined' && typeof Aria.openArtist === 'function') {
-                    Aria.openArtist({
-                        source: aCard.dataset.aSrc || searchSource,
-                        artistId: aCard.dataset.aId || '',
-                        artistMid: aCard.dataset.aMid || '',
-                        name: aCard.dataset.aName || '',
-                    });
+                if (typeof Aria !== 'undefined') {
+                    Aria.sharedTransition?.capture('artist-avatar', aCard.querySelector('.artist-card-avatar') || aCard);
+                    if (typeof Aria.openArtist === 'function') {
+                        Aria.openArtist({
+                            source: aCard.dataset.aSrc || searchSource,
+                            artistId: aCard.dataset.aId || '',
+                            artistMid: aCard.dataset.aMid || '',
+                            name: aCard.dataset.aName || '',
+                        });
+                    }
                 }
                 return;
             }

@@ -1,6 +1,6 @@
 //! 播放引擎核心：命令 → 解码 → 队列 → 输出。
 //!
-//! 线程拓扑（三条线程，生命周期由「代际」统一管理）：
+//! 线程拓扑（三条线程）：
 //!
 //! ```text
 //!   调用方 ──Cmd──► [控制线程] ──spawn/kill──┬─► [解码线程]  decoder → ring
@@ -8,32 +8,22 @@
 //!                     └── 维护共享状态（时钟 / 音量 / 曲目信息 / 错误）
 //! ```
 //!
-//! ★ 代际（generation）是整个引擎唯一的并发原语：
-//!   任何「换曲 / 重开输出 / 停机」都做一次 `gen += 1`，然后所有线程在循环
-//!   顶部比对 `gen != my_gen` 自行退出。这样不需要 join 每个线程、不需要
-//!   复杂的锁层次，也不会出现"旧线程还活着、往新队列里灌旧歌数据"这类
-//!   最难查的 bug。代价是线程退出有最大一个循环周期的延迟（≤ 200ms），
-//!   对"换歌"这个场景完全够用。
-//!
-//! ★ 时钟模型（逐字歌词的正确性基础）：
-//!   `position = frames_written - device_padding`。
-//!   `frames_written` 是**已写入设备缓冲**的帧数，`device_padding` 是其中
-//!   还没播出去的帧数（WASAPI 直接提供）。两者相减才是"此刻真正从扬声器
-//!   出来的位置"。少了这个补偿，歌词高亮会稳定领先一个设备缓冲（20ms+）。
-//!   —— 这里只维护**权威值**；给前端的高频插值由前端用 performance.now()
-//!   自己做（见 lib.rs 文档），避免逐帧 IPC。
+//! The last handle joins the controller. Closing the track ring stops
+//! decoding, while device changes cancel only the render worker.
+//! Each batch carries its original playback rate to the device queue.
+//! Its source frames advance the clock only as padding drains.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
-use std::thread::{sleep, spawn, JoinHandle};
+use std::thread::{sleep, Builder, JoinHandle};
 use std::time::Duration;
 
 use crate::decoder::{Decoder, TrackInfo};
 use crate::dsp::{EqChain, EqSettings, SpatialChain, SpatialSettings};
 use crate::error::{AudioError, Result};
 use crate::output::{OutputConfig, OutputMode, OutputSampleFormat, WasapiOutput};
-use crate::ring::SampleRing;
+use crate::ring::{FrameRuns, SampleRing};
 use crate::source::{self, AudioSourceSpec};
 
 /// 队列容量。2 秒 @48k：足够吸收解码抖动（尤其是 HTTP 源整首下载后的
@@ -44,8 +34,7 @@ const CHANNELS: usize = 2;
 /// 播放速率量程。UI 的"练习模式"只用到 0.5~2.0，这里给调试留余量。
 pub const MIN_RATE: f64 = 0.25;
 pub const MAX_RATE: f64 = 4.0;
-/// 单批重采样最多产出多少输出帧。存在的意义是**限住速率变化的响应延迟**：
-/// 一批内用同一个 rate，所以最坏延迟 ≈ 该批的播放时长（8192 帧 @48k ≈ 170ms）。
+/// 每批使用一个速率，已在 ring 里的帧仍按原速率计时。
 const RESAMPLE_BATCH_FRAMES: usize = 8192;
 
 /// 读当前速率，并把非有限值/越界值夹回合法区间。
@@ -81,69 +70,97 @@ pub struct EngineSnapshot {
     pub last_error: Option<String>,
 }
 
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+// Lock order: transport, then ring. Never hold either across decoder/COM
+// calls, DSP, sleeps, command waits or joins. The epoch invalidates pending
+// writes on *both* sides of the ring, including any in-progress decode.
+#[derive(Default)]
+struct Transport {
+    track: Option<TrackInfo>,
+    ring: Option<Arc<SampleRing>>,
+    playing: bool,
+    ended: bool,
+    decoding: bool,
+    position_frames: f64,
+    epoch: u64,
+    seek: Option<f64>,
+    last_error: Option<String>,
+    output_failed: bool,
+}
+
+impl Transport {
+    fn sample_rate(&self) -> u32 {
+        self.track.as_ref().map_or(48_000, |i| i.sample_rate.max(1))
+    }
+
+    fn duration(&self) -> Option<f64> {
+        self.track.as_ref().and_then(|i| i.duration_sec)
+    }
+
+    fn position(&self) -> f64 {
+        let sec = self.position_frames / self.sample_rate() as f64;
+        self.duration().map_or(sec, |d| sec.min(d))
+    }
+
+    fn request_seek(&mut self, sec: f64) {
+        if self.track.is_none() || !sec.is_finite() {
+            return;
+        }
+        let sec = sec.max(0.0).min(self.duration().unwrap_or(u32::MAX as f64));
+        self.epoch = self.epoch.wrapping_add(1);
+        self.seek = Some(sec);
+        self.ended = false;
+        self.decoding = true;
+        if let Some(ring) = &self.ring {
+            ring.clear();
+        }
+    }
+
+    fn render(
+        &mut self,
+        ring: &SampleRing,
+        pending: &mut FrameRuns,
+        padding: usize,
+        buf: &mut [f32],
+    ) -> usize {
+        self.position_frames += pending.played(padding);
+        let frames = buf.len() / CHANNELS;
+        let got = if self.playing && self.seek.is_none() {
+            ring.pop_timed(buf, Some(pending), self.decoding)
+        } else {
+            buf.fill(0.0);
+            0
+        };
+        pending.append(frames - got, 0.0);
+        // A short final packet can still be in the endpoint. Don't signal
+        // ended until its last *audio* frame has left the queue.
+        if self.playing && !self.decoding && got == 0 && !pending.has_audio() {
+            self.ended = self.last_error.is_none();
+            self.playing = false;
+        }
+        got
+    }
+}
+
 struct Shared {
-    playing: AtomicBool,
-    /// f32 位模式存放（AtomicU32 没有 f32 变体）
+    transport: Mutex<Transport>,
+    shutting_down: AtomicBool,
     volume_bits: AtomicU32,
-    /// 代际：换曲/重开输出/停机时 +1，旧线程据此自杀
-    gen: AtomicU64,
-    /// 已写入设备的帧数（权威值，输出线程维护）
-    frames_written: AtomicU64,
-    /// 已真正播出的帧数 = frames_written - device_padding
-    played_frames: AtomicU64,
-    src_rate: AtomicU32,
-    duration_ms: AtomicU64,
-    ended: AtomicBool,
-    /// 解码线程是否还在推进（EOF 后置 false）
-    decoding: AtomicBool,
-    info: Mutex<Option<TrackInfo>>,
-    last_error: Mutex<Option<String>>,
+    rate_bits: AtomicU64,
     output_mode: Mutex<OutputMode>,
-    /// 设备实际接受的样本格式（由打开输出的那一刻决定，见 snapshot）。
     sample_format: Mutex<OutputSampleFormat>,
-    /// 用户选定的输出配置（SetOutput 时记录，下次 Load 直接复用）。
-    /// ★ 存在这里而不是让调用方每次重传：换曲是高频操作，而设备选择是低频设置，
-    ///   让"换曲"隐式继承"设备选择"才是符合直觉的语义。
-    pending_output: Mutex<Option<OutputConfig>>,
-    /// 当前活动队列（只读用：快照要报队列深度与 underrun）。
-    ring: Mutex<Option<Arc<SampleRing>>>,
-    /// EQ 设置。配合下面的版本号使用，见 `eq_version` 的注释。
     eq: Mutex<EqSettings>,
-    /// EQ 设置的版本号。
-    /// ★ 输出线程是实时线程，**不能每个音频块都去 lock 一次 Mutex**——
-    ///   虽然实际竞争为零，但锁本身有内存屏障开销，且一旦将来有人在持锁时
-    ///   做了慢操作（比如从 IPC 线程直接改），实时线程就会被拖出爆音。
-    ///   用版本号做"变化才读"：稳态下输出线程只做一次 Relaxed load。
     eq_version: AtomicU64,
-    /// 空间处理（空间音频 + 虚拟声场）设置。与 `eq` 同构：版本号驱动，
-    /// 输出线程稳态下不 lock。见 `spatial.rs` / `spatial_version`。
     spatial: Mutex<SpatialSettings>,
     spatial_version: AtomicU64,
-    /// 播放速率（≠1 = 变速）。f64 位模式存放（同 volume_bits，Atomic 没有 f64 变体）。
-    /// 见 `spawn_decode` 里重采样那段的长注释：**设备侧采样率不动**，变速在
-    /// 「解码 → ring」之间完成，所以输出线程/ring/seek 全部无需感知它。
-    rate_bits: AtomicU64,
-    /// 已推入 ring 的输出帧所对应的**源帧**累计数（重采样器口径，解码线程独占写）。
-    /// ★ 为什么必须单独记：`played_frames` 是**设备帧**，而设备帧与源帧在 rate≠1 时
-    ///   差一个 rate 因子；`snapshot` 需要拿它反推"现在听到的是源里的第几秒"，
-    ///   否则进度条只会走到 1/rate（1.5× 时整首歌只能走到 66%）。
-    src_frames_advanced: AtomicU64,
 }
 
 impl Shared {
     fn volume(&self) -> f32 {
         f32::from_bits(self.volume_bits.load(Ordering::Relaxed))
-    }
-    fn set_error(&self, msg: String) {
-        eprintln!("[aria-audio] {}", msg);
-        if let Ok(mut g) = self.last_error.lock() {
-            *g = Some(msg);
-        }
-    }
-    fn clear_error(&self) {
-        if let Ok(mut g) = self.last_error.lock() {
-            *g = None;
-        }
     }
 }
 
@@ -152,6 +169,7 @@ enum Cmd {
         spec: AudioSourceSpec,
         autoplay: bool,
         reply: Option<Sender<Result<TrackInfo>>>,
+        cancelled: Arc<AtomicBool>,
     },
     Play,
     Pause,
@@ -167,48 +185,98 @@ enum Cmd {
     Shutdown,
 }
 
-/// 对外句柄。Clone 便宜（内部只有 channel + Arc），可以自由塞进 Tauri State。
+// Only public handles own this join guard. The control thread never owns
+// one, so the last clone can synchronously stop it without a self-join.
+struct Controller {
+    tx: Sender<Cmd>,
+    join: Mutex<Option<JoinHandle<()>>>,
+    load_cancel: Mutex<Option<Arc<AtomicBool>>>,
+    shared: Arc<Shared>,
+}
+
+impl Controller {
+    // Serialize token replacement with enqueueing, so concurrent clones can
+    // never disagree about which load reached the channel last.
+    fn load(
+        &self,
+        spec: AudioSourceSpec,
+        autoplay: bool,
+        reply: Option<Sender<Result<TrackInfo>>>,
+    ) -> Result<()> {
+        let mut current = lock(&self.load_cancel);
+        if self.shared.shutting_down.load(Ordering::Acquire) {
+            return Err(AudioError::Internal("engine shutting down".into()));
+        }
+        let cancelled = Arc::new(AtomicBool::new(false));
+        if let Some(old) = current.replace(cancelled.clone()) {
+            old.store(true, Ordering::Release);
+        }
+        self.tx
+            .send(Cmd::Load {
+                spec,
+                autoplay,
+                reply,
+                cancelled,
+            })
+            .map_err(|_| AudioError::Internal("engine control thread gone".into()))
+    }
+
+    fn cancel_and_send(&self, cmd: Cmd) {
+        let mut current = lock(&self.load_cancel);
+        if let Some(old) = current.take() {
+            old.store(true, Ordering::Release);
+        }
+        let _ = self.tx.send(cmd);
+    }
+
+    fn stop(&self) {
+        let mut join = lock(&self.join);
+        if let Some(h) = join.take() {
+            self.shared.shutting_down.store(true, Ordering::Release);
+            self.cancel_and_send(Cmd::Shutdown);
+            let _ = h.join();
+        }
+    }
+}
+
+impl Drop for Controller {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
 #[derive(Clone)]
 pub struct AudioEngine {
-    tx: Sender<Cmd>,
+    controller: Arc<Controller>,
     shared: Arc<Shared>,
 }
 
 impl AudioEngine {
     pub fn new() -> Result<Self> {
-        let (tx, rx) = channel::<Cmd>();
+        let (tx, rx) = channel();
         let shared = Arc::new(Shared {
-            playing: AtomicBool::new(false),
+            transport: Mutex::new(Transport::default()),
+            shutting_down: AtomicBool::new(false),
             volume_bits: AtomicU32::new(1.0f32.to_bits()),
-            gen: AtomicU64::new(0),
-            frames_written: AtomicU64::new(0),
-            played_frames: AtomicU64::new(0),
-            src_rate: AtomicU32::new(48000),
-            duration_ms: AtomicU64::new(0),
-            ended: AtomicBool::new(false),
-            decoding: AtomicBool::new(false),
-            info: Mutex::new(None),
-            last_error: Mutex::new(None),
             output_mode: Mutex::new(OutputMode::Shared),
             sample_format: Mutex::new(OutputSampleFormat::F32),
-            pending_output: Mutex::new(None),
-            ring: Mutex::new(None),
             eq: Mutex::new(EqSettings::default()),
             eq_version: AtomicU64::new(0),
             spatial: Mutex::new(SpatialSettings::default()),
             spatial_version: AtomicU64::new(0),
             rate_bits: AtomicU64::new(1.0f64.to_bits()),
-            src_frames_advanced: AtomicU64::new(0),
         });
-        let engine = Self {
+        let worker = shared.clone();
+        let join = Builder::new()
+            .name("aria-control".into())
+            .spawn(move || control_loop(rx, worker))?;
+        let controller = Arc::new(Controller {
             tx,
+            join: Mutex::new(Some(join)),
+            load_cancel: Mutex::new(None),
             shared: shared.clone(),
-        };
-        /* 控制线程：唯一的"有权创建/销毁其他线程"的地方。
-           把它放在独立线程而不是调用线程里，是因为 Load 可能耗时数秒
-           （HTTP 拉整首 + 探测容器），绝不能让 UI 线程等。 */
-        spawn(move || control_loop(rx, shared));
-        Ok(engine)
+        });
+        Ok(Self { controller, shared })
     }
 
     /// 加载一首并（可选）自动播放。
@@ -216,45 +284,35 @@ impl AudioEngine {
     ///   否则一次网络卡顿会把命令线程堵住。
     pub fn load_blocking(&self, spec: AudioSourceSpec, autoplay: bool) -> Result<TrackInfo> {
         let (rtx, rrx) = channel();
-        self.tx
-            .send(Cmd::Load {
-                spec,
-                autoplay,
-                reply: Some(rtx),
-            })
-            .map_err(|_| AudioError::Internal("engine control thread gone".into()))?;
+        self.controller.load(spec, autoplay, Some(rtx))?;
         rrx.recv_timeout(Duration::from_secs(120))
             .map_err(|_| AudioError::Internal("load timed out".into()))?
     }
 
     pub fn load_async(&self, spec: AudioSourceSpec, autoplay: bool) {
-        let _ = self.tx.send(Cmd::Load {
-            spec,
-            autoplay,
-            reply: None,
-        });
+        let _ = self.controller.load(spec, autoplay, None);
     }
 
     pub fn play(&self) {
-        let _ = self.tx.send(Cmd::Play);
+        let _ = self.controller.tx.send(Cmd::Play);
     }
 
     pub fn pause(&self) {
-        let _ = self.tx.send(Cmd::Pause);
+        let _ = self.controller.tx.send(Cmd::Pause);
     }
 
     pub fn seek(&self, sec: f64) {
-        let _ = self.tx.send(Cmd::Seek(sec));
+        let _ = self.controller.tx.send(Cmd::Seek(sec));
     }
 
     pub fn set_volume(&self, v: f32) {
-        let _ = self.tx.send(Cmd::SetVolume(v));
+        let _ = self.controller.tx.send(Cmd::SetVolume(v));
     }
 
     /// 设置播放速率（1.0 = 原速）。0.5~2.0 是给"练习模式"用的量程，
     /// 这里放到 0.25~4.0 只是给调试留余量。
     pub fn set_rate(&self, r: f64) {
-        let _ = self.tx.send(Cmd::SetRate(r));
+        let _ = self.controller.tx.send(Cmd::SetRate(r));
     }
 
     /// 当前播放速率（读原子，不经过控制线程）。
@@ -265,26 +323,26 @@ impl AudioEngine {
     /// 应用均衡器设置（10 段增益 + 总开关）。
     /// 换曲/换设备都不会重置 EQ —— 它是**跨曲目**的用户偏好。
     pub fn set_eq(&self, s: EqSettings) {
-        let _ = self.tx.send(Cmd::SetEq(s));
+        let _ = self.controller.tx.send(Cmd::SetEq(s));
     }
 
     /// 当前 EQ 设置（诊断/回显用）。
     pub fn eq_settings(&self) -> EqSettings {
-        self.shared.eq.lock().map(|g| *g).unwrap_or_default()
+        *lock(&self.shared.eq)
     }
 
     /// 应用空间处理设置（空间音频 HRTF + 虚拟声场）。跨曲目保持，与 EQ 同理。
     pub fn set_spatial(&self, s: SpatialSettings) {
-        let _ = self.tx.send(Cmd::SetSpatial(s));
+        let _ = self.controller.tx.send(Cmd::SetSpatial(s));
     }
 
     /// 当前空间处理设置（诊断/回显用）。
     pub fn spatial_settings(&self) -> SpatialSettings {
-        self.shared.spatial.lock().map(|g| *g).unwrap_or_default()
+        *lock(&self.shared.spatial)
     }
 
     pub fn set_output(&self, cfg: OutputConfig) {
-        let _ = self.tx.send(Cmd::SetOutput(cfg));
+        let _ = self.controller.tx.send(Cmd::SetOutput(cfg));
     }
 
     /// 交还输出设备：停掉输出线程、丢掉队列，让端点回到「无人占用」。
@@ -298,456 +356,346 @@ impl AudioEngine {
     /// 只停输出与队列，**不销毁控制线程**：引擎仍可继续 load/play，
     /// 下一次 Load 会按 `pending_output` 重新开设备。
     pub fn release_output(&self) {
-        let _ = self.tx.send(Cmd::ReleaseOutput);
+        self.controller.cancel_and_send(Cmd::ReleaseOutput);
     }
 
     pub fn shutdown(&self) {
-        let _ = self.tx.send(Cmd::Shutdown);
+        self.controller.stop();
     }
 
     pub fn snapshot(&self) -> EngineSnapshot {
         let s = &self.shared;
-        let rate = s.src_rate.load(Ordering::Relaxed).max(1);
-        let info = s.info.lock().ok().and_then(|g| g.clone());
-        let mode = s.output_mode.lock().map(|g| *g).unwrap_or(OutputMode::Shared);
-        let sample_format = s
-            .sample_format
-            .lock()
-            .map(|g| *g)
-            .unwrap_or(OutputSampleFormat::F32);
-        /* 队列指标从活动 ring 现取。刻意不缓存到 Shared 的原子里：
-           ring 会随换曲整个替换，缓存值就需要在两个地方同步更新，
-           而这类"两份真相"正是最难查的一类 bug。 */
-        let (buffered, underruns) = s
+        let t = lock(&s.transport);
+        let (buffered_frames, underruns) = t
             .ring
-            .lock()
-            .ok()
-            .and_then(|g| g.as_ref().map(|r| (r.available_frames(), r.underrun_frames())))
-            .unwrap_or((0, 0));
-        /* ★★ 位置换算（rate≠1 时必须这样算，否则进度条只会走到 1/rate）：
-           `played_frames` 是**设备帧**；设备帧与源帧差一个 rate 因子，而且 rate 中途可变，
-           所以不能简单地 played×rate —— 那在"听了 60s 再改成 2×"之后会算出 150s。
-           正确做法是拿**源帧口径的产量**减去"还在路上的那部分"：
-             produced   = 已推入 ring 的输出帧总数 = 已被取走(written) + 仍在队列(buffered)
-             in_flight  = produced - played            （= 队列里 + 设备缓冲里还没播的）
-             src_played = src_advanced - in_flight×rate
-           同速率下与旧公式 `played/rate` **逐位等价**（rate=1 时 src_advanced≡produced），
-           跨速率变化也连续正确。 */
-        let rate_now = read_rate(s);
-        let written = s.frames_written.load(Ordering::Relaxed);
-        let played = s.played_frames.load(Ordering::Relaxed);
-        let src_adv = s.src_frames_advanced.load(Ordering::Relaxed);
-        let produced = written.saturating_add(buffered as u64);
-        let in_flight = produced.saturating_sub(played);
-        let src_played = src_adv.saturating_sub((in_flight as f64 * rate_now).round() as u64);
+            .as_ref()
+            .map(|r| (r.available_frames(), r.underrun_frames()))
+            .unwrap_or_default();
         EngineSnapshot {
-            playing: s.playing.load(Ordering::Relaxed),
-            ended: s.ended.load(Ordering::Relaxed),
-            position_sec: src_played as f64 / rate as f64,
-            duration_sec: info.as_ref().and_then(|i| i.duration_sec),
-            sample_rate: rate,
-            rate: rate_now,
+            playing: t.playing,
+            ended: t.ended,
+            position_sec: t.position(),
+            duration_sec: t.duration(),
+            sample_rate: t.sample_rate(),
+            rate: read_rate(s),
             volume: s.volume(),
-            buffered_frames: buffered,
+            buffered_frames,
             underruns,
-            decoding: s.decoding.load(Ordering::Relaxed),
-            track: info,
-            output_mode: mode,
-            sample_format,
-            last_error: s.last_error.lock().ok().and_then(|g| g.clone()),
+            decoding: t.decoding,
+            track: t.track.clone(),
+            output_mode: *lock(&s.output_mode),
+            sample_format: *lock(&s.sample_format),
+            last_error: t.last_error.clone(),
         }
     }
 }
 
-/* ============================ 控制线程 ============================ */
+struct Renderer {
+    stop: Arc<AtomicBool>,
+    join: Option<JoinHandle<()>>,
+}
 
-/// 控制线程持有的活动资源。换曲时整体重建。
+impl Drop for Renderer {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        if let Some(h) = self.join.take() {
+            let _ = h.join();
+        }
+    }
+}
+
 struct Live {
+    cancelled: Arc<AtomicBool>,
     ring: Arc<SampleRing>,
-    seek_tx: Sender<f64>,
-    decode_join: Option<JoinHandle<()>>,
-    output_join: Option<JoinHandle<()>>,
+    decode: Option<JoinHandle<()>>,
+    renderer: Option<Renderer>,
+}
+
+impl Drop for Live {
+    fn drop(&mut self) {
+        // Also interrupt a decoder waiting on the proxy during local teardown
+        // (e.g. output initialization failed without another Load command).
+        self.cancelled.store(true, Ordering::Release);
+        self.ring.close();
+        drop(self.renderer.take());
+        if let Some(h) = self.decode.take() {
+            let _ = h.join();
+        }
+    }
+}
+
+fn teardown(live: &mut Option<Live>, shared: &Shared) {
+    drop(live.take());
+    *lock(&shared.transport) = Transport::default();
+    *lock(&shared.sample_format) = OutputSampleFormat::F32;
 }
 
 fn control_loop(rx: Receiver<Cmd>, shared: Arc<Shared>) {
     let mut live: Option<Live> = None;
-    loop {
-        match rx.recv_timeout(Duration::from_millis(200)) {
-            Ok(Cmd::Load {
+    let mut config = OutputConfig::default();
+    while let Ok(cmd) = rx.recv() {
+        if shared.shutting_down.load(Ordering::Acquire) {
+            break;
+        }
+        match cmd {
+            Cmd::Load {
                 spec,
                 autoplay,
                 reply,
-            }) => {
+                cancelled,
+            } => {
                 teardown(&mut live, &shared);
-                let r = do_load(&spec, autoplay, &shared, &mut live);
+                let result = do_load(&spec, autoplay, &shared, &mut live, &mut config, &cancelled);
+                if let Err(e) = &result {
+                    let superseded = cancelled.load(Ordering::Acquire);
+                    teardown(&mut live, &shared);
+                    if !superseded {
+                        lock(&shared.transport).last_error = Some(e.to_string());
+                    }
+                }
                 if let Some(ch) = reply {
-                    let _ = ch.send(r);
+                    let _ = ch.send(result);
                 }
             }
-            Ok(Cmd::Play) => {
-                shared.playing.store(true, Ordering::SeqCst);
-                shared.ended.store(false, Ordering::SeqCst);
-            }
-            Ok(Cmd::Pause) => {
-                shared.playing.store(false, Ordering::SeqCst);
-            }
-            Ok(Cmd::Seek(sec)) => {
-                if let Some(l) = &live {
-                    let rate = shared.src_rate.load(Ordering::Relaxed).max(1) as f64;
-                    let frames = (sec.max(0.0) * rate) as u64;
-                    l.ring.clear();
-                    shared.frames_written.store(frames, Ordering::SeqCst);
-                    shared.played_frames.store(frames, Ordering::SeqCst);
-                    shared.ended.store(false, Ordering::SeqCst);
-                    shared.decoding.store(true, Ordering::SeqCst);
-                    let _ = l.seek_tx.send(sec.max(0.0));
+            Cmd::Play => {
+                if let Some(l) = &mut live {
+                    let failed = lock(&shared.transport).output_failed;
+                    if failed {
+                        restart_output(&shared, l, &config);
+                    }
+                    let mut t = lock(&shared.transport);
+                    if t.ended {
+                        t.request_seek(0.0);
+                    }
+                    t.playing = !t.output_failed;
                 }
             }
-            Ok(Cmd::SetVolume(v)) => {
-                let v = v.clamp(0.0, 1.0);
-                shared
-                    .volume_bits
-                    .store(v.to_bits(), Ordering::Relaxed);
+            Cmd::Pause => lock(&shared.transport).playing = false,
+            Cmd::Seek(sec) => lock(&shared.transport).request_seek(sec),
+            Cmd::SetVolume(v) => {
+                if v.is_finite() {
+                    shared
+                        .volume_bits
+                        .store(v.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+                }
             }
-            Ok(Cmd::SetRate(r)) => {
-                /* 与 SetEq 同理：IPC 是不可信输入。NaN/Inf 传进重采样会让
-                   `pos += rate` 立刻变成 NaN，此后**每一帧**都读不出数据、
-                   解码线程原地空转（听感=永久静音）。在这里挡掉最便宜。 */
-                let r = if r.is_finite() {
+            Cmd::SetRate(r) => {
+                let rate = if r.is_finite() {
                     r.clamp(MIN_RATE, MAX_RATE)
                 } else {
                     1.0
                 };
-                shared.rate_bits.store(r.to_bits(), Ordering::Relaxed);
+                shared.rate_bits.store(rate.to_bits(), Ordering::Relaxed);
             }
-            Ok(Cmd::SetEq(s)) => {
-                let mut clean = s;
-                for g in clean.gains_db.iter_mut() {
-                    if !g.is_finite() {
-                        /* IPC 是不可信输入：NaN 传进系数设计会让整条链输出 NaN，
-                           而 NaN 一旦进入滤波器状态就永久残留（可听见的持续静音
-                           或噪声）。在这里挡掉，比在 DSP 里每样本判一次便宜得多。 */
-                        *g = 0.0;
-                    }
-                }
-                if let Ok(mut g) = shared.eq.lock() {
-                    *g = clean;
-                }
-                shared.eq_version.fetch_add(1, Ordering::SeqCst);
+            Cmd::SetEq(mut s) => {
+                s.sanitize();
+                *lock(&shared.eq) = s;
+                shared.eq_version.fetch_add(1, Ordering::Release);
             }
-            Ok(Cmd::SetSpatial(s)) => {
-                /* 档位/IR 用 u8 索引表达。IPC 是不可信输入，索引可能越界——
-                   DSP 侧（spatial.rs `apply`）对越界索引一律回落缺省档、不 panic，
-                   所以这里只做「存 + 递增版本号」，不重复校验。 */
-                if let Ok(mut g) = shared.spatial.lock() {
-                    *g = s;
-                }
-                shared.spatial_version.fetch_add(1, Ordering::SeqCst);
+            Cmd::SetSpatial(s) => {
+                *lock(&shared.spatial) = s;
+                shared.spatial_version.fetch_add(1, Ordering::Release);
             }
-            Ok(Cmd::SetOutput(cfg)) => {
-                /* ★ 顺序不能反：restart_output 是**读 pending_output** 去开设备的。
-                   先重开再记录选择的话，本次改动要等下一首 Load 才生效
-                   ——「切了输出设备却听不出任何变化」正是这么来的。 */
-                if let Ok(mut g) = shared.pending_output.lock() {
-                    *g = Some(cfg.clone());
-                }
-                let had_live = live.is_some();
-                /* 改设备 = 重开输出线程。若正在播放，保持播放状态继续
-                   （新线程从队列里接着取，听感是几毫秒的断点，不是重新开始）。 */
-                restart_output(&shared, &mut live);
-                /* 没有在播曲目就没有输出线程可重开（restart_output 直接返回）：
-                   此时如实记录意图，让设置面板能显示已选模式，
-                   实际生效在下一首加载。开了的话上面那句已写入真实模式。 */
-                if !had_live {
-                    if let Ok(mut g) = shared.output_mode.lock() {
-                        *g = cfg.mode;
-                    }
+            Cmd::SetOutput(cfg) => {
+                config = cfg;
+                if let Some(l) = &mut live {
+                    config.sample_rate = lock(&shared.transport).sample_rate();
+                    restart_output(&shared, l, &config);
+                } else {
+                    *lock(&shared.output_mode) = config.mode;
                 }
             }
-            Ok(Cmd::ReleaseOutput) => {
-                /* 交还设备（见 AudioEngine::release_output）。除停线程外还要清掉
-                   「当前曲目」——设备都没了却还报 hasTrack=true，
-                   前端会一直以为歌还在、rAF 循环也跟着跑。 */
-                teardown(&mut live, &shared);
-                if let Ok(mut g) = shared.info.lock() {
-                    *g = None;
-                }
-                shared.decoding.store(false, Ordering::SeqCst);
-                shared.ended.store(false, Ordering::SeqCst);
-            }
-            Ok(Cmd::Shutdown) => {
-                shared.playing.store(false, Ordering::SeqCst);
-                teardown(&mut live, &shared);
-                return;
-            }
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => {
-                teardown(&mut live, &shared);
-                return;
-            }
+            Cmd::ReleaseOutput => teardown(&mut live, &shared),
+            Cmd::Shutdown => break,
         }
     }
+    teardown(&mut live, &shared);
 }
-
-/* ============================ 加载 ============================ */
 
 fn do_load(
     spec: &AudioSourceSpec,
     autoplay: bool,
     shared: &Arc<Shared>,
     live: &mut Option<Live>,
+    config: &mut OutputConfig,
+    cancelled: &Arc<AtomicBool>,
 ) -> Result<TrackInfo> {
-    shared.clear_error();
-    let stream = source::open(spec)?;
+    let stream = source::open_cancellable(spec, cancelled)?;
+    source::check_cancelled(cancelled)?;
     let hint_path = match spec {
         AudioSourceSpec::File(p) => Some(p.as_path()),
         AudioSourceSpec::Http { .. } => None,
     };
     let decoder = Decoder::open(stream, hint_path)?;
     let info = decoder.info();
-
-    let gen = shared.gen.fetch_add(1, Ordering::SeqCst) + 1;
-    shared.src_rate.store(info.sample_rate, Ordering::SeqCst);
-    shared
-        .duration_ms
-        .store((info.duration_sec.unwrap_or(0.0) * 1000.0) as u64, Ordering::SeqCst);
-    shared.frames_written.store(0, Ordering::SeqCst);
-    shared.played_frames.store(0, Ordering::SeqCst);
-    shared.src_frames_advanced.store(0, Ordering::SeqCst);
-    shared.ended.store(false, Ordering::SeqCst);
-    shared.decoding.store(true, Ordering::SeqCst);
-    if let Ok(mut g) = shared.info.lock() {
-        *g = Some(info.clone());
-    }
-
+    source::check_cancelled(cancelled)?;
+    config.sample_rate = info.sample_rate;
     let ring = Arc::new(SampleRing::new(CHANNELS, RING_FRAMES));
-    if let Ok(mut g) = shared.ring.lock() {
-        *g = Some(ring.clone());
-    }
-
-    /* 输出：用**源采样率**打开。共享模式靠 autoconvert 让系统转采样率，
-       因此不需要引擎里有个重采样器；独占模式（Phase 3）则正好是直通。 */
-    let cfg = shared
-        .pending_output
-        .lock()
-        .ok()
-        .and_then(|g| g.clone())
-        .unwrap_or(OutputConfig {
-            sample_rate: info.sample_rate,
-            ..Default::default()
-        });
-    let out_cfg = OutputConfig {
-        sample_rate: info.sample_rate,
-        ..cfg
-    };
-    let mut output = WasapiOutput::open(&out_cfg)?;
-    if let Ok(mut g) = shared.output_mode.lock() {
-        *g = output.mode();
-    }
-    /* 独占下这个值由驱动协商决定（可能是 s24，也可能退到 s16），
-       前端据此告诉用户"当前是不是真的比特完美"。 */
-    if let Ok(mut g) = shared.sample_format.lock() {
-        *g = output.sample_format();
-    }
-    output.start()?;
-
-    let (seek_tx, seek_rx) = channel::<f64>();
-    let out_join = spawn_output(output, ring.clone(), shared.clone(), gen);
-    let dec_join = spawn_decode(decoder, ring.clone(), shared.clone(), gen, seek_rx);
-
+    let renderer = spawn_output(config.clone(), ring.clone(), shared.clone())?;
+    source::check_cancelled(cancelled)?;
+    let decode = spawn_decode(decoder, ring.clone(), shared.clone(), cancelled.clone())?;
     *live = Some(Live {
-        ring,
-        seek_tx,
-        decode_join: Some(dec_join),
-        output_join: Some(out_join),
+        cancelled: cancelled.clone(),
+        ring: ring.clone(),
+        decode: Some(decode),
+        renderer: Some(renderer),
     });
-    shared.playing.store(autoplay, Ordering::SeqCst);
+    let mut t = lock(&shared.transport);
+    source::check_cancelled(cancelled)?;
+    if t.output_failed {
+        return Err(AudioError::Wasapi(t.last_error.clone().unwrap_or_default()));
+    }
+    t.track = Some(info.clone());
+    t.ring = Some(ring);
+    t.decoding = true;
+    t.playing = autoplay;
     Ok(info)
 }
 
-/// 换设备/换模式：只重建输出线程，解码不动。
-fn restart_output(shared: &Arc<Shared>, live: &mut Option<Live>) {
-    let Some(l) = live.as_mut() else { return };
-    let rate = shared.src_rate.load(Ordering::Relaxed);
-    let cfg = shared
-        .pending_output
-        .lock()
-        .ok()
-        .and_then(|g| g.clone())
-        .unwrap_or(OutputConfig {
-            sample_rate: rate,
-            ..Default::default()
-        });
-    let out_cfg = OutputConfig {
-        sample_rate: rate,
-        ..cfg
-    };
-    let gen = shared.gen.fetch_add(1, Ordering::SeqCst) + 1;
-
-    /* 先让旧输出线程自杀，再开新的：否则两个线程会同时从同一个 ring 抢数据。 */
-    if let Some(h) = l.output_join.take() {
-        let _ = h.join();
+fn restart_output(shared: &Arc<Shared>, live: &mut Live, config: &OutputConfig) {
+    // Only join the renderer. The decoder lives until the ring closes.
+    drop(live.renderer.take());
+    {
+        let mut t = lock(&shared.transport);
+        // The previous device may have discarded already-popped frames.
+        if !t.ended && t.seek.is_none() {
+            let sec = t.position();
+            t.request_seek(sec);
+        }
+        t.output_failed = false;
+        t.last_error = None;
     }
-    match WasapiOutput::open(&out_cfg) {
-        Ok(mut output) => {
-            /* ★ 把 start 的真实错误带出去：独占的失效原因（格式被拒 /
-               端点不流动）全在这一句里，笼统写 "start_stream failed"
-               会让设置面板只能显示"切换失败"，用户永远不知道该改什么。 */
-            if let Err(e) = output.start() {
-                shared.set_error(format!("reopen output: start failed: {}", e));
+    match spawn_output(config.clone(), live.ring.clone(), shared.clone()) {
+        Ok(renderer) => live.renderer = Some(renderer),
+        Err(e) => output_failed(shared, e),
+    }
+}
+
+fn output_failed(shared: &Shared, err: AudioError) {
+    let mut t = lock(&shared.transport);
+    t.playing = false;
+    t.output_failed = true;
+    t.last_error = Some(err.to_string());
+}
+
+fn spawn_output(cfg: OutputConfig, ring: Arc<SampleRing>, shared: Arc<Shared>) -> Result<Renderer> {
+    if cfg.channels != CHANNELS {
+        return Err(AudioError::FormatUnsupported(
+            "engine output must be stereo".into(),
+        ));
+    }
+    let (ready, rx) = channel();
+    let stop = Arc::new(AtomicBool::new(false));
+    let cancel = stop.clone();
+    let join = Builder::new().name("aria-render".into()).spawn(move || {
+        let opened = WasapiOutput::open_started(&cfg);
+        let mut output = match opened {
+            Ok(output) => output,
+            Err(e) => {
+                let _ = ready.send(Err(e));
                 return;
             }
-            if let Ok(mut g) = shared.output_mode.lock() {
-                *g = output.mode();
-            }
-            if let Ok(mut g) = shared.sample_format.lock() {
-                *g = output.sample_format();
-            }
-            l.output_join = Some(spawn_output(output, l.ring.clone(), shared.clone(), gen));
+        };
+        *lock(&shared.output_mode) = output.mode();
+        *lock(&shared.sample_format) = output.sample_format();
+        if ready.send(Ok(())).is_err() {
+            return;
         }
-        Err(e) => shared.set_error(format!("reopen output failed: {}", e)),
-    }
+        if let Err(e) = render_loop(&mut output, &ring, &shared, &cancel) {
+            output_failed(&shared, e);
+        }
+    })?;
+    let renderer = Renderer {
+        stop,
+        join: Some(join),
+    };
+    rx.recv()
+        .map_err(|_| AudioError::Internal("renderer exited during startup".into()))??;
+    Ok(renderer)
 }
 
-fn teardown(live: &mut Option<Live>, shared: &Arc<Shared>) {
-    shared.gen.fetch_add(1, Ordering::SeqCst);
-    shared.playing.store(false, Ordering::SeqCst);
-    if let Ok(mut g) = shared.ring.lock() {
-        *g = None;
-    }
-    if let Some(mut l) = live.take() {
-        l.ring.close();
-        if let Some(h) = l.decode_join.take() {
-            let _ = h.join();
+fn render_loop(
+    output: &mut WasapiOutput,
+    ring: &SampleRing,
+    shared: &Shared,
+    stop: &AtomicBool,
+) -> Result<()> {
+    let chunk = output.max_chunk_frames();
+    let mut buf = vec![0.0f32; chunk * CHANNELS];
+    let mut eq = EqChain::new(output.sample_rate());
+    let mut spatial = SpatialChain::new(output.sample_rate());
+    let (mut eq_ver, mut spatial_ver) = (u64::MAX, u64::MAX);
+    let mut pending = FrameRuns::default();
+    let mut epoch = lock(&shared.transport).epoch;
+    let mut timeouts = 0;
+    let mut flush = false;
+    while !stop.load(Ordering::Acquire) {
+        if flush {
+            // Reset before waiting again. An exclusive event may be the only
+            // opportunity to submit a packet until the endpoint is restarted.
+            epoch = lock(&shared.transport).epoch;
+            pending = FrameRuns::default();
+            eq.reset();
+            spatial.reset();
+            output.flush()?;
+            flush = false;
         }
-        if let Some(h) = l.output_join.take() {
-            let _ = h.join();
-        }
-    }
-}
-
-/* ============================ 输出线程 ============================ */
-
-fn spawn_output(
-    mut output: WasapiOutput,
-    ring: Arc<SampleRing>,
-    shared: Arc<Shared>,
-    my_gen: u64,
-) -> JoinHandle<()> {
-    spawn(move || {
-        let chunk = output.max_chunk_frames();
-        let mut buf = vec![0.0f32; chunk * CHANNELS];
-        /* EQ 链活在输出线程内：状态（滤波器延迟线）不能被两条线程同时摸。
-           u64::MAX 作为哨兵，保证第一块一定会去读一次真实设置。 */
-        let mut eq = EqChain::new(output.sample_rate());
-        let mut eq_ver = u64::MAX;
-        /* 空间处理链（HRTF + 虚拟声场）活在输出线程内，理由与 EQ 相同：
-           状态（FIR 历史 / Haas 延迟线）不能被两条线程同时摸。 */
-        let mut spatial = SpatialChain::new(output.sample_rate());
-        let mut spatial_ver = u64::MAX;
-
-        /* ★ 起播预填充已移进 `WasapiOutput::start()`（在 Start 之前完成）。
-           这里**不能**再填一次：那时缓冲已经是满的，available_space 为 0，
-           再填等于什么都没做；而若写成"无论可用空间都填一个整缓冲"，
-           就会在设备正在消费时把它顶满，反而造成一次 underrun。 */
-
-        while shared.gen.load(Ordering::SeqCst) == my_gen {
-            /* 等设备事件（200ms 超时只是为了让循环能定期检查 gen/暂停状态）。
-               ★ 超时不是错误：它意味着这段时间设备缓冲一直有空间没被消耗，
-               可能正因为暂停。绝不能因此退出循环。 */
-            let _ = output.wait_event(200);
-            if shared.gen.load(Ordering::SeqCst) != my_gen {
-                break;
+        if let Err(e) = output.wait_event(200) {
+            timeouts += 1;
+            if timeouts >= 5 {
+                return Err(e);
             }
-
-            let space = match output.available_space_frames() {
-                Ok(s) => s as usize,
-                Err(e) => {
-                    /* 设备被拔/被独占/端点失效：记一次错就退出，由上层决定
-                       是否回退到默认设备（不要在这里自动重试，会掩盖真因）。 */
-                    shared.set_error(format!("output device lost: {}", e));
-                    break;
-                }
-            };
-            if space == 0 {
+            continue;
+        }
+        timeouts = 0;
+        if stop.load(Ordering::Acquire) {
+            break;
+        }
+        let (space, padding) = output.writable()?;
+        let frames = space.min(chunk);
+        let block = &mut buf[..frames * CHANNELS];
+        let got = {
+            let mut t = lock(&shared.transport);
+            if epoch != t.epoch {
+                flush = true;
                 continue;
             }
-            let frames = space.min(chunk);
-
-            let playing = shared.playing.load(Ordering::SeqCst);
-            let written = shared.frames_written.load(Ordering::SeqCst);
-            let padding_before = output.padding_frames() as u64;
-
-            if !playing {
-                /* 暂停：写静音把设备"喂住"（避免 stop/start 的爆音与开销），
-                   但不推进 frames_written，也不动已播位置——
-                   恢复时就从同一位置继续。 */
-                let _ = output.write_silence(frames);
-                shared
-                    .played_frames
-                    .store(written.saturating_sub(padding_before), Ordering::SeqCst);
+            if frames == 0 {
                 continue;
             }
-
-            /* EQ 参数只在版本变化时读取（见 Shared::eq_version 注释）：
-               稳态下这行只是两个原子读，不进锁。 */
-            let ver = shared.eq_version.load(Ordering::Relaxed);
+            t.render(ring, &mut pending, padding, block)
+        };
+        if got != 0 {
+            let ver = shared.eq_version.load(Ordering::Acquire);
             if ver != eq_ver {
-                if let Ok(s) = shared.eq.lock() {
-                    eq.apply(&s);
-                }
+                let settings = *lock(&shared.eq);
+                eq.apply(&settings);
                 eq_ver = ver;
             }
-            /* 空间处理设置同样按版本号读（稳态下只是两个原子读，不进锁）。 */
-            let sver = shared.spatial_version.load(Ordering::Relaxed);
-            if sver != spatial_ver {
-                if let Ok(s) = shared.spatial.lock() {
-                    spatial.apply(&s);
-                }
-                spatial_ver = sver;
+            let ver = shared.spatial_version.load(Ordering::Acquire);
+            if ver != spatial_ver {
+                let settings = *lock(&shared.spatial);
+                spatial.apply(&settings);
+                spatial_ver = ver;
             }
-
-            let got = ring.pop_into(&mut buf[..frames * CHANNELS]);
-            /* 只处理真正取到数据的那些帧：underrun 补的静音过 EQ/空间处理
-               毫无意义，而且会让滤波器状态多跑一遍无谓的激励。 */
-            if got > 0 {
-                eq.process_interleaved(&mut buf[..got * CHANNELS]);
-                /* ★ 空间处理紧跟在 EQ 之后、音量之前 —— 顺序必须与 Web 侧一致
-                   （见 dsp/mod.rs 的链序声明与 spatial.rs 文件头）。 */
-                spatial.process_interleaved(&mut buf[..got * CHANNELS]);
-            }
+            let audio = &mut block[..got * CHANNELS];
+            eq.process_interleaved(audio);
+            spatial.process_interleaved(audio);
             let vol = shared.volume();
-            if (vol - 1.0).abs() > f32::EPSILON {
-                for s in buf[..frames * CHANNELS].iter_mut() {
+            if vol != 1.0 {
+                for s in audio {
                     *s *= vol;
                 }
             }
-            if let Err(e) = output.write_f32(frames, &buf[..frames * CHANNELS]) {
-                shared.set_error(format!("write_to_device failed: {}", e));
-                break;
-            }
-            shared
-                .frames_written
-                .store(written + frames as u64, Ordering::SeqCst);
-
-            /* 时钟：已播 = 已写入(不含本次) − 缓冲中未播。
-               本批刚写入的 frames 还没播出去，且 padding 读的是写入前的值，
-               两者互相抵消——所以直接用 written 而不是 written+frames。 */
-            shared
-                .played_frames
-                .store(written.saturating_sub(padding_before), Ordering::SeqCst);
-
-            /* 曲终判定：队列取空 **且** 解码线程已到 EOF。
-               只判队列空会把"解码一时跟不上"误判成播完，触发提前切歌。 */
-            if got == 0 && !shared.decoding.load(Ordering::SeqCst) {
-                shared.ended.store(true, Ordering::SeqCst);
-                shared.playing.store(false, Ordering::SeqCst);
-            }
         }
-    })
+        if lock(&shared.transport).epoch == epoch {
+            output.write_f32(frames, block)?;
+        } else {
+            flush = true;
+        }
+    }
+    Ok(())
 }
-
-/* ============================ 解码线程 ============================ */
 
 /**
  * 分数重采样：按 `rate` 把 `src` 里的源帧抽成输出帧写进 `out`。
@@ -759,7 +707,16 @@ fn spawn_output(
  * 返回产出的输出帧数；缓冲里不足 2 帧（没有插值需要的下一帧）时返回 0。
  * ★ 抽成自由函数是为了能在无音频设备的环境里单测（CI 没有 WASAPI 设备）。
  */
-fn resample_into(src: &[f32], pos: &mut f64, rate: f64, max_out: usize, out: &mut Vec<f32>) -> usize {
+fn resample_into(
+    src: &[f32],
+    pos: &mut f64,
+    rate: f64,
+    max_out: usize,
+    out: &mut Vec<f32>,
+) -> usize {
+    if !(MIN_RATE..=MAX_RATE).contains(&rate) {
+        return 0;
+    }
     let frames = src.len() / CHANNELS;
     let mut produced = 0usize;
     while produced < max_out {
@@ -767,7 +724,7 @@ fn resample_into(src: &[f32], pos: &mut f64, rate: f64, max_out: usize, out: &mu
             *pos = 0.0;
         }
         let i = *pos as usize;
-        if i + 1 >= frames {
+        if i >= frames.saturating_sub(1) {
             break;
         }
         let f = (*pos - i as f64) as f32;
@@ -775,7 +732,11 @@ fn resample_into(src: &[f32], pos: &mut f64, rate: f64, max_out: usize, out: &mu
         let b = a + CHANNELS;
         for c in 0..CHANNELS {
             let s0 = src[a + c];
-            out.push(s0 + (src[b + c] - s0) * f);
+            out.push(if f == 0.0 {
+                s0
+            } else {
+                s0 + (src[b + c] - s0) * f
+            });
         }
         *pos += rate;
         produced += 1;
@@ -783,90 +744,85 @@ fn resample_into(src: &[f32], pos: &mut f64, rate: f64, max_out: usize, out: &mu
     produced
 }
 
-/**
- * ★★ 变速就落在这里 —— 解码 → ring 之间，**设备侧一个字节都不用改**。
- *
- * 为什么不在输出线程里改读指针：设备是以 `src_rate` 打开的（见 load 里的注释），
- * 输出环路只负责 `ring.pop_into()` 填设备缓冲、并维护 `frames_written/played_frames`
- * （设备帧口径）与曲终判定。若把重采样塞进输出线程，就要在那条实时路径上同时
- * 处理"读指针跨块""under-run 补偿"，还要把位置/seek 的换算全部跟着改一遍。
- * 放在解码侧则天然成立：源帧被按 rate 抽稀/插密后**仍以 src_rate 交付**，
- * 于是 ring、设备、seek、`frames_written` 的语义全部不变，
- * 唯一需要补的就是"源帧位置"另记一笔（`src_frames_advanced`）。
- */
 fn spawn_decode(
     mut decoder: Decoder,
     ring: Arc<SampleRing>,
     shared: Arc<Shared>,
-    my_gen: u64,
-    seek_rx: Receiver<f64>,
-) -> JoinHandle<()> {
-    spawn(move || {
-        /* 源帧缓冲（交错，跨批保留：末尾那 1 帧还要用于插值） */
-        let mut raw: Vec<f32> = Vec::with_capacity(1 << 16);
-        /* 重采样后的输出缓冲（跨批保留：ring 满时没推完的尾巴留在这里） */
-        let mut out: Vec<f32> = Vec::with_capacity(1 << 16);
-        let mut out_pos = 0usize; // out 里已推入 ring 的**样本数**
-        let mut pos = 0.0f64; // 重采样器在 raw 上的浮点帧位置
-        let mut batch_rate = 1.0f64; // 本批输出所用的速率（推送时按它换算源帧）
+    cancelled: Arc<AtomicBool>,
+) -> Result<JoinHandle<()>> {
+    Ok(Builder::new().name("aria-decode".into()).spawn(move || {
+        let mut raw = Vec::with_capacity(1 << 16);
+        let mut out = Vec::with_capacity(RESAMPLE_BATCH_FRAMES * CHANNELS);
+        let mut out_pos = 0;
+        let mut pos = 0.0f64;
+        let mut batch_rate = 1.0;
         let mut eof = false;
-        /* 源帧推进的小数累加器：原子是 u64，小数部分留在这儿，
-           否则 rate=1.5 这类非整数速率会因为每批取整而持续漏算。 */
-        let mut adv_frac = 0.0f64;
 
-        while shared.gen.load(Ordering::SeqCst) == my_gen && !ring.is_closed() {
-            /* ① 命令优先：seek 必须最先响应，否则用户会听到"拖了但没动" */
-            let mut did_seek = false;
-            while let Ok(sec) = seek_rx.try_recv() {
-                if let Err(e) = decoder.seek(sec) {
-                    shared.set_error(format!("seek failed: {}", e));
+        while !ring.is_closed() && !cancelled.load(Ordering::Acquire) {
+            let (epoch, seek, active) = {
+                let t = lock(&shared.transport);
+                (t.epoch, t.seek, t.playing && t.decoding)
+            };
+            if let Some(sec) = seek {
+                let result = decoder.seek(sec);
+                if cancelled.load(Ordering::Acquire) {
+                    break;
                 }
                 raw.clear();
                 out.clear();
                 out_pos = 0;
                 pos = 0.0;
                 eof = false;
-                adv_frac = 0.0;
-                /* 源帧位置重新锚定到 seek 目标。
-                   ★ 本原子**只由本线程写**（单写者），控制线程那边只动
-                   `frames_written/played_frames`（设备帧口径），两者不交叉。 */
-                let sr = shared.src_rate.load(Ordering::Relaxed).max(1) as f64;
-                shared
-                    .src_frames_advanced
-                    .store((sec.max(0.0) * sr) as u64, Ordering::SeqCst);
-                did_seek = true;
+                let mut t = lock(&shared.transport);
+                if epoch != t.epoch {
+                    continue;
+                }
+                t.seek = None;
+                match result {
+                    Ok(()) => {
+                        t.position_frames = decoder.position_sec() * t.sample_rate() as f64;
+                        if !t.output_failed {
+                            t.last_error = None;
+                        }
+                    }
+                    Err(e) => {
+                        t.last_error = Some(e.to_string());
+                        t.decoding = false;
+                        t.playing = false;
+                    }
+                }
+                continue;
             }
-            if did_seek {
-                shared.decoding.store(true, Ordering::SeqCst);
-            }
-
-            /* ② 暂停时不推进解码：继续灌数据只会把队列填满然后干等 */
-            if !shared.playing.load(Ordering::SeqCst) {
+            if !active {
                 sleep(Duration::from_millis(10));
                 continue;
             }
 
-            /* ③ 上一批推完了 → 备新的一批 */
             if out_pos >= out.len() {
-                /* 丢掉重采样器已经走过去的整帧，让 `pos` 回到 [0,1)。
-                   ★ 这一步也保证 `raw` 不会无限增长：每批至少丢掉本批消费掉的源帧。
-                   丢了之后 `pos -= 实际丢掉的帧数`（用 clamp 后的值相减，
-                   否则下溢会让位置倒退）。 */
-                let drop_frames = pos.floor().max(0.0) as usize;
-                if drop_frames > 0 {
-                    let drop_samples = (drop_frames * CHANNELS).min(raw.len());
-                    raw.drain(0..drop_samples);
-                    pos -= (drop_samples / CHANNELS) as f64;
-                }
-                /* 插值至少要 2 帧；不足就再解一个 packet（next_chunk 只追加，不清空） */
+                let consumed = (pos as usize).min(raw.len() / CHANNELS);
+                raw.drain(..consumed * CHANNELS);
+                pos -= consumed as f64;
                 if raw.len() / CHANNELS < 2 && !eof {
-                    match decoder.next_chunk(&mut raw) {
-                        Ok(0) => eof = true,
+                    let result = decoder.next_chunk(&mut raw);
+                    if cancelled.load(Ordering::Acquire) {
+                        break;
+                    }
+                    match result {
+                        Ok(0) => {
+                            eof = true;
+                            // Hold the last frame only at true EOF. At packet
+                            // boundaries the next packet provides the neighbour.
+                            if raw.len() == CHANNELS {
+                                raw.extend_from_within(..CHANNELS);
+                            }
+                        }
                         Ok(_) => {}
                         Err(e) => {
-                            shared.set_error(format!("decode failed: {}", e));
-                            shared.decoding.store(false, Ordering::SeqCst);
-                            sleep(Duration::from_millis(50));
+                            let mut t = lock(&shared.transport);
+                            if t.epoch == epoch {
+                                t.last_error = Some(format!("decode failed: {e}"));
+                                t.decoding = false;
+                            }
                             continue;
                         }
                     }
@@ -874,46 +830,157 @@ fn spawn_decode(
                 out.clear();
                 out_pos = 0;
                 batch_rate = read_rate(&shared);
-                let got = resample_into(&raw, &mut pos, batch_rate, RESAMPLE_BATCH_FRAMES, &mut out);
-                if got == 0 {
-                    /* 产不出东西：要么源已见底，要么数据还没到。
-                       ★ 必须 sleep，否则会变成 busy loop 把一个核跑满。 */
+                if resample_into(&raw, &mut pos, batch_rate, RESAMPLE_BATCH_FRAMES, &mut out) == 0 {
                     if eof {
-                        /* EOF：解码结束。输出线程据此判定曲终。 */
-                        shared.decoding.store(false, Ordering::SeqCst);
-                        sleep(Duration::from_millis(30));
-                    } else {
-                        sleep(Duration::from_millis(5));
+                        let mut t = lock(&shared.transport);
+                        if t.epoch == epoch {
+                            t.decoding = false;
+                        }
                     }
                     continue;
                 }
             }
-
-            /* ④ 非阻塞推入：队列满就 sleep 重试，保证命令响应延迟在毫秒级 */
-            let frames = ring.push_some(&out[out_pos..]);
+            let frames = {
+                let t = lock(&shared.transport);
+                if epoch != t.epoch {
+                    continue;
+                }
+                ring.push_at_rate(&out[out_pos..], batch_rate)
+            };
             if frames == 0 {
                 sleep(Duration::from_millis(2));
             } else {
                 out_pos += frames * CHANNELS;
-                /* 源帧推进按**实际推入**的输出帧换算（N×rate），这样它与
-                   ring/设备侧的 in-flight 口径严格对齐；若按"重采样器已消费"计，
-                   会领先一个批次，进度条会周期性前跳。 */
-                adv_frac += frames as f64 * batch_rate;
-                let whole = adv_frac.floor();
-                if whole >= 1.0 {
-                    shared
-                        .src_frames_advanced
-                        .fetch_add(whole as u64, Ordering::Relaxed);
-                    adv_frac -= whole;
-                }
             }
         }
-    })
+    })?)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::{TcpListener, TcpStream};
+
+    // Read through the blank line before cancelling. This synchronizes with
+    // an actual pending request, without relying on a startup sleep.
+    fn accept_request(listener: &TcpListener) -> (TcpStream, String) {
+        listener.set_nonblocking(true).unwrap();
+        let mut accepted = None;
+        wait_until(|| match listener.accept() {
+            Ok((socket, _)) => {
+                accepted = Some(socket);
+                true
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => false,
+            Err(e) => panic!("accept: {e}"),
+        });
+        let socket = accepted.unwrap();
+        socket.set_nonblocking(false).unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let mut input = BufReader::new(&socket);
+        let mut request = String::new();
+        while !request.ends_with("\r\n\r\n") {
+            assert_ne!(input.read_line(&mut request).unwrap(), 0);
+        }
+        (socket, request)
+    }
+
+    fn assert_disconnected(mut socket: TcpStream) {
+        match socket.read(&mut [0]) {
+            Ok(0) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => {}
+            result => panic!("cancelled proxy request still active: {result:?}"),
+        }
+    }
+
+    #[test]
+    fn replacement_release_and_shutdown_interrupt_stalled_probes() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let e = AudioEngine::new().unwrap();
+        let start = || {
+            let (tx, rx) = channel();
+            let spec = AudioSourceSpec::http(&base, "offline", "test");
+            e.controller.load(spec, false, Some(tx)).unwrap();
+            rx
+        };
+        let mut reply = start();
+        for _ in 0..3 {
+            let (socket, _) = accept_request(&listener);
+            // No response headers. The next load must run while this peer
+            // stays open, and no abandoned socket may survive cancellation.
+            let next = start();
+            assert!(reply.recv_timeout(Duration::from_secs(2)).unwrap().is_err());
+            assert_disconnected(socket);
+            reply = next;
+        }
+        let (mut socket, _) = accept_request(&listener);
+        socket
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\na")
+            .unwrap();
+        e.release_output();
+        assert!(reply.recv_timeout(Duration::from_secs(2)).unwrap().is_err());
+        assert_disconnected(socket);
+        assert!(e.snapshot().last_error.is_none());
+
+        let reply = start();
+        let (mut socket, _) = accept_request(&listener);
+        socket.write_all(b"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-9/10\r\nContent-Length: 10\r\n\r\na").unwrap();
+        let before = std::time::Instant::now();
+        e.shutdown();
+        assert!(before.elapsed() < Duration::from_secs(2));
+        assert!(reply.recv().unwrap().is_err());
+        assert_disconnected(socket);
+    }
+
+    #[test]
+    fn live_drop_interrupts_decoder_waiting_for_second_range() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let token = cancelled.clone();
+        let opener = std::thread::spawn(move || {
+            let spec = AudioSourceSpec::http(&base, "offline", "wav");
+            Decoder::open(source::open_cancellable(&spec, &token).unwrap(), None).unwrap()
+        });
+        let (mut first, _) = accept_request(&listener);
+        let mut wav = crate::decoder::test_wav(200_000, 8000);
+        let total = wav.byte_len().unwrap();
+        let size = 256 * 1024;
+        write!(first, "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-{}/{total}\r\nContent-Length: {size}\r\n\r\n", size - 1).unwrap();
+        std::io::copy(&mut wav.by_ref().take(size), &mut first).unwrap();
+        drop(first);
+        let decoder = opener.join().unwrap();
+        let e = AudioEngine::new().unwrap();
+        let ring = Arc::new(SampleRing::new(2, RING_FRAMES));
+        *lock(&e.shared.transport) = Transport {
+            track: Some(decoder.info()),
+            ring: Some(ring.clone()),
+            decoding: true,
+            playing: true,
+            seek: Some(19.0),
+            ..Default::default()
+        };
+        let decode =
+            spawn_decode(decoder, ring.clone(), e.shared.clone(), cancelled.clone()).unwrap();
+        let live = Live {
+            cancelled,
+            ring,
+            decode: Some(decode),
+            renderer: None,
+        };
+        let (mut second, request) = accept_request(&listener);
+        assert!(request.contains(&format!("Range: bytes={size}-{}", total - 1)));
+        write!(second, "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {size}-{}/{total}\r\nContent-Length: {}\r\n\r\na", total - 1, total - size).unwrap();
+        let before = std::time::Instant::now();
+        drop(live);
+        assert!(before.elapsed() < Duration::from_secs(2));
+        assert_disconnected(second);
+        assert!(e.snapshot().last_error.is_none());
+    }
 
     /// 引擎在没有音频设备的环境（CI）里也应该能构造出来——
     /// 真正的设备交互发生在 load 阶段，构造本身不该触碰硬件。
@@ -1054,7 +1121,7 @@ mod tests {
         let fast = drain_batches(&src, 2.0, 32);
         let slow = drain_batches(&src, 0.5, 32);
         let expect_fast = (frames as f64 / 2.0).round() as i64;
-        let expect_slow = (frames as f64 / 2.0).round() as i64 * 2;
+        let expect_slow = (frames as f64 / 0.5).round() as i64;
         assert!(
             (fast.len() as i64 / CHANNELS as i64 - expect_fast).abs() <= 1,
             "rate=2 帧数 {} 应约为 {}",
@@ -1127,5 +1194,263 @@ mod tests {
         e.set_rate(f64::INFINITY);
         sleep(Duration::from_millis(60));
         assert_eq!(e.snapshot().rate, 1.0, "Inf 应回落到原速");
+    }
+
+    fn wav_worker(frames: u32, rate: f64) -> (AudioEngine, Live) {
+        let e = AudioEngine::new().unwrap();
+        e.shared.rate_bits.store(rate.to_bits(), Ordering::Relaxed);
+        let d = Decoder::open(crate::decoder::test_wav(frames, 8000), None).unwrap();
+        let ring = Arc::new(SampleRing::new(2, RING_FRAMES));
+        *lock(&e.shared.transport) = Transport {
+            track: Some(d.info()),
+            ring: Some(ring.clone()),
+            decoding: true,
+            playing: true,
+            ..Default::default()
+        };
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let decode =
+            Some(spawn_decode(d, ring.clone(), e.shared.clone(), cancelled.clone()).unwrap());
+        (
+            e,
+            Live {
+                cancelled,
+                ring,
+                decode,
+                renderer: None,
+            },
+        )
+    }
+
+    fn wait_until(mut predicate: impl FnMut() -> bool) {
+        let start = std::time::Instant::now();
+        while !predicate() {
+            assert!(start.elapsed() < Duration::from_secs(3), "worker timeout");
+            sleep(Duration::from_millis(2));
+        }
+    }
+
+    #[test]
+    fn playback_clock_tracks_source_time_across_packets_rate_and_padding() {
+        // Go through the real decoder, batches, EOF tail, queue and snapshot.
+        // At fixed device frequency N source frames last N/rate output frames.
+        for rate in [MIN_RATE, 0.5, 0.75, 1.0, 1.5, 2.0, MAX_RATE] {
+            let (e, live) = wav_worker(4800, rate);
+            wait_until(|| !e.snapshot().decoding);
+            let s = e.snapshot();
+            assert_eq!(s.last_error, None);
+            assert_eq!(s.buffered_frames as f64, 4800.0 / rate);
+            assert_eq!(s.position_sec, 0.0);
+            assert_eq!(s.duration_sec, Some(0.6));
+            let mut pending = FrameRuns::default();
+            let mut block = [0.; 254];
+            let mut sent = 0usize;
+            let mut device_frames = 0usize;
+            let mut padding = 0;
+            while !e.snapshot().ended {
+                let got =
+                    lock(&e.shared.transport).render(&live.ring, &mut pending, padding, &mut block);
+                let played = sent.min(device_frames.saturating_sub(padding));
+                device_frames += block.len() / CHANNELS;
+                let expected = played as f64 * rate / 8000.0;
+                let s = e.snapshot();
+                assert!(
+                    (s.position_sec - expected).abs() < 1e-10,
+                    "rate={rate} sent={sent}"
+                );
+                if got == 0 {
+                    assert!(s.ended || padding > 0);
+                    padding = 0;
+                } else {
+                    sent += got;
+                    padding = 23;
+                    assert!(!s.ended);
+                }
+                assert!(sent <= 19200);
+            }
+            assert_eq!(sent, s.buffered_frames);
+            assert_eq!(e.snapshot().position_sec, 0.6);
+            assert_eq!(e.snapshot().underruns, 0);
+            drop(live);
+        }
+    }
+
+    #[test]
+    fn mixed_rates_silence_pause_and_eof_do_not_reprice_pending_audio() {
+        let ring = SampleRing::new(2, 16);
+        let mut t = Transport {
+            playing: true,
+            decoding: true,
+            ..Default::default()
+        };
+        let mut pending = FrameRuns::default();
+        let mut block = [7.; 8];
+        t.render(&ring, &mut pending, 0, &mut block);
+        assert_eq!(block, [0.; 8]);
+        ring.push_at_rate(&[1.; 6], 0.5);
+        ring.push_at_rate(&[2.; 6], 2.);
+        t.render(&ring, &mut pending, 2, &mut block);
+        assert_eq!(t.position_frames, 0.);
+        assert_eq!(block, [1., 1., 1., 1., 1., 1., 2., 2.]);
+        t.playing = false;
+        t.render(&ring, &mut pending, 2, &mut block);
+        assert_eq!(t.position_frames, 1.);
+        assert_eq!(ring.available_frames(), 2);
+        t.render(&ring, &mut pending, 0, &mut block);
+        assert_eq!(t.position_frames, 3.5);
+        t.playing = true;
+        t.decoding = false;
+        t.render(&ring, &mut pending, 1, &mut block);
+        assert_eq!(t.position_frames, 3.5);
+        t.render(&ring, &mut pending, 3, &mut block);
+        assert_eq!(t.position_frames, 5.5);
+        assert!(!t.ended);
+        t.render(&ring, &mut pending, 4, &mut block);
+        assert_eq!(t.position_frames, 7.5);
+        assert!(t.ended);
+    }
+
+    #[test]
+    fn seek_clears_full_queue_and_discards_old_decode_batch() {
+        let (e, live) = wav_worker(32_000, MIN_RATE);
+        wait_until(|| live.ring.available_frames() == RING_FRAMES);
+        e.pause();
+        e.seek(0.125);
+        e.seek(3.5);
+        wait_until(|| e.snapshot().position_sec == 3.5);
+        assert_eq!(live.ring.available_frames(), 0);
+        // This test attaches the decoder directly without a WASAPI device.
+        lock(&e.shared.transport).playing = true;
+        wait_until(|| !e.snapshot().decoding);
+        assert_eq!(live.ring.available_frames(), 16_000);
+        let mut first = [0.; 2];
+        assert_eq!(live.ring.pop_into(&mut first), 1);
+        assert_eq!(first, [28_000. / 32768.; 2]);
+        e.seek(f64::NAN);
+        e.seek(f64::MAX);
+        wait_until(|| e.snapshot().position_sec == 4.);
+        assert_eq!(live.ring.available_frames(), 0);
+        let ring = live.ring.clone();
+        drop(live);
+        assert!(ring.is_closed());
+    }
+
+    #[test]
+    fn concurrent_commands_shutdown_and_last_clone_join_cleanly() {
+        let e = AudioEngine::new().unwrap();
+        let mut workers = vec![];
+        for n in 0..4 {
+            let handle = e.clone();
+            workers.push(std::thread::spawn(move || {
+                for i in 0..40 {
+                    if i % 10 == 0 {
+                        handle.load_async(
+                            AudioSourceSpec::file("D:/definitely/not/here/nope.mp3"),
+                            true,
+                        );
+                    }
+                    handle.set_volume(if n == 0 { f32::NAN } else { 0.25 });
+                    handle.set_rate(0.5 + n as f64);
+                    handle.seek(i as f64);
+                    handle.pause();
+                    handle.play();
+                    handle.release_output();
+                    assert!(handle.snapshot().volume.is_finite());
+                }
+            }));
+        }
+        for worker in workers {
+            worker.join().unwrap();
+        }
+        e.release_output();
+        e.set_volume(0.625);
+        wait_until(|| e.snapshot().volume == 0.625);
+        let s = e.snapshot();
+        assert!(!s.playing && !s.ended && !s.decoding && s.track.is_none());
+        assert_eq!(s.last_error, None);
+        let clone = e.clone();
+        let worker = std::thread::spawn(move || clone.shutdown());
+        e.shutdown();
+        worker.join().unwrap();
+        assert!(lock(&e.controller.join).is_none());
+        assert!(e
+            .load_blocking(AudioSourceSpec::file("unused"), false)
+            .is_err());
+
+        let e = AudioEngine::new().unwrap();
+        let weak = Arc::downgrade(&e.shared);
+        let clone = e.clone();
+        drop(e);
+        clone.set_volume(0.75);
+        wait_until(|| clone.snapshot().volume == 0.75);
+        drop(clone);
+        assert!(weak.upgrade().is_none());
+    }
+
+    #[test]
+    fn poisoned_transport_and_settings_do_not_kill_control_loop() {
+        let e = AudioEngine::new().unwrap();
+        let _ = std::panic::catch_unwind(|| {
+            let _t = lock(&e.shared.transport);
+            let _eq = lock(&e.shared.eq);
+            panic!("poison");
+        });
+        e.set_eq(EqSettings {
+            enabled: true,
+            gains_db: [f64::INFINITY; 10],
+        });
+        e.set_volume(0.5);
+        wait_until(|| e.snapshot().volume == 0.5);
+        assert!(e.eq_settings().enabled);
+        assert_eq!(e.eq_settings().gains_db, [0.; 10]);
+    }
+
+    #[test]
+    fn exact_half_speed_includes_last_frame_and_single_frame_sources() {
+        for frames in [1, 400] {
+            let (e, live) = wav_worker(frames, 0.5);
+            wait_until(|| !e.snapshot().decoding);
+            let n = frames as usize * 2;
+            assert_eq!(live.ring.available_frames(), n);
+            let mut block = vec![0.; n * CHANNELS];
+            assert_eq!(live.ring.pop_into(&mut block), n);
+            assert_eq!(block[n * 2 - 1], (frames - 1) as f32 / 32768.);
+        }
+    }
+
+    #[test]
+    fn failed_restart_does_not_terminate_decoder_or_claim_playback() {
+        let (e, mut live) = wav_worker(4800, 1.0);
+        wait_until(|| !e.snapshot().decoding);
+        let bad = OutputConfig {
+            channels: 0,
+            ..Default::default()
+        };
+        restart_output(&e.shared, &mut live, &bad);
+        assert!(!e.snapshot().playing);
+        assert!(e.snapshot().last_error.is_some());
+        assert!(!live.decode.as_ref().unwrap().is_finished());
+        e.seek(0.25);
+        wait_until(|| e.snapshot().position_sec == 0.25);
+        assert!(e.snapshot().last_error.is_some());
+        let mut slot = Some(live);
+        teardown(&mut slot, &e.shared);
+        let snap = e.snapshot();
+        assert!(snap.track.is_none() && snap.last_error.is_none());
+        assert_eq!(snap.position_sec, 0.);
+    }
+
+    #[test]
+    fn release_and_replacement_cancel_pending_source_reads() {
+        let e = AudioEngine::new().unwrap();
+        let missing = AudioSourceSpec::file("D:/definitely/not/here/nope.mp3");
+        e.load_async(missing.clone(), false);
+        let old = lock(&e.controller.load_cancel).clone().unwrap();
+        e.load_async(missing, false);
+        let new = lock(&e.controller.load_cancel).clone().unwrap();
+        assert!(source::check_cancelled(&old).is_err());
+        assert!(source::check_cancelled(&new).is_ok());
+        e.release_output();
+        assert!(source::check_cancelled(&new).is_err());
     }
 }

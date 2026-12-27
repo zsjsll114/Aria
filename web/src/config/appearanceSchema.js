@@ -1,7 +1,7 @@
 /* ============================================================
  * config/appearanceSchema.js — 外观与模式「视觉工坊」声明式 Schema（唯一事实源）
  *
- * 17 种活跃视觉模式按 4 大家族分组（经典歌词 / 空间粒子 / 动态分镜 / 版画建筑），
+ * 内置视觉模式按 4 大家族分组（经典歌词 / 空间粒子 / 动态分镜 / 版画建筑），
  * 每个模式的控件明确分层：
  * - core:     核心模式参数（默认展开）
  * - advanced: 进阶调校与后期处理（折叠收纳，零改动保留完整 data-var）
@@ -57,7 +57,13 @@ const _DATA = {
         "vitrail",
         "tempera",
         "sumi",
-        "hakoniwa"
+        "hakoniwa",
+        "voxelium",
+        "weave",
+        "shadowplay",
+        "linebreak",
+        "echomap",
+        "mist"
       ]
     }
   ],
@@ -191,12 +197,60 @@ const _DATA = {
       "descEn": "Meshing Swiss horology gears & 3D split-flap deck"
     },
     {
+      "id": "weave",
+      "label": "织声 · Weave",
+      "labelEn": "Weave",
+      "family": "editorial",
+      "desc": "逐字点亮针织歌词，织出歌中的风景",
+      "descEn": "Knitted lyrics reveal a landscape with each syllable"
+    },
+    {
+      "id": "shadowplay",
+      "label": "走马影 · Shadowplay",
+      "labelEn": "Shadowplay",
+      "family": "editorial",
+      "desc": "七幕皮影随歌词换景，短句不催切",
+      "descEn": "Seven shadow-puppet sets unfold with the lyrics without cutting on every short line"
+    },
+    {
+      "id": "linebreak",
+      "label": "折行 · Linebreak",
+      "labelEn": "Linebreak",
+      "family": "editorial",
+      "desc": "歌词依句意折行，纸上风景随乐段切换",
+      "descEn": "Lyrics wrap by phrase as paper scenes change with the music"
+    },
+    {
+      "id": "echomap",
+      "label": "回声地图 · Echo Map",
+      "labelEn": "Echo Map",
+      "family": "editorial",
+      "desc": "沿等高线读歌词，重唱时回到同一处地标",
+      "descEn": "Follow lyrics across contour lines and revisit landmarks on a refrain"
+    },
+    {
+      "id": "mist",
+      "label": "雾窗 · Mist",
+      "labelEn": "Mist",
+      "family": "editorial",
+      "desc": "歌词随歌声写在起雾的车窗上",
+      "descEn": "Lyrics handwritten on a misty train window in time with the music"
+    },
+    {
       "id": "hakoniwa",
       "label": "箱庭 · Hakoniwa",
       "labelEn": "Hakoniwa Diorama",
       "family": "editorial",
-      "desc": "晴日花房 / 雨夜旧站 / 午夜月台 / 街角杂货四套 3D 精工微缩手办世界",
-      "descEn": "Four detailed 3D procedural diorama worlds with diegetic signs"
+      "desc": "从花房、灯塔、天文台到船坞与深夜街景的十套 3D 微缩世界",
+      "descEn": "Ten detailed 3D procedural diorama worlds, from greenhouses and lighthouses to observatories and night streets"
+    },
+    {
+      "id": "voxelium",
+      "label": "方庭 · Voxelium",
+      "labelEn": "Voxelium Terrarium",
+      "family": "editorial",
+      "desc": "Minecraft 全维度 15 套微缩玻璃生态龛 × 原版结构光影 × 情绪天气转场",
+      "descEn": "15 Minecraft multi-dimension chunk glass terrariums with authentic structures, shaders, and emotion-driven weather transitions"
     }
   ],
   "TIER_META": {
@@ -248,6 +302,74 @@ const _DATA = {
           "valSpan": {
             "var": "blurLevel",
             "text": "2"
+          }
+        },
+        {
+          "label": "行间距",
+          "controls": [
+            {
+              "kind": "slider",
+              "var": "lyricLineGap",
+              "min": "0",
+              "max": "36",
+              "step": "1",
+              "value": "12"
+            }
+          ],
+          "valSpan": {
+            "var": "lyricLineGap",
+            "text": "12px"
+          }
+        },
+        {
+          "label": "层叠牵动延迟",
+          "controls": [
+            {
+              "kind": "slider",
+              "var": "lyricStaggerMs",
+              "min": "0",
+              "max": "120",
+              "step": "2",
+              "value": "48"
+            }
+          ],
+          "valSpan": {
+            "var": "lyricStaggerMs",
+            "text": "48ms"
+          }
+        },
+        {
+          "label": "跟随收拢速度",
+          "controls": [
+            {
+              "kind": "slider",
+              "var": "lyricSpringSpeed",
+              "min": "4",
+              "max": "16",
+              "step": "0.2",
+              "value": "9.2"
+            }
+          ],
+          "valSpan": {
+            "var": "lyricSpringSpeed",
+            "text": "9.2"
+          }
+        },
+        {
+          "label": "焦点行纵向位置",
+          "controls": [
+            {
+              "kind": "slider",
+              "var": "lyricFocusPos",
+              "min": "15",
+              "max": "60",
+              "step": "1",
+              "value": "28"
+            }
+          ],
+          "valSpan": {
+            "var": "lyricFocusPos",
+            "text": "28%"
           }
         },
         {
@@ -518,6 +640,74 @@ const _DATA = {
           "valSpan": {
             "var": "blurLevel",
             "text": "2"
+          }
+        },
+        {
+          "label": "行间距",
+          "controls": [
+            {
+              "kind": "slider",
+              "var": "lyricLineGap",
+              "min": "0",
+              "max": "36",
+              "step": "1",
+              "value": "12"
+            }
+          ],
+          "valSpan": {
+            "var": "lyricLineGap",
+            "text": "12px"
+          }
+        },
+        {
+          "label": "层叠牵动延迟",
+          "controls": [
+            {
+              "kind": "slider",
+              "var": "lyricStaggerMs",
+              "min": "0",
+              "max": "120",
+              "step": "2",
+              "value": "48"
+            }
+          ],
+          "valSpan": {
+            "var": "lyricStaggerMs",
+            "text": "48ms"
+          }
+        },
+        {
+          "label": "跟随收拢速度",
+          "controls": [
+            {
+              "kind": "slider",
+              "var": "lyricSpringSpeed",
+              "min": "4",
+              "max": "16",
+              "step": "0.2",
+              "value": "9.2"
+            }
+          ],
+          "valSpan": {
+            "var": "lyricSpringSpeed",
+            "text": "9.2"
+          }
+        },
+        {
+          "label": "焦点行纵向位置",
+          "controls": [
+            {
+              "kind": "slider",
+              "var": "lyricFocusPos",
+              "min": "15",
+              "max": "60",
+              "step": "1",
+              "value": "28"
+            }
+          ],
+          "valSpan": {
+            "var": "lyricFocusPos",
+            "text": "28%"
           }
         },
         {
@@ -4170,6 +4360,279 @@ const _DATA = {
         }
       ]
     },
+    "shadowplay": {
+      "core": [
+        {
+          "label": "字体大小",
+          "controls": [
+            { "kind": "slider", "var": "fontSize", "min": "0.7", "max": "1.5", "step": "0.05", "value": "1.0" }
+          ],
+          "valSpan": { "var": "fontSize", "text": "1.00x" }
+        }
+      ],
+      "advanced": [
+        {
+          "label": "显示翻译",
+          "controls": [{ "kind": "toggle", "var": "showTranslation", "active": true }]
+        },
+        {
+          "label": "显示罗马音",
+          "controls": [{ "kind": "toggle", "var": "showRomaji", "active": true }]
+        }
+      ],
+      "override": [
+        {
+          "label": "字体",
+          "controls": [{
+            "kind": "dropdown", "var": "fontFamily",
+            "cls": "setting-dropdown appearance-font-dropdown",
+            "triggerText": "",
+            "options": [
+              { "value": "inherit", "text": "系统默认", "selected": true },
+              { "value": "'Noto Serif SC', serif", "text": "思源宋体" },
+              { "value": "'Noto Sans SC', sans-serif", "text": "思源黑体" },
+              { "value": "'Microsoft YaHei', sans-serif", "text": "微软雅黑" },
+              { "value": "'PingFang SC', sans-serif", "text": "苹方" }
+            ]
+          }]
+        }
+      ]
+    },
+    "linebreak": {
+      "core": [
+        {
+          "label": "字体大小",
+          "controls": [
+            { "kind": "slider", "var": "fontSize", "min": "0.7", "max": "1.5", "step": "0.05", "value": "1.0" }
+          ],
+          "valSpan": { "var": "fontSize", "text": "1.00x" }
+        }
+      ],
+      "advanced": [
+        {
+          "label": "显示翻译",
+          "controls": [{ "kind": "toggle", "var": "showTranslation", "active": true }]
+        },
+        {
+          "label": "显示罗马音",
+          "controls": [{ "kind": "toggle", "var": "showRomaji", "active": true }]
+        }
+      ],
+      "override": [
+        {
+          "label": "字体",
+          "controls": [{
+            "kind": "dropdown", "var": "fontFamily",
+            "cls": "setting-dropdown appearance-font-dropdown",
+            "triggerText": "",
+            "options": [
+              { "value": "inherit", "text": "系统默认", "selected": true },
+              { "value": "'Noto Serif SC', serif", "text": "思源宋体" },
+              { "value": "'Noto Sans SC', sans-serif", "text": "思源黑体" },
+              { "value": "'Microsoft YaHei', sans-serif", "text": "微软雅黑" },
+              { "value": "'PingFang SC', sans-serif", "text": "苹方" }
+            ]
+          }]
+        }
+      ]
+    },
+    "echomap": {
+      "core": [
+        {
+          "label": "地图纸色",
+          "controls": [{
+            "kind": "segment", "cls": "setting-btn-group",
+            "buttons": [
+              { "var": "echoMapPaper", "val": "auto", "text": "自动", "active": true },
+              { "var": "echoMapPaper", "val": "atlas", "text": "山岚" },
+              { "var": "echoMapPaper", "val": "blue", "text": "蓝晒" },
+              { "var": "echoMapPaper", "val": "ochre", "text": "赭石" }
+            ]
+          }]
+        },
+        {
+          "label": "字体大小",
+          "controls": [
+            { "kind": "slider", "var": "fontSize", "min": "0.7", "max": "1.5", "step": "0.05", "value": "1.0" }
+          ],
+          "valSpan": { "var": "fontSize", "text": "1.00x" }
+        },
+        {
+          "label": "沿途漫游",
+          "controls": [{ "kind": "toggle", "var": "echoMapTour", "active": true }]
+        }
+      ],
+      "advanced": [
+        {
+          "label": "地标注记",
+          "controls": [{ "kind": "toggle", "var": "echoMapLabels", "active": true }]
+        },
+        {
+          "label": "等高线浓度",
+          "controls": [{ "kind": "slider", "var": "echoMapRelief", "min": "0", "max": "1.5", "step": "0.05", "value": "1" }],
+          "valSpan": { "var": "echoMapRelief", "text": "1" }
+        },
+        {
+          "label": "显示翻译",
+          "controls": [{ "kind": "toggle", "var": "showTranslation", "active": true }]
+        },
+        {
+          "label": "显示罗马音",
+          "controls": [{ "kind": "toggle", "var": "showRomaji", "active": true }]
+        }
+      ],
+      "override": [
+        {
+          "label": "字体",
+          "controls": [{
+            "kind": "dropdown", "var": "fontFamily",
+            "cls": "setting-dropdown appearance-font-dropdown",
+            "triggerText": "",
+            "options": [
+              { "value": "inherit", "text": "系统默认", "selected": true },
+              { "value": "'Noto Serif SC', serif", "text": "思源宋体" },
+              { "value": "'Noto Sans SC', sans-serif", "text": "思源黑体" },
+              { "value": "'Microsoft YaHei', sans-serif", "text": "微软雅黑" },
+              { "value": "'PingFang SC', sans-serif", "text": "苹方" }
+            ]
+          }]
+        }
+      ]
+    },
+    "mist": {
+      "core": [
+        {
+          "label": "窗外景色",
+          "controls": [{
+            "kind": "segment", "cls": "setting-btn-group",
+            "buttons": [
+              { "var": "mistScene", "val": "city", "text": "雨夜街灯", "active": true },
+              { "var": "mistScene", "val": "lake", "text": "晨雾湖畔" },
+              { "var": "mistScene", "val": "bay", "text": "暮色海湾" }
+            ]
+          }]
+        },
+        {
+          "label": "字体大小",
+          "controls": [
+            { "kind": "slider", "var": "fontSize", "min": "0.7", "max": "1.5", "step": "0.05", "value": "1.0" }
+          ],
+          "valSpan": { "var": "fontSize", "text": "1.00x" }
+        },
+        {
+          "label": "窗外移动",
+          "controls": [{ "kind": "toggle", "var": "mistTravel", "active": true }]
+        },
+        {
+          "label": "玻璃水珠",
+          "controls": [{ "kind": "toggle", "var": "mistDrops", "active": true }]
+        }
+      ],
+      "advanced": [
+        {
+          "label": "雨量",
+          "controls": [{ "kind": "slider", "var": "mistRain", "min": "0", "max": "1.5", "step": "0.05", "value": "1" }],
+          "valSpan": { "var": "mistRain", "text": "1" }
+        },
+        {
+          "label": "显示翻译",
+          "controls": [{ "kind": "toggle", "var": "showTranslation", "active": true }]
+        },
+        {
+          "label": "显示罗马音",
+          "controls": [{ "kind": "toggle", "var": "showRomaji", "active": true }]
+        }
+      ],
+      "override": [
+        {
+          "label": "字体",
+          "controls": [
+            {
+              "kind": "dropdown",
+              "var": "fontFamily",
+              "cls": "setting-dropdown appearance-font-dropdown",
+              "triggerText": "",
+              "options": [
+                { "value": "inherit", "text": "系统默认", "selected": true },
+                { "value": "'Noto Serif SC', serif", "text": "思源宋体" },
+                { "value": "'Noto Sans SC', sans-serif", "text": "思源黑体" },
+                { "value": "'Microsoft YaHei', sans-serif", "text": "微软雅黑" },
+                { "value": "'PingFang SC', sans-serif", "text": "苹方" }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "weave": {
+      "core": [
+        {
+          "label": "丝线材质",
+          "controls": [{
+            "kind": "segment", "cls": "setting-btn-group weave-materials",
+            "buttons": [
+              { "var": "weaveMaterial", "val": "silk", "text": "原色棉麻", "active": true },
+              { "var": "weaveMaterial", "val": "velvet", "text": "暗红天鹅绒" },
+              { "var": "weaveMaterial", "val": "gold", "text": "鎏金丝" },
+              { "var": "weaveMaterial", "val": "gauze", "text": "轻纱" },
+              { "var": "weaveMaterial", "val": "aurora", "text": "极光纤维" },
+              { "var": "weaveMaterial", "val": "carbon", "text": "碳纤维" }
+            ]
+          }]
+        },
+        {
+          "label": "字体大小",
+          "controls": [
+            { "kind": "slider", "var": "fontSize", "min": "0.7", "max": "1.5", "step": "0.05", "value": "1.0" }
+          ],
+          "valSpan": { "var": "fontSize", "text": "1.00x" }
+        },
+        {
+          "label": "歌词织景",
+          "controls": [{ "kind": "toggle", "var": "weaveScene", "active": true }]
+        },
+        {
+          "label": "织带宽度",
+          "controls": [{ "kind": "slider", "var": "weaveWidth", "min": "0.65", "max": "1.6", "step": "0.05", "value": "1" }],
+          "valSpan": { "var": "weaveWidth", "text": "1" }
+        }
+      ],
+      "advanced": [
+        {
+          "label": "起伏幅度",
+          "controls": [{ "kind": "slider", "var": "weaveMotion", "min": "0", "max": "1.5", "step": "0.05", "value": "1" }],
+          "valSpan": { "var": "weaveMotion", "text": "1" }
+        },
+        {
+          "label": "显示翻译",
+          "controls": [{ "kind": "toggle", "var": "showTranslation", "active": true }]
+        },
+        {
+          "label": "显示罗马音",
+          "controls": [{ "kind": "toggle", "var": "showRomaji", "active": true }]
+        }
+      ],
+      "override": [
+        {
+          "label": "字体",
+          "controls": [
+            {
+              "kind": "dropdown",
+              "var": "fontFamily",
+              "cls": "setting-dropdown appearance-font-dropdown",
+              "triggerText": "",
+              "options": [
+                { "value": "inherit", "text": "系统默认", "selected": true },
+                { "value": "'Noto Serif SC', serif", "text": "思源宋体" },
+                { "value": "'Noto Sans SC', sans-serif", "text": "思源黑体" },
+                { "value": "'Microsoft YaHei', sans-serif", "text": "微软雅黑" },
+                { "value": "'PingFang SC', sans-serif", "text": "苹方" }
+              ]
+            }
+          ]
+        }
+      ]
+    },
     "hakoniwa": {
       "core": [
         {
@@ -4185,7 +4648,13 @@ const _DATA = {
                 { "value": "greenhouse", "text": "晴日花房" },
                 { "value": "nightstop", "text": "雨夜旧站" },
                 { "value": "subway", "text": "午夜月台" },
-                { "value": "corner", "text": "街角杂货" }
+                { "value": "corner", "text": "街角杂货" },
+                { "value": "lighthouse", "text": "海崖灯塔" },
+                { "value": "cablecar", "text": "雪山缆车站" },
+                { "value": "waterclock", "text": "石窟水钟" },
+                { "value": "nightmart", "text": "凌晨便利店" },
+                { "value": "slipway", "text": "退潮船坞" },
+                { "value": "observatory", "text": "岩坡天文台" }
               ]
             }
           ]
@@ -4227,9 +4696,9 @@ const _DATA = {
               "kind": "segment",
               "cls": "setting-btn-group",
               "buttons": [
-                { "text": "左上留白", "var": "hakoniwaLyricPos", "val": "top-left", "active": true },
-                { "text": "上方居中", "var": "hakoniwaLyricPos", "val": "top-center" },
-                { "text": "极简字幕", "var": "hakoniwaLyricPos", "val": "minimal" }
+                { "text": "左侧滚动", "var": "hakoniwaLyricPos", "val": "top-left", "active": true },
+                { "text": "电影字幕", "var": "hakoniwaLyricPos", "val": "minimal" },
+                { "text": "上方居中", "var": "hakoniwaLyricPos", "val": "top-center" }
               ]
             }
           ]
@@ -4259,6 +4728,188 @@ const _DATA = {
         {
           "label": "招牌联动歌名",
           "controls": [{ "kind": "toggle", "var": "hakoniwaDiegetic", "active": true }]
+        },
+        {
+          "label": "情感词发光强度",
+          "controls": [
+            { "kind": "slider", "var": "emotionGlow", "min": "0", "max": "30", "step": "1", "value": "10" }
+          ],
+          "valSpan": { "var": "emotionGlow", "text": "10px" }
+        },
+        {
+          "label": "显示翻译",
+          "controls": [{ "kind": "toggle", "var": "showTranslation", "active": true }]
+        },
+        {
+          "label": "显示罗马音",
+          "controls": [{ "kind": "toggle", "var": "showRomaji", "active": true }]
+        }
+      ],
+      "override": [
+        {
+          "label": "字体",
+          "controls": [
+            {
+              "kind": "dropdown",
+              "var": "fontFamily",
+              "cls": "setting-dropdown appearance-font-dropdown",
+              "triggerText": "",
+              "options": [
+                { "value": "inherit", "text": "系统默认", "selected": true },
+                { "value": "'Noto Serif SC', serif", "text": "思源宋体" },
+                { "value": "'Noto Sans SC', sans-serif", "text": "思源黑体" },
+                { "value": "'Microsoft YaHei', sans-serif", "text": "微软雅黑" },
+                { "value": "'PingFang SC', sans-serif", "text": "苹方" }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "voxelium": {
+      "core": [
+        {
+          "label": "微缩生态龛",
+          "controls": [
+            {
+              "kind": "dropdown",
+              "var": "voxeliumScene",
+              "cls": "setting-dropdown",
+              "triggerText": "智能匹配",
+              "options": [
+                { "value": "auto", "text": "智能匹配", "selected": true },
+                { "value": "cottage", "text": "暮色木屋" },
+                { "value": "mineshaft", "text": "深渊矿井" },
+                { "value": "geode", "text": "紫晶秘窟" },
+                { "value": "coop", "text": "田园鸡舍" },
+                { "value": "village", "text": "晴日村落" },
+                { "value": "forest", "text": "桦林秘径" },
+                { "value": "valley", "text": "雪松樱谷" },
+                { "value": "river", "text": "石桥溪渡" },
+                { "value": "nether_portal", "text": "地狱传送门" },
+                { "value": "end_portal", "text": "末地传送门房间" },
+                { "value": "end_island", "text": "末地主岛" },
+                { "value": "end_city", "text": "末地城与末地船" },
+                { "value": "bastion", "text": "猪灵堡垒" },
+                { "value": "stronghold", "text": "末地要塞" },
+                { "value": "ghost_forest", "text": "幽魂森林" }
+              ]
+            }
+          ]
+        },
+        {
+          "label": "装帧形态",
+          "controls": [
+            {
+              "kind": "segment",
+              "cls": "setting-btn-group",
+              "buttons": [
+                { "text": "玻璃生态龛", "var": "voxeliumFrame", "val": "glass", "active": true },
+                { "text": "悬浮区块", "var": "voxeliumFrame", "val": "floating" },
+                { "text": "开放展台", "var": "voxeliumFrame", "val": "open" }
+              ]
+            }
+          ]
+        },
+        {
+          "label": "天气氛围",
+          "controls": [
+            {
+              "kind": "dropdown",
+              "var": "voxeliumWeather",
+              "cls": "setting-dropdown",
+              "triggerText": "随情绪自动",
+              "options": [
+                { "value": "auto", "text": "随情绪自动", "selected": true },
+                { "value": "clear", "text": "晴朗微光" },
+                { "value": "rain", "text": "斜落细雨" },
+                { "value": "snow", "text": "像素轻雪" },
+                { "value": "fireflies", "text": "萤火星尘" },
+                { "value": "embers", "text": "暖橙火星" }
+              ]
+            }
+          ]
+        },
+        {
+          "label": "昼夜光影",
+          "controls": [
+            {
+              "kind": "dropdown",
+              "var": "voxeliumLighting",
+              "cls": "setting-dropdown",
+              "triggerText": "随场景自动",
+              "options": [
+                { "value": "auto", "text": "随场景自动", "selected": true },
+                { "value": "day", "text": "晴朗午后" },
+                { "value": "sunset", "text": "黄金暮色" },
+                { "value": "night", "text": "静谧月夜" },
+                { "value": "underground", "text": "地下暗房" },
+                { "value": "nether", "text": "下界熔焰" },
+                { "value": "end", "text": "终末星渊" }
+              ]
+            }
+          ]
+        },
+        {
+          "label": "歌词位置",
+          "controls": [
+            {
+              "kind": "segment",
+              "cls": "setting-btn-group",
+              "buttons": [
+                { "text": "左侧滚动", "var": "voxeliumLyricPos", "val": "top-left", "active": true },
+                { "text": "电影字幕", "var": "voxeliumLyricPos", "val": "minimal" },
+                { "text": "上方居中", "var": "voxeliumLyricPos", "val": "top-center" }
+              ]
+            }
+          ]
+        },
+        {
+          "label": "字体大小",
+          "controls": [
+            { "kind": "slider", "var": "fontSize", "min": "0.7", "max": "1.5", "step": "0.05", "value": "1.0" }
+          ],
+          "valSpan": { "var": "fontSize", "text": "1.00x" }
+        }
+      ],
+      "advanced": [
+        {
+          "label": "曲中随情绪切景",
+          "controls": [{ "kind": "toggle", "var": "voxeliumEmotionSwitch", "active": true }]
+        },
+        {
+          "label": "切景过场动画",
+          "controls": [
+            {
+              "kind": "segment",
+              "cls": "setting-btn-group",
+              "buttons": [
+                { "text": "落龛升降", "var": "voxeliumTransition", "val": "lift", "active": true },
+                { "text": "星尘交融", "var": "voxeliumTransition", "val": "dissolve" },
+                { "text": "瞬间硬切", "var": "voxeliumTransition", "val": "cut" }
+              ]
+            }
+          ]
+        },
+        {
+          "label": "运镜模式",
+          "controls": [
+            {
+              "kind": "dropdown",
+              "var": "voxeliumCamera",
+              "cls": "setting-dropdown",
+              "triggerText": "随乐叙事",
+              "options": [
+                { "value": "narrative", "text": "随乐叙事", "selected": true },
+                { "value": "orbit", "text": "经典环绕" },
+                { "value": "static", "text": "固定手办视角" }
+              ]
+            }
+          ]
+        },
+        {
+          "label": "底座铭牌联动歌名",
+          "controls": [{ "kind": "toggle", "var": "voxeliumDiegetic", "active": true }]
         },
         {
           "label": "情感词发光强度",

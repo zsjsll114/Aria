@@ -337,33 +337,34 @@ batchAnalyzePlaylist();
                 if (!overlay || !bodyEl) return;
                 
                 const isOk = Boolean(result && result.ok);
+                const statusColor = isOk ? 'var(--aria-success, #22c55e)' : 'var(--aria-danger, #ef4444)';
                 if (titleEl) {
                     /* 状态图标内联 SVG（项目约定：UI 不用 unicode 符号字符） */
                     const icon = isOk
                         ? '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1.5px"><polyline points="20 6 9 17 4 12"/></svg>'
                         : '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" style="vertical-align:-1.5px"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
                     titleEl.innerHTML = isOk
-                        ? `<span style="color:#4ade80;">${icon} 连通性测试成功</span>`
-                        : `<span style="color:#f87171;">${icon} 连通性测试失败</span>`;
+                        ? `<span class="ai-test-title-ok" style="color:${statusColor};">${icon} 连通性测试成功</span>`
+                        : `<span class="ai-test-title-err" style="color:${statusColor};">${icon} 连通性测试失败</span>`;
                 }
                 
-                const latencyBadge = (result && result.latency) 
-                    ? `<span style="display:inline-block;padding:2px 8px;border-radius:6px;background:rgba(74,222,128,0.15);font-size:12px;color:#4ade80;font-family:monospace;">${result.latency} ms</span>` 
+                const latencyBadge = (result && result.latency)
+                    ? `<span class="ai-test-latency" style="display:inline-block;padding:2px 8px;border-radius:6px;background:color-mix(in srgb, ${statusColor} 14%, transparent);font-size:12px;color:${statusColor};font-family:monospace;font-weight:600;">${esc(String(result.latency))} ms</span>`
                     : '';
                 
                 bodyEl.innerHTML = `
                     <div style="margin-bottom:12px;display:flex;align-items:center;justify-content:space-between;">
-                        <span style="font-size:14px;font-weight:600;color:${isOk ? '#4ade80' : '#f87171'};">
+                        <span class="ai-test-status" style="font-size:14px;font-weight:600;color:${statusColor};">
                             ${isOk ? '接口响应正常' : '连接异常'}
                         </span>
                         ${latencyBadge}
                     </div>
-                    <div style="background:rgba(0,0,0,0.28);border:1px solid ${isOk ? 'rgba(74,222,128,0.2)' : 'rgba(248,113,113,0.2)'};border-radius:10px;padding:12px 14px;margin-bottom:14px;font-size:13px;word-break:break-word;white-space:pre-wrap;color:${isOk ? '#e2e8f0' : '#fca5a5'};line-height:1.6;">
+                    <div class="ai-test-msg-box" style="background:var(--aria-surface-2, rgba(128,128,128,0.12));border:1px solid color-mix(in srgb, ${statusColor} 28%, transparent);border-radius:10px;padding:12px 14px;margin-bottom:14px;font-size:13px;word-break:break-word;white-space:pre-wrap;color:var(--aria-text-1, #e2e8f0);line-height:1.6;">
                         ${esc(result.message || (isOk ? '测试成功' : '未知错误'))}
                     </div>
-                    <div style="font-size:11px;color:rgba(255,255,255,0.45);display:flex;flex-direction:column;gap:4px;padding:8px 12px;background:rgba(255,255,255,0.03);border-radius:8px;">
-                        <div>服务商: <span style="color:rgba(255,255,255,0.85);">${meta.provider || 'gemini'}</span> | 目标模型: <span style="color:rgba(255,255,255,0.85);">${meta.model || 'gemini-1.5-flash'}</span></div>
-                        <div>请求地址: <span style="color:rgba(255,255,255,0.85);word-break:break-all;">${meta.apiBase || '默认'}</span></div>
+                    <div class="ai-test-meta-box" style="font-size:11px;color:var(--aria-text-3, rgba(255,255,255,0.55));display:flex;flex-direction:column;gap:4px;padding:8px 12px;background:var(--aria-surface-1, rgba(128,128,128,0.08));border-radius:8px;">
+                        <div>服务商: <span style="color:var(--aria-text-1, rgba(255,255,255,0.88));font-weight:500;">${esc(meta.provider || 'gemini')}</span> | 目标模型: <span style="color:var(--aria-text-1, rgba(255,255,255,0.88));font-weight:500;">${esc(meta.model || 'gemini-1.5-flash')}</span></div>
+                        <div>请求地址: <span style="color:var(--aria-text-1, rgba(255,255,255,0.88));word-break:break-all;">${esc(meta.apiBase || '默认')}</span></div>
                     </div>
                 `;
                 overlay.classList.add('visible');
@@ -413,7 +414,10 @@ batchAnalyzePlaylist();
 
                     aiFetchModelsBtn.textContent = '获取中...';
                     aiFetchModelsBtn.disabled = true;
-                    aiModelsList.innerHTML = '<div class="ai-models-loading">正在获取模型列表...</div>';
+                    aiModelsList.setAttribute('aria-busy', 'true');
+                    aiModelsList.innerHTML = (typeof Aria !== 'undefined' && typeof Aria.__skeleton === 'function')
+                        ? Aria.__skeleton('ai-models', 8)
+                        : '<div class="ai-models-loading">正在获取模型列表...</div>';
                     aiModelsOverlay.classList.add('visible');
 
                     try {
@@ -496,6 +500,7 @@ batchAnalyzePlaylist();
                             });
                         }
 
+                        aiModelsList.removeAttribute('aria-busy');
                         if (models.length === 0) {
                             aiModelsList.innerHTML = '<div class="ai-models-loading">未找到可用模型</div>';
                         } else {
@@ -503,7 +508,7 @@ batchAnalyzePlaylist();
                             models.sort((a, b) => a.id.localeCompare(b.id));
                             aiModelsList.innerHTML = models.map(m => {
                                 const tagsHtml = m.tags.map(t => `<span class="ai-model-item-tag ${t.cls}">${esc(t.text)}</span>`).join('');
-                                const descHtml = m.desc ? `<span style="font-size:11px;color:rgba(255,255,255,0.4);margin-left:4px;">${esc(m.desc)}</span>` : '';
+                                const descHtml = m.desc ? `<span style="font-size:11px;color:var(--aria-text-3, rgba(255,255,255,0.5));margin-left:4px;">${esc(m.desc)}</span>` : '';
                                 return `<div class="ai-model-item" data-model-id="${esc(m.id)}">
                                     <span class="ai-model-item-name">${esc(m.id)}${descHtml}</span>
                                     ${tagsHtml}
@@ -512,9 +517,10 @@ batchAnalyzePlaylist();
                             bindAiModelItems();
                         }
                     } catch (e) {
+                        aiModelsList.removeAttribute('aria-busy');
                         const provCfg = AI_PROVIDERS[provider] || AI_PROVIDERS.openai;
                         if (Array.isArray(provCfg.models) && provCfg.models.length > 0) {
-                            aiModelsList.innerHTML = `<div style="font-size:12px;color:rgba(255,255,255,0.6);margin-bottom:8px;padding:0 4px;">未能从服务端动态获取（${esc(e.message)}），已显示【${esc(provCfg.name || provider)}】推荐预置模型：</div>` +
+                            aiModelsList.innerHTML = `<div style="font-size:12px;color:var(--aria-text-2, rgba(255,255,255,0.65));margin-bottom:8px;padding:0 4px;">未能从服务端动态获取（${esc(e.message)}），已显示【${esc(provCfg.name || provider)}】推荐预置模型：</div>` +
                             provCfg.models.map(m => `
                                 <div class="ai-model-item" data-model-id="${esc(m)}">
                                     <span class="ai-model-item-name">${esc(m)}</span>
@@ -523,7 +529,7 @@ batchAnalyzePlaylist();
                             `).join('');
                             bindAiModelItems();
                         } else {
-                            aiModelsList.innerHTML = `<div class="ai-models-loading" style="color:#f87171;">获取失败: ${esc(e.message)}</div>`;
+                            aiModelsList.innerHTML = `<div class="ai-models-loading" style="color:var(--aria-danger, #ef4444);">获取失败: ${esc(e.message)}</div>`;
                         }
                     }
                     function bindAiModelItems() {

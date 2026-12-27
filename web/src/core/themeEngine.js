@@ -186,10 +186,23 @@ export function applyEmotionWordColors() {
             css += `.word-emotion-${idx} .word-highlight { color: ${item.color} !important; }\n`;
         }
     });
-    emotionStyle.textContent = css;
+    if (emotionStyle.textContent !== css) emotionStyle.textContent = css;
 
-    /* 遍历歌词 DOM，标记匹配的情感词 */
+    /* 仅在行原文确实命中情感词时才读取 wordElementsByLine（避免触发 80 行全量懒建 DOM 击穿 deferWords） */
+    const activeWords = /** @type {any[]} */ (state.aiEmotionWords).filter(it => it && it.word);
+    if (activeWords.length === 0) return;
+
     /** @type {any[]} */ (state.lineElements).forEach((_lineEl, lineIdx) => {
+        const lineData = state.lyrics && state.lyrics[lineIdx];
+        const desc = Object.getOwnPropertyDescriptor(state.wordElementsByLine, lineIdx);
+        if (desc && typeof desc.get === 'function' && lineData) {
+            const plain = String(lineData.original || lineData.text || '');
+            let mayMatch = false;
+            for (let k = 0; k < activeWords.length; k++) {
+                if (plain.includes(activeWords[k].word)) { mayMatch = true; break; }
+            }
+            if (!mayMatch) return;
+        }
         const words = /** @type {any[]} */ (state.wordElementsByLine[lineIdx] || []);
         if (words.length === 0) return;
 

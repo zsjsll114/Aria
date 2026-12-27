@@ -8,9 +8,13 @@
  *   - 真 3D 22 峰波浪镀锌铁皮顶「旧道入口」候车亭 + 双面圆搪瓷站牌「バス のりば」+ 绿框「公衆電話」亭
  *   - 红白发光热饮贩卖机 + 昭和木造「山田商店」老宅 + 后侧一层木偏屋（白格高窗/1F 暖窗/枯枝秋树/自行车）
  *   - 路边弯檐红金属顶小祠堂（お地蔵堂 + 石灯笼）+ 倾斜石垣挡土墙 + 3D W-Beam 护栏 + 微型朱红鸟居 + 7 棵日本杉
- *   - 实时细斜雨丝 + 低伏飘移山雾 + 沿 S 弯驶过的双束 HDR 远雾车灯
+ *   - 实时细斜雨丝 + 低伏飘移山雾 + 沿 S 弯驶过的配送轻货车与 HDR 远雾车灯
  * ============================================================ */
 import { THREE } from '../threeRef.js';
+import { pressedBox } from '../props/nightstopSubwayCraft.js';
+import { finishNightArchitecture } from '../props/nightstopJoinery.js';
+import { finishNightStreet } from '../props/nightstopStreet.js';
+import { mountNightDelivery } from '../props/nightstopRain.js';
 import { optimizeStaticDrawCalls } from '../engine.js';
 import {
     createSidewalkTextures,
@@ -22,7 +26,7 @@ import {
     buildUtilityPole,
     buildCatenaryWires,
 } from '../props/streetProps.js';
-import { buildJapaneseCedar, buildPampasGrassClump } from '../props/foliageProps.js';
+import { buildJapaneseCedar } from '../props/foliageProps.js';
 import { resetSceneMaterialCache, buildContactShadow } from '../textures/materialLibrary.js';
 import {
     mountainRoadCenterX,
@@ -171,11 +175,11 @@ export function buildNightStopScene(opts = {}) {
     /* ==================== 1. 雾夜天穹 + 冷月光 + 主街灯真投影布光 ==================== */
     root.add(buildMistyNightDome());
 
-    const hemi = new THREE.HemisphereLight(0x465d7c, 0x0d1016, 0.62);
+    const hemi = new THREE.HemisphereLight(0x779fcf, 0x392b3b, 1.13);
     root.add(hemi);
 
     // 1) 冷银月光斜射主影光：清晰勾勒石垣、日本杉林与屋脊层次
-    const moon = new THREE.DirectionalLight(0x6c8cb8, 0.72);
+    const moon = new THREE.DirectionalLight(0x92c4f5, 1.16);
     moon.position.set(-7.5, 14.5, -8.5);
     moon.castShadow = true;
     moon.shadow.camera.left = -8.5;
@@ -222,9 +226,9 @@ export function buildNightStopScene(opts = {}) {
     // 7 棵修长疏朗深松绿日本杉林（自然错落留缝，透出湿润 S 弯公路、石垣与山雾，复刻 frame_011/015/016！）
     const cedars = [];
     const cedarSpecs = [
-        [5.55, 1.34, 4.45, 5.8, 1],
+        [5.95, 1.34, 4.37, 5.8, 1],
         [6.02, 1.34, 2.65, 6.8, 2],
-        [5.48, 1.34, 0.65, 5.4, 3],
+        [5.81, 1.34, 0.65, 5.4, 3],
         [6.05, 1.34, -1.35, 6.6, 4],
         [5.52, 1.34, -3.25, 5.9, 5],
         [5.96, 1.34, -4.85, 5.5, 6],
@@ -243,7 +247,7 @@ export function buildNightStopScene(opts = {}) {
     root.add(house);
 
     // 「旧道入口」真 3D 波浪镀锌顶公车候车亭（严密对齐人行道与贩卖机/站牌/电话亭动线！）
-    const shelter = createShowaBusShelterAsset();
+    const shelter = createShowaBusShelterAsset(isUltra);
     shelter.position.set(-2.12, 0.14, -1.35);
     shelter.rotation.y = 0.14;
     root.add(shelter);
@@ -258,13 +262,13 @@ export function buildNightStopScene(opts = {}) {
     const sideCabinet = new THREE.Group();
     sideCabinet.name = 'asset_side_utility_cabinet';
     const cabMat = new THREE.MeshStandardMaterial({ color: 0x9b988e, roughness: 0.78, metalness: 0.14 });
-    const cabBody = new THREE.Mesh(new THREE.BoxGeometry(0.56, 1.24, 0.56), cabMat);
+    const cabBody = new THREE.Mesh(pressedBox(0.56, 1.24, 0.56, 0.028), cabMat);
     cabBody.position.y = 0.62;
     cabBody.castShadow = true;
     cabBody.receiveShadow = true;
-    const cabDoor = new THREE.Mesh(new THREE.BoxGeometry(0.03, 1.06, 0.44), new THREE.MeshStandardMaterial({ color: 0x828078, roughness: 0.72 }));
+    const cabDoor = new THREE.Mesh(pressedBox(0.03, 1.06, 0.44, 0.009), new THREE.MeshStandardMaterial({ color: 0x828078, roughness: 0.72 }));
     cabDoor.position.set(0.29, 0.62, 0);
-    const cabCap = new THREE.Mesh(new THREE.BoxGeometry(0.60, 0.05, 0.60), cabMat);
+    const cabCap = new THREE.Mesh(pressedBox(0.60, 0.05, 0.60, 0.015), cabMat);
     cabCap.position.y = 1.265;
     sideCabinet.add(cabBody, cabDoor, cabCap, buildContactShadow(0.74, 0.74, 0.48));
     sideCabinet.position.set(-2.22, 0.14, 1.76);
@@ -323,11 +327,7 @@ export function buildNightStopScene(opts = {}) {
     const mirrorPost = createConvexMirrorPostAsset();
     mirrorPost.position.set(-0.18, 0.14, 2.32);
     mirrorPost.rotation.y = 0.56;
-    const roadsidePampas1 = buildPampasGrassClump(16);
-    roadsidePampas1.position.set(-1.35, 0.14, 2.92);
-    const roadsidePampas2 = buildPampasGrassClump(12);
-    roadsidePampas2.position.set(-2.05, 0.14, 3.72);
-    root.add(mirrorPost, roadsidePampas1, roadsidePampas2);
+    root.add(mirrorPost);
 
     /* ==================== 4. 三根做旧混凝土电线杆 + HDR 光学绽放钠灯（零廉价假三角光锥！）+ 悬链线架空电缆 ==================== */
     // 主前景杆（站于 30cm 方砖人行道沿、贩卖机与候车亭左角正前方，带 1.32m 做旧黄黑带 + 正对镜头「熊野町 300m」弧形抱柱铁牌！）
@@ -448,12 +448,17 @@ export function buildNightStopScene(opts = {}) {
     }
 
     // 远雾中沿真实 S 弯缓缓划过的柔羽化双束车灯（柔和椭圆路面反光池 + HDR 车灯核心，告别硬边三角纸片！）
+    const ink = finishNightArchitecture(root, { house, shelter, shrine }, isUltra);
+    finishNightStreet(root, {
+        busPost, phoneBooth, mirrorPost, sideCabinet, noticeBoard, vending, cedars, cedarSpecs, house,
+    }, ink, mountainRoadCenterX, isUltra);
+
     const carRig = new THREE.Group();
+    const rollWheels = mountNightDelivery(carRig, isUltra);
     const beamLight = new THREE.PointLight(0xfff1cf, 0, 11.5, 1.65);
     beamLight.position.set(0, 0.65, 1.4);
     carRig.add(beamLight);
     const glowTex = createSoftGlowTexture('rgba(255,244,210,0.92)', 'rgba(255,215,140,0)');
-    const poolTex = createSoftGlowTexture('rgba(255,242,204,0.48)', 'rgba(255,218,148,0)');
     const hlSprites = [];
     for (const sx of [-0.56, 0.56]) {
         const hl = new THREE.Sprite(new THREE.SpriteMaterial({
@@ -463,24 +468,10 @@ export function buildNightStopScene(opts = {}) {
             blending: THREE.AdditiveBlending,
             depthWrite: false,
         }));
-        hl.position.set(sx, 0.48, 0);
+        hl.position.set(sx, 0.535, 0.082);
         hl.scale.set(0.86, 0.86, 1);
-        const roadPool = new THREE.Mesh(
-            new THREE.PlaneGeometry(1.55, 4.20),
-            new THREE.MeshBasicMaterial({
-                map: poolTex,
-                transparent: true,
-                opacity: 0,
-                blending: THREE.AdditiveBlending,
-                depthWrite: false,
-                side: THREE.DoubleSide,
-            })
-        );
-        roadPool.rotation.x = -Math.PI / 2;
-        roadPool.position.set(sx, 0.04, 1.95);
-        roadPool.userData.noOutline = true;
-        carRig.add(hl, roadPool);
-        hlSprites.push(hl, roadPool);
+        carRig.add(hl);
+        hlSprites.push(hl);
     }
     carRig.position.set(mountainRoadCenterX(-7.2) + 0.58, 0.05, -7.2);
     root.add(carRig);
@@ -502,13 +493,13 @@ export function buildNightStopScene(opts = {}) {
         root,
         isLight: false,
         bgColor: 0x0c0e13,
-        fog: new THREE.Fog(0x161a21, 10, 46),
+        fog: new THREE.Fog(0x192330, 15, 52),
         envMood: 'night',
-        exposure: 1.06,
+        exposure: 1.18,
         defaultOutline: false,
         outlineOpts: { color: 0x0b0e14, opacity: 0.24, threshold: 28 },
-        fov: 25,
-        orbitDist: 23.0,
+        fov: 27.25,
+        orbitDist: 27.5,
         orbitHeight: 15.6,
         initialOrbitAngle: 0.72,
         postFx: {
@@ -517,20 +508,20 @@ export function buildNightStopScene(opts = {}) {
             aoStrength: 0.90,
             bloomStrength: 0.54,
             bloomThreshold: 1.18,
-            vignette: 0.62,
+            vignette: 0.49,
             warmth: -0.25,
-            saturation: 0.66,
+            saturation: 0.90,
             contrast: 1.07,
         },
         shots: [
             // 0: 长焦悬浮雾夜微缩全景（高角俯瞰浓雾山道、疏朗深绿杉林、湿润反光公路与孤岛灯火，复刻 frame_011！）
-            { pos: [16.8, 16.0, 19.2], target: [-0.45, 1.80, -0.35] },
+            { pos: [16.6, 17.04, 25.6], target: [-0.51, 1, -0.08] },
             // 1: 主歌路边高视（双排路灯 + 红顶小祠堂 + S 弯湿润 30 标线 + 石垣与日本杉林，复刻 frame_016！）
-            { pos: [5.4, 7.6, 15.6], target: [-0.75, 1.75, -0.45] },
+            { pos: [6.28, 8.72, 18.84], target: [-0.82, 2.27, -0.45] },
             // 2: 副歌近景特写（贴近「旧道入口」候车亭：真 3D 波浪镀锌顶 + 熊野町电线杆 + 写实内凹贩卖机 + 站牌 + 电话亭，复刻 frame_013/014！）
-            { pos: [4.35, 2.75, 2.75], target: [-1.88, 1.24, -1.52], macro: true },
+            { pos: [4.86, 2.91, 0.49], target: [-2.08, 1.41, -1.24], macro: true },
             // 3: 间奏后侧俯视（绿框公衆電話 + 1F 暖窗枯枝树 + 自行车 + 远雾双街灯 + 石垣小鸟居，复刻 frame_015！）
-            { pos: [-7.8, 7.8, -14.2], target: [-0.40, 1.85, -0.55] },
+            { pos: [-5.31, 6.51, -17.48], target: [-1.67, 1.96, -2.61] },
         ],
         updateDiegetic(meta) {
             const title = meta && meta.diegeticEnabled && meta.title ? meta.title : '旧道入口';
@@ -555,12 +546,12 @@ export function buildNightStopScene(opts = {}) {
 
             // 1. 候车亭老旧荧光灯管电压呼吸 + 偶发瞬闪，同步调制灯管 HDR 亮度与点光
             const flicker = Math.sin(t * 27.3) * Math.sin(t * 9.1) > 0.94 ? 0.42 : 1.0;
-            if (shelterLight) shelterLight.intensity = (7.4 + bass * 2.0) * flicker;
+            if (shelterLight) shelterLight.intensity = (5.06 + bass * 1.08) * flicker;
             if (fluoTubeMat) fluoTubeMat.color.setRGB(2.45 * flicker, 2.30 * flicker, 1.90 * flicker);
             if (winSpillLight) winSpillLight.intensity = 5.0 + Math.sin(t * 1.1) * 0.38 + bass * 1.2;
             if (lanternGlow) lanternGlow.material.opacity = 0.66 + Math.sin(t * 6.4) * 0.08 + Math.cos(t * 11.2) * 0.05;
             if (vending.userData.glowLight) {
-                vending.userData.glowLight.intensity = 7.2 + Math.sin(t * 2.2) * 0.35 + bass * 1.5;
+                vending.userData.glowLight.intensity = 3.45 + Math.sin(t * 2.2) * 0.19 + bass * 0.54;
             }
 
             // 2. 细斜夜雨丝持续均匀下落（平滑循环于 y ∈ [0.15, 4.8]）
@@ -590,19 +581,26 @@ export function buildNightStopScene(opts = {}) {
                 m.sp.material.opacity = 0.22 + Math.sin(t * 0.50 + m.phase) * 0.06;
             }
 
-            // 4. 远雾双束车灯沿真实 S 弯山道缓缓划过（前 1.5s 静息，随后每 18 秒划过一次）
-            const cycle = ((t + 16.5) * 0.055) % 1.0;
+            // 4. 车灯、轮胎和湿路接触随同一车身坐标推进，空场时清除投影。
+            curvedRoad.userData.rainTime.value = t;
+            const cycle = ((t + 4.1) * 0.045) % 1.0;
             if (cycle < 0.42) {
                 const u = cycle / 0.42;
                 const env = Math.sin(u * Math.PI);
-                const cz = -7.0 + u * 14.0;
-                const cx = mountainRoadCenterX(cz) + 0.56;
+                const cz = -6.64 + u * 15.74;
+                carRig.visible = true;
+                const cx = mountainRoadCenterX(cz) + 0.81;
                 const dx = mountainRoadCenterX(cz + 0.25) - mountainRoadCenterX(cz - 0.25);
                 carRig.position.set(cx, 0.05, cz);
                 carRig.rotation.y = Math.atan2(dx, 0.5);
-                beamLight.intensity = env * (14.0 + bass * 3.5);
-                for (const s of hlSprites) s.material.opacity = env * 0.54;
+                curvedRoad.userData.vanPose.set(cx, cz, Math.sin(carRig.rotation.y), Math.cos(carRig.rotation.y));
+                rollWheels(cz);
+                const visible = Math.min(1, Math.max(0, (5.75 - Math.abs(cz)) * 1.6));
+                beamLight.intensity = env * visible * (10.0 + bass * 3.5);
+                for (const s of hlSprites) s.material.opacity = env * visible * 0.44;
             } else {
+                carRig.visible = false;
+                curvedRoad.userData.vanPose.set(0, 0, 0, 0);
                 beamLight.intensity = 0;
                 for (const s of hlSprites) s.material.opacity = 0;
             }

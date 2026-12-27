@@ -35,8 +35,8 @@
             display: flex;
             flex-direction: column;
             background: rgba(255, 255, 255, 0.13);
-            backdrop-filter: saturate(200%) blur(56px);
-            -webkit-backdrop-filter: saturate(200%) blur(56px);
+            backdrop-filter: saturate(185%) blur(20px);
+            -webkit-backdrop-filter: saturate(185%) blur(20px);
             border: 1px solid rgba(255, 255, 255, 0.22);
             border-radius: 24px;
             box-shadow: 0 20px 56px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.22);
@@ -110,7 +110,12 @@
             display: flex;
             flex-direction: column;
             width: 100%;
+            min-width: 0;
             min-height: 0;
+            padding: 0;
+            /* 覆盖全局按钮字体，让按钮卡片与 div 卡片都继承弹窗的主题字体。 */
+            font-family: inherit !important;
+            text-align: start;
             position: relative;
             border-radius: 16px;
             overflow: hidden;
@@ -294,6 +299,11 @@
         }
 
         .view-mode-info {
+            /* 原生按钮内的 span 和旧卡片的 div 使用相同的标题、说明两行。 */
+            display: flex;
+            flex-direction: column;
+            align-self: stretch;
+            overflow-wrap: anywhere;
             flex-shrink: 0;
             padding: 12px 14px;
             /* ★ 信息栏保持透明、仅跟随卡片底色：
@@ -305,6 +315,7 @@
 
         .view-mode-name {
             font-size: 14px;
+            line-height: 1.4;
             font-weight: 700;
             color: #fff;
             margin-bottom: 2px;
@@ -312,6 +323,7 @@
 
         .view-mode-desc {
             font-size: 11px;
+            font-weight: 400;
             color: rgba(255, 255, 255, 0.55);
             line-height: 1.4;
         }
@@ -338,26 +350,53 @@
             transform: scale(1);
         }
 
-        /* --- 飞入与渐显模式预览：深邃极简夜幕 + 几何线框 + 逐字飞入发光 --- */
+        @media (max-width: 570px) {
+            .view-mode-cards {
+                padding-inline: 12px;
+                gap: 12px;
+            }
+            .view-mode-preview {
+                height: clamp(78px, calc(31vw - 28px), 150px);
+            }
+            .view-mode-info {
+                padding: 10px;
+            }
+            .view-mode-name {
+                font-size: 13px;
+                text-wrap: balance;
+            }
+            .view-mode-check {
+                width: 20px;
+                height: 20px;
+                top: 5px;
+                right: 5px;
+            }
+            .view-mode-check svg {
+                width: 14px;
+                height: 14px;
+            }
+        }
+
+        /* --- 飞入与渐显模式预览：深邃极简夜幕 + 错落斜倾双行 + 主题色流光彗尾 --- */
         .view-mode-preview-flyin {
             display: flex;
             flex-direction: column;
             justify-content: center;
             align-items: center;
-            gap: 10px;
+            gap: 8px;
             padding: 12px;
             position: relative;
-            background: radial-gradient(88% 82% at 50% 44%, #1a1530 0%, #0d0a1a 62%, #07050f 100%);
+            background: radial-gradient(88% 82% at 50% 44%, #1a1530 0%, #0b0916 62%, #05040b 100%);
             overflow: hidden;
         }
         .vm-flyin-glow {
             position: absolute;
-            width: 140px;
-            height: 70px;
-            top: 30%;
+            width: 150px;
+            height: 82px;
+            top: 26%;
             left: 50%;
             transform: translateX(-50%);
-            background: radial-gradient(ellipse, rgba(232, 190, 106, 0.24) 0%, rgba(120, 152, 255, 0.12) 48%, transparent 74%);
+            background: radial-gradient(ellipse, rgba(var(--aria-accent-rgb, 232, 190, 106), 0.26) 0%, rgba(120, 152, 255, 0.12) 48%, transparent 74%);
             filter: blur(14px);
             pointer-events: none;
         }
@@ -372,33 +411,46 @@
             position: relative;
             z-index: 2;
             display: flex;
-            align-items: baseline;
-            gap: 6px;
+            flex-direction: column;
+            align-items: center;
+            gap: 3px;
+            transform: perspective(480px) rotateY(-5deg) rotateZ(-3.2deg);
         }
+        .vm-flyin-row {
+            display: flex;
+            align-items: baseline;
+            gap: 4px;
+        }
+        .vm-flyin-row.is-top { transform: translateX(-10px) scale(0.92); }
+        .vm-flyin-row.is-bot { transform: translateX(10px) scale(1.06); }
         .vm-fc-ch {
-            font-size: 22px;
+            font-size: 20px;
             font-weight: 900;
-            line-height: 1;
+            line-height: 1.05;
             display: inline-block;
         }
         .vm-fc-ch.lit {
-            color: rgba(248, 245, 255, 0.92);
-            text-shadow: 0 0 10px rgba(255, 255, 255, 0.25);
+            color: rgba(248, 245, 255, 0.94);
+            text-shadow: 0 0 8px rgba(var(--aria-accent-rgb, 232, 190, 106), 0.18);
         }
         .vm-fc-ch.hero {
-            font-size: 26px;
-            color: #f6d17c;
-            transform: translateY(-4px) scale(1.06);
-            text-shadow: 0 0 16px rgba(232, 190, 106, 0.85), 0 4px 12px rgba(0, 0, 0, 0.6);
+            font-size: 22px;
+            color: color-mix(in srgb, var(--aria-accent, #e8be6a) 38%, #ffffff);
+            transform: translateY(-2px) scale(1.05);
+            text-shadow:
+                0 0 8px rgba(var(--aria-accent-rgb, 232, 190, 106), 0.95),
+                0 0 20px rgba(var(--aria-accent-rgb, 232, 190, 106), 0.62),
+                0 4px 12px rgba(0, 0, 0, 0.6);
         }
         .vm-fc-ch.rising {
-            color: rgba(240, 236, 255, 0.46);
-            transform: translateY(5px);
+            color: color-mix(in srgb, var(--aria-accent, #e8be6a) 22%, rgba(240, 236, 255, 0.62));
+            transform: translate(-3px, 4px) rotate(-4deg);
             filter: blur(0.4px);
+            text-shadow: 0 0 12px rgba(var(--aria-accent-rgb, 232, 190, 106), 0.45);
         }
         .vm-fc-ch.entering {
-            color: rgba(240, 236, 255, 0.2);
-            transform: translateY(11px);
+            color: rgba(240, 236, 255, 0.24);
+            transform: translate(-6px, 8px) rotate(-6deg);
             filter: blur(1px);
         }
         .vm-flyin-sub {
@@ -410,9 +462,13 @@
         }
 
         /* ========== 飞入与渐显视图模式 (.view-flyin) ========== */
-        /* 深色极简背景：压暗原有模糊背景 */
-        .view-flyin .blur-background {
-            filter: blur(80px) brightness(0.12) !important;
+        /* 深色极简背景：仅对未预烘焙层压暗模糊，禁止覆盖 .is-prebaked 叠 80px 全屏实时模糊 */
+        .view-flyin .blur-background:not(.is-prebaked) {
+            filter: blur(48px) brightness(0.12) !important;
+            animation: view-flyin-bg 20s ease-in-out infinite !important;
+        }
+        .view-flyin .blur-background.is-prebaked {
+            filter: brightness(0.45) !important;
             animation: view-flyin-bg 20s ease-in-out infinite !important;
         }
         @keyframes view-flyin-bg {
@@ -420,33 +476,141 @@
             50%      { transform: rotate(8deg) scale(1.2); }
         }
 
-        /* 暗色叠加遮罩（在模糊背景上方、线框下方） */
+        /* 暗色专辑氛围叠幕（真正深邃的黑曜石底幕 + 克制双色封面光晕，彻底免疫浅色封面与外层亮底泛灰） */
+        html#ariaRoot:not([data-aria-mod-mode="light"]) .player-container.view-flyin::before {
+            content: '';
+            position: fixed;
+            inset: 0;
+            background:
+                radial-gradient(ellipse 58% 46% at 50% 45%, rgba(var(--aria-accent-rgb), 0.14) 0%, transparent 62%),
+                radial-gradient(ellipse 48% 42% at 20% 24%, color-mix(in srgb, var(--cover-primary, #3a78c9) 18%, transparent) 0%, transparent 64%),
+                radial-gradient(ellipse 48% 42% at 80% 76%, color-mix(in srgb, var(--cover-secondary, #8f5cf6) 16%, transparent) 0%, transparent 64%),
+                radial-gradient(ellipse 100% 95% at 50% 50%, rgba(10, 13, 24, 0.88) 0%, rgba(4, 6, 13, 0.97) 100%);
+            z-index: -1;
+            pointer-events: none;
+        }
+        /* 确保浅底未清理残留时，暗色飞白舞台自身底幕仍保持纯正黑曜石 */
         .player-container.view-flyin::before {
             content: '';
             position: fixed;
-            top: 0; left: 0;
-            width: 100%; height: 100%;
-            background: linear-gradient(135deg, rgba(10, 8, 20, 0.4), rgba(20, 18, 30, 0.3));
+            inset: 0;
+            background:
+                radial-gradient(ellipse 58% 46% at 50% 45%, rgba(var(--aria-accent-rgb), 0.14) 0%, transparent 62%),
+                radial-gradient(ellipse 100% 95% at 50% 50%, rgba(10, 13, 24, 0.88) 0%, rgba(4, 6, 13, 0.97) 100%);
             z-index: -1;
             pointer-events: none;
         }
 
-        /* ===== 背景图形场层（folia 式散点，仅在飞入模式激活时显示） =====
-           容器同时挂 .pv-shape-field 类，内部图形复用 pv.css 的 shape 动画体系；
-           这里只负责显示开关与主题色继承。 */
+        /* ===== 飞白 · Fly-In 现代光学舞台层（建筑取景框 + 天文细弧 + 星尘 + 胶片微粒） ===== */
         .view-flyin-wireframes {
             display: none;
             position: fixed;
-            top: 0; left: 0;
-            width: 100%; height: 100%;
+            inset: 0;
+            width: 100%;
+            height: 100%;
             z-index: 0;
             pointer-events: none;
             overflow: hidden;
-            color: rgba(255, 255, 255, 0.85);
+            color: var(--pv-shape-color, rgba(236, 242, 255, 0.85));
         }
         .view-flyin .view-flyin-wireframes,
         .player-container.view-flyin ~ .view-flyin-wireframes {
             display: block;
+        }
+        .flyin-atmo-orb {
+            position: absolute;
+            width: clamp(320px, 46vw, 680px);
+            height: clamp(320px, 46vw, 680px);
+            border-radius: 50%;
+            transform: translate(-50%, -50%);
+            pointer-events: none;
+            will-change: transform, opacity;
+        }
+        .flyin-atmo-a {
+            background: radial-gradient(circle, color-mix(in srgb, var(--cover-primary, var(--aria-accent)) 28%, transparent) 0%, transparent 68%);
+            animation: flyin-orb-drift 18s ease-in-out infinite alternate;
+        }
+        .flyin-atmo-b {
+            background: radial-gradient(circle, color-mix(in srgb, var(--cover-secondary, var(--aria-accent)) 24%, transparent) 0%, transparent 70%);
+            animation: flyin-orb-drift 23s ease-in-out -7s infinite alternate-reverse;
+        }
+        @keyframes flyin-orb-drift {
+            0%   { transform: translate(-50%, -50%) scale(0.94); opacity: 0.62; }
+            100% { transform: translate(-44%, -54%) scale(1.08); opacity: 0.92; }
+        }
+        .flyin-aperture-svg {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            color: color-mix(in srgb, var(--aria-accent, #ffffff) 28%, #eef3ff);
+        }
+        /* 回归的原版漂浮音乐图标与几何元素：精修轻盈主题色融合，深浅主题双适配 */
+        .view-flyin-wireframes .flyin-shape-el,
+        .preview-wireframes .flyin-shape-el {
+            color: color-mix(in srgb, var(--aria-accent, #ffffff) 32%, #f0f5ff);
+        }
+        html#ariaRoot[data-aria-mod-mode="light"] .view-flyin-wireframes {
+            opacity: 0.44;
+        }
+        html#ariaRoot[data-aria-mod-mode="light"] .view-flyin-wireframes,
+        html#ariaRoot[data-aria-mod-mode="light"] .view-flyin-wireframes .flyin-aperture-svg,
+        html#ariaRoot[data-aria-mod-mode="light"] .view-flyin-wireframes .flyin-shape-el,
+        html#ariaRoot[data-aria-mod-mode="light"] .preview-wireframes .flyin-aperture-svg,
+        html#ariaRoot[data-aria-mod-mode="light"] .preview-wireframes .flyin-shape-el {
+            color: color-mix(in srgb, var(--aria-accent, #4a3f6b) 42%, rgba(28, 22, 46, 0.62));
+        }
+        html#ariaRoot[data-aria-mod-mode="light"] .flyin-dust {
+            background: rgba(34, 26, 56, 0.55);
+        }
+        .flyin-orbit {
+            transform-box: view-box;
+            transform-origin: 800px 450px;
+            will-change: transform;
+        }
+        .flyin-orbit-a {
+            animation: flyin-orbit-spin 64s linear infinite;
+        }
+        .flyin-orbit-b {
+            animation: flyin-orbit-spin 96s linear infinite reverse;
+        }
+        @keyframes flyin-orbit-spin {
+            from { transform: rotate(var(--rot0, 0deg)); }
+            to   { transform: rotate(calc(var(--rot0, 0deg) + 360deg)); }
+        }
+        .flyin-dust {
+            position: absolute;
+            border-radius: 50%;
+            background: rgba(240, 245, 255, 0.88);
+            opacity: var(--op, 0.2);
+            pointer-events: none;
+            contain: strict;
+            will-change: transform, opacity;
+            animation: flyin-dust-rise var(--dur, 24s) ease-in-out var(--delay, 0s) infinite alternate;
+        }
+        @keyframes flyin-dust-rise {
+            0%   { transform: translate3d(0, 0, 0); opacity: calc(var(--op, 0.2) * 0.55); }
+            50%  { opacity: var(--op, 0.2); }
+            100% { transform: translate3d(10px, -24px, 0); opacity: calc(var(--op, 0.2) * 0.45); }
+        }
+        .flyin-grain {
+            position: absolute;
+            inset: 0;
+            pointer-events: none;
+            opacity: 0.045;
+            mix-blend-mode: overlay;
+            background-image: var(--flyin-grain-url, url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='140' height='140'><filter id='g'><feTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='2' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23g)'/></svg>"));
+        }
+        html#ariaRoot body.perf-low .flyin-grain,
+        html#ariaRoot body.perf-minimal .flyin-grain,
+        html#ariaRoot.is-software-renderer .flyin-grain,
+        html#ariaRoot body.perf-minimal .flyin-orbit,
+        html#ariaRoot body.perf-minimal .flyin-dust {
+            display: none !important;
+        }
+        @media (prefers-reduced-motion: reduce) {
+            .flyin-atmo-orb, .flyin-orbit, .flyin-dust { animation: none !important; }
         }
 
         /* ★ 飞入模式底栏（2026-09-27 用户反馈「飞入的底栏是透明的」）：其余视觉模式
@@ -455,8 +619,8 @@
            透出来，观感就是「透明」。补上与 viewmode.css 891 那批同规格的深色配方。 */
         .player-container.view-flyin .bottom-control-bar {
             background: rgba(14, 16, 22, 0.44) !important;
-            backdrop-filter: blur(26px) saturate(175%) !important;
-            -webkit-backdrop-filter: blur(26px) saturate(175%) !important;
+            backdrop-filter: blur(14px) saturate(175%) !important;
+            -webkit-backdrop-filter: blur(14px) saturate(175%) !important;
             border: 1px solid rgba(255, 255, 255, 0.13) !important;
             box-shadow: 0 12px 32px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.12) !important;
         }
@@ -477,28 +641,96 @@
             z-index: 1;
         }
 
-        /* 所有行绝对定位居中，堆叠在同一位置 */
+        /* 所有行绝对定位居中，堆叠在同一位置（46% 光学中轴，上下为氛围与译文留出明确呼吸带） */
         .view-flyin .line {
             position: absolute !important;
-            top: 50%;
+            top: 46%;
             left: 50%;
-            transform: translate(-50%, -50%) !important;
-            width: 94% !important;
-            max-width: min(94vw, 1360px);
+            contain: layout style;
+            transform: translate(-50%, calc(-50% + 12px)) scale(0.98) !important;
+            width: 82% !important;
+            max-width: min(82vw, 1060px);
             text-align: center !important;
             opacity: 0 !important;
             visibility: hidden;
             pointer-events: none !important;
             filter: none !important;
-            transition: opacity 0.5s ease, visibility 0s 0.5s !important;
+            transition: opacity 0.46s cubic-bezier(0.22, 1, 0.36, 1),
+                        transform 0.56s cubic-bezier(0.16, 1, 0.3, 1),
+                        filter 0.46s cubic-bezier(0.22, 1, 0.36, 1),
+                        visibility 0s 0.46s !important;
         }
 
-        /* 活动行：可见 */
+        /* 活动行：优雅落焦入场 + 零高斯聚光光晕（随音乐低频轻微呼吸） */
         .view-flyin .line.active {
             opacity: 1 !important;
             visibility: visible;
+            will-change: transform, opacity;
+            transform: translate(-50%, -50%) scale(1) !important;
             pointer-events: none !important;  /* 飞入模式禁用点击跳转 */
-            transition: opacity 0.5s ease, visibility 0s !important;
+            transition: opacity 0.44s cubic-bezier(0.22, 1, 0.36, 1),
+                        transform 0.58s cubic-bezier(0.16, 1, 0.3, 1),
+                        filter 0.44s cubic-bezier(0.22, 1, 0.36, 1),
+                        visibility 0s !important;
+        }
+        .player-container.view-flyin .line.active::before {
+            content: '';
+            position: absolute;
+            inset: -26% -12%;
+            z-index: -1;
+            pointer-events: none;
+            border-radius: 50%;
+            background: radial-gradient(ellipse 52% 48% at 50% 50%,
+                rgba(var(--aria-accent-rgb), 0.14) 0%,
+                rgba(var(--aria-accent-rgb), 0.05) 42%,
+                transparent 74%);
+            transform: scale(calc(1 + var(--aria-energy, 0) * 0.08));
+            transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.5s ease;
+        }
+        html#ariaRoot[data-aria-mod-mode="light"] .player-container.view-flyin .line.active::before {
+            background: radial-gradient(ellipse 52% 48% at 50% 50%,
+                rgba(var(--aria-accent-rgb), 0.085) 0%,
+                rgba(var(--aria-accent-rgb), 0.025) 45%,
+                transparent 72%);
+        }
+        html#ariaRoot body.perf-minimal .player-container.view-flyin .line.active::before,
+        html#ariaRoot.is-software-renderer .player-container.view-flyin .line.active::before {
+            display: none !important;
+        }
+
+        /* 退场行（.line-leaving）：优雅上浮 -44px 并平滑均匀失焦淡出（160ms 呈 ~0.46 柔美残影不撞字，480ms 彻底无痕褪去） */
+        .player-container.view-flyin .line.line-leaving {
+            opacity: 0 !important;
+            visibility: visible !important;
+            will-change: transform, opacity;
+            transform: translate(-50%, calc(-50% - 44px)) scale(1.035) !important;
+            filter: blur(5px) !important;
+            pointer-events: none !important;
+            transition: opacity 0.46s var(--e-enter-soft),
+                        transform 0.52s var(--e-enter-soft),
+                        filter 0.46s var(--e-enter-soft),
+                        visibility 0s 0.46s !important;
+        }
+        .player-container.view-flyin .line.line-leaving .word.active {
+            opacity: 1 !important;
+            filter: none !important;
+            color: var(--highlight-color, #ffffff);
+            transition: none !important;
+            animation: none !important;
+            text-shadow: 0 0 calc(var(--flyin-glow, 12px) * 0.35) rgba(var(--aria-accent-rgb), 0.16), 0 4px 18px rgba(0, 0, 0, 0.42);
+        }
+        .player-container.view-flyin .line.line-leaving .word.active .word-highlight {
+            color: inherit !important;
+            text-shadow: none !important;
+        }
+        html#ariaRoot[data-aria-mod-mode="light"] .player-container.view-flyin .line.line-leaving .word.active {
+            color: var(--aria-lyric-tint-light, #1c1624);
+            text-shadow: 0 1px 8px rgba(255, 255, 255, 0.72);
+        }
+        html#ariaRoot body.perf-low .player-container.view-flyin .line.line-leaving,
+        html#ariaRoot body.perf-minimal .player-container.view-flyin .line.line-leaving,
+        html#ariaRoot.is-software-renderer .player-container.view-flyin .line.line-leaving {
+            filter: none !important;
         }
 
         /* 隐藏时间戳 */
@@ -512,19 +744,23 @@
             display: none !important;
         }
 
-        /* ===== 字体放大（大/中/小设置仍然有效） ===== */
-        /* 字体缩放由 JS 直接设置 style.fontSize，不再使用 CSS 变量 */
+        /* 飞白 · 心象构图：诗意多行错落 + 雕塑感 3D 透视微倾姿态（±2.4°~±3.4° 平面角 + X/Y 景深） */
         .view-flyin .line .lrc-original {
             font-weight: 800 !important;
-            line-height: 1.3 !important;
+            letter-spacing: 0.045em !important;
+            line-height: 1.28 !important;
             margin: 0 auto !important;
-            /* 上下 padding 留出发光空间，左右 padding 防止贴边 */
-            padding: 12px 24px !important;
+            padding: 18px 32px !important;
             word-break: keep-all !important;
             overflow-wrap: break-word !important;
             white-space: normal !important;
-            /* JS 会动态计算 font-size，允许发光外溢 */
             overflow: visible !important;
+            transform: perspective(1200px)
+                       rotateX(var(--flyin-tilt-x, 0deg))
+                       rotateY(var(--flyin-tilt-y, 0deg))
+                       rotateZ(var(--flyin-stage-tilt, 0deg)) !important;
+            transform-origin: center center;
+            transition: transform 0.68s cubic-bezier(0.16, 1, 0.3, 1);
         }
         /* 情感词：必须在一行内（inline-block 防止断行）且发光不截断 */
         .view-flyin .line .word.word-emotion,
@@ -533,24 +769,65 @@
             white-space: nowrap !important;
             overflow: visible !important;
         }
-        /* 逐字容器也使用 flex-wrap 以保持词完整 */
+        /* 逐字容器改为竖向错落诗行流：承载 1~4 段心象短句（.flyin-row），4 行时收紧行距保持整体紧凑 */
         .view-flyin .line .words-container {
+            display: flex !important;
+            flex-direction: column !important;
+            align-items: center !important;
+            justify-content: center !important;
+            gap: 0.30em !important;
+            overflow: visible !important;
+        }
+        .view-flyin .line .words-container[data-flyin-rows="3"] {
+            gap: 0.24em !important;
+        }
+        .view-flyin .line .words-container[data-flyin-rows="4"] {
+            gap: 0.20em !important;
+        }
+        .view-flyin .line .lrc-original[data-flyin-rows="4"] {
+            line-height: 1.18 !important;
+        }
+        /* 非飞白模式安全兜底：防止任何残留 .flyin-row 改变正常行内排版 */
+        .player-container:not(.view-flyin) .flyin-row {
+            display: contents !important;
+        }
+        /* 每一段心象诗行：独立横向错位（--row-shift，em 单位）、字号张力（--row-scale）与细微倾角（--row-tilt） */
+        .view-flyin .line .flyin-row {
             display: flex !important;
             flex-wrap: wrap !important;
             justify-content: center !important;
-            align-items: center !important;
-            gap: 0 !important;
+            align-items: baseline !important;
+            max-width: 100%;
+            font-size: calc(1em * var(--row-scale, 1));
+            transform: translate3d(var(--row-shift, 0px), 0, 0) rotate(var(--row-tilt, 0deg));
+            transform-origin: center center;
             overflow: visible !important;
+        }
+        /* 堆叠多行中非末行的独立尾随标点柔和退让，避免窄诗行右缘被逗号拉偏 */
+        .view-flyin .line.active .word.active.flyin-trailing-punct {
+            opacity: 0.56 !important;
+        }
+        .view-flyin .line .lrc-original.no-words .flyin-row {
+            display: block !important;
+            margin: 0.12em 0;
+        }
+        .view-flyin .line .flyin-row:not(.flyin-row-hero) {
+            font-weight: 700 !important;
+        }
+        .view-flyin .line .flyin-row.flyin-row-hero {
+            font-weight: 900 !important;
+            letter-spacing: 0.055em !important;
         }
         /* RTL 词包裹容器：从右向左排列 */
         .view-flyin .line .words-container[style*="direction: rtl"],
         .view-flyin .line .words-container[style*="direction:rtl"] {
             direction: rtl;
         }
-        /* 单个 word 元素不可分割 */
+        /* 单个 word 元素不可分割，保持 overflow: visible 让宽幅主题色发光零裁切 */
         .view-flyin .line .word {
             display: inline-block !important;
             white-space: nowrap !important;
+            overflow: visible !important;
         }
         /* RTL 字符在飞入模式下的特殊处理 */
         .view-flyin .line .word.word-rtl-char {
@@ -559,77 +836,272 @@
             direction: rtl !important;
         }
 
-        /* ★ 非活动行：字和文本预设隐藏（无过渡），防止切换到 active 时闪现整行 */
-        .view-flyin .line:not(.active) .word {
+        /* ★ 非活动且非退场行：字和文本预设隐藏（无过渡），防止切换到 active 时闪现整行 */
+        .view-flyin .line:not(.active):not(.line-leaving) .word {
             opacity: 0 !important;
             transition: none !important;
+            animation: none !important;
         }
-        .view-flyin .line:not(.active) .lrc-original {
+        .view-flyin .line:not(.active):not(.line-leaving) .lrc-original {
             opacity: 0 !important;
             transition: none !important;
         }
 
-        /* ===== 逐字飞入 + 微动画 ===== */
-        /* 未唱到的字初始隐藏（透明+偏移+缩小+微旋转） */
-        .view-flyin .line.active .word {
+        /* ===== 飞白 · 心象逐字斜飞落焦 + 主题色强光迸发随时间柔和衰减 ===== */
+        .player-container.view-flyin .line.active .word {
             opacity: 0;
-            transform: translateY(var(--flyin-translateY, 14px)) translateX(6px) scale(var(--flyin-scale, 0.8)) rotate(-3deg);
-            transition: opacity 0.45s var(--e-enter-soft),
-                        transform 0.45s var(--e-enter-soft),
-                        filter 0.4s ease;
+            transform: translate3d(var(--flyin-enter-x, -12px), var(--flyin-translateY, 22px), 0)
+                       scale(var(--flyin-scale, 0.85))
+                       rotate(var(--flyin-enter-rot, -4.5deg));
+            filter: blur(5px);
+            transition: opacity 0.50s cubic-bezier(0.16, 1, 0.3, 1),
+                        transform 0.56s cubic-bezier(0.16, 1, 0.3, 1),
+                        filter 0.44s cubic-bezier(0.22, 1, 0.36, 1);
         }
-        /* 唱到的字飞入原位并渐显（无发光，只有情感词发光） */
-        .view-flyin .line.active .word.active {
+        html#ariaRoot body.perf-low .view-flyin .line.active .word,
+        html#ariaRoot body.perf-minimal .view-flyin .line.active .word,
+        html#ariaRoot.is-software-renderer .view-flyin .line.active .word {
+            filter: none !important;
+        }
+        /* 刚出现的字：光核绽放（主题色白热核心）→ 饱满主题色冠冕 → 2.15s 丝滑指数衰减为清透余韵 */
+        @keyframes flyin-accent-bloom {
+            0% {
+                color: color-mix(in srgb, var(--aria-accent, #ffffff) 32%, var(--highlight-color, #ffffff));
+                text-shadow:
+                    0 0 calc(9px + var(--flyin-glow, 12px) * 0.45) rgba(255, 255, 255, 0.82),
+                    0 0 calc(18px + var(--flyin-glow, 12px) * 0.98) rgba(var(--aria-accent-rgb), 1),
+                    0 0 calc(38px + var(--flyin-glow, 12px) * 1.85) rgba(var(--aria-accent-rgb), 0.90),
+                    0 0 calc(64px + var(--flyin-glow, 12px) * 2.95) rgba(var(--aria-accent-rgb), 0.56),
+                    0 5px 20px rgba(0, 0, 0, 0.40);
+            }
+            16% {
+                color: color-mix(in srgb, var(--aria-accent, #ffffff) 18%, var(--highlight-color, #ffffff));
+                text-shadow:
+                    0 0 calc(12px + var(--flyin-glow, 12px) * 0.75) rgba(var(--aria-accent-rgb), 0.90),
+                    0 0 calc(26px + var(--flyin-glow, 12px) * 1.50) rgba(var(--aria-accent-rgb), 0.62),
+                    0 0 calc(46px + var(--flyin-glow, 12px) * 2.30) rgba(var(--aria-accent-rgb), 0.30),
+                    0 5px 22px rgba(0, 0, 0, 0.45);
+            }
+            44% {
+                color: var(--highlight-color, #ffffff);
+                text-shadow:
+                    0 0 calc(6px + var(--flyin-glow, 12px) * 0.52) rgba(var(--aria-accent-rgb), 0.42),
+                    0 0 calc(14px + var(--flyin-glow, 12px) * 1.08) rgba(var(--aria-accent-rgb), 0.20),
+                    0 6px 22px rgba(0, 0, 0, 0.48);
+            }
+            100% {
+                color: var(--highlight-color, #ffffff);
+                text-shadow:
+                    0 0 calc(var(--flyin-glow, 12px) * 0.42) rgba(var(--aria-accent-rgb), 0.18),
+                    0 6px 24px rgba(0, 0, 0, 0.50);
+            }
+        }
+        /* 浅色模式心象流光：新落笔字形本身先以饱满主题色点亮 + 紧致清透主题微光，
+           随后 2.05s 丝滑褪回锐利深墨，彻底避免宽幅深色阴影在浅底上糊成煤灰脏边 */
+        @keyframes flyin-accent-bloom-light {
+            0% {
+                color: color-mix(in srgb, var(--aria-accent, #7636c2) 86%, var(--aria-lyric-tint-light, #1c1624));
+                text-shadow:
+                    0 0 calc(9px + var(--flyin-glow, 12px) * 0.40) rgba(var(--aria-accent-rgb), 0.54),
+                    0 0 calc(20px + var(--flyin-glow, 12px) * 0.78) rgba(var(--aria-accent-rgb), 0.24),
+                    0 1px 6px rgba(255, 255, 255, 0.80);
+            }
+            20% {
+                color: color-mix(in srgb, var(--aria-accent, #7636c2) 48%, var(--aria-lyric-tint-light, #1c1624));
+                text-shadow:
+                    0 0 calc(6px + var(--flyin-glow, 12px) * 0.28) rgba(var(--aria-accent-rgb), 0.30),
+                    0 0 calc(13px + var(--flyin-glow, 12px) * 0.52) rgba(var(--aria-accent-rgb), 0.13),
+                    0 1px 6px rgba(255, 255, 255, 0.76);
+            }
+            50% {
+                color: color-mix(in srgb, var(--aria-accent, #7636c2) 15%, var(--aria-lyric-tint-light, #1c1624));
+                text-shadow:
+                    0 0 calc(4px + var(--flyin-glow, 12px) * 0.18) rgba(var(--aria-accent-rgb), 0.12),
+                    0 1px 8px rgba(255, 255, 255, 0.74);
+            }
+            100% {
+                color: var(--aria-lyric-tint-light, #1c1624);
+                text-shadow:
+                    0 0 calc(var(--flyin-glow, 12px) * 0.22) rgba(var(--aria-accent-rgb), 0.10),
+                    0 1px 8px rgba(255, 255, 255, 0.72);
+            }
+        }
+        @keyframes flyin-emotion-bloom {
+            0% {
+                text-shadow:
+                    0 0 calc(14px + var(--emotion-glow, 12px) * 0.85) color-mix(in srgb, var(--emotion-color, var(--aria-accent)) 98%, transparent),
+                    0 0 calc(32px + var(--emotion-glow, 12px) * 1.75) color-mix(in srgb, var(--emotion-color, var(--aria-accent)) 72%, transparent),
+                    0 2px 12px rgba(0, 0, 0, 0.62);
+            }
+            28% {
+                text-shadow:
+                    0 0 calc(9px + var(--emotion-glow, 12px) * 0.62) color-mix(in srgb, var(--emotion-color, var(--aria-accent)) 62%, transparent),
+                    0 0 calc(20px + var(--emotion-glow, 12px) * 1.25) color-mix(in srgb, var(--emotion-color, var(--aria-accent)) 32%, transparent),
+                    0 2px 10px rgba(0, 0, 0, 0.66);
+            }
+            100% {
+                text-shadow:
+                    0 0 calc(var(--emotion-glow, 12px) * 0.45) color-mix(in srgb, var(--emotion-color, var(--aria-accent)) 22%, transparent),
+                    0 2px 10px rgba(0, 0, 0, 0.68);
+            }
+        }
+
+        /* 唱到的字斜飞落位：静态 text-shadow 烤在主字与 ::after 辉光层上，仅动画纯 GPU opacity/color，
+           消除每帧 3 层 text-shadow 重光栅与 Layout/Paint 爆炸 */
+        .player-container.view-flyin .line.active .word.active {
             opacity: 1;
-            transform: translateY(0) translateX(0) scale(var(--micro-s, 1)) rotate(var(--micro-r, 0deg)) translateY(var(--micro-y, 0));
+            transform: translate3d(0, var(--micro-y, 0px), 0) scale(var(--micro-s, 1)) rotate(calc(var(--micro-r, 0deg) * 0.65));
             filter: none;
+            will-change: transform, opacity;
+            contain: layout style;
+            color: var(--highlight-color, #ffffff);
+            text-shadow:
+                0 0 calc(var(--flyin-glow, 12px) * 0.42) rgba(var(--aria-accent-rgb), 0.18),
+                0 6px 24px rgba(0, 0, 0, 0.50);
+            animation: flyin-accent-color 2.15s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+        }
+        .player-container.view-flyin .line.active .word.active::after {
+            content: attr(data-ch);
+            position: absolute;
+            left: 0;
+            top: 0;
+            color: transparent;
+            pointer-events: none;
+            text-shadow:
+                0 0 calc(12px + var(--flyin-glow, 12px) * 0.75) rgba(var(--aria-accent-rgb), 0.90),
+                0 0 calc(26px + var(--flyin-glow, 12px) * 1.50) rgba(var(--aria-accent-rgb), 0.62),
+                0 0 calc(46px + var(--flyin-glow, 12px) * 2.30) rgba(var(--aria-accent-rgb), 0.30);
+            opacity: 0;
+            will-change: opacity;
+            animation: flyin-bloom-fade 2.15s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+        }
+        html#ariaRoot[data-aria-mod-mode="light"] .player-container.view-flyin .line.active .word.active:not(.word-emotion) {
+            color: var(--aria-lyric-tint-light, #1c1624);
+            text-shadow:
+                0 0 calc(var(--flyin-glow, 12px) * 0.22) rgba(var(--aria-accent-rgb), 0.10),
+                0 1px 8px rgba(255, 255, 255, 0.72);
+            animation: flyin-accent-color-light 2.05s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+        }
+        html#ariaRoot[data-aria-mod-mode="light"] .player-container.view-flyin .line.active .word.active:not(.word-emotion)::after {
+            text-shadow:
+                0 0 calc(9px + var(--flyin-glow, 12px) * 0.40) rgba(var(--aria-accent-rgb), 0.54),
+                0 0 calc(20px + var(--flyin-glow, 12px) * 0.78) rgba(var(--aria-accent-rgb), 0.24);
+            animation: flyin-bloom-fade-light 2.05s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+        }
+        @keyframes flyin-accent-color {
+            0%   { color: color-mix(in srgb, var(--aria-accent, #ffffff) 18%, var(--highlight-color, #ffffff)); }
+            44%  { color: var(--highlight-color, #ffffff); }
+            100% { color: var(--highlight-color, #ffffff); }
+        }
+        @keyframes flyin-accent-color-light {
+            0%   { color: color-mix(in srgb, var(--aria-accent, #7636c2) 86%, var(--aria-lyric-tint-light, #1c1624)); }
+            20%  { color: color-mix(in srgb, var(--aria-accent, #7636c2) 48%, var(--aria-lyric-tint-light, #1c1624)); }
+            50%  { color: color-mix(in srgb, var(--aria-accent, #7636c2) 15%, var(--aria-lyric-tint-light, #1c1624)); }
+            100% { color: var(--aria-lyric-tint-light, #1c1624); }
+        }
+        @keyframes flyin-bloom-fade {
+            0%   { opacity: 0.75; }
+            16%  { opacity: 1; }
+            44%  { opacity: 0.42; }
+            100% { opacity: 0; }
+        }
+        @keyframes flyin-bloom-fade-light {
+            0%   { opacity: 1; }
+            20%  { opacity: 0.56; }
+            50%  { opacity: 0.22; }
+            100% { opacity: 0; }
+        }
+        .player-container.view-flyin .line.active .word.active:not(.word-emotion) {
             color: var(--highlight-color, #ffffff);
         }
-        .view-flyin .line.active .word.active:not(.word-emotion) {
-            color: var(--highlight-color, #ffffff) !important;
+        .player-container.view-flyin .line.active .word.active:not(.word-emotion) .word-highlight {
+            color: inherit !important;
+            text-shadow: none !important;
+            transition: opacity 0.42s cubic-bezier(0.22, 1, 0.36, 1) !important;
+            animation: none !important;
         }
-        .view-flyin .line.active .word.active:not(.word-emotion) .word-highlight {
-            color: var(--highlight-color, #ffffff) !important;
+        /* 情感词：同样采用强光迸发 → 柔和衰减曲线，以情感专属色发光 */
+        .view-flyin .line.active .word.word-emotion.active {
+            animation: none;
         }
-        /* 只有情感词才发光：柔和低亮度阴影 + 字形对比暗影，文字轮廓清晰不晕染 */
         .view-flyin .line.active .word.word-emotion.active > span:last-child {
             color: var(--emotion-color) !important;
-            text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85),
-                         0 0 var(--emotion-glow, 10px) color-mix(in srgb, var(--emotion-color, rgba(var(--aria-accent-rgb), 0.8)) 40%, transparent) !important;
+            animation: flyin-emotion-bloom 1.85s cubic-bezier(0.16, 1, 0.3, 1) forwards;
         }
         .view-flyin .line.active .word.word-emotion.active .word-highlight {
             color: var(--emotion-color) !important;
             text-shadow: none !important;
+            animation: none !important;
             contain: none !important;
-        }
-        /* 唱完的情感词：超微柔和光 */
-        .view-flyin .line.active .word.word-emotion.active.word-done > span:last-child {
-            text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85),
-                         0 0 calc(var(--emotion-glow, 10px) * 0.6) color-mix(in srgb, var(--emotion-color, rgba(var(--aria-accent-rgb), 0.8)) 25%, transparent) !important;
-        }
-        .view-flyin .line.active .word.word-emotion.active.word-done .word-highlight {
-            color: var(--emotion-color) !important;
-            text-shadow: none !important;
-            contain: none !important;
-        }
-        /* 唱完的普通字：无发光 */
-        .view-flyin .line.active .word.active.word-done {
-            filter: none;
         }
         /* 高亮覆盖层 */
         .view-flyin .line.active .word.active .word-highlight.done {
-            opacity: 0.85;
+            opacity: 0.94;
+        }
+        html#ariaRoot body.perf-minimal .view-flyin .line.active .word.active,
+        html#ariaRoot.is-software-renderer .view-flyin .line.active .word.active {
+            animation: none !important;
+            text-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+        }
+        @media (prefers-reduced-motion: reduce) {
+            .view-flyin .line.active .word.active,
+            .view-flyin .line.active .word.word-emotion.active > span:last-child,
+            .view-flyin .line.active .lrc-original.no-words,
+            .view-flyin .line.active .lrc-original.no-words .flyin-row {
+                animation: none !important;
+                opacity: 1 !important;
+            }
+            .view-flyin .line,
+            .player-container.view-flyin .line.line-leaving {
+                filter: none !important;
+                transition: opacity 0.2s ease !important;
+            }
         }
 
-
-        /* ===== 纯文本歌词行（无逐字数据）：整行飞入 + 居中 ===== */
+        /* ===== 纯文本歌词行（无逐字数据）：按行错峰 135ms 斜飞落焦 + 主题色强光绽放衰减 ===== */
         .view-flyin .line.active .lrc-original.no-words {
-            animation: view-flyin-line 0.5s var(--e-enter-soft) forwards;
+            animation: view-flyin-line 0.62s var(--e-enter-soft) forwards,
+                       flyin-accent-bloom 2.15s cubic-bezier(0.16, 1, 0.3, 1) forwards;
             text-align: center !important;
         }
+        html#ariaRoot[data-aria-mod-mode="light"] .view-flyin .line.active .lrc-original.no-words {
+            animation: view-flyin-line 0.62s var(--e-enter-soft) forwards,
+                       flyin-accent-bloom-light 2.05s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+        }
+        .view-flyin .line.active .lrc-original.no-words .flyin-row {
+            opacity: 0;
+            animation: view-flyin-row-in 0.58s cubic-bezier(0.16, 1, 0.3, 1) var(--flyin-row-delay, 0ms) forwards;
+        }
+        @keyframes view-flyin-row-in {
+            from {
+                opacity: 0;
+                transform: translate3d(calc(var(--row-shift, 0px) + var(--flyin-enter-x, -10px) * 0.5), 14px, 0)
+                           rotate(calc(var(--row-tilt, 0deg) + var(--flyin-enter-rot, -3deg) * 0.6));
+            }
+            to {
+                opacity: 1;
+                transform: translate3d(var(--row-shift, 0px), 0, 0) rotate(var(--row-tilt, 0deg));
+            }
+        }
         @keyframes view-flyin-line {
-            from { opacity: 0; transform: translateY(14px) scale(0.92); }
-            to   { opacity: 1; transform: translateY(0) scale(1); }
+            from {
+                opacity: 0;
+                transform: perspective(1200px)
+                           translate3d(var(--flyin-enter-x, -12px), 18px, 0)
+                           scale(0.92)
+                           rotateX(var(--flyin-tilt-x, 0deg))
+                           rotateY(var(--flyin-tilt-y, 0deg))
+                           rotateZ(calc(var(--flyin-stage-tilt, 0deg) + var(--flyin-enter-rot, -3deg)));
+            }
+            to {
+                opacity: 1;
+                transform: perspective(1200px)
+                           translate3d(0, 0, 0)
+                           scale(1)
+                           rotateX(var(--flyin-tilt-x, 0deg))
+                           rotateY(var(--flyin-tilt-y, 0deg))
+                           rotateZ(var(--flyin-stage-tilt, 0deg));
+            }
         }
 
         /* ========== 飞入模式 / 词云模式底部翻译与罗马音区域 (原版完美位置) ========== */
@@ -652,17 +1124,48 @@
             bottom: 140px;
         }
         .flyin-translation-text {
+            position: relative;
             font-size: var(--flyin-trans-size, 15px);
-            color: rgba(255, 255, 255, 0.7);
+            font-weight: 500;
+            letter-spacing: 0.06em;
+            color: rgba(242, 245, 255, 0.76);
+            text-shadow: 0 2px 12px rgba(0, 0, 0, 0.55);
             margin-bottom: 4px;
             line-height: 1.5;
             min-height: 1.5em;
         }
+        .view-flyin .flyin-translation-text:not(:empty)::before {
+            content: '';
+            display: block;
+            width: 56px;
+            height: 1px;
+            margin: 0 auto 12px;
+            background: linear-gradient(90deg, transparent 0%, rgba(var(--aria-accent-rgb), 0.72) 28%, rgba(var(--aria-accent-rgb), 0.72) 72%, transparent 100%);
+            transform: scaleX(0.22);
+            transform-origin: center center;
+            transition: transform 0.62s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.45s ease;
+            opacity: 0.3;
+        }
+        .view-flyin .flyin-translation-area[style*="opacity: 1"] .flyin-translation-text:not(:empty)::before,
+        .view-flyin .flyin-translation-area[style*="opacity:1"] .flyin-translation-text:not(:empty)::before {
+            transform: scaleX(1);
+            opacity: 1;
+        }
         .flyin-romaji-text {
             font-size: 13px;
-            color: rgba(255, 255, 255, 0.5);
+            letter-spacing: 0.08em;
+            color: rgba(232, 238, 252, 0.48);
             line-height: 1.4;
             min-height: 1.4em;
+        }
+        /* 浅色外观模组（M3E / iOS 26 Light 等）：飞白底部译文与罗马音切至深墨高对比 */
+        html#ariaRoot[data-aria-mod-mode="light"] .view-flyin .flyin-translation-text {
+            color: rgba(24, 18, 36, 0.82) !important;
+            text-shadow: 0 1px 10px rgba(255, 255, 255, 0.78) !important;
+        }
+        html#ariaRoot[data-aria-mod-mode="light"] .view-flyin .flyin-romaji-text {
+            color: rgba(24, 18, 36, 0.56) !important;
+            text-shadow: 0 1px 8px rgba(255, 255, 255, 0.68) !important;
         }
 
         /* ========== 词云模式预览卡片：空间词云 + 镜头跟焦 ========== */
@@ -778,26 +1281,38 @@
             100% { opacity: 1; transform: scale(1.15) translateY(-2px); }
         }
 
-        /* ========== 词云视图模式 (.view-wordcloud) — 星海词云重制版 ========== */
-        /* 封面浸染星云背景：静态放大铺满，停用每帧旋转 blur(76px) 全屏层的 GPU 空烧 */
-        .view-wordcloud .blur-background {
-            filter: blur(76px) brightness(0.32) saturate(1.45) !important;
+        /* ========== 词云视图模式 (.view-wordcloud) — 流动字云 ========== */
+        /* 封面浸染星云背景：静态放大铺满，停用每帧旋转与 .is-prebaked 二次 76px 实时模糊 */
+        .view-wordcloud .blur-background:not(.is-prebaked) {
+            filter: blur(48px) brightness(0.24) saturate(1.38) !important;
             transform: scale(1.14) !important;
             animation: none !important;
         }
-        /* 星海径向暗角与极光氛围幕 */
+        .view-wordcloud .blur-background.is-prebaked {
+            filter: brightness(0.32) !important;
+            transform: scale(1.14) !important;
+            animation: none !important;
+        }
+        /* 深空黑曜石底幕 + 封面双色星云微光（彻底免疫外层亮底泛灰，与飞白 R4 同规格） */
         .player-container.view-wordcloud::before {
             content: '';
             position: fixed;
             inset: 0;
             background:
-                radial-gradient(ellipse 68% 58% at 50% 46%, rgba(var(--aria-accent-rgb), 0.14) 0%, transparent 62%),
-                radial-gradient(ellipse 95% 88% at 50% 50%, rgba(8, 10, 22, 0.36) 0%, rgba(5, 6, 14, 0.84) 100%);
+                radial-gradient(ellipse 56% 46% at 24% 26%, color-mix(in srgb, var(--cover-primary, #3a78c9) 18%, transparent) 0%, transparent 64%),
+                radial-gradient(ellipse 52% 44% at 78% 72%, color-mix(in srgb, var(--cover-secondary, #8f5cf6) 16%, transparent) 0%, transparent 64%),
+                radial-gradient(ellipse 62% 48% at 50% 46%, rgba(var(--aria-accent-rgb), 0.08) 0%, transparent 64%),
+                radial-gradient(ellipse 100% 95% at 50% 48%, rgba(8, 11, 22, 0.90) 0%, rgba(3, 5, 13, 0.97) 100%);
             z-index: -1;
             pointer-events: none;
         }
-
-        /* 视口（Viewport = 固定摄像机） */
+        /* 浅色外观模组（M3E / iOS 26 Light）：温润象牙羊皮纸星图底幕（告别深灰雾与黑底胶囊冲突） */
+        html#ariaRoot[data-aria-mod-mode="light"] .player-container.view-wordcloud::before {
+            background:
+                radial-gradient(ellipse 58% 48% at 22% 24%, color-mix(in srgb, var(--aria-accent, #c26b26) 10%, transparent) 0%, transparent 64%),
+                radial-gradient(ellipse 54% 46% at 78% 74%, color-mix(in srgb, var(--cover-secondary, #8b7a6b) 9%, transparent) 0%, transparent 64%),
+                radial-gradient(ellipse 100% 95% at 50% 48%, rgba(248, 245, 239, 0.93) 0%, rgba(235, 230, 224, 0.97) 100%);
+        }
         .player-container.view-wordcloud .lyrics-area-wrapper {
             position: absolute;
             top: 0;
@@ -808,12 +1323,17 @@
             z-index: 3;
             overflow: clip;
             overflow-clip-margin: 90px;
-            padding-right: 28px;
+            padding-right: 0;
         }
         .player-container.view-wordcloud .lyrics-container {
             position: relative !important;
             overflow: clip !important;
-            overflow-clip-margin: 90px;
+            overflow-clip-margin: 0;
+        }
+        html#ariaRoot .player-container.view-wordcloud .lyrics-container {
+            /* Keep the full focus rectangle opaque, including multi-line lyrics. */
+            mask-image: linear-gradient(transparent 3%, black 19%, black 61%, transparent 84%), linear-gradient(90deg, transparent 1%, black 11%, black 89%, transparent 99%) !important;
+            mask-composite: intersect !important;
         }
         .player-container.view-wordcloud .top-action-buttons {
             z-index: 20;
@@ -835,112 +1355,135 @@
             display: block !important;
         }
 
-        /* 星轨连线与天文坐标环 SVG */
-        .wc-constellation-svg {
-            position: absolute;
-            left: 0;
-            top: 0;
-            pointer-events: none;
-            overflow: visible;
-        }
-        .wc-orbit-ring {
-            fill: none;
-            stroke: rgba(255, 255, 255, 0.045);
-            stroke-width: 1;
-            stroke-dasharray: 4 10;
-        }
-        .wc-thread {
-            fill: none;
-            stroke: rgba(255, 255, 255, 0.08);
-            stroke-width: 1.2;
-            stroke-dasharray: 5 8;
-            transition: stroke 0.45s var(--e-enter-soft), opacity 0.45s var(--e-enter-soft);
-        }
-        .wc-thread.is-active {
-            stroke: rgba(var(--aria-accent-rgb), 0.42);
-            stroke-width: 1.8;
-            stroke-dasharray: none;
-        }
-        .wc-star-node {
-            fill: rgba(255, 255, 255, 0.16);
-            transition: fill 0.35s var(--e-enter-soft);
-        }
-        .wc-star-node.is-active {
-            fill: var(--aria-accent);
-        }
-
-        /* 歌词行：分级光学景深 + 微倾角（当前行自动摆正并绽放光晕）
-           ★ 性能：transition 仅保留纯合成器属性 opacity/transform，移除 filter 与 text-shadow 过渡
-             （每帧插值高斯模糊半径会在镜头移动时强制 GPU 重栅格化，造成明显掉帧卡顿）；
-             contain: layout style 隔离活动行逐字 --reveal 写入，避免牵连整张画布重算样式。 */
+        /* The paper moves as a whole. Glyphs retain the same baseline and
+           measured width as focus passes from one line to the next. */
         .view-wordcloud .line {
             position: absolute !important;
-            display: inline-block !important;
-            white-space: nowrap !important;
-            width: auto !important;
-            max-width: none !important;
-            box-sizing: content-box !important;
+            display: block !important;
             contain: layout style;
-            padding: 10px 18px !important;
-            border-radius: 14px !important;
-            background-color: transparent !important;
-            cursor: default !important;
-            transform: rotate(var(--wc-tilt, 0deg)) scale(0.96);
-            transform-origin: center center;
-            opacity: var(--wc-dim-opacity, 0.16) !important;
-            filter: blur(calc(var(--wc-dim-blur, 3.2px) * 1.2)) !important;
-            transition:
-                opacity 0.42s var(--e-enter-soft),
-                transform 0.42s var(--e-enter-soft) !important;
-        }
-        .view-wordcloud .line[data-wc-depth="1"] {
-            opacity: 0.44 !important;
-            filter: blur(calc(var(--wc-dim-blur, 3.2px) * 0.42)) !important;
-            transform: rotate(calc(var(--wc-tilt, 0deg) * 0.55)) scale(0.98);
+            box-sizing: content-box !important;
+            width: max-content !important;
+            max-width: var(--wc-measure) !important;
+            min-width: min-content !important;
+            transform-origin: center !important;
+            white-space: normal !important;
+            text-align: left !important;
+            margin: 0 !important;
+            padding: 0 !important;
+            background: transparent !important;
+            transform: none !important;
+            color: rgba(239, 244, 255, .94);
+            opacity: clamp(.12, calc(var(--wc-dim-opacity, .15) * 2), .44) !important;
+            filter: blur(calc(var(--wc-dim-blur, 2px) * .21)) !important;
+            transition: opacity var(--d-layer) var(--e-enter-soft) !important;
         }
         .view-wordcloud .line[data-wc-depth="2"] {
-            opacity: 0.25 !important;
-            filter: blur(calc(var(--wc-dim-blur, 3.2px) * 0.82)) !important;
+            opacity: .34 !important;
+            filter: blur(calc(var(--wc-dim-blur, 2px) * .07)) !important;
+        }
+        .view-wordcloud .line[data-wc-depth="1"] {
+            opacity: .5 !important;
+            filter: none !important;
+        }
+        html#ariaRoot[data-aria-mod-mode="light"] .view-wordcloud .line {
+            color: #27232e;
+            text-shadow: none !important;
         }
         .view-wordcloud .line[data-wc-tier="hero"] .lrc-original {
-            font-weight: 900 !important;
-            letter-spacing: 0.04em;
+            font-weight: 800 !important;
+            letter-spacing: -.035em;
         }
-        .view-wordcloud .line[data-wc-tier="hero"] .word-latin,
-        .view-wordcloud .line[data-wc-tier="hero"] .word-highlight-latin {
-            font-weight: inherit;
-        }
-        .view-wordcloud .line[data-wc-tier="soft"] .lrc-original {
-            font-weight: 600 !important;
-            letter-spacing: 0.06em;
-        }
-
-        /* 活动行：回正 0deg + 柔和主题色焦点光场 + 清晰通透排版 */
         .view-wordcloud .line.active {
             opacity: 1 !important;
             filter: none !important;
-            transform: rotate(0deg) scale(1.04);
             z-index: 5;
-            background: radial-gradient(ellipse 80% 70% at 50% 52%, rgba(var(--aria-accent-rgb), 0.14) 0%, transparent 72%) !important;
-            text-shadow: 0 4px 24px rgba(0, 0, 0, 0.55), 0 0 26px rgba(var(--aria-accent-rgb), 0.28);
+            text-shadow: none;
+        }
+        /* Base and reveal layers must have the same metrics before and after
+           focus. In particular, a theme's active weight must not rewrap text. */
+        html#ariaRoot .view-wordcloud .line :is(.word, .word-highlight, .word > span:last-child) {
+            font-weight: inherit !important;
+        }
+        /* 从 body 向下匹配，避免其它工作区修改 DOM 时全页重算逐字歌词。 */
+        :is(html#ariaRoot[data-aria-mod-mode="light"], html#ariaRoot > body.light-theme) .view-wordcloud {
+            --wc-paper-ink: var(--md-sys-color-on-surface, #221c30);
+            --highlight-color: var(--wc-paper-ink);
+            --highlight-inactive-color: var(--wc-paper-ink);
+        }
+        :is(html#ariaRoot[data-aria-mod-mode="light"], html#ariaRoot > body.light-theme) .view-wordcloud .line
+        :is(.lrc-original, .word:not(.word-emotion), .word:not(.word-emotion) > .word-highlight) {
+            color: var(--wc-paper-ink) !important;
+            transition-property: opacity, transform !important;
+        }
+        :is(html#ariaRoot[data-aria-mod-mode="light"], html#ariaRoot > body.light-theme) .view-wordcloud .line.active
+        .word:not(.word-emotion) > span:last-child {
+            color: color-mix(in srgb, var(--wc-paper-ink) 48%, transparent) !important;
+        }
+        #ariaRoot .view-wordcloud .word.word-emotion {
+            --wc-ink: var(--emotion-color, currentColor);
+        }
+        #ariaRoot[data-aria-mod-mode="light"] .view-wordcloud .word.word-emotion,
+        #ariaRoot body.light-theme .view-wordcloud .word.word-emotion {
+            --wc-ink: var(--emotion-color-light, var(--emotion-color, currentColor));
+        }
+        #ariaRoot .view-wordcloud .line .word.word-emotion > span:last-child {
+            color: var(--wc-ink) !important;
+            -webkit-text-fill-color: currentColor !important;
+            opacity: .66;
+        }
+        #ariaRoot .view-wordcloud .line .word.word-emotion > .word-highlight {
+            transition: none !important;
+        }
+        #ariaRoot .view-wordcloud .line .word[class*="word-emotion-"]:not(.word-emotion) > span {
+            color: inherit !important;
+        }
+        .view-wordcloud .line.active .word:not(.word-emotion) .word-highlight {
+            text-shadow: 0 0 .32em rgba(var(--aria-accent-rgb), .32);
+        }
+        .view-wordcloud .line.active .word:not(.word-emotion) > span:last-child {
+            color: rgba(242, 246, 255, 0.48);
+        }
+        .view-wordcloud .line.active .word.active:not(.word-emotion) {
+            color: var(--highlight-color, #ffffff);
+        }
+        .view-wordcloud .line.active .word.active:not(.word-emotion) .word-highlight {
+            color: inherit !important;
+            text-shadow: none !important;
+        }
+        html#ariaRoot[data-aria-mod-mode="light"] .view-wordcloud .line.active .word:not(.word-emotion) > span:last-child {
+            color: rgba(34, 28, 48, 0.42);
+            text-shadow: none !important;
+        }
+        html#ariaRoot[data-aria-mod-mode="light"] .view-wordcloud .line.active .word.active:not(.word-emotion) {
+            color: var(--aria-lyric-tint-light, #1e1828);
+        }
+        /* 英文整词保护容器：严禁把英文单词拦腰折成两半（toge / ther） */
+        .view-wordcloud .wc-nowrap-word {
+            display: inline-flex;
+            flex-wrap: nowrap;
+            white-space: nowrap;
+            align-items: baseline;
         }
         .view-wordcloud .line .line-time {
             display: none !important;
         }
         .view-wordcloud .line .lrc-original {
-            display: inline-block !important;
-            white-space: nowrap !important;
+            display: block !important;
             width: auto !important;
-            max-width: none !important;
-            overflow: visible !important;
-            font-weight: 800 !important;
+            max-width: var(--wc-measure) !important;
+            min-width: min-content !important;
+            white-space: normal !important;
+            text-align: left !important;
+            text-wrap: balance;
             font-size: inherit !important;
-            line-height: 1.28 !important;
+            font-weight: 600 !important;
+            line-height: 1.08 !important;
             margin: 0 !important;
         }
         .view-wordcloud .line .words-container {
             display: inline !important;
-            flex-wrap: nowrap !important;
+            white-space: normal !important;
+            text-align: left !important;
         }
         .view-wordcloud .line .word {
             display: inline-block !important;
@@ -953,40 +1496,65 @@
         .view-wordcloud .line:hover {
             background-color: transparent !important;
             opacity: 0.55 !important;
-            filter: blur(1px) !important;
+            filter: none !important;
         }
         .view-wordcloud .line.active:hover {
-            background: radial-gradient(ellipse 80% 70% at 50% 52%, rgba(var(--aria-accent-rgb), 0.14) 0%, transparent 72%) !important;
+            background: transparent !important;
             filter: none !important;
             opacity: 1 !important;
         }
-        /* 词云底部译文：优雅悬浮在底栏上方，与底栏留出呼吸间距 */
+        /* 词云底部译文：优雅悬浮在底栏上方，深浅双主题自适应毛玻璃胶囊 */
         .view-wordcloud .flyin-translation-area {
             display: block !important;
-            bottom: 128px !important;
+            bottom: 118px !important;
         }
-        .view-wordcloud .flyin-translation-area .flyin-trans-text {
+        .view-wordcloud .flyin-translation-area .flyin-translation-text {
             display: inline-block;
-            padding: 6px 16px;
+            padding: 7px 20px;
             border-radius: 999px;
-            background: rgba(14, 16, 22, 0.44);
-            border: 1px solid rgba(255, 255, 255, 0.11);
-            backdrop-filter: blur(20px) saturate(160%);
-            -webkit-backdrop-filter: blur(20px) saturate(160%);
-            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+            background: rgba(10, 14, 28, 0.62);
+            border: 1px solid rgba(255, 255, 255, 0.13);
+            backdrop-filter: blur(18px) saturate(160%);
+            -webkit-backdrop-filter: blur(18px) saturate(160%);
+            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.36);
+            color: rgba(242, 246, 255, 0.86);
         }
-        .view-wordcloud .flyin-translation-area .flyin-trans-text:empty {
+        html#ariaRoot[data-aria-mod-mode="light"] .view-wordcloud .flyin-translation-area .flyin-translation-text {
+            background: rgba(255, 253, 250, 0.82) !important;
+            border: 1px solid rgba(36, 28, 56, 0.12) !important;
+            box-shadow: 0 6px 20px rgba(42, 34, 58, 0.10) !important;
+            color: rgba(28, 22, 40, 0.86) !important;
+            text-shadow: none !important;
+        }
+        html#ariaRoot[data-aria-mod-mode="light"] .view-wordcloud .flyin-translation-area .flyin-romaji-text {
+            color: rgba(36, 28, 56, 0.56) !important;
+            text-shadow: none !important;
+        }
+        .view-wordcloud .flyin-translation-area .flyin-translation-text:empty {
             display: none;
+        }
+        html#ariaRoot body.perf-low .view-wordcloud .flyin-translation-area .flyin-translation-text,
+        html#ariaRoot body.perf-minimal .view-wordcloud .flyin-translation-area .flyin-translation-text,
+        html#ariaRoot.is-software-renderer .view-wordcloud .flyin-translation-area .flyin-translation-text {
+            backdrop-filter: none !important;
+            -webkit-backdrop-filter: none !important;
+            background: rgba(10, 14, 28, 0.88);
+        }
+        html#ariaRoot[data-aria-mod-mode="light"] body.perf-low .view-wordcloud .flyin-translation-area .flyin-translation-text,
+        html#ariaRoot[data-aria-mod-mode="light"] body.perf-minimal .view-wordcloud .flyin-translation-area .flyin-translation-text,
+        html#ariaRoot[data-aria-mod-mode="light"].is-software-renderer .view-wordcloud .flyin-translation-area .flyin-translation-text {
+            background: rgba(252, 249, 244, 0.94) !important;
         }
 
         html#ariaRoot.is-software-renderer .view-wordcloud .line,
         html#ariaRoot body.perf-low .view-wordcloud .line {
             filter: none !important;
         }
-        html#ariaRoot.is-software-renderer .view-wordcloud .wc-constellation-svg,
-        html#ariaRoot body.perf-minimal .view-wordcloud .wc-constellation-svg {
-            display: none !important;
+        html#ariaRoot.is-software-renderer .player-container.view-wordcloud .lyrics-container,
+        html#ariaRoot body.perf-minimal .player-container.view-wordcloud .lyrics-container {
+            clip-path: inset(0 0 112px 0);
         }
+
 
 
         /* ========== PV 模式与全景视觉模式视图适配 ========== */
@@ -1032,23 +1600,35 @@
             z-index: 90 !important;
             margin: 0 !important;
             background: rgba(14, 16, 22, 0.44) !important;
-            backdrop-filter: blur(26px) saturate(175%) !important;
-            -webkit-backdrop-filter: blur(26px) saturate(175%) !important;
+            backdrop-filter: blur(14px) saturate(175%) !important;
+            -webkit-backdrop-filter: blur(14px) saturate(175%) !important;
             border: 1px solid rgba(255, 255, 255, 0.13) !important;
             box-shadow: 0 12px 32px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.12) !important;
             border-radius: 24px !important;
             pointer-events: auto !important;
         }
 
-        /* 飞入样式翻译歌词在无自建翻译条的全景模式下悬浮于底栏上方
-           （dimension 已有独立 .vis-dimension-trans，不再叠画第二份） */
-        .player-container.view-flyin .flyin-translation-area,
+        /* 飞白模式译文向上收拢，紧跟中央主歌词下方形成完整视觉群组 */
+        .player-container.view-flyin .flyin-translation-area {
+            display: block !important;
+            position: absolute !important;
+            bottom: clamp(148px, 27vh, 228px) !important;
+            left: 50% !important;
+            transform: translateX(-50%) !important;
+            width: 82% !important;
+            max-width: 680px !important;
+            text-align: center !important;
+            z-index: 85 !important;
+            pointer-events: none !important;
+            transition: opacity 0.4s ease !important;
+        }
+        /* 其余全景模式译文保持在底栏上方安全区 */
         .player-container.view-wordcloud .flyin-translation-area,
         .player-container.view-pv .flyin-translation-area,
         .player-container.view-tempera .flyin-translation-area {
             display: block !important;
             position: absolute !important;
-            bottom: 140px !important;
+            bottom: 128px !important;
             left: 50% !important;
             transform: translateX(-50%) !important;
             width: 90% !important;

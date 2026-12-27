@@ -6,14 +6,15 @@
 import { API_BASE } from '../config/constants.js';
 import { playerConfig } from '../config/defaults.js';
 import { getCoverLayers } from '../infrastructure/dom.js';
+import { alignWordCandidate, lyricMatchRate } from '../parsers/lyricMatch.js';
 import { detectAndParseLyrics, mergeLyrics } from '../parsers/lyricMerger.js';
-import { checkAudioUrlPlayable, checkAudioUrlPlayableDetail, fetchAggSameSongUrl, fetchKugouLyric, fetchKuwoSearch, fetchLyricWithFallback, fetchQQSongMid, fetchSameSongUrlFrom, getKugouPlayInfo, getKuwoPlayInfo, intervalToSec, qqResolveInfo, qqResolveUrl, rankCrossSourceCandidates } from '../services/musicApi.js';
+import { checkAudioUrlPlayable, checkAudioUrlPlayableDetail, fetchAggSameSongUrl, fetchKugouLyric, fetchKuwoSearch, fetchLyricWithFallback, fetchQQSongMid, fetchSameSongUrlFrom, getKugouPlayInfo, getKuwoPlayInfo, intervalToSec, qqResolveInfo, qqResolveUrl, rankCrossSourceCandidates, resolvedLyricTrack } from '../services/musicApi.js';
 import { getCachedResolvedPlay, invalidateResolvedPlayByTrack, isProviderInCooldown, makeResolveCacheKey, recordProviderFailure, recordProviderSuccess, setCachedResolvedPlay } from '../core/resolveCache.js';
 import { getTrialFallbackUrl, selfhostQQPlayUrl, selfhostNeteasePlayUrl } from './selfhost-runtime.js';
 import { volumePercentToGain } from '../utils/volumeCurve.js';
 import { audio, renderLyrics } from './20-lyrics-render.js';
 import { currentTimeEl, progressEl, searchResultsEl, songArtistEl, songTitleEl, totalTimeEl, volumeBar } from './30-dom-refs.js';
-import { getLyricOffset, initLyricOffsetControl, updateLineTimes, updateLyricOffsetUI } from './40-playback-state.js';
+import { acceptsTrackLyrics, beginTrackPlayback, getLyricOffset, initLyricOffsetControl, rememberLyricOrigin, resetTrackLyrics, syncSongLoadingState, updateLineTimes, updateLyricOffsetUI } from './40-playback-state.js';
 import { handleAudioPlayError } from './70-audio-engine.js';
 import { applyPreservesPitch } from './85-rate-download.js';
 import { resetMobileLyricPreview, updateMobileLyricPreview } from './60-mobile-dual-page.js';
@@ -80,6 +81,9 @@ async function _fetchQQMeta(songId, { verbose = false } = {}) {
     const tid = setTimeout(() => ctl.abort(), 2800);
     try {
         const urlJson = await fetch(`${API_BASE}/tencent?id=${songId}`, { signal: ctl.signal }).then(r => r.json());
+        if (urlJson.data?.id && /^\d+$/.test(String(songId)) && String(urlJson.data.id) !== String(songId)) {
+            return { mid: null, url: null };
+        }
         return {
             mid: (urlJson.code === 200 && urlJson.data && urlJson.data.mid) ? urlJson.data.mid : null,
             url: (urlJson.code === 200 && urlJson.data && urlJson.data.url) ? urlJson.data.url : null
@@ -94,7 +98,7 @@ async function _fetchQQMeta(songId, { verbose = false } = {}) {
 
 /* byfuns 音质阶梯：网易云公网兜底，最多试 2 档（目标档 + standard）防长时间卡死，返回 {url, level} 或 null */
 async function _tryByfunsLevels(id, orderedLevels, {
-    songId, songName = '', expSec = 0, verbose = false,
+    songId, songName: _songName = '', expSec = 0, verbose = false,
     fetchImpl = fetch, probe = null, onTrial = null
 } = {}) {
     /* 测试注入自定义 fetchImpl 时不受全局冷却态干扰 */
@@ -196,9 +200,7 @@ function _crossQQChannelOf(hit) {
 function _expectedDurationSec(songInfo) {
     const fromInterval = intervalToSec(songInfo && songInfo.interval);
     if (fromInterval > 0) return fromInterval;
-    const dur = Number(songInfo && songInfo.duration) || 0;
-    if (dur <= 0) return 0;
-    return dur > 10000 ? Math.round(dur / 1000) : dur;
+    return intervalToSec(songInfo?.duration);
 }
 function _crossKuwoChannelOf(hit, direct = false) {
     const p = (hit && hit.provider) || 'kuwo';
@@ -214,7 +216,7 @@ async function _resolveSameSong(platform, songName, singer, { songId, expSec = 0
             const ref = (platform === 'tencent' || platform === 'qq') ? 'https://y.qq.com/' : (platform === 'netease' ? 'https://music.163.com/' : '');
             const chk = await checkAudioUrlPlayableDetail(same.url, songId, ref, expSec);
             if (chk.ok) {
-                return { url: same.url, cover: same.cover || '', provider: same.provider || '' };
+                return { url: same.url, cover: same.cover || '', provider: same.provider || '', lyricTrack: same.lyricTrack };
             }
             if (chk.preview && typeof onTrial === 'function') {
                 onTrial(same.url, same.provider || platform);
@@ -237,7 +239,7 @@ async function _resolveKuwoByName(songName, singer, { songId, expSec = 0, verbos
             if (kwInfo && kwInfo.url) {
                 const chk = await checkAudioUrlPlayableDetail(kwInfo.url, songId, '', expSec);
                 if (chk.ok) {
-                    return { url: kwInfo.url, cover: kwInfo.cover || '', provider: kwInfo.provider || 'kuwo' };
+                    return { url: kwInfo.url, cover: kwInfo.cover || '', provider: kwInfo.provider || 'kuwo', lyricTrack: resolvedLyricTrack('kuwo', kwBest) };
                 }
                 if (chk.preview && typeof onTrial === 'function') onTrial(kwInfo.url, 'crossKuwo');
             }
@@ -355,12 +357,12 @@ async function _applySongLyricsAsync({ songInfo, effSource, lyricPromise, gen, i
             } catch { /* 保留原空结果，不阻塞播放 */ }
         }
 
-        if (gen !== playbackGeneration) return;
-
+        if (!acceptsTrackLyrics(gen)) return;
+        rememberLyricOrigin(gen, lyricData._resolvedLyricTrack);
         lyrics = mergeLyrics(originals, translations, romaji);
         activeLineIndex = -1;
         currentTime = (!preloadOnly && typeof audio !== 'undefined' && audio && Number.isFinite(audio.currentTime))
-            ? audio.currentTime
+            ? audio.currentTime * 1000
             : 0;
         /* 切歌时清理上一首歌的 AI 情感词，避免跨歌泄漏 */
         aiEmotionWords = [];
@@ -371,13 +373,16 @@ async function _applySongLyricsAsync({ songInfo, effSource, lyricPromise, gen, i
            首选网易云官方双语接口（lrc + tlyric 一起返回、最稳定），经本地 /proxy 代理规避 CORS；
            失败则回退 vkeys 网易云歌词（也常带 trans）。新增扩展源不请求第三方公网翻译。 */
         if (!isExtraSource(effSource) && !lyrics.some(l => l.translation && l.translation.trim() && l.translation.trim() !== '//')) {
+            const baseLyrics = lyrics;
             (async () => {
                 try {
                     const word = `${songInfo.song || ''} ${songInfo.singer || ''}`.trim();
                     if (!word) return;
-                    const nRes = await fetch(`${API_BASE}/netease?word=${encodeURIComponent(word)}&num=1`)
+                    const nRes = await fetch(`${API_BASE}/netease?word=${encodeURIComponent(word)}&num=8`)
                         .then(r => r.json()).catch(() => ({}));
-                    const sItem = (nRes.code === 200 && nRes.data) ? (Array.isArray(nRes.data) ? nRes.data[0] : nRes.data) : null;
+                    const list = (nRes.code === 200 && nRes.data) ? (Array.isArray(nRes.data) ? nRes.data : [nRes.data]) : [];
+                    const sItem = rankCrossSourceCandidates(list, titleOf(songInfo), artistOf(songInfo),
+                        { expSec: _expectedDurationSec(songInfo) })[0];
                     if (!(sItem && sItem.id)) return;
 
                     let parsedN = null;
@@ -398,8 +403,12 @@ async function _applySongLyricsAsync({ songInfo, effSource, lyricPromise, gen, i
                         } catch { parsedN = null; }
                     }
 
-                    if (parsedN && parsedN.translations && parsedN.translations.length > 0 && gen === playbackGeneration) {
-                        lyrics = mergeLyrics(lyrics, parsedN.translations, parsedN.romaji);
+                    if (parsedN && parsedN.translations && parsedN.translations.length > 0 && acceptsTrackLyrics(gen, baseLyrics)) {
+                        const match = lyricMatchRate(baseLyrics, parsedN.originals);
+                        if (match.coverage < 0.8 || match.revCoverage < 0.7) return;
+                        const aligned = alignWordCandidate(baseLyrics, parsedN);
+                        if (!aligned) return;
+                        lyrics = mergeLyrics(lyrics, aligned.translations, aligned.romaji);
                         renderLyrics(lyrics);
                         logInfo('trackIndexOnline', `[Lyric] 翻译补齐成功 (${parsedN.translations.length} 行)`);
                     }
@@ -414,7 +423,27 @@ async function _applySongLyricsAsync({ songInfo, effSource, lyricPromise, gen, i
     }
 }
 
-async function fetchPlayUrlForPreload(songId, songMid, source, songName, durSec, singer = '', mediaMid = '') {
+// 跨平台竞速的音频胜者才是首选歌词时间轴。原曲 ID 仍用于收藏、队列及用户偏移。
+// 同源只查一次；异源限时直查，不再递归搜索，失败才沿用原曲已发出的请求。
+async function _lyricsForAudio(lyricTrack, original) {
+    if (!lyricTrack?.id || !lyricTrack.source) return original;
+    let timer;
+    try {
+        const preferred = await Promise.race([
+            fetchLyricWithFallback(lyricTrack, lyricTrack.source, { exactOnly: true }).catch(() => null),
+            new Promise(resolve => { timer = setTimeout(() => resolve(null), 4500); }),
+        ]);
+        if (_hasLyricContent(preferred) && detectAndParseLyrics(preferred).originals.length) {
+            return { ...preferred, _resolvedLyricTrack: lyricTrack };
+        }
+    } catch (e) { logCatch('trackIndexOnline', e); }
+    finally { clearTimeout(timer); }
+    return original;
+}
+
+async function fetchPlayUrlForPreload(songId, songMid, source, songName, durSec, singer = '', mediaMid = '', withTrack = false) {
+            let lyricTrack = null;
+            durSec = intervalToSec(durSec);
             let playUrl = null;
             let resolvedChannel = '';
             const normSrc = platformKeyOf(source) || source;
@@ -423,20 +452,16 @@ async function fetchPlayUrlForPreload(songId, songMid, source, songName, durSec,
             if (cacheKey) {
                 const cached = getCachedResolvedPlay(cacheKey);
                 if (cached && cached.url) {
-                    return cached.url;
+                    return withTrack ? cached : cached.url;
                 }
             }
             /* 酷我源：一站式获取直链、封面与歌词 */
             if (normSrc === 'kuwo' && songId) {
-                const kwInfo = await getKuwoPlayInfo(songId, songName, singer || '');
+                const kwInfo = await getKuwoPlayInfo(songId, songName, singer || '', { expSec: durSec });
                 if (kwInfo && kwInfo.url) {
                     playUrl = kwInfo.url;
+                    lyricTrack = kwInfo.lyricTrack || null;
                     resolvedChannel = _crossKuwoChannelOf(kwInfo, true);
-                    if (kwInfo.parsedList && kwInfo.parsedList.length > 0) {
-                        /* ★ key 必填：消费方（loadOnlineSong）要校验这首歌是不是它，
-                           否则会把别人的歌词渲染上来。约定与本文件其它预加载一致。 */
-                        _preloadedLyricData = { key: `kuwo:${songId}`, parsedList: kwInfo.parsedList, lrc: kwInfo.lrc, source: 'kuwo' };
-                    }
                 }
             }
             let effectiveMid = songMid;
@@ -498,7 +523,7 @@ async function fetchPlayUrlForPreload(songId, songMid, source, songName, durSec,
                 /* 跨源同名歌兜底（并发竞速，避免后台预载长时间占满连接池） */
                 if (!playUrl && songName) {
                     const hit = await _resolveCrossSourceRace(['netease', 'kugou', 'kuwo'], songName, singer || '', { songId, expSec, budgetMs: 4500 });
-                    if (hit) { playUrl = hit.url; resolvedChannel = _channelForRaceHit(hit); }
+                    if (hit) { playUrl = hit.url; lyricTrack = hit.lyricTrack; resolvedChannel = _channelForRaceHit(hit); }
                 }
             } else if (normSrc === 'netease') {
                 const userLevel = (appSettings.quality && appSettings.quality.neteasePlayback) || 'exhigh';
@@ -525,11 +550,11 @@ async function fetchPlayUrlForPreload(songId, songMid, source, songName, durSec,
                     if (songName) {
                         preNmTasks.push(async () => {
                             const hit = await _resolveCrossSourceRace(['tencent', 'kugou', 'kuwo'], songName, singer, { songId, expSec, budgetMs: 4500 });
-                            return hit ? { url: hit.url, _ch: _channelForRaceHit(hit) } : null;
+                            return hit ? { url: hit.url, lyricTrack: hit.lyricTrack, _ch: _channelForRaceHit(hit) } : null;
                         });
                     }
                     const win = await _raceFirstValid(preNmTasks, 4500);
-                    if (win) { playUrl = win.url; resolvedChannel = win._ch; }
+                    if (win) { playUrl = win.url; lyricTrack = win.lyricTrack || null; resolvedChannel = win._ch; }
                 }
             } else if (normSrc === 'kugou') {
                 const expSec = durSec || 0;
@@ -541,7 +566,7 @@ async function fetchPlayUrlForPreload(songId, songMid, source, songName, durSec,
                 }
                 if (!playUrl && songName) {
                     const hit = await _resolveCrossSourceRace(['tencent', 'netease', 'kuwo'], songName, singer, { songId, expSec, budgetMs: 4500 });
-                    if (hit) { playUrl = hit.url; resolvedChannel = _channelForRaceHit(hit); }
+                    if (hit) { playUrl = hit.url; lyricTrack = hit.lyricTrack; resolvedChannel = _channelForRaceHit(hit); }
                 }
             } else if (isExtraSource(normSrc)) {
                 const exRes = await resolveExtraSource(normSrc, {
@@ -563,19 +588,20 @@ async function fetchPlayUrlForPreload(songId, songMid, source, songName, durSec,
                     if (playUrl) resolvedChannel = 'unknown';
                 } catch { /* 静默 */ }
                 if (!playUrl && songName) {
-                    const hit = await fetchAggSameSongUrl(songName, singer);
-                    if (hit && hit.url) { playUrl = hit.url; resolvedChannel = 'agg'; }
+                    const hit = await fetchAggSameSongUrl(songName, singer, { expSec: durSec });
+                    if (hit && hit.url) { playUrl = hit.url; lyricTrack = hit.lyricTrack; resolvedChannel = 'agg'; }
                 }
             }
             if (playUrl && cacheKey && String(playUrl).startsWith('http') && !String(playUrl).includes('music.163.com/song/media/outer/')) {
                 setCachedResolvedPlay(cacheKey, {
                     url: playUrl,
+                    lyricTrack,
                     channel: resolvedChannel || 'direct',
                     songMid: effectiveMid || songMid || '',
                     quality: qKey,
                 });
             }
-            return playUrl;
+            return withTrack ? { url: playUrl, lyricTrack } : playUrl;
         }
 
 /**
@@ -586,17 +612,22 @@ async function fetchPlayUrlForPreload(songId, songMid, source, songName, durSec,
  * 失败静默——听歌不断。
  */
 async function loadLyricsAfterAutomixSwap(track) {
+    const gen = playbackGeneration;
     try {
         const src = platformKeyOf(track.source) || (track.mid ? 'tencent' : 'netease');
         /* ★ 传对象而非 String(track.id)：songName 是「同名歌兜底」的入口（见 preloadNextSong
            同款注释），传字符串会让兜底整条失效——automix 交接后补词更容易拿到空结果。 */
         const lData = isExtraSource(src)
             ? await fetchExtraSourceLyric(src, track).then(ex => ({ lrc: ex.lrc, trans: ex.trans, yrc: ex.wordLrc, source: src }))
-            : await fetchLyricWithFallback({ ...track, source: src }, src);
+            : await _lyricsForAudio(track._resolvedLyricTrack,
+                fetchLyricWithFallback({ ...track, source: src }, src).catch(() => ({})));
+        if (!acceptsTrackLyrics(gen)) return;
         const parsed = detectAndParseLyrics(lData || {});
+        rememberLyricOrigin(gen, lData?._resolvedLyricTrack);
         lyrics = mergeLyrics(parsed.originals || [], parsed.translations || [], parsed.romaji || []);
         activeLineIndex = -1;
         renderLyrics(lyrics);
+        updateLineTimes();
         logInfo('trackIndexOnline', `[Automix] 在线曲歌词已补载: ${titleOf(track) || track.id}`);
     } catch (e) { logCatch('trackIndexOnline', e); }
 }
@@ -605,17 +636,17 @@ async function loadLyricsAfterAutomixSwap(track) {
  * Automix 专用：查下一首在线曲是否已有预载直链（key 同 nextSongPreload 口径）。
  * 只读不消费——native 路径的 loadOnlineSong 仍会正常消费 nextSongPreload；
  * 即便 automix 先用它开交叉，过期条目也会被 loadOnlineSong 的 key 校验自然忽略。
- * @returns {string} 预载直链；未命中返回 ''
+ * @returns {string|object} 默认返回直链；withTrack 同时返回歌词来源；未命中返回 ''
  */
-function getPreloadedOnlineUrl(track) {
+function getPreloadedOnlineUrl(track, withTrack = false) {
     if (!track || !track.id || track.source === 'local') return '';
     const effectiveSource = platformKeyOf(track.source) || (track.mid ? 'tencent' : 'netease');
     if (nextSongPreload && nextSongPreload.url && nextSongPreload.key === `${effectiveSource}:${track.id}`) {
-        return nextSongPreload.url;
+        return withTrack ? nextSongPreload : nextSongPreload.url;
     }
     const cacheKey = makeResolveCacheKey(effectiveSource, track.id, _qualityKeyForSource(effectiveSource));
     const hit = cacheKey ? getCachedResolvedPlay(cacheKey) : null;
-    return (hit && hit.url) ? hit.url : '';
+    return (hit && hit.url) ? (withTrack ? hit : hit.url) : '';
 }
 
 function _getNeighborWarmIndices(alreadyIdx) {
@@ -668,7 +699,7 @@ async function preloadNextSong() {
 
                 /* 并行获取 URL 和歌词（使用 oiapi.net 备用） */
                 const urlPromise = fetchPlayUrlForPreload(String(track.id), track.mid || '', effectiveSource, preloadTitle,
-                    _expectedDurationSec(track), preloadSinger, track.mediaMid || '');
+                    _expectedDurationSec(track), preloadSinger, track.mediaMid || '', true);
                 /* ★ 歌词必须传**对象**：fetchLyricWithFallback(songInfo, source) 只在 songInfo 是对象时
                    才读 songName，旧写法传 String(track.id) 会让 songName 恒为空 → 酷狗/网易的
                    「同名歌兜底」整条失效（真机日志 '搜索无同名结果，放弃酷狗取词' 就是这个）。
@@ -686,9 +717,11 @@ async function preloadNextSong() {
                     coverImg.src = track.cover;
                 }
 
-                preloadData.url = await urlPromise;
+                const resolved = await urlPromise;
+                preloadData.url = resolved?.url || null;
+                preloadData.lyricTrack = resolved?.lyricTrack || null;
                 if (myFlag.aborted) return;
-                const _rawPreLyric = await lyricPromise;
+                const _rawPreLyric = await _lyricsForAudio(preloadData.lyricTrack, lyricPromise);
                 if (myFlag.aborted) return;
                 /* 显式附带 .key（source:id），确保切歌消费时 _preloadedLyricData.key === _preLyricKey 命中复用，不再丢弃重拉 */
                 preloadData.lyricData = (_rawPreLyric && typeof _rawPreLyric === 'object')
@@ -790,24 +823,15 @@ async function loadOnlineSong(songInfo, skipPlaylistUpdate, _isRetry, preloadOnl
                 preloadedSongReady = null;
                 return Promise.resolve(false);
             }
-            function syncSongLoadingState(active) {
-                isLoadingSong = Boolean(active);
-                if (typeof document !== 'undefined' && document.body && document.body.classList) {
-                    document.body.classList.toggle('aria-audio-loading', isLoadingSong);
-                }
-            }
-            /* 代际计数器递增：使所有上一次的异步回调（canplay监听器、超时、fade回调）过期 */
-            const gen = ++playbackGeneration;
-            /* 如果上一次加载未完成，强制中止（而非直接 return 丢弃新请求） */
-            syncSongLoadingState(true);
             const songId = songInfo.id;
             const songMid = songInfo.mid;   /* 仅QQ有 */
             if (!songId) {
                 /* 这条路径根本没开始取链，但角标还挂着**上一首**的终态——
                    用户看到的「上一首失败了，现在这首歌也显示取链失败」就是这么来的。 */
                 clearResolveTrace();
-                setHint('无法获取歌曲ID'); syncSongLoadingState(false); return;
+                setHint('无法获取歌曲ID'); return;
             }
+            const gen = beginTrackPlayback(songInfo, { online: true, preloadOnly });
             /* ★ 取链分支的音源判定：优先用「这首歌自带的 source」，全局 currentSource 只兜底。
                此前分支写的是 `currentSource === 'kugou' || songInfo.source === 'kugou'`，而
                tencent / netease 两个分支**只查了全局**——自建服务返回的条目带 source:'qq'
@@ -828,21 +852,18 @@ async function loadOnlineSong(songInfo, skipPlaylistUpdate, _isRetry, preloadOnl
             beginResolveTrace(`${effSource}:${songId}`);
 
             /* ★ A 类发现/瞬态渠道单曲点播：插入当前播放曲目下一位并立即切换播放，保留原有播放队列 */
+            let insertedTrack = null;
             if (!skipPlaylistUpdate && !preloadOnly) {
                 const nextQueue = insertNextAndPlay(playlist, { ...songInfo, source: effSource }, effSource, currentTrackIndex);
                 if (nextQueue.index >= 0 && nextQueue.playlist.length > 0) {
                     playlist = nextQueue.playlist;
                     currentTrackIndex = nextQueue.currentTrackIndex;
+                    insertedTrack = playlist[currentTrackIndex];
                 }
             }
 
 /* 立即暂停并重置 audio，取消上一次的加载 */
 audio.pause();
-
-/* 取消正在进行的 AI 分析（避免旧请求的 finally 误重设新请求的状态）。
-   ★ 2026-09-27 收口到 95 的共享 cancelAiAnalysis（95/135/175 三个切歌入口统一），
-   本处保留调用点；函数体见 95-track-loading.js。 */
-if (typeof cancelAiAnalysis === 'function') cancelAiAnalysis();
 
 /* ★ 即时 UI 响应：先更新标题、歌手、封面、背景，让用户立刻看到切换 */
             /* 封面/背景在预加载模式下也需要设置（否则初始歌曲无背景） */
@@ -859,12 +880,6 @@ if (typeof cancelAiAnalysis === 'function') cancelAiAnalysis();
                         audio.pause();
                         audio.removeAttribute('src');
                     } catch (e) { logWarn('trackIndex', e); }
-                    /* 清空歌词区域与状态 */
-                    lyrics = [];
-                    activeLineIndex = -1;
-                    currentTime = 0;
-                    aiEmotionWords = [];
-                    lyricSourceOverride = null;  /* 切歌时重置歌词来源覆盖 */
                     totalTimeEl.textContent = '00:00';
                     if (currentTimeEl) currentTimeEl.textContent = '00:00';
                     /* 重置移动端预览歌词为加载中... */
@@ -924,14 +939,19 @@ document.querySelectorAll('.chorus-marker').forEach(el => {
                 /* ★ 提前发起歌词请求（与播放链接获取并行，歌词获取很快）
                    使用 oiapi.net / kugou / kuwo 备用：失败时自动回退 */
                 let lyricPromise;
-                /* ★★ 消费预加载歌词前必须校验「它是不是这首歌的」。
-                   该变量由 fetchPlayUrlForPreload 写入（预加载下一首 / 258-rankings 直接播放），
-                   原先只要非空就直接采用 → 若消费方是**另一首歌**（快速切歌、预加载被中断、
-                   从搜索或榜单点歌），就会把别人的歌词渲染上来。
-                   实测症状：英文歌配中文歌词、「歌词不对应/有时候不准」。
-                   key 约定与 nextSongPreload 一致：`${source}:${id}`。 */
+                const hasTrustedDirectUrl = !!(songInfo.url && (
+                    songInfo.source === 'local'
+                    || songInfo.isRandomApi
+                    || songInfo.isCustomUrl
+                    || (!_isRetry && songInfo._fromPreload && !songInfo.url.includes('music.163.com/song/media/outer/'))
+                    || /^(blob:|data:|\/api\/local\/|\/api\/sources\/|\/cache\/)/i.test(songInfo.url)
+                ));
+                // 只有真正消费同一条预加载音频时，才复用与它配套的歌词。
                 const _preLyricKey = `${effSource}:${songInfo.id}`;
-                if (_preloadedLyricData && _preloadedLyricData.key === _preLyricKey) {
+                const matchedPreload = hasTrustedDirectUrl && !_isRetry && songInfo._fromPreload
+                    && _preloadedLyricData?.key === _preLyricKey
+                    && _hasLyricContent(_preloadedLyricData);
+                if (matchedPreload) {
                     lyricPromise = Promise.resolve(_preloadedLyricData);
                 } else if (isExtraSource(effSource)) {
                     lyricPromise = fetchExtraSourceLyric(effSource, songInfo)
@@ -963,6 +983,7 @@ document.querySelectorAll('.chorus-marker').forEach(el => {
 
                 /* 获取播放链接 */
                 let playUrl;
+                let lyricTrack = null;
                 let extraResolveErr = '';
                 let trialFallback = null;
                 let isTrialFallbackPlay = false;
@@ -971,13 +992,6 @@ document.querySelectorAll('.chorus-marker').forEach(el => {
                         trialFallback = { url: String(u), channel: ch || 'trialFallback' };
                     }
                 };
-                const hasTrustedDirectUrl = !!(songInfo.url && (
-                    songInfo.source === 'local'
-                    || songInfo.isRandomApi
-                    || songInfo.isCustomUrl
-                    || (songInfo._fromPreload && !songInfo.url.includes('music.163.com/song/media/outer/'))
-                    || /^(blob:|data:|\/api\/local\/|\/api\/sources\/|\/cache\/)/i.test(songInfo.url)
-                ));
                 const _resolveQKey = _qualityKeyForSource(effSource);
                 const _resolveCacheKey = makeResolveCacheKey(effSource, songId, _resolveQKey);
                 if (_isRetry && songId) {
@@ -989,9 +1003,11 @@ document.querySelectorAll('.chorus-marker').forEach(el => {
                 if (hasTrustedDirectUrl) {
                     /* 已有可信直链（本地文件、随机 API、明确标识的预加载/缓存直链）；过期/外链旧 URL 一律走下方重取 */
                     playUrl = songInfo.url;
+                    if (songInfo._fromPreload) lyricTrack = songInfo._resolvedLyricTrack || null;
                     recordResolveHit(songInfo.source === 'local' ? 'local' : 'direct', playUrl, songInfo.quality || '');
                 } else if (_cachedPlayHit && _cachedPlayHit.url) {
                     playUrl = _cachedPlayHit.url;
+                    lyricTrack = _cachedPlayHit.lyricTrack || null;
                     recordResolveHit(_cachedPlayHit.channel || 'direct', playUrl, _cachedPlayHit.quality || _resolveQKey);
                     if (_cachedPlayHit.songMid && !songInfo.mid) songInfo.mid = _cachedPlayHit.songMid;
                     logInfo('trackIndexOnline', `[ResolveCache] 命中缓存直链 (${_cachedPlayHit.channel || 'cache'}): ${songInfo.song}`);
@@ -1024,6 +1040,7 @@ document.querySelectorAll('.chorus-marker').forEach(el => {
                         });
                         if (kgRaceHit) {
                             playUrl = kgRaceHit.url;
+                            lyricTrack = kgRaceHit.lyricTrack;
                             recordResolveHit(_channelForRaceHit(kgRaceHit), playUrl);
                             if (kgRaceHit.cover && !songInfo.cover) songInfo.cover = kgRaceHit.cover;
                         }
@@ -1033,9 +1050,10 @@ document.querySelectorAll('.chorus-marker').forEach(el => {
                     const kuwoId = songInfo.kuwoId || songId;
                     const songName = songInfo.song || songInfo.title || songInfo.name || '';
                     const singerName = songInfo.singer || songInfo.artist || '';
-                    const kwInfo = await getKuwoPlayInfo(kuwoId, songName, singerName);
+                    const kwInfo = await getKuwoPlayInfo(kuwoId, songName, singerName, { expSec: _expectedDurationSec(songInfo) });
                     if (kwInfo && kwInfo.url) {
                         playUrl = kwInfo.url;
+                        lyricTrack = kwInfo.lyricTrack || null;
                         recordResolveHit(_crossKuwoChannelOf(kwInfo, true), playUrl, kwInfo.quality || '');
                         if (kwInfo.cover && (!songInfo.cover || songInfo.cover.includes('img4.kuwo.cn/star/albumcover/'))) {
                             songInfo.cover = kwInfo.cover;
@@ -1049,9 +1067,6 @@ document.querySelectorAll('.chorus-marker').forEach(el => {
                                 lrc: kwInfo.lrc,
                                 source: 'kuwo'
                             });
-                        } else if (kwInfo.lyricObj && (kwInfo.lyricObj.yrc || kwInfo.lyricObj.lrc)) {
-                            /* 跨源回退返回的完整歌词对象（含 yrc/lrc/trans/roma） */
-                            lyricPromise = Promise.resolve(kwInfo.lyricObj);
                         } else if (kwInfo.lrc && kwInfo.lrc.includes('[')) {
                             /* 纯 LRC 文本字符串，包装为对象给 detectAndParseLyrics */
                             lyricPromise = Promise.resolve({ lrc: kwInfo.lrc });
@@ -1098,7 +1113,9 @@ document.querySelectorAll('.chorus-marker').forEach(el => {
                                 return null;
                             },
                             async () => {
-                                const info = await qqResolveInfo(effectiveMid, shDurSec, userQuality, { onTrial: rememberTrial });
+                                const info = await qqResolveInfo(effectiveMid, shDurSec, userQuality, {
+                                    onTrial: rememberTrial, skipCache: !!_isRetry,
+                                });
                                 return info ? { _kind: 'qqResolve', url: info.url, info } : null;
                             },
                         ], 5200);
@@ -1147,6 +1164,7 @@ document.querySelectorAll('.chorus-marker').forEach(el => {
                                 logInfo('trackIndexOnline', `vkeys 预取链接可用: ${songInfo.song}`);
                             } else {
                                 playUrl = qqWin.url;
+                                lyricTrack = qqWin.lyricTrack;
                                 recordResolveHit(_channelForRaceHit(qqWin), playUrl);
                                 if (qqWin.cover && !songInfo.cover) songInfo.cover = qqWin.cover;
                             }
@@ -1204,6 +1222,7 @@ document.querySelectorAll('.chorus-marker').forEach(el => {
                                 recordResolveHit('neteaseOuter', playUrl);
                             } else {
                                 playUrl = nmWin.url;
+                                lyricTrack = nmWin.lyricTrack;
                                 recordResolveHit(_channelForRaceHit(nmWin), playUrl);
                                 if (nmWin.cover && !songInfo.cover) songInfo.cover = nmWin.cover;
                             }
@@ -1247,6 +1266,7 @@ document.querySelectorAll('.chorus-marker').forEach(el => {
                         setHint('当前曲目需平台会员，已播放试听片段');
                     }
                 }
+                if (gen !== playbackGeneration) return;
                 if (!playUrl) {
                     /* 静默预加载（如启动预加载首曲）取链失败时仅回退 preloadedSongReady=null，不挂起前台重试 */
                     if (preloadOnly) { preloadedSongReady = null; return; }
@@ -1261,13 +1281,11 @@ document.querySelectorAll('.chorus-marker').forEach(el => {
                 }
 
                 /* ★ 移除 URL HEAD 预检，且不阻塞等待歌词：先立刻起播音频，歌词并发渲染 */
-                /* 代际检查：网络请求期间用户可能已切歌，放弃本次加载 */
-                if (gen !== playbackGeneration) return;
-
                 if (_resolveCacheKey && !isTrialFallbackPlay && !hasTrustedDirectUrl && !(_cachedPlayHit && _cachedPlayHit.url)
                     && playUrl.startsWith('http') && !playUrl.includes('music.163.com/song/media/outer/')) {
                     setCachedResolvedPlay(_resolveCacheKey, {
                         url: playUrl,
+                        lyricTrack,
                         channel: 'direct',
                         songMid: songInfo.mid || songMid || '',
                         quality: _resolveQKey,
@@ -1275,11 +1293,17 @@ document.querySelectorAll('.chorus-marker').forEach(el => {
                 }
 
                 /* 设置音频并播放（不覆盖已有播放队列） */
-                if (!skipPlaylistUpdate) {
+                if (insertedTrack) {
+                    // 异步取链期间可能插播、拖动或移除队列项。只更新原对象，不重建队列。
+                    insertedTrack.url = playUrl;
+                    if (songInfo.mid) insertedTrack.mid = songInfo.mid;
+                    if (songInfo.mediaMid) insertedTrack.mediaMid = songInfo.mediaMid;
+                } else if (!skipPlaylistUpdate && !preloadOnly) {
                     const resolvedTrack = normalizeQueueTrack({ ...songInfo, url: playUrl, source: effSource }, effSource);
                     playlist = resolvedTrack ? [resolvedTrack] : [];
                     currentTrackIndex = 0;
                 } else if (songInfo.mid && Array.isArray(playlist) && playlist[currentTrackIndex]
+                    && resolveSourceOf(playlist[currentTrackIndex], currentSource) === effSource
                     && String(playlist[currentTrackIndex].id) === String(songId)) {
                     if (!playlist[currentTrackIndex].mid) playlist[currentTrackIndex].mid = songInfo.mid;
                     if (songInfo.mediaMid && !playlist[currentTrackIndex].mediaMid) playlist[currentTrackIndex].mediaMid = songInfo.mediaMid;
@@ -1343,6 +1367,7 @@ document.querySelectorAll('.chorus-marker').forEach(el => {
                     }, 8000);
                 });
 
+                if (preloadOnly) resetTrackLyrics(songInfo);
                 const resolvedMid = songInfo.mid || songMid || '';
                 /* 现在设置 src 并加载——监听器已就位，canplay 不会被错过 */
                 audio.src = getStreamCachedAudioUrl(playUrl, resolvedMid || songInfo.id || songInfo.song);
@@ -1364,6 +1389,7 @@ document.querySelectorAll('.chorus-marker').forEach(el => {
                     id: songInfo.id,
                     mid: resolvedMid,
                     interval: songInfo.interval || '',
+                    duration: lyricTrack?.duration || _expectedDurationSec(songInfo),
                     mvVid: songInfo.mvVid || '',
                     mvId: songInfo.mvId || '',
                     mvHash: songInfo.mvHash || ''
@@ -1386,9 +1412,11 @@ document.querySelectorAll('.chorus-marker').forEach(el => {
 
                 /* 歌词异步解析/重试/翻译补齐与音频加载并行推进 */
                 const _lyricsTask = _applySongLyricsAsync({
-                    songInfo,
-                    effSource,
-                    lyricPromise,
+                    songInfo: lyricTrack || songInfo,
+                    effSource: lyricTrack?.source || effSource,
+                    lyricPromise: matchedPreload
+                        ? lyricPromise
+                        : _lyricsForAudio(lyricTrack, lyricPromise),
                     gen,
                     isRetry: !!_isRetry,
                     preloadOnly: !!preloadOnly,
@@ -1400,6 +1428,13 @@ document.querySelectorAll('.chorus-marker').forEach(el => {
                 if (gen !== playbackGeneration) return;
 
                 /* 音频加载出错时直接走重试逻辑，不再调用 play() */
+                const referenceSec = _expectedDurationSec(lyricTrack) || _expectedDurationSec(songInfo);
+                const wrongDuration = lyricTrack && referenceSec > 0 && Number.isFinite(audio.duration)
+                    && audio.duration > 0 && Math.abs(audio.duration - referenceSec) > Math.max(6, referenceSec * 0.035);
+                if (wrongDuration) {
+                    logWarn('trackIndexOnline', '[跨源] 实际音频时长不符，拒绝使用该音轨');
+                    throw new Error('audio_version_mismatch');
+                }
                 if (audio.error) {
                     logError('trackIndexOnline', '音频加载错误:', audio.error);
                     if (_resolveCacheKey) invalidateResolvedPlayByTrack(effSource, songId, playUrl);

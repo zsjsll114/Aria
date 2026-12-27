@@ -1,0 +1,451 @@
+/* ============================================================
+ * shadowplay.css — 「走马影 · Shadowplay」传统皮影戏台与白布亮子书刻排印样式
+ * ============================================================ */
+
+/* 随仓追踪清晰兜底字体：霞鹜新晰黑（译文、戏牌与生僻字兜底） */
+@font-face {
+  font-family: "AriaShadowSans";
+  src: url("../font/LXGWNeoXiHei.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+:is(.player-container, .preview-player).view-shadowplay {
+  position: relative;
+  overflow: hidden;
+  padding: 0 !important;
+  background: #170a09 !important;
+}
+
+.player-container.view-shadowplay :is(.player-controls-wrapper, .lyrics-area-wrapper, .flyin-translation-area, .blur-background, .color-overlay),
+.preview-player.view-shadowplay :is(.cover-area, .preview-cover-area, .lyrics-container, .preview-lyrics-container, .scroll-container, .preview-lyrics-scroll, .preview-wireframes) {
+  display: none !important;
+}
+
+.player-container.view-shadowplay .top-action-buttons {
+  display: flex !important;
+  position: absolute;
+  top: calc(var(--titlebar-top-offset, 0px) + clamp(8px, 1.5vh, 18px));
+  right: clamp(8px, 2vw, 24px);
+  z-index: 100;
+}
+
+.player-container.view-shadowplay .bottom-control-bar {
+  display: flex !important;
+  position: absolute;
+  bottom: clamp(8px, 1.8vh, 16px);
+  left: 50%;
+  transform: translateX(-50%);
+  margin: 0;
+  z-index: 90;
+  pointer-events: auto;
+}
+
+/* 红木暗漆戏框上的微透控件，与外框浑然一体 */
+.player-container.view-shadowplay :is(.top-action-buttons, .bottom-control-bar) {
+  background: rgb(22 11 10 / 74%) !important;
+  border: 1px solid rgb(244 198 118 / 18%) !important;
+  color: #f8ecd8;
+  box-shadow: 0 10px 28px rgb(0 0 0 / 42%);
+}
+
+.player-container.view-shadowplay .lyric-offset-control {
+  background: rgb(22 11 10 / 78%);
+  border-color: rgb(244 198 118 / 22%);
+}
+
+.player-container.view-shadowplay :is(.lyric-offset-btn, .lyric-offset-input, .lyric-offset-unit) {
+  color: #f6e7cf;
+}
+
+html#ariaRoot.is-software-renderer .player-container.view-shadowplay .bottom-control-bar,
+html#ariaRoot body:is(.perf-low, .perf-minimal) .player-container.view-shadowplay .bottom-control-bar {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+.player-container.view-shadowplay ~ .view-mode-overlay::before {
+  background: rgb(14 8 8 / 80%);
+}
+.player-container.view-shadowplay ~ .view-mode-overlay .view-mode-desc {
+  color: rgb(255 244 226 / 86%);
+}
+
+@media (max-width: 1060px) {
+  body.aria-ws-ready .player-container.view-shadowplay .bottom-control-bar {
+    width: calc(100% - 136px);
+    padding-inline: 8px;
+  }
+  .player-container.view-shadowplay .bottom-controls-row { flex-wrap: wrap; }
+}
+@media (max-width: 700px) {
+  body.aria-ws-ready .player-container.view-shadowplay .top-action-buttons { left: 64px !important; }
+  .player-container.view-shadowplay .lyric-offset-control { right: 6px; min-width: 44px; padding-inline: 3px; }
+  .player-container.view-shadowplay .bottom-controls-row { gap: 4px; }
+  .player-container.view-shadowplay .bottom-btn { padding-inline: 6px; }
+}
+
+/* 视觉工坊预览卡 */
+.view-mode-preview-shadowplay {
+  background: #1a0b09 url("../img/modes/shadowplay.svg") center / cover no-repeat;
+}
+
+/* ==================== 传统白布亮子七出戏排印色阶 ==================== */
+.visualizer-stage-shadowplay {
+  direction: ltr;
+  contain: layout paint;
+  isolation: isolate;
+  background: #170a09;
+
+  /* 暖白亮子（花荫听风 / 上元观灯 / 断桥相会）：温润浓墨 + 柔和朱砂笔锋扫字 */
+  --sp-ink: #1e110e;
+  --sp-waiting: rgb(62 36 28 / 44%);
+  --sp-notes: rgb(58 34 26 / 80%);
+  --sp-ghost: rgb(52 30 22 / 26%);
+  --sp-accent: #b82c1a;
+  --sp-rule: rgb(160 64 34 / 34%);
+  /* 戏牌角标落于顶部红木横梁：鎏金象牙字 */
+  --sp-badge: rgb(248 222 174 / 86%);
+  --sp-badge-dot: #e8722c;
+  --sp-badge-shadow: 0 1px 8px rgb(0 0 0 / 68%);
+  /* 字体链：模式独立字体 -> 用户全局/多语字体 -> 端庄古雅宋体/楷书（拒绝锯齿细刻体与伪粗体） */
+  --sp-cast-face: "Source Han Serif SC", "Noto Serif SC", "Songti SC", "STZhongsong", "STSong", "KaiTi", "STKaiti", "AriaShadowSans", Georgia, serif;
+  --sp-note-face: "AriaShadowSans", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --sp-active-face: var(--sp-user-face, var(--aria-user-font-family, var(--sp-cast-face)));
+}
+
+.visualizer-stage-shadowplay[data-tone="linen-crimson"] {
+  --sp-ink: #240a0c;
+  --sp-waiting: rgb(80 26 22 / 46%);
+  --sp-notes: rgb(72 26 22 / 82%);
+  --sp-ghost: rgb(60 18 18 / 26%);
+  --sp-accent: #bf2216;
+  --sp-rule: rgb(180 48 26 / 40%);
+  --sp-badge: rgb(255 228 176 / 90%);
+  --sp-badge-dot: #ffba48;
+}
+
+.visualizer-stage-shadowplay:is([data-tone="linen-cool"], [data-tone="linen-jade"], [data-tone="linen-winter"]) {
+  --sp-ink: #10202e;
+  --sp-waiting: rgb(28 52 70 / 42%);
+  --sp-notes: rgb(26 48 64 / 80%);
+  --sp-ghost: rgb(22 42 58 / 24%);
+  --sp-accent: #b53420;
+  --sp-rule: rgb(40 78 96 / 34%);
+  --sp-badge: rgb(242 224 188 / 86%);
+  --sp-badge-dot: #e4a048;
+}
+
+.visualizer-stage-shadowplay:is([data-tone="linen-amber"], [data-tone="linen-dusk"]) {
+  --sp-ink: #221110;
+  --sp-waiting: rgb(68 36 30 / 44%);
+  --sp-notes: rgb(64 34 28 / 80%);
+  --sp-accent: #be2b1a;
+}
+
+/* ==================== 全屏 WebGL2 白布亮子画布 ==================== */
+.sp-canvas {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+}
+
+/* ==================== 亮子内博物馆级纯矢量皮影 SVG 舞台 ==================== */
+.sp-stage {
+  position: absolute;
+  z-index: 2;
+  overflow: hidden;
+  pointer-events: none;
+  contain: strict;
+}
+
+.sp-scene-slot {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.sp-scene-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.sp-scene-svg-static {
+  transform: translateZ(0);
+}
+
+/* 半透牛皮微透亮子底光，不触发全屏 GPU 混合回读（保障 60fps 丝滑不掉帧） */
+.sp-scene-svg .sp-hide-layer {
+  opacity: 0.93;
+}
+
+.sp-scene-svg .sp-glow-layer {
+  opacity: 0.96;
+}
+
+/* 戏台前景装饰层：暗红绣金雕花戏帘 + 四角镂空回纹雀替 + 底部木栏 */
+.sp-proscenium {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+}
+
+.sp-pelmet {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: clamp(20px, 11.5%, 64px);
+}
+
+.sp-pelmet-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.sp-corner {
+  position: absolute;
+  width: clamp(32px, 9%, 74px);
+  height: clamp(32px, 9%, 74px);
+}
+
+.sp-corner-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.sp-corner-tl { top: 0; left: 0; }
+.sp-corner-tr { top: 0; right: 0; transform: scaleX(-1); }
+.sp-corner-bl { bottom: 0; left: 0; transform: scaleY(-1); }
+.sp-corner-br { bottom: 0; right: 0; transform: scale(-1, -1); }
+
+.sp-stage-sill {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 4px;
+  background: linear-gradient(180deg, rgb(244 196 106 / 45%) 0%, rgb(18 7 7 / 92%) 38%, rgb(14 5 5 / 96%) 100%);
+}
+
+/* ==================== 戏台横梁戏牌幕名角标 ==================== */
+.sp-act-badge {
+  position: absolute;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font: 500 11px/1 var(--sp-note-face);
+  letter-spacing: 0.14em;
+  color: var(--sp-badge);
+  text-shadow: var(--sp-badge-shadow);
+  pointer-events: none;
+  user-select: none;
+  opacity: 0.92;
+}
+.sp-act-badge.is-hidden { display: none; }
+.sp-act-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--sp-badge-dot);
+  box-shadow: 0 0 8px var(--sp-badge-dot);
+}
+.sp-act-sep { opacity: 0.48; }
+.sp-act-en {
+  font-family: Georgia, serif;
+  font-size: 10px;
+  letter-spacing: 0.18em;
+  opacity: 0.80;
+}
+
+/* ==================== 亮子中上方剧场书刻歌词区（独立合成层，60fps 零卡顿） ==================== */
+.sp-box {
+  position: absolute;
+  z-index: 5;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  min-width: 0;
+  pointer-events: none;
+  contain: layout style;
+  transform: translateZ(0);
+}
+
+.sp-copy {
+  display: block;
+  width: 100%;
+  max-height: 100%;
+  min-height: 0;
+  box-sizing: border-box;
+  text-align: center;
+  color: var(--sp-ink);
+  opacity: calc(0.16 + 0.84 * var(--sp-enter, 1));
+  transform: translate3d(0, calc((1 - var(--sp-enter, 1)) * 8px), 0);
+  will-change: transform, opacity;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+.sp-copy.sp-scroll {
+  overflow-y: auto;
+  pointer-events: auto;
+  overscroll-behavior: contain;
+}
+
+.sp-ghost {
+  margin-bottom: 0.48em;
+  font: 400 clamp(12px, calc(var(--sp-size, 40px) * 0.40), 21px)/1.38 var(--sp-active-face);
+  letter-spacing: 0.06em;
+  color: var(--sp-ghost);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sp-ghost:empty,
+.visualizer-stage-shadowplay.sp-compact .sp-ghost {
+  display: none;
+}
+
+.sp-original {
+  font: 500 var(--sp-size, 40px)/1.42 var(--sp-active-face);
+  letter-spacing: 0.055em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+  color: var(--sp-ink);
+}
+
+.visualizer-stage-shadowplay .sp-original,
+.visualizer-stage-shadowplay .sp-syllable,
+.visualizer-stage-shadowplay .sp-char {
+  font-family: var(--sp-active-face) !important;
+}
+
+.sp-original .sp-phrase {
+  display: inline-block;
+  white-space: nowrap;
+}
+.sp-scroll .sp-phrase {
+  white-space: normal;
+  max-width: 100%;
+}
+
+/* ==================== 丝滑零跳变连续水墨扫字高亮 ====================
+ * 数学零跳变边界：--sp-lit ∈ [0%, 100%] 线性映射为 --sp-p ∈ [-12%, 112%]，
+ *   · 0%  时 0..100% 全为 waiting（零入字跳闪）；
+ *   · 100% 时 0..100% 全为 ink（零出字跳变）；
+ *   · 全程禁用逐字 text-shadow 开关跳变，fading 仅保留 16% 温润余暖绝不闪红！ */
+:is(.sp-syllable, .sp-char) {
+  text-shadow: none;
+}
+
+:is(.sp-syllable, .sp-char)[data-light="waiting"] {
+  color: var(--sp-waiting);
+}
+
+:is(.sp-syllable, .sp-char)[data-light="sung"] {
+  color: var(--sp-ink);
+}
+
+:is(.sp-syllable, .sp-char)[data-emotion="1"][data-light="sung"] {
+  color: var(--sp-emo, var(--sp-accent));
+}
+
+.sp-syllable[data-light="fading"] {
+  color: color-mix(in srgb, var(--sp-ink), var(--sp-accent) calc(var(--sp-heat, 0) * 16%));
+}
+
+.sp-syllable[data-emotion="1"][data-light="fading"] {
+  color: var(--sp-emo, var(--sp-accent));
+}
+
+:is(.sp-syllable, .sp-char)[data-light="lit"] {
+  --sp-p: calc(var(--sp-lit, 0%) * 1.24 - 12%);
+  background-image: linear-gradient(
+    var(--sp-sweep, 90deg),
+    var(--sp-ink) 0%,
+    var(--sp-ink) calc(var(--sp-p) - 12%),
+    var(--sp-accent) calc(var(--sp-p) - 1%),
+    var(--sp-waiting) calc(var(--sp-p) + 12%),
+    var(--sp-waiting) 100%
+  );
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+}
+
+:is(.sp-syllable, .sp-char)[data-emotion="1"][data-light="lit"] {
+  --sp-p: calc(var(--sp-lit, 0%) * 1.24 - 12%);
+  background-image: linear-gradient(
+    var(--sp-sweep, 90deg),
+    var(--sp-emo, var(--sp-accent)) 0%,
+    var(--sp-emo, var(--sp-accent)) calc(var(--sp-p) - 8%),
+    var(--sp-waiting) calc(var(--sp-p) + 12%),
+    var(--sp-waiting) 100%
+  );
+}
+
+.sp-divider {
+  display: none;
+  width: clamp(32px, 14%, 82px);
+  height: 1px;
+  margin: 0.65em auto 0.52em;
+  background: linear-gradient(90deg, transparent, var(--sp-rule), transparent);
+}
+.sp-divider.is-visible { display: block; }
+.visualizer-stage-shadowplay.sp-compact .sp-divider.is-visible {
+  margin: 0.42em auto 0.32em;
+}
+
+.sp-reading,
+.sp-romaji {
+  font: 400 clamp(11px, calc(var(--sp-size, 40px) * 0.34), 20px)/1.44 var(--sp-user-face, var(--aria-user-font-family, var(--sp-note-face)));
+  color: var(--sp-notes);
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+  letter-spacing: 0.04em;
+}
+
+.sp-romaji {
+  margin-top: 0.30em;
+  font-family: Georgia, serif;
+  font-style: italic;
+  font-size: clamp(10px, calc(var(--sp-size, 40px) * 0.26), 16px);
+  opacity: 0.82;
+}
+
+.sp-reading:empty,
+.sp-romaji:empty {
+  display: none;
+}
+
+/* 高对比度辅助模式 */
+@media (forced-colors: active) {
+  .sp-copy { background: Canvas; opacity: 1; transform: none; }
+  .sp-copy :is(.sp-syllable[data-light], .sp-original, .sp-reading, .sp-romaji) {
+    color: CanvasText !important;
+    -webkit-text-fill-color: CanvasText !important;
+    background: none !important;
+    text-shadow: none !important;
+  }
+  .sp-syllable[data-light="lit"] { text-decoration: underline; }
+}
+
+/* 软件渲染 / 低性能档保持轻量 */
+html#ariaRoot.is-software-renderer .visualizer-stage-shadowplay .sp-copy,
+html#ariaRoot body:is(.perf-low, .perf-minimal) .visualizer-stage-shadowplay .sp-copy {
+  will-change: auto;
+}

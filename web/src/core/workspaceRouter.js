@@ -9,6 +9,9 @@
 
 /** 9 个接入工作区玻璃层的内容浮层 ID（均保留为 document.body 直接子元素，不破坏既有测试） */
 export const HUB_OVERLAY_IDS = Object.freeze([
+    'ariaHomeOverlay',
+    'ariaStudioOverlay',
+    'ariaLibraryOverlay',
     'rankingsOverlay',
     'hotPlaylistsOverlay',
     'modMarketplaceOverlay',
@@ -24,23 +27,28 @@ export const HUB_OVERLAY_IDS = Object.freeze([
     'settingsOverlay',
 ]);
 
-/** 发现分组（顶栏已有统一全局搜索框，侧栏不再重复放「搜索音乐」） */
+/** 发现分组（Aria 4.0：首页 + 发现核心栏目；听歌识曲与以词寻歌统一收口到顶栏搜索岛） */
 export const DISCOVER_TABS = Object.freeze([
+    { id: 'home', label: '首页', overlayId: 'ariaHomeOverlay' },
     { id: 'daily', label: '每日推荐', overlayId: 'rankingsOverlay' },
     { id: 'hotPlaylists', label: '热门歌单', overlayId: 'hotPlaylistsOverlay' },
-    { id: 'roaming', label: '听歌漫游', overlayId: 'roamingOverlay' },
     { id: 'rankings', label: '音乐榜单', overlayId: 'rankingsOverlay' },
-    { id: 'mods', label: '模组市场', overlayId: 'modMarketplaceOverlay' },
-    { id: 'lyricSearch', label: '以词寻歌', overlayId: 'lyricSearchOverlay' },
-    { id: 'recognize', label: '听歌识曲', overlayId: 'audioRecognizeOverlay' },
+    { id: 'roaming', label: '听歌漫游', overlayId: 'roamingOverlay' },
 ]);
 
-/** 曲库分组 */
+/** 我的音乐（Aria 4.0：本地音乐提升为一级入口，与我喜欢/最近播放/我的歌单/听歌统计并列） */
 export const LIBRARY_TABS = Object.freeze([
-    { id: 'playlists', label: '我的歌单', overlayId: 'playlistsOverlay' },
     { id: 'favorites', label: '我喜欢的歌', overlayId: 'favoritesOverlay' },
     { id: 'recent', label: '最近播放', overlayId: 'recentOverlay' },
+    { id: 'localMusic', label: '本地音乐', overlayId: 'ariaLibraryOverlay' },
+    { id: 'playlists', label: '我的歌单', overlayId: 'playlistsOverlay' },
     { id: 'stats', label: '听歌统计', overlayId: 'statsOverlay' },
+]);
+
+/** 视觉与扩展（Aria 4.0：独立一级空间「视觉工坊」与「模组市场」） */
+export const STUDIO_TABS = Object.freeze([
+    { id: 'studio', label: '视觉工坊', overlayId: 'ariaStudioOverlay' },
+    { id: 'mods', label: '模组市场', overlayId: 'modMarketplaceOverlay' },
 ]);
 
 /** 独立深钻子页 */
@@ -51,13 +59,16 @@ export const SUBPAGE_META = Object.freeze({
 /** 支持「记住上次关闭位置」的路由集合 */
 export const PERSISTABLE_ROUTES = Object.freeze([
     'stage',
+    'home',
     'daily',
     'hotPlaylists',
     'roaming',
     'rankings',
+    'studio',
     'mods',
     'lyricSearch',
     'recognize',
+    'localMusic',
     'playlists',
     'favorites',
     'recent',
@@ -67,17 +78,20 @@ export const PERSISTABLE_ROUTES = Object.freeze([
 
 /**
  * 视图定义表：routeId -> { workspace, overlayId, label, isSubpage }
- * @type {Record<string, { workspace: 'discover'|'library'|'settings', overlayId: string, label: string, isSubpage: boolean }>}
+ * @type {Record<string, { workspace: 'discover'|'library'|'studio'|'settings', overlayId: string, label: string, isSubpage: boolean }>}
  */
 export const ROUTE_META = Object.freeze({
+    home: { workspace: 'discover', overlayId: 'ariaHomeOverlay', label: '首页', isSubpage: false },
     daily: { workspace: 'discover', overlayId: 'rankingsOverlay', label: '每日推荐', isSubpage: false },
     hotPlaylists: { workspace: 'discover', overlayId: 'hotPlaylistsOverlay', label: '热门歌单', isSubpage: false },
     roaming: { workspace: 'discover', overlayId: 'roamingOverlay', label: '听歌漫游', isSubpage: false },
     rankings: { workspace: 'discover', overlayId: 'rankingsOverlay', label: '音乐榜单', isSubpage: false },
-    mods: { workspace: 'discover', overlayId: 'modMarketplaceOverlay', label: '模组市场', isSubpage: false },
+    studio: { workspace: 'studio', overlayId: 'ariaStudioOverlay', label: '视觉工坊', isSubpage: false },
+    mods: { workspace: 'studio', overlayId: 'modMarketplaceOverlay', label: '模组市场', isSubpage: false },
     search: { workspace: 'discover', overlayId: 'searchOverlay', label: '搜索音乐', isSubpage: false },
     lyricSearch: { workspace: 'discover', overlayId: 'lyricSearchOverlay', label: '以词寻歌', isSubpage: false },
     recognize: { workspace: 'discover', overlayId: 'audioRecognizeOverlay', label: '听歌识曲', isSubpage: false },
+    localMusic: { workspace: 'library', overlayId: 'ariaLibraryOverlay', label: '本地音乐', isSubpage: false },
     playlists: { workspace: 'library', overlayId: 'playlistsOverlay', label: '我的歌单', isSubpage: false },
     favorites: { workspace: 'library', overlayId: 'favoritesOverlay', label: '我喜欢的歌', isSubpage: false },
     recent: { workspace: 'library', overlayId: 'recentOverlay', label: '最近播放', isSubpage: false },
@@ -96,6 +110,9 @@ const MAX_HISTORY = 50;
  */
 export function routeForOverlay(overlayId, hints = {}) {
     switch (overlayId) {
+        case 'ariaHomeOverlay': return 'home';
+        case 'ariaStudioOverlay': return 'studio';
+        case 'ariaLibraryOverlay': return 'localMusic';
         case 'rankingsOverlay': return hints.isDaily ? 'daily' : 'rankings';
         case 'hotPlaylistsOverlay': return 'hotPlaylists';
         case 'modMarketplaceOverlay': return 'mods';
@@ -117,13 +134,15 @@ export function routeForOverlay(overlayId, hints = {}) {
  * 创建统一路由与后退/前进历史状态机（纯逻辑，零 DOM 依赖）
  */
 export function createWorkspaceRouter() {
-    /** @type {{ route: string, workspace: 'stage'|'discover'|'library'|'settings', label: string, subTitle: string, query: string, scrollTop: number }} */
+    /** @type {{ route: string, workspace: 'stage'|'discover'|'library'|'studio'|'settings', label: string, subTitle: string, query: string, detailKey: string, detailData: any, scrollTop: number }} */
     const STAGE_ENTRY = {
         route: 'stage',
         workspace: 'stage',
         label: '正在播放',
         subTitle: '',
         query: '',
+        detailKey: '',
+        detailData: null,
         scrollTop: 0,
     };
     let history = [{ ...STAGE_ENTRY }];
@@ -142,6 +161,7 @@ export function createWorkspaceRouter() {
             inHub: cur.workspace !== 'stage',
             route: cur.route === 'stage' ? null : cur.route,
             activeKey: cur.route,
+            detailKey: cur.detailKey || '',
             current: { ...cur },
             prev: prev ? { ...prev } : null,
             next: next ? { ...next } : null,
@@ -162,14 +182,25 @@ export function createWorkspaceRouter() {
     }
 
     /**
-     * @param {{ route: string, workspace: 'stage'|'discover'|'library'|'settings', label: string, subTitle: string, query: string, scrollTop: number }} entry
+     * @param {{ route: string, workspace: 'stage'|'discover'|'library'|'studio'|'settings', label: string, subTitle: string, query: string, detailKey: string, detailData: any, scrollTop: number }} entry
      * @param {{ replace?: boolean, resetStack?: boolean }} [opts]
      */
     function commitEntry(entry, opts = {}) {
         const cur = history[index];
-        /* 同路由同参数点击不重复压栈 */
-        if (cur && cur.route === entry.route && cur.subTitle === entry.subTitle && cur.query === entry.query) {
-            history[index] = { ...cur, ...entry, scrollTop: cur.scrollTop };
+        /* 同路由同参数同子详情点击不重复压栈（亦不截断前进分支） */
+        if (
+            cur
+            && cur.route === entry.route
+            && cur.subTitle === entry.subTitle
+            && cur.query === entry.query
+            && (cur.detailKey || '') === (entry.detailKey || '')
+        ) {
+            history[index] = {
+                ...cur,
+                ...entry,
+                detailData: entry.detailData !== undefined ? entry.detailData : cur.detailData,
+                scrollTop: cur.scrollTop,
+            };
             emit();
             return snapshot();
         }
@@ -201,6 +232,8 @@ export function createWorkspaceRouter() {
             label: '正在播放',
             subTitle: '',
             query: '',
+            detailKey: '',
+            detailData: null,
             scrollTop: 0,
         }, opts);
     }
@@ -219,7 +252,7 @@ export function createWorkspaceRouter() {
     /**
      * 导航到某个具体路由
      * @param {string} route
-     * @param {{ resetStack?: boolean, replace?: boolean, subTitle?: string, query?: string, scrollTop?: number, workspace?: 'discover'|'library' }} [opts]
+     * @param {{ resetStack?: boolean, replace?: boolean, subTitle?: string, query?: string, detailKey?: string, detailData?: any, scrollTop?: number, workspace?: 'discover'|'library' }} [opts]
      */
     function navigate(route, opts = {}) {
         if (route === 'stage') return toStage(opts.replace !== undefined ? { replace: opts.replace } : {});
@@ -241,10 +274,33 @@ export function createWorkspaceRouter() {
             label: meta.label,
             subTitle: opts.subTitle || '',
             query: opts.query || '',
+            detailKey: typeof opts.detailKey === 'string' ? opts.detailKey : '',
+            detailData: opts.detailData !== undefined ? opts.detailData : null,
             scrollTop: typeof opts.scrollTop === 'number' && Number.isFinite(opts.scrollTop) ? opts.scrollTop : 0,
         };
 
         return commitEntry(entry, opts);
+    }
+
+    /** 原地更新当前节点的附带元数据（不压栈、不截断前进分支） @param {{ detailKey?: string, detailData?: any, subTitle?: string, scrollTop?: number }} patch */
+    function updateCurrent(patch = {}) {
+        const cur = history[index];
+        if (!cur || !patch || typeof patch !== 'object') return;
+        let shouldEmit = false;
+        if (typeof patch.detailKey === 'string' && patch.detailKey !== cur.detailKey) {
+            cur.detailKey = patch.detailKey;
+            shouldEmit = true;
+        }
+        if (patch.detailData !== undefined) cur.detailData = patch.detailData;
+        if (typeof patch.subTitle === 'string' && patch.subTitle !== cur.subTitle) {
+            cur.subTitle = patch.subTitle;
+            shouldEmit = true;
+        }
+        if (patch.scrollTop !== undefined) {
+            const n = Number(patch.scrollTop);
+            if (Number.isFinite(n) && n >= 0) cur.scrollTop = n;
+        }
+        if (shouldEmit) emit();
     }
 
     /** 记录当前历史节点的滚动位置 @param {number} scrollTop */
@@ -287,6 +343,7 @@ export function createWorkspaceRouter() {
         toStage,
         setWorkspace,
         navigate,
+        updateCurrent,
         saveScrollTop,
         back,
         forward,

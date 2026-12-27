@@ -17,8 +17,11 @@
 
 import { escapeHtml } from '../utils/formatters.js';
 import {
+  cancelAuraRgb,
   clampStageIndex,
   collectItemCovers,
+  rankGridCover,
+  galleryThumbnail,
   computeCardTilt,
   computeVinylStageSlots,
   createStageCrownController,
@@ -37,6 +40,38 @@ import {
 } from '../core/playlistGallery.js';
 import { logCatch } from '../services/log.js';
 
+// 两层光晕颜色相同，只有透明度分布不同。合并成一张可复用的透明度图，
+// 让封面取色只更新纯色背景，避免 WebView2 在首次进入收藏时编译多重渐变。
+let detailAuraMask = '';
+/** @param {HTMLElement} el */
+function setupDetailAura(el) {
+  el.className = 'pl-detail-aura';
+  if (!detailAuraMask) {
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = 512;
+      canvas.height = 128;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      if (!ctx) return;
+      for (const [x, y, rx, ry, alpha, end] of /** @type {Array<[number, number, number, number, number, number]>} */ ([
+        [.78, .24, .42, .62, .14, .76],
+        [.18, .30, .46, .74, .25, .78],
+      ])) {
+        ctx.setTransform(rx * canvas.width, 0, 0, ry * canvas.height, x * canvas.width, y * canvas.height);
+        const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+        g.addColorStop(0, 'rgba(255,255,255,' + alpha + ')');
+        if (alpha === .25) g.addColorStop(.48, 'rgba(255,255,255,.07)');
+        g.addColorStop(end, 'rgba(255,255,255,0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(-1, -1, 2, 2);
+      }
+      detailAuraMask = 'url("' + canvas.toDataURL() + '")';
+    } catch (e) { logCatch('playlistDetail', e); return; }
+  }
+  el.style.mask = detailAuraMask + ' center / 100% 100% no-repeat';
+  if (el.style.mask) el.style.background = 'rgb(var(--detail-aura-rgb))';
+}
+
 const SVG_MUSIC_NOTE = '<svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>';
 const SVG_SEARCH = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.65" y2="16.65"/></svg>';
 const SVG_CLEAR = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
@@ -52,6 +87,9 @@ const SVG_HEART = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" s
 /** 容器级歌曲视图清理表（防重复挂载泄露表冠动画或事件） */
 /** @type {WeakMap<HTMLElement, () => void>} */
 const _songViewCleanupMap = new WeakMap();
+/** 容器级原地更新控制器（切源时复用 Hero 与 60 张卡片池，零整页重建与 GC 抖动） */
+/** @type {WeakMap<HTMLElement, { updateDetail: (opts: any) => boolean }>} */
+const _detailControllerMap = new WeakMap();
 const SVG_CHEVRON_LEFT = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>';
 const SVG_CHEVRON_RIGHT = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>';
 const SVG_OPEN_ARROW = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17L17 7"/><polyline points="8 7 17 7 17 16"/></svg>';
@@ -190,8 +228,15 @@ export function matchesTrackFilter(title, artist, query) {
  *   afterSelector?: string,
  *   skipFilterBar?: boolean,
  *   preserveExistingHero?: boolean,
+ *   preferSingleCover?: boolean,
  *   animate?: boolean,
  *   animateHero?: boolean,
+ *   onPlay?: ((idx: number, song?: any) => void) | undefined,
+ *   onSubAction?: ((idx: number, kind: 'next'|'fav', song?: any) => void) | undefined,
+ *   buildRowsHtml?: ((songs: any[]) => string) | undefined,
+ *   favKeys?: Set<string> | undefined,
+ *   favoriteKey?: (song: any) => string,
+ *   formatMeta?: ((song: any) => string) | undefined,
  * }} opts
  */
 export function enhanceDetailContainer(container, opts) {
@@ -216,18 +261,22 @@ export function enhanceDetailContainer(container, opts) {
   /* 清理旧的歌曲视图挂载与顶层光场（防重复与动画泄露） */
   _songViewCleanupMap.get(container)?.();
   _songViewCleanupMap.delete(container);
+  _detailControllerMap.delete(container);
   container.querySelectorAll(':scope > .pl-detail-aura, :scope > .pl-detail-hero-wrap, :scope > .pl-detail-filter-bar, :scope > .pl-song-gallery-host').forEach((n) => n.remove());
   container.classList.remove('is-song-gallery-active');
 
   const auraEl = document.createElement('div');
-  auraEl.className = 'pl-detail-aura';
+  setupDetailAura(auraEl);
   auraEl.setAttribute('aria-hidden', 'true');
 
   /** @type {Element | null} */
   let toolbarInsertBefore;
+  /** @type {HTMLElement | null} */
+  let heroWrapRef = null;
 
   if (!opts.preserveExistingHero) {
     const heroWrap = document.createElement('div');
+    heroWrapRef = heroWrap;
     heroWrap.className = `pl-detail-hero-wrap${shouldAnimateHero ? ' is-entering' : ''}`;
     const descHtml = opts.description
       ? `<div class="pl-detail-hero-desc">${escapeHtml(opts.description)}</div>`
@@ -237,7 +286,7 @@ export function enhanceDetailContainer(container, opts) {
       <div class="pl-detail-hero">
         <div class="pl-detail-hero-stage${playingHere ? ' is-playing-here' : ''}">
           <div class="pl-detail-hero-art">
-            ${buildDetailHeroArtHtml(cover, covers, fallbackRgb)}
+            ${buildDetailHeroArtHtml(cover, opts.preferSingleCover && cover ? [] : covers, fallbackRgb)}
           </div>
         </div>
         <div class="pl-detail-hero-info">
@@ -274,11 +323,15 @@ export function enhanceDetailContainer(container, opts) {
     toolbarInsertBefore = insertRef;
 
     const heroArtEl = /** @type {HTMLElement | null} */ (heroWrap.querySelector('.pl-detail-hero-art'));
+    if (heroArtEl) {
+      globalThis.Aria?.sharedTransition?.play('pl-hero', heroArtEl);
+    }
     const heroImg = /** @type {HTMLImageElement | null} */ (heroArtEl?.querySelector('img') || null);
     if (cover) {
+      /* 仅把动态氛围色写到零子节点叶元素 .pl-detail-aura，避免 480ms rAF 改容器自定义属性引发全表样式重算 */
       resolveCoverAuraRgb(cover, fallbackRgb, heroImg).then((rgb) => {
         if (!container.isConnected) return;
-        transitionAuraRgb(container, '--detail-aura-rgb', rgb, { durationMs: 480, instant: isDetailMotionDegraded() });
+        transitionAuraRgb(auraEl, '--detail-aura-rgb', rgb, { durationMs: 420, instant: isDetailMotionDegraded() });
       }).catch((e) => logCatch('playlistDetail', e));
     }
   } else {
@@ -289,7 +342,7 @@ export function enhanceDetailContainer(container, opts) {
       const img = /** @type {HTMLImageElement | null} */ (existingArt?.tagName === 'IMG' ? existingArt : (existingArt?.querySelector('img') || null));
       resolveCoverAuraRgb(cover, fallbackRgb, img).then((rgb) => {
         if (!container.isConnected) return;
-        transitionAuraRgb(container, '--detail-aura-rgb', rgb, { durationMs: 480, instant: isDetailMotionDegraded() });
+        transitionAuraRgb(auraEl, '--detail-aura-rgb', rgb, { durationMs: 420, instant: isDetailMotionDegraded() });
       }).catch((e) => logCatch('playlistDetail', e));
     }
   }
@@ -323,16 +376,106 @@ export function enhanceDetailContainer(container, opts) {
     }
   });
 
-  if (allRows.length > 0) {
-    mountSongGalleryViews(container, {
+  if (allRows.length > 0 || songs.length > 0) {
+    const songCtl = mountSongGalleryViews(container, {
       songs,
       rows: /** @type {HTMLElement[]} */ (allRows),
       insertBeforeNode: toolbarInsertBefore,
-      showFilter: !opts.skipFilterBar && allRows.length >= 4,
+      showFilter: !opts.skipFilterBar && Math.max(allRows.length, songs.length) >= 4,
       filterPlaceholder: '筛选歌单内歌曲或歌手...',
       fallbackRgb,
+      noViewFade: !shouldAnimate,
+      ...(opts.onPlay !== undefined ? { onPlay: opts.onPlay } : {}),
+      ...(opts.onSubAction !== undefined ? { onSubAction: opts.onSubAction } : {}),
+      ...(opts.buildRowsHtml !== undefined ? { buildRowsHtml: opts.buildRowsHtml } : {}),
+      ...(opts.favKeys !== undefined ? { favKeys: opts.favKeys } : {}),
+      ...(opts.favoriteKey !== undefined ? { favoriteKey: opts.favoriteKey } : {}),
+      ...(opts.formatMeta !== undefined ? { formatMeta: opts.formatMeta } : {}),
     });
+    if (songCtl && heroWrapRef) {
+      let heroAuraSeq = 0;
+      _detailControllerMap.set(container, {
+        updateDetail(nextOpts) {
+          if (!container.isConnected || !heroWrapRef || !heroWrapRef.isConnected) return false;
+          const nextSongs = Array.isArray(nextOpts.songs) ? nextOpts.songs : [];
+          const nextCovers = Array.isArray(nextOpts.covers) && nextOpts.covers.length
+            ? nextOpts.covers
+            : collectItemCovers(nextOpts.cover || '', nextSongs);
+          const nextCover = String(nextOpts.cover || nextCovers[0] || '').trim();
+          const nextFallback = nextOpts.fallbackRgb || pickDeterministicRgb(nextOpts.title || nextOpts.badge || 'aria');
+          const nextArtists = nextOpts.subtitle || summarizeSongArtists(nextSongs);
+          const nextPlaying = isAnyTrackPlaying(nextSongs);
+
+          const stageEl = heroWrapRef.querySelector('.pl-detail-hero-stage');
+          if (stageEl) stageEl.classList.toggle('is-playing-here', nextPlaying);
+          const badgeEl = heroWrapRef.querySelector('.pl-detail-hero-badge');
+          if (badgeEl && nextOpts.badge && badgeEl.textContent !== nextOpts.badge) badgeEl.textContent = nextOpts.badge;
+          const countEl = heroWrapRef.querySelector('.pl-detail-hero-count');
+          const countLabel = nextSongs.length > 0 ? `${nextSongs.length} 首曲目` : '';
+          if (countEl && countEl.textContent !== countLabel) countEl.textContent = countLabel;
+          const titleEl = heroWrapRef.querySelector('.pl-detail-hero-title');
+          if (titleEl && nextOpts.title && titleEl.textContent !== nextOpts.title) titleEl.textContent = nextOpts.title;
+          const artSumEl = heroWrapRef.querySelector('.pl-detail-hero-artists');
+          if (artSumEl && artSumEl.textContent !== nextArtists) artSumEl.textContent = nextArtists;
+          const headMeta = heroWrapRef.querySelector('.rank-head-meta');
+          if (headMeta && headMeta.textContent !== `${nextSongs.length} 首歌曲`) headMeta.textContent = `${nextSongs.length} 首歌曲`;
+
+          /* 原地更新 Hero 封面（4图拼贴复用既有 img 节点，避免整块 Hero 重建） */
+          const heroArtEl = /** @type {HTMLElement | null} */ (heroWrapRef.querySelector('.pl-detail-hero-art'));
+          if (heroArtEl) {
+            const wantMosaic = !(nextOpts.preferSingleCover && nextCover) && nextCovers.length >= 4;
+            const existingMosaic = heroArtEl.querySelector(':scope > .pl-art-mosaic');
+            if (wantMosaic && existingMosaic) {
+              const tiles = existingMosaic.querySelectorAll('img');
+              if (tiles.length === 4) {
+                for (let i = 0; i < 4; i++) {
+                  const tile = tiles[i];
+                  const u = nextCovers[i] || '';
+                  if (tile && tile.getAttribute('src') !== u) {
+                    tile.style.visibility = '';
+                    tile.setAttribute('src', u);
+                  }
+                }
+              } else {
+                heroArtEl.innerHTML = buildDetailHeroArtHtml(nextCover, nextCovers, nextFallback);
+              }
+            } else {
+              heroArtEl.innerHTML = buildDetailHeroArtHtml(nextCover, nextOpts.preferSingleCover && nextCover ? [] : nextCovers, nextFallback);
+            }
+          }
+
+          if (nextCover) {
+            const seq = ++heroAuraSeq;
+            const hImg = /** @type {HTMLImageElement | null} */ (heroArtEl?.querySelector(':scope > .pl-art-mosaic img, :scope > img') || null);
+            resolveCoverAuraRgb(nextCover, nextFallback, hImg).then((rgb) => {
+              if (seq !== heroAuraSeq || !container.isConnected) return;
+              transitionAuraRgb(auraEl, '--detail-aura-rgb', rgb, { durationMs: 420, instant: isDetailMotionDegraded() });
+            }).catch((e) => logCatch('playlistDetail', e));
+          } else {
+            transitionAuraRgb(auraEl, '--detail-aura-rgb', nextFallback, { durationMs: 360, instant: isDetailMotionDegraded() });
+          }
+
+          return songCtl.updateSongs(nextSongs, nextOpts);
+        },
+      });
+    }
   }
+}
+
+/**
+ * 原地切源更新已增强的详情容器（复用 Hero、工具栏、分段器与 60 张卡片 DOM 池，
+ * 零 listEl.innerHTML 重建、零 scrollTop 归零、零隐藏行开销、零 detached DOM 泄露）。
+ * 若容器尚未挂载或结构不匹配则返回 false，调用方无缝回退全量渲染。
+ *
+ * @param {HTMLElement | null} container
+ * @param {any} opts
+ * @returns {boolean}
+ */
+export function patchDetailContainerSongs(container, opts) {
+  if (!container || !container.classList.contains('pl-detail-enhanced')) return false;
+  const ctl = _detailControllerMap.get(container);
+  if (!ctl) return false;
+  return ctl.updateDetail(opts);
 }
 
 /**
@@ -346,17 +489,23 @@ export function enhanceDetailContainer(container, opts) {
  *   coverSelector?: string,
  *   auraHost?: HTMLElement | null,
  *   auraVar?: string,
+ *   skipInitialAura?: boolean,
  * }} opts
+ * @returns {() => void}
  */
 export function bindUniversalSleeveEffects(rootEl, opts) {
-  if (!rootEl || typeof document === 'undefined') return;
+  if (!rootEl || typeof document === 'undefined') return () => {};
   const cardSel = opts.cardSelector;
   const coverSel = opts.coverSelector || 'img';
-  const auraHost = opts.auraHost || rootEl;
+  const rawAuraHost = opts.auraHost || rootEl;
+  /* 自动收窄到零子节点叶元素（.pl-uni-aura / .pl-detail-aura），杜绝悬停时 440ms rAF 改容器自定义属性触发全表样式重算 */
+  const auraHost = /** @type {HTMLElement} */ (rawAuraHost.querySelector?.(':scope > .pl-uni-aura, :scope > .pl-detail-aura') || rawAuraHost);
   const auraVar = opts.auraVar || '--gal-aura-rgb';
 
   /** @type {HTMLElement | null} */
   let activeCard = null;
+  /** @type {DOMRect | null} */
+  let activeCardRect = null;
   let rafId = 0;
   let pendingX = 0;
   let pendingY = 0;
@@ -377,7 +526,7 @@ export function bindUniversalSleeveEffects(rootEl, opts) {
     rafId = 0;
     if (!activeCard || !activeCard.isConnected || isDetailMotionDegraded()) return;
     if (rootEl.getAttribute('data-view-mode') === 'classic') return;
-    const rect = activeCard.getBoundingClientRect();
+    const rect = activeCardRect || (activeCardRect = activeCard.getBoundingClientRect());
     const { rx, ry, gx, gy } = computeCardTilt(pendingX, pendingY, rect, 7.2);
     activeCard.style.setProperty('--rx', `${rx}deg`);
     activeCard.style.setProperty('--ry', `${ry}deg`);
@@ -410,6 +559,7 @@ export function bindUniversalSleeveEffects(rootEl, opts) {
     if (card !== activeCard) {
       resetCard(activeCard);
       activeCard = card;
+      activeCardRect = card ? card.getBoundingClientRect() : null;
       if (auraDebounce) { clearTimeout(auraDebounce); auraDebounce = null; }
       if (card) {
         auraDebounce = setTimeout(() => {
@@ -429,7 +579,24 @@ export function bindUniversalSleeveEffects(rootEl, opts) {
     if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
     resetCard(activeCard);
     activeCard = null;
+    activeCardRect = null;
   });
+
+  /** @type {(() => void) | null} */
+  let clearRect = null;
+  if (typeof window !== 'undefined') {
+    const onClear = () => {
+      if (!rootEl.isConnected) {
+        window.removeEventListener('resize', onClear);
+        rawAuraHost.removeEventListener?.('scroll', onClear);
+        return;
+      }
+      activeCardRect = null;
+    };
+    clearRect = onClear;
+    window.addEventListener('resize', onClear, { passive: true });
+    rawAuraHost.addEventListener?.('scroll', onClear, { passive: true });
+  }
 
   rootEl.addEventListener('focusin', (e) => {
     const target = /** @type {Element | null} */ (e.target instanceof Element ? e.target : null);
@@ -437,9 +604,24 @@ export function bindUniversalSleeveEffects(rootEl, opts) {
     if (card) updateAuraForCard(card);
   });
 
-  /* 初始为首张卡片平滑采样氛围光场 */
-  const firstCard = /** @type {HTMLElement | null} */ (rootEl.querySelector(cardSel));
-  if (firstCard) updateAuraForCard(firstCard);
+  /* 初始为首张卡片平滑采样氛围光场（详情页 Hero 已采样时跳过重复计算） */
+  if (!opts.skipInitialAura) {
+    const firstCard = /** @type {HTMLElement | null} */ (rootEl.querySelector(cardSel));
+    if (firstCard) updateAuraForCard(firstCard);
+  }
+
+  return () => {
+    if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+    if (auraDebounce) { clearTimeout(auraDebounce); auraDebounce = null; }
+    resetCard(activeCard);
+    activeCard = null;
+    activeCardRect = null;
+    cancelAuraRgb(auraHost);
+    if (clearRect && typeof window !== 'undefined') {
+      window.removeEventListener('resize', clearRect);
+      rawAuraHost.removeEventListener?.('scroll', clearRect);
+    }
+  };
 }
 
 /**
@@ -454,6 +636,7 @@ export function bindUniversalSleeveEffects(rootEl, opts) {
  *   rowSelector?: string,
  *   skipFilterBar?: boolean,
  *   filterBeforeSelector?: string,
+ *   kind?: 'song'|'artist'|'playlist',
  *   animate?: boolean,
  * }} [opts]
  */
@@ -474,7 +657,7 @@ export function enhanceTracklistOnly(container, opts = {}) {
   container.querySelectorAll(':scope > .pl-detail-aura, :scope > .pl-detail-filter-bar, :scope > .pl-song-gallery-host').forEach((n) => n.remove());
 
   const auraEl = document.createElement('div');
-  auraEl.className = 'pl-detail-aura';
+  setupDetailAura(auraEl);
   auraEl.setAttribute('aria-hidden', 'true');
   container.insertBefore(auraEl, container.firstElementChild);
 
@@ -510,6 +693,7 @@ export function enhanceTracklistOnly(container, opts = {}) {
       showFilter: !opts.skipFilterBar && allRows.length >= 6,
       filterPlaceholder: '筛选列表内歌曲或歌手...',
       fallbackRgb,
+      kind: opts.kind || 'song',
     });
   }
 
@@ -517,7 +701,7 @@ export function enhanceTracklistOnly(container, opts = {}) {
     const firstImg = /** @type {HTMLImageElement | null} */ (container.querySelector(`${rowSelector} img`));
     resolveCoverAuraRgb(cover, fallbackRgb, firstImg).then((rgb) => {
       if (!container.isConnected) return;
-      transitionAuraRgb(container, '--detail-aura-rgb', rgb, { durationMs: 480, instant: isDetailMotionDegraded() });
+      transitionAuraRgb(auraEl, '--detail-aura-rgb', rgb, { durationMs: 420, instant: isDetailMotionDegraded() });
     }).catch((e) => logCatch('playlistDetail', e));
   }
 }
@@ -567,14 +751,15 @@ export function mountUniversalGalleryControls(hostEl, gridEl, opts) {
     const seq = ++auraSeq;
     const fb = pickDeterministicRgb(it.title || it.badge || 'aria');
     const degraded = isDetailMotionDegraded();
+    const auraTarget = /** @type {HTMLElement} */ (hostEl.querySelector(':scope > .pl-uni-aura') || hostEl);
     if (!it.cover) {
-      transitionAuraRgb(hostEl, '--gal-aura-rgb', fb, { durationMs: 460, instant: degraded });
+      transitionAuraRgb(auraTarget, '--gal-aura-rgb', fb, { durationMs: 360, instant: degraded });
       return;
     }
     const img = /** @type {HTMLImageElement | null} */ (stageWrap.querySelector(`.pl-stage-card[data-stage-idx="${idx}"] img`));
     resolveCoverAuraRgb(it.cover, fb, img).then((rgb) => {
       if (seq !== auraSeq || !hostEl.isConnected) return;
-      transitionAuraRgb(hostEl, '--gal-aura-rgb', rgb, { durationMs: 480, instant: degraded });
+      transitionAuraRgb(auraTarget, '--gal-aura-rgb', rgb, { durationMs: 360, instant: degraded });
     }).catch((e) => logCatch('playlistDetail', e));
   };
 
@@ -969,8 +1154,13 @@ export function extractSongViewItems(rows, songs = []) {
       || raw?.artist || raw?.singer || raw?.author || '未知歌手'
     ).trim();
     const imgEl = /** @type {HTMLImageElement | null} */ (rowEl.querySelector('img.result-cover, .result-cover img, img'));
-    const cover = String(imgEl?.getAttribute('src') || raw?.cover || raw?.pic || '').trim();
-    const meta = (rowEl.querySelector('.result-meta-col')?.textContent || '').trim();
+    const cover = String(raw?.cover || imgEl?.getAttribute('src') || raw?.pic || '').trim();
+    const metaCol = rowEl.querySelector('.result-meta-col');
+    const meta = metaCol
+      ? (metaCol.children.length
+          ? Array.from(metaCol.children).map((el) => (el.textContent || '').trim()).filter(Boolean).join(' · ')
+          : (metaCol.textContent || '').trim())
+      : '';
     const playing = rowEl.classList.contains('now-playing-active') || rowEl.classList.contains('is-playing');
     const nextBtn = rowEl.querySelector('[data-action="playnext"], [data-hpact="next"], [title*="下一首"]');
     const favBtn = rowEl.querySelector('[data-hpact="fav"], [data-action="fav"], [title*="收藏"]');
@@ -1001,15 +1191,92 @@ export function extractSongViewItems(rows, songs = []) {
  *   rows: HTMLElement[],
  *   insertBeforeNode?: Element | null,
  *   showFilter?: boolean,
+ *   kind?: 'song'|'artist'|'playlist',
  *   filterPlaceholder?: string,
  *   fallbackRgb?: [number, number, number],
+ *   noViewFade?: boolean,
+ * }} opts
+ */
+/**
+ * 直接从歌曲数据数组构建统一的单曲画廊项（切源原地更新用，零隐藏行 DOM 扫描）
+ * @param {any[]} songs
+ * @param {{ favKeys?: Set<string> | undefined, favoriteKey?: (song: any) => string, formatMeta?: ((song: any) => string) | undefined, hasNextBtn?: boolean, hasFavBtn?: boolean }} [opts]
+ */
+function buildSongViewItemsFromData(songs, opts = {}) {
+  const curId = (() => {
+    try {
+      const cur = /** @type {any} */ (globalThis).currentSongData;
+      return cur && cur.id != null ? String(cur.id) : '';
+    } catch { return ''; }
+  })();
+  const favKeys = opts.favKeys instanceof Set ? opts.favKeys : null;
+  const formatMeta = typeof opts.formatMeta === 'function' ? opts.formatMeta : null;
+  const hasNextBtn = opts.hasNextBtn !== false;
+  const hasFavBtn = opts.hasFavBtn !== false;
+  return (Array.isArray(songs) ? songs : []).map((raw, idx) => {
+    const title = String(raw?.song || raw?.name || raw?.title || '未知歌曲').trim();
+    const artist = String(raw?.singer || raw?.artist || raw?.author || '未知歌手').trim();
+    const cover = String(raw?.cover || raw?.pic || '').trim();
+    const meta = formatMeta ? formatMeta(raw) : '';
+    const playing = Boolean(curId && raw?.id != null && String(raw.id) === curId);
+    const favKey = opts.favoriteKey ? opts.favoriteKey(raw) : raw && (raw.songmid || raw.mid || raw.hash || raw.id)
+      ? `${raw.source || ''}|${raw.songmid || raw.mid || raw.hash || raw.id}`
+      : '';
+    const isFavActive = Boolean(favKeys && favKey && favKeys.has(favKey));
+    return {
+      idx,
+      title,
+      artist,
+      cover,
+      meta,
+      playing,
+      hasNextBtn,
+      hasFavBtn,
+      isFavActive,
+      rowEl: /** @type {HTMLElement | null} */ (null),
+      fallbackRgb: pickDeterministicRgb(`${title}|${artist}|${idx}`),
+    };
+  });
+}
+
+/**
+ * @param {HTMLElement} container
+ * @param {{
+ *   songs?: any[],
+ *   rows: HTMLElement[],
+ *   insertBeforeNode?: Element | null,
+ *   showFilter?: boolean,
+ *   kind?: 'song'|'artist'|'playlist',
+ *   filterPlaceholder?: string,
+ *   fallbackRgb?: [number, number, number],
+ *   noViewFade?: boolean,
+ *   onPlay?: ((idx: number, song?: any) => void) | undefined,
+ *   onSubAction?: ((idx: number, kind: 'next'|'fav', song?: any) => void) | undefined,
+ *   buildRowsHtml?: ((songs: any[]) => string) | undefined,
+ *   favKeys?: Set<string> | undefined,
+ *   favoriteKey?: (song: any) => string,
+ *   formatMeta?: ((song: any) => string) | undefined,
  * }} opts
  */
 function mountSongGalleryViews(container, opts) {
   const rows = Array.isArray(opts.rows) ? opts.rows : [];
-  if (!rows.length || typeof document === 'undefined') return;
+  const initSongs = Array.isArray(opts.songs) ? opts.songs : [];
+  if (!rows.length && !initSongs.length) return null;
+  if (typeof document === 'undefined') return null;
 
-  const items = extractSongViewItems(rows, opts.songs);
+  const kind = opts.kind === 'artist' ? 'artist' : (opts.kind === 'playlist' ? 'playlist' : 'song');
+  const KIND_TEXT = kind === 'artist'
+    ? { badge: '歌手', cta: '进入主页', empty: '暂无歌手', icon: SVG_OPEN_ARROW, hideSubActs: true }
+    : kind === 'playlist'
+      ? { badge: '歌单', cta: '打开歌单', empty: '暂无歌单', icon: SVG_OPEN_ARROW, hideSubActs: true }
+      : { badge: '单曲', cta: '播放此曲', empty: '暂无匹配歌曲', icon: SVG_PLAY_MD, hideSubActs: false };
+
+  let items = rows.length ? extractSongViewItems(rows, initSongs) : buildSongViewItemsFromData(initSongs, opts);
+  let onPlayCb = typeof opts.onPlay === 'function' ? opts.onPlay : null;
+  let onSubActionCb = typeof opts.onSubAction === 'function' ? opts.onSubAction : null;
+  let buildRowsHtmlCb = typeof opts.buildRowsHtml === 'function' ? opts.buildRowsHtml : null;
+  let currentSongsRef = initSongs;
+  let rowsStale = rows.length === 0;
   const prefs = loadSongViewPrefs();
   /** @type {'list'|'lattice'|'stage'|'classic'} */
   let viewStyle = normalizeSongViewStyle(prefs.viewStyle);
@@ -1041,9 +1308,9 @@ function mountSongGalleryViews(container, opts) {
   host.className = 'pl-song-gallery-host';
   host.hidden = true;
   const gridWrap = document.createElement('div');
-  gridWrap.className = 'pl-song-lattice-grid is-sleeve-grid';
+  gridWrap.className = `pl-song-lattice-grid is-sleeve-grid${opts.noViewFade ? ' is-no-fade' : ''}`;
   const stageWrap = document.createElement('div');
-  stageWrap.className = 'pl-song-stage-wrap';
+  stageWrap.className = `pl-song-stage-wrap${opts.noViewFade ? ' is-no-fade' : ''}`;
   stageWrap.hidden = true;
   host.appendChild(gridWrap);
   host.appendChild(stageWrap);
@@ -1106,12 +1373,18 @@ function mountSongGalleryViews(container, opts) {
   };
 
   const triggerPlayItem = (/** @type {typeof items[number] | undefined} */ item) => {
-    if (!item || !item.rowEl || !item.rowEl.isConnected) return;
+    if (!item) return;
     items.forEach((it) => { it.playing = (it === item); });
-    item.rowEl.click();
+    if (onPlayCb) {
+      onPlayCb(item.idx, currentSongsRef[item.idx]);
+    } else if (item.rowEl && item.rowEl.isConnected) {
+      item.rowEl.click();
+    } else {
+      return;
+    }
     applySongAura(item, null);
     if (viewStyle === 'lattice' || viewStyle === 'classic') {
-      gridWrap.querySelectorAll('.pl-song-sleeve-card').forEach((card) => {
+      gridWrap.querySelectorAll('.pl-song-sleeve-card:not([hidden])').forEach((card) => {
         const isMe = Number(card.getAttribute('data-song-idx')) === item.idx;
         card.classList.toggle('is-playing-song', isMe);
         const existingPill = card.querySelector('.pl-song-playing-pill');
@@ -1135,7 +1408,13 @@ function mountSongGalleryViews(container, opts) {
   };
 
   const triggerRowSubAction = (/** @type {typeof items[number] | undefined} */ item, /** @type {'next'|'fav'} */ kind) => {
-    if (!item || !item.rowEl || !item.rowEl.isConnected) return;
+    if (!item) return;
+    if (onSubActionCb) {
+      onSubActionCb(item.idx, kind, currentSongsRef[item.idx]);
+      if (kind === 'fav') item.isFavActive = !item.isFavActive;
+      return;
+    }
+    if (!item.rowEl || !item.rowEl.isConnected) return;
     const sel = kind === 'next'
       ? '[data-action="playnext"], [data-hpact="next"], [title*="下一首"]'
       : '[data-hpact="fav"], [data-action="fav"], [title*="收藏"]';
@@ -1206,50 +1485,195 @@ function mountSongGalleryViews(container, opts) {
     }
   };
 
-  const renderGridCards = () => {
-    gridWrap.setAttribute('data-density', density);
-    gridWrap.setAttribute('data-view-mode', viewStyle === 'classic' ? 'classic' : 'lattice');
+  const gridCover = (/** @type {string} */ url) => container.id === 'rankList' && viewStyle === 'lattice'
+    ? rankGridCover(url, density, window.devicePixelRatio)
+    : url;
+  const buildSingleCardHtml = (/** @type {typeof items[number]} */ it, /** @type {number} */ pos) => {
+    const fbStr = rgbTupleToCssVar(it.fallbackRgb);
+    const num = String(it.idx + 1).padStart(2, '0');
+    const loadAttr = pos < 16 ? 'eager' : 'lazy';
+    const artHtml = it.cover
+      ? `<div class="pl-art-fallback" style="--pl-fb-rgb:${fbStr};">${SVG_MUSIC_NOTE}</div><img class="pl-art-img is-overlay" src="${escapeHtml(gridCover(it.cover))}" alt="" loading="${loadAttr}" decoding="async" onerror="this.style.display='none'">`
+      : `<div class="pl-art-fallback" style="--pl-fb-rgb:${fbStr};">${SVG_MUSIC_NOTE}</div>`;
+    const metaSub = it.meta ? `${it.artist} · ${it.meta}` : it.artist;
+    const quickBtns = (it.hasNextBtn || it.hasFavBtn) ? `
+      <div class="pl-song-card-acts">
+        ${it.hasNextBtn ? `<button type="button" class="pl-song-card-act" data-song-act="next" data-song-idx="${it.idx}" title="下一首播放" aria-label="下一首播放">${SVG_PLAY_NEXT}</button>` : ''}
+        ${it.hasFavBtn ? `<button type="button" class="pl-song-card-act${it.isFavActive ? ' is-fav' : ''}" data-song-act="fav" data-song-idx="${it.idx}" title="收藏" aria-label="收藏">${SVG_HEART}</button>` : ''}
+      </div>` : '';
+    return `
+      <div class="pl-sleeve-card pl-song-sleeve-card${it.playing ? ' is-playing-song' : ''}" data-song-idx="${it.idx}" style="--card-aura-rgb:${fbStr};" tabindex="0" aria-label="${escapeHtml(`${it.title} - ${it.artist}`)}">
+        <div class="pl-sleeve-inner">
+          <div class="pl-sleeve-glint" aria-hidden="true"></div>
+          <div class="pl-sleeve-art">
+            ${artHtml}
+            <span class="pl-sleeve-badge">${num}</span>
+            ${it.playing ? '<span class="pl-song-playing-pill" aria-hidden="true"><span class="pl-eq-wave"><i></i><i></i><i></i></span></span>' : ''}
+            ${quickBtns}
+            <button type="button" class="pl-sleeve-play" data-song-play="${it.idx}" title="${KIND_TEXT.cta}" aria-label="${KIND_TEXT.cta}">${KIND_TEXT.icon}</button>
+          </div>
+          <div class="pl-sleeve-body pl-song-sleeve-body">
+            <div class="pl-sleeve-head">
+              <div class="pl-sleeve-title" title="${escapeHtml(it.title)}">${escapeHtml(it.title)}</div>
+              <div class="pl-sleeve-meta" title="${escapeHtml(metaSub)}">${escapeHtml(metaSub)}</div>
+            </div>
+          </div>
+        </div>
+      </div>`;
+  };
+
+  /**
+   * 原地复用已有 `.pl-song-sleeve-card` DOM 池（仅更新变化的文本与封面 src），
+   * 彻底消灭切源重建 60 张卡片带来的 20ms+ 阻塞与 50k 游离节点 GC 抖动。
+   */
+  const patchSingleCardEl = (/** @type {HTMLElement} */ card, /** @type {typeof items[number]} */ it, /** @type {number} */ pos) => {
+    const fbStr = rgbTupleToCssVar(it.fallbackRgb);
+    const num = String(it.idx + 1).padStart(2, '0');
+    const metaSub = it.meta ? `${it.artist} · ${it.meta}` : it.artist;
+    if (card.hidden) card.hidden = false;
+    const changedIndex = card.dataset.songIdx !== String(it.idx);
+    if (changedIndex) card.setAttribute('data-song-idx', String(it.idx));
+    card.classList.toggle('is-playing-song', Boolean(it.playing));
+    card.style.setProperty('--card-aura-rgb', fbStr);
+    card.setAttribute('aria-label', `${it.title} - ${it.artist}`);
+
+    const art = /** @type {HTMLElement | null} */ (card.querySelector('.pl-sleeve-art'));
+    if (art) {
+      const fb = /** @type {HTMLElement | null} */ (art.querySelector(':scope > .pl-art-fallback'));
+      if (fb) fb.style.setProperty('--pl-fb-rgb', fbStr);
+      let img = /** @type {HTMLImageElement | null} */ (art.querySelector(':scope > img.pl-art-img'));
+      if (it.cover) {
+        if (!img) {
+          img = document.createElement('img');
+          img.className = 'pl-art-img is-overlay';
+          img.alt = '';
+          img.decoding = 'async';
+          img.onerror = function onErr() { this.style.display = 'none'; };
+          if (fb && fb.nextSibling) art.insertBefore(img, fb.nextSibling);
+          else art.insertBefore(img, art.firstChild);
+        }
+        img.style.display = '';
+        const loading = pos < 21 ? 'eager' : 'lazy';
+        if (img.loading !== loading) img.loading = loading;
+        const nextSrc = gridCover(it.cover);
+        if (img.getAttribute('src') !== nextSrc) {
+          // 上一次未解码完成的槽位不能把旧图地址和延迟带入新一轮。
+          delete img.dataset.inkPendingPrev;
+          delete img.dataset.inkPendingDelay;
+          delete img.dataset.inkNoAnim;
+          delete img.dataset.inkRealSrc;
+          delete img.dataset.inkEager;
+          delete img.dataset.ariaInk;
+          img.setAttribute('src', nextSrc);
+        }
+      } else if (img) {
+        img.remove();
+      }
+      const badge = art.querySelector(':scope > .pl-sleeve-badge');
+      if (badge && badge.textContent !== num) badge.textContent = num;
+      const pill = art.querySelector(':scope > .pl-song-playing-pill');
+      if (it.playing && !pill) {
+        const p = document.createElement('span');
+        p.className = 'pl-song-playing-pill';
+        p.setAttribute('aria-hidden', 'true');
+        p.innerHTML = '<span class="pl-eq-wave"><i></i><i></i><i></i></span>';
+        art.appendChild(p);
+      } else if (!it.playing && pill) {
+        pill.remove();
+      }
+      if (changedIndex) {
+        art.querySelector('[data-song-play]')?.setAttribute('data-song-play', String(it.idx));
+        art.querySelector('[data-song-act="next"]')?.setAttribute('data-song-idx', String(it.idx));
+      }
+      const favBtn = art.querySelector('[data-song-act="fav"]');
+      if (favBtn) {
+        if (changedIndex) favBtn.setAttribute('data-song-idx', String(it.idx));
+        favBtn.classList.toggle('is-fav', Boolean(it.isFavActive));
+      }
+    }
+    const titleEl = card.querySelector('.pl-sleeve-title');
+    if (titleEl && titleEl.textContent !== it.title) {
+      titleEl.textContent = it.title;
+      titleEl.setAttribute('title', it.title);
+    }
+    const metaEl = card.querySelector('.pl-sleeve-meta');
+    if (metaEl && metaEl.textContent !== metaSub) {
+      metaEl.textContent = metaSub;
+      metaEl.setAttribute('title', metaSub);
+    }
+  };
+
+  /** @type {Map<Element, () => void> | null} */
+  let pendingCards = null;
+  // 键盘、点击和悬浮可能抢在该卡片的波纹之前，交互时立即填充该槽位。
+  const fillTarget = (/** @type {Event} */ e) => {
+    if (!pendingCards?.size || !(e.target instanceof Element)) return;
+    const card = e.target.closest('.pl-song-sleeve-card, .pl-track-row');
+    if (!card) return;
+    const fill = pendingCards.get(card);
+    if (fill) { pendingCards.delete(card); fill(); }
+  };
+  const fillEvents = ['pointerover', 'focusin', 'click', 'keydown'];
+  for (const event of fillEvents) container.addEventListener(event, fillTarget, true);
+  const finishPendingRows = () => {
+    if (!pendingCards?.size || container.dataset.songViewMode !== 'list') return;
+    for (const fill of pendingCards.values()) fill();
+    pendingCards.clear();
+  };
+
+  const renderGridCards = (inPlace = false, /** @type {Map<Element, () => void> | null} */ updates = null) => {
+    pendingCards?.clear();
+    pendingCards = updates;
+    if (gridWrap.dataset.density !== density) gridWrap.dataset.density = density;
+    const mode = viewStyle === 'classic' ? 'classic' : 'lattice';
+    if (gridWrap.dataset.viewMode !== mode) gridWrap.dataset.viewMode = mode;
     if (!visibleItems.length) {
       gridWrap.innerHTML = `
         <div class="pl-gal-empty pl-song-gal-empty">
           <div class="pl-gal-empty-icon">${SVG_MUSIC_NOTE}</div>
-          <div class="pl-gal-empty-title">暂无匹配歌曲</div>
+          <div class="pl-gal-empty-title">${KIND_TEXT.empty}</div>
         </div>`;
       return;
     }
-    gridWrap.innerHTML = visibleItems.map((it, pos) => {
-      const fbStr = rgbTupleToCssVar(it.fallbackRgb);
-      const num = String(it.idx + 1).padStart(2, '0');
-      const loadAttr = pos < 16 ? 'eager' : 'lazy';
-      const artHtml = it.cover
-        ? `<div class="pl-art-fallback" style="--pl-fb-rgb:${fbStr};">${SVG_MUSIC_NOTE}</div><img class="pl-art-img is-overlay" src="${escapeHtml(it.cover)}" alt="" loading="${loadAttr}" decoding="async" onerror="this.style.display='none'">`
-        : `<div class="pl-art-fallback" style="--pl-fb-rgb:${fbStr};">${SVG_MUSIC_NOTE}</div>`;
-      const metaSub = it.meta ? `${it.artist} · ${it.meta}` : it.artist;
-      const quickBtns = (it.hasNextBtn || it.hasFavBtn) ? `
-        <div class="pl-song-card-acts">
-          ${it.hasNextBtn ? `<button type="button" class="pl-song-card-act" data-song-act="next" data-song-idx="${it.idx}" title="下一首播放" aria-label="下一首播放">${SVG_PLAY_NEXT}</button>` : ''}
-          ${it.hasFavBtn ? `<button type="button" class="pl-song-card-act${it.isFavActive ? ' is-fav' : ''}" data-song-act="fav" data-song-idx="${it.idx}" title="收藏" aria-label="收藏">${SVG_HEART}</button>` : ''}
-        </div>` : '';
-      return `
-        <div class="pl-sleeve-card pl-song-sleeve-card${it.playing ? ' is-playing-song' : ''}" data-song-idx="${it.idx}" style="--card-aura-rgb:${fbStr};" tabindex="0" aria-label="${escapeHtml(`${it.title} - ${it.artist}`)}">
-          <div class="pl-sleeve-inner">
-            <div class="pl-sleeve-glint" aria-hidden="true"></div>
-            <div class="pl-sleeve-art">
-              ${artHtml}
-              <span class="pl-sleeve-badge">${num}</span>
-              ${it.playing ? '<span class="pl-song-playing-pill" aria-hidden="true"><span class="pl-eq-wave"><i></i><i></i><i></i></span></span>' : ''}
-              ${quickBtns}
-              <button type="button" class="pl-sleeve-play" data-song-play="${it.idx}" title="播放此曲" aria-label="播放此曲">${SVG_PLAY_MD}</button>
-            </div>
-            <div class="pl-sleeve-body pl-song-sleeve-body">
-              <div class="pl-sleeve-head">
-                <div class="pl-sleeve-title" title="${escapeHtml(it.title)}">${escapeHtml(it.title)}</div>
-                <div class="pl-sleeve-meta" title="${escapeHtml(metaSub)}">${escapeHtml(metaSub)}</div>
-              </div>
-            </div>
-          </div>
-        </div>`;
-    }).join('');
+    const existingCards = inPlace
+      ? /** @type {HTMLElement[]} */ (Array.from(gridWrap.querySelectorAll(':scope > .pl-song-sleeve-card')))
+      : [];
+    if (inPlace && existingCards.length > 0) {
+      const emptyEl = gridWrap.querySelector(':scope > .pl-song-gal-empty');
+      if (emptyEl) emptyEl.remove();
+      const shared = Math.min(existingCards.length, visibleItems.length);
+      for (let i = 0; i < shared; i++) {
+        const cardEl = existingCards[i];
+        const item = visibleItems[i];
+        if (!cardEl || !item) continue;
+        if (updates && !cardEl.hidden && cardEl.dataset.songIdx === String(item.idx) && !cardEl.matches(':focus-within, :hover')) {
+          // scrollToMatch 在下一帧查找播放项，需立即更新定位标记。
+          cardEl.classList.toggle('is-playing-song', Boolean(item.playing));
+          updates.set(cardEl, () => patchSingleCardEl(cardEl, item, i));
+        } else patchSingleCardEl(cardEl, item, i);
+      }
+      if (visibleItems.length > existingCards.length) {
+        const tmp = document.createElement('div');
+        let extraHtml = '';
+        for (let i = existingCards.length; i < visibleItems.length; i++) {
+          const item = visibleItems[i];
+          if (item) extraHtml += buildSingleCardHtml(item, i);
+        }
+        tmp.innerHTML = extraHtml;
+        const frag = document.createDocumentFragment();
+        while (tmp.firstElementChild) frag.appendChild(tmp.firstElementChild);
+        gridWrap.appendChild(frag);
+      } else {
+        for (let i = visibleItems.length; i < existingCards.length; i++) {
+          const cardEl = existingCards[i];
+          if (!cardEl) continue;
+          if (i < 80) cardEl.hidden = true;
+          else cardEl.remove();
+        }
+      }
+      return;
+    }
+    gridWrap.innerHTML = visibleItems.map((it, pos) => buildSingleCardHtml(it, pos)).join('');
   };
 
   const renderStageSpotlight = (/** @type {number} */ pos) => {
@@ -1258,7 +1682,7 @@ function mountSongGalleryViews(container, opts) {
     return `
       <div class="pl-spot-left">
         <div class="pl-spot-kicker">
-          ${it.meta ? `<span class="pl-spot-badge">${escapeHtml(it.meta)}</span>` : '<span class="pl-spot-badge">单曲</span>'}
+          ${it.meta ? `<span class="pl-spot-badge">${escapeHtml(it.meta)}</span>` : `<span class="pl-spot-badge">${KIND_TEXT.badge}</span>`}
           <span class="pl-spot-counter">${pos + 1} / ${visibleItems.length}</span>
           ${it.playing ? '<span class="pl-eq-wave" aria-hidden="true"><i></i><i></i><i></i></span>' : ''}
         </div>
@@ -1266,13 +1690,13 @@ function mountSongGalleryViews(container, opts) {
         <div class="pl-spot-sub">${escapeHtml(it.artist)}</div>
         <div class="pl-spot-actions">
           <button type="button" class="pl-spot-btn is-primary" data-song-play="${it.idx}">
-            ${SVG_PLAY_MD}<span>播放此曲</span>
+            ${KIND_TEXT.icon}<span>${KIND_TEXT.cta}</span>
           </button>
-          ${it.hasNextBtn ? `
+          ${!KIND_TEXT.hideSubActs && it.hasNextBtn ? `
             <button type="button" class="pl-spot-btn" data-song-act="next" data-song-idx="${it.idx}">
               ${SVG_PLAY_NEXT}<span>下一首播放</span>
             </button>` : ''}
-          ${it.hasFavBtn ? `
+          ${!KIND_TEXT.hideSubActs && it.hasFavBtn ? `
             <button type="button" class="pl-spot-btn${it.isFavActive ? ' is-fav' : ''}" data-song-act="fav" data-song-idx="${it.idx}">
               ${SVG_HEART}<span>${it.isFavActive ? '已收藏' : '收藏'}</span>
             </button>` : ''}
@@ -1318,7 +1742,7 @@ function mountSongGalleryViews(container, opts) {
                   <div class="pl-stage-sleeve">
                     ${artHtml}
                     <span class="pl-sleeve-badge">${String(it.idx + 1).padStart(2, '0')}</span>
-                    <button type="button" class="pl-sleeve-play" data-song-play="${it.idx}" title="播放此曲" aria-label="播放此曲">${SVG_PLAY_MD}</button>
+                    <button type="button" class="pl-sleeve-play" data-song-play="${it.idx}" title="${KIND_TEXT.cta}" aria-label="${KIND_TEXT.cta}">${KIND_TEXT.icon}</button>
                   </div>
                   <div class="pl-stage-caption">
                     <div class="pl-stage-cap-title">${escapeHtml(it.title)}</div>
@@ -1439,16 +1863,127 @@ function mountSongGalleryViews(container, opts) {
     applySongAura(visibleItems[stageIdx], firstImg);
   };
 
-  const applyView = () => {
-    container.classList.remove('song-grid-view');
-    renderControls();
+  const materializeListRowsIfStale = (/** @type {Map<Element, () => void> | null} */ updates) => {
+    if (!rowsStale || !buildRowsHtmlCb) return;
+    rowsStale = false;
+    const existingRows = /** @type {HTMLElement[]} */ (Array.from(container.querySelectorAll(':scope > .result-item')));
+    const canPatchInPlace = existingRows.length > 0
+      && existingRows.every((r) => r.querySelector('.result-title') && r.querySelector('.result-artist') && r.querySelector('.result-actions'));
+    if (canPatchInPlace && existingRows.length >= items.length) {
+      /* 原地复用既有行与 SVG 按钮（切源/连点零 780 节点销毁重建、零 GC 与全表重排） */
+      const n = items.length;
+      const patchRow = (/** @type {number} */ idx) => {
+        const el = existingRows[idx];
+        const it = items[idx];
+        if (!el || !it) return;
+        const raw = currentSongsRef[idx] || {};
+        const sno = el.querySelector('.rank-sno');
+        if (sno && sno.textContent !== String(idx + 1)) sno.textContent = String(idx + 1);
+        const tEl = el.querySelector('.result-title');
+        if (tEl && tEl.textContent !== it.title) tEl.textContent = it.title;
+        const aEl = el.querySelector('.result-artist');
+        if (aEl && aEl.textContent !== it.artist) aEl.textContent = it.artist;
+        const metaCol = el.querySelector('.result-meta-col');
+        if (metaCol) {
+          const badge = metaCol.querySelector('.result-meta-badge');
+          const metaStr = String(it.meta || '');
+          const parts = metaStr.split(' · ');
+          if (badge && parts[0] && badge.textContent !== parts[0]) badge.textContent = parts[0];
+          const durStr = parts.length > 1 ? parts.slice(1).join(' · ') : '';
+          let durSpan = badge ? badge.nextElementSibling : null;
+          if (durStr) {
+            if (!durSpan) {
+              durSpan = document.createElement('span');
+              metaCol.appendChild(durSpan);
+            }
+            if (durSpan.textContent !== durStr) durSpan.textContent = durStr;
+          } else if (durSpan) {
+            durSpan.remove();
+          }
+        }
+        const coverEl = /** @type {HTMLElement | null} */ (el.querySelector('.result-cover'));
+        const nextCover = galleryThumbnail(String(it.cover || raw.cover || '').trim(), 68, window.devicePixelRatio);
+        if (coverEl && coverEl.tagName === 'IMG') {
+          const img = /** @type {HTMLImageElement} */ (coverEl);
+          if (nextCover && img.getAttribute('src') !== nextCover) {
+            img.style.visibility = '';
+            img.loading = 'lazy';
+            delete img.dataset.ariaInk;
+            delete img.dataset.inkNoAnim;
+            delete img.dataset.inkPendingDelay;
+            delete img.dataset.inkPendingPrev;
+            img.setAttribute('src', nextCover);
+          } else if (!nextCover) {
+            // 与初次渲染使用相同的占位符，并彻底移除旧图及其加载回调。
+            const placeholder = document.createElement('div');
+            placeholder.className = 'result-cover rank-cover-placeholder';
+            placeholder.innerHTML = SVG_MUSIC_NOTE;
+            img.replaceWith(placeholder);
+          }
+        } else if (coverEl && nextCover) {
+          const img = document.createElement('img');
+          img.className = 'result-cover';
+          img.alt = '';
+          img.loading = 'lazy';
+          img.decoding = 'async';
+          img.src = nextCover;
+          img.onerror = () => { img.style.visibility = 'hidden'; };
+          coverEl.replaceWith(img);
+        }
+        // 复用按原位置进行，操作按钮的索引不变。
+        const btn = el.querySelector('[data-action="fav-rank"]');
+        if (btn) {
+          btn.classList.toggle('active-fav', it.isFavActive);
+          const title = it.isFavActive ? '取消收藏' : '收藏';
+          if (btn.getAttribute('title') !== title) btn.setAttribute('title', title);
+          const svg = btn.querySelector('svg');
+          const fill = it.isFavActive ? 'currentColor' : 'none';
+          if (svg && svg.getAttribute('fill') !== fill) svg.setAttribute('fill', fill);
+        }
+      };
+      pendingCards = updates;
+      for (let idx = 0; idx < n; idx++) {
+        const el = existingRows[idx];
+        const it = items[idx];
+        if (!el || !it) continue;
+        it.rowEl = el;
+        if (el.dataset.i !== String(idx)) el.dataset.i = String(idx);
+        el.classList.toggle('now-playing-active', Boolean(it.playing));
+        el.classList.toggle('is-filter-hidden', false);
+        if (updates && !el.matches(':focus-within, :hover')) updates.set(el, () => patchRow(idx));
+        else patchRow(idx);
+      }
+      for (let idx = n; idx < existingRows.length; idx++) {
+        existingRows[idx]?.remove();
+      }
+      return;
+    }
+    existingRows.forEach((n) => n.remove());
+    const tmp = document.createElement('div');
+    tmp.innerHTML = buildRowsHtmlCb(currentSongsRef);
+    const frag = document.createDocumentFragment();
+    const newRows = /** @type {HTMLElement[]} */ (Array.from(tmp.querySelectorAll('.result-item')));
+    newRows.forEach((el, idx) => {
+      el.classList.add('pl-track-row');
+      if (items[idx]) items[idx].rowEl = el;
+      frag.appendChild(el);
+    });
+    container.appendChild(frag);
+  };
+
+  const applyView = (inPlace = false, /** @type {Map<Element, () => void> | null} */ updates = null) => {
+    if (!inPlace) finishPendingRows();
+    pendingCards?.clear();
+    if (container.classList.contains('song-grid-view')) container.classList.remove('song-grid-view');
+    if (!inPlace) renderControls();
     if (viewStyle === 'list') {
       cleanupStageCrown();
-      container.classList.remove('is-song-gallery-active');
-      container.setAttribute('data-song-view-mode', 'list');
-      host.hidden = true;
-      gridWrap.hidden = true;
-      stageWrap.hidden = true;
+      materializeListRowsIfStale(updates);
+      if (container.classList.contains('is-song-gallery-active')) container.classList.remove('is-song-gallery-active');
+      if (container.dataset.songViewMode !== 'list') container.dataset.songViewMode = 'list';
+      if (!host.hidden) host.hidden = true;
+      if (!gridWrap.hidden) gridWrap.hidden = true;
+      if (!stageWrap.hidden) stageWrap.hidden = true;
     } else if (viewStyle === 'stage') {
       container.classList.add('is-song-gallery-active');
       container.setAttribute('data-song-view-mode', 'stage');
@@ -1458,29 +1993,30 @@ function mountSongGalleryViews(container, opts) {
       renderSongStage();
     } else {
       cleanupStageCrown();
-      container.classList.add('is-song-gallery-active');
-      container.setAttribute('data-song-view-mode', viewStyle);
-      host.hidden = false;
-      stageWrap.hidden = true;
-      gridWrap.hidden = false;
-      renderGridCards();
+      if (!container.classList.contains('is-song-gallery-active')) container.classList.add('is-song-gallery-active');
+      if (container.dataset.songViewMode !== viewStyle) container.dataset.songViewMode = viewStyle;
+      if (host.hidden) host.hidden = false;
+      if (!stageWrap.hidden) stageWrap.hidden = true;
+      if (gridWrap.hidden) gridWrap.hidden = false;
+      renderGridCards(inPlace, updates);
     }
   };
 
   /* 实时筛选同步至全部 4 种歌曲视图 */
   const applyFilter = () => {
+    finishPendingRows();
     filterQuery = normalizeTrackQuery(inputEl?.value || '');
     if (clearBtn) clearBtn.hidden = !filterQuery;
     visibleItems = [];
     items.forEach((it) => {
       const ok = matchesTrackFilter(it.title, it.artist, filterQuery);
-      it.rowEl.classList.toggle('is-filter-hidden', !ok);
+      if (it.rowEl) it.rowEl.classList.toggle('is-filter-hidden', !ok);
       if (ok) visibleItems.push(it);
     });
     if (statEl) {
       statEl.textContent = filterQuery ? `匹配 ${visibleItems.length} / ${items.length} 首` : '';
     }
-    if (viewStyle === 'lattice' || viewStyle === 'classic') renderGridCards();
+    if (viewStyle === 'lattice' || viewStyle === 'classic') renderGridCards(true);
     else if (viewStyle === 'stage') {
       stageIdx = 0;
       renderSongStage();
@@ -1494,11 +2030,12 @@ function mountSongGalleryViews(container, opts) {
   });
 
   /* 绑定 3D 指针微倾 + 镜面高光 + 悬停氛围色（氛围色仅作用于零子节点叶元素 .pl-detail-aura，零全表样式重算） */
-  bindUniversalSleeveEffects(gridWrap, {
+  const cleanupSleeveEffects = bindUniversalSleeveEffects(gridWrap, {
     cardSelector: '.pl-song-sleeve-card',
     coverSelector: 'img.pl-art-img',
     auraHost: auraLeafEl || gridWrap,
     auraVar: '--detail-aura-rgb',
+    skipInitialAura: true,
   });
 
   /* 卡片墙点击 / 键盘播放 */
@@ -1698,10 +2235,39 @@ function mountSongGalleryViews(container, opts) {
   document.addEventListener('aria:song-view-changed', onExternalViewChange);
 
   const cleanupAll = () => {
+    for (const event of fillEvents) container.removeEventListener(event, fillTarget, true);
+    pendingCards?.clear();
     cleanupStageCrown();
+    cleanupSleeveEffects();
+    cancelAuraRgb(auraLeafEl);
     document.removeEventListener('aria:song-view-changed', onExternalViewChange);
+    _detailControllerMap.delete(container);
   };
   _songViewCleanupMap.set(container, cleanupAll);
 
   applyView();
+
+  return {
+    updateSongs(/** @type {any[]} */ nextSongs, /** @type {any} */ nextOpts = {}) {
+      currentSongsRef = Array.isArray(nextSongs) ? nextSongs : [];
+      if (typeof nextOpts.onPlay === 'function') onPlayCb = nextOpts.onPlay;
+      if (typeof nextOpts.onSubAction === 'function') onSubActionCb = nextOpts.onSubAction;
+      if (typeof nextOpts.buildRowsHtml === 'function') buildRowsHtmlCb = nextOpts.buildRowsHtml;
+      items = buildSongViewItemsFromData(currentSongsRef, nextOpts);
+      filterQuery = '';
+      if (inputEl?.value) inputEl.value = '';
+      if (clearBtn && !clearBtn.hidden) clearBtn.hidden = true;
+      if (statEl?.textContent) statEl.textContent = '';
+      visibleItems = items.slice();
+      const nextPlayingPos = items.findIndex((it) => it.playing);
+      stageIdx = nextPlayingPos >= 0 ? nextPlayingPos : 0;
+      rowsStale = true;
+      if (viewStyle !== 'list') {
+        /* 卡片/展台模式下先移除旧隐藏行，等切回列表视图再按需构建，零闲置 DOM 负担 */
+        container.querySelectorAll(':scope > .result-item').forEach((/** @type {Element} */ n) => n.remove());
+      }
+      applyView(true, nextOpts.cardUpdates);
+      return true;
+    },
+  };
 }

@@ -40,7 +40,7 @@ function isLineLatinDominant(text) {
         if (CJK_RE.test(ch)) cjk++;
         else if (/[A-Za-zÀ-ÖØ-öø-ÿ]/.test(ch)) latin++;
     }
-    return latin >= 2 && cjk === 0;
+    return latin > 0 && cjk === 0;
 }
 
 function getLineTiming(line, idx, allLines) {
@@ -151,36 +151,50 @@ export function buildSumiLineUnits(line, lineStart, lineEnd, emotionSet = new Se
     });
 }
 
-/** 竖排长句智能分上下两阙（不触山、不断裂） */
-function splitPoeticCouplet(units) {
-    const visible = (units || []).filter((u) => !u.isSpace);
-    if (visible.length < 9) return null;
-    if (visible.some((u) => LATIN_WORD_RE.test(u.text) && u.text.length >= 3)) return null;
+/**
+ * 竖排按句读分栏。保留每个原来的时间槽（含标点），在均分点附近收笔；
+ * 不让标点挂在下一栏开头，也不把长句的全部余字塞到第二栏。
+ */
+export function composeSumiColumns(units) {
+    const count = units.reduce((n, u) => n + (u.isSpace ? 0 : 1), 0);
+    const total = Math.min(5, Math.ceil(count / 8));
+    if (total < 2) return [units];
 
-    const midStart = Math.floor(units.length * 0.30);
-    const midEnd = Math.ceil(units.length * 0.72);
-    let breakIdx = -1;
-    for (let i = midStart; i <= midEnd && i < units.length; i++) {
-        const t = units[i].text.trim();
-        if (units[i].isSpace || !t || PUNCT_BREAK_RE.test(t)) {
-            breakIdx = i;
-            break;
+    // 连续短分句优先整句成栏（例如 9、10、10 字的三阙），不在词中硬切。
+    const phrases = [];
+    let cursor = 0;
+    for (let i = 0; i < units.length; i++) {
+        if (!PUNCT_BREAK_RE.test(units[i].text) || PUNCT_BREAK_RE.test(units[i + 1]?.text || '')) continue;
+        phrases.push(units.slice(cursor, i + 1));
+        cursor = i + 1;
+    }
+    if (cursor < units.length) phrases.push(units.slice(cursor));
+    if (phrases.length > 1 && phrases.length <= 5 && phrases.every((p) => p.length >= 3 && p.length <= 10)) {
+        return phrases;
+    }
+
+    const columns = [];
+    let start = 0;
+    let left = count;
+    for (let remaining = total; remaining > 1; remaining--) {
+        const ideal = Math.ceil(left / remaining);
+        let visible = 0;
+        let best = null;
+        for (let i = start; i < units.length - 1; i++) {
+            const u = units[i];
+            if (!u.isSpace) visible++;
+            if (visible > ideal + 2 || left - visible < 2 * (remaining - 1)) break;
+            if (visible < Math.max(2, ideal - 2) || PUNCT_BREAK_RE.test(units[i + 1].text)) continue;
+            const cost = Math.abs(visible - ideal) - (PUNCT_BREAK_RE.test(u.text) ? 1.75 : 0);
+            if (!best || cost <= best.cost) best = { end: i + 1, visible, cost };
         }
+        if (!best) break;
+        columns.push(units.slice(start, best.end));
+        start = best.end;
+        left -= best.visible;
     }
-    if (breakIdx >= 2 && breakIdx <= units.length - 3) {
-        return {
-            upper: units.slice(0, breakIdx),
-            lower: units.slice(breakIdx + 1),
-        };
-    }
-    if (units.length >= 11) {
-        const mid = Math.ceil(units.length / 2);
-        return {
-            upper: units.slice(0, mid),
-            lower: units.slice(mid),
-        };
-    }
-    return null;
+    columns.push(units.slice(start));
+    return columns;
 }
 
 export class SumiVisualizer extends VisualizerBase {
@@ -218,6 +232,9 @@ export class SumiVisualizer extends VisualizerBase {
         this._audioSmooth = 0;
         this._scrollPan = 0;
         this._linePanOffset = 0;
+        this._ambientPan = 0;
+        this._layoutRaf = null;
+        this._onFonts = null;
         this._lastPerf = 0;
         this._elapsed = 0;
         this._ambientDropTimer = 0;
@@ -259,6 +276,22 @@ export class SumiVisualizer extends VisualizerBase {
                     </filter>
                 </defs>
             </svg>
+            <svg class="sumi-skiff" viewBox="0 0 144 48" aria-hidden="true" focusable="false">
+                <g fill="currentColor">
+                    <path d="M19 22Q23 27 54 26L108 25Q118 25 125 20Q119 29 111 30L42 31Q25 30 19 22Z"/>
+                    <path d="M61 26Q64 13 71 13L90 12Q98 13 100 25L95 26Q94 16 89 16Q84 16 83 26Z"/>
+                    <path d="M40 12L48 7L55 10L47 11Z M44 12L49 11L50 15L53 19L48 20L48 26H40L42 17L46 15Z"/>
+                </g>
+                <g fill="none" stroke="currentColor" stroke-linecap="round">
+                    <path d="M48 16L55 15L32 33L53 15M51 19L56 17" stroke-width="1.1"/>
+                    <path d="M6 33L28 32M39 34L105 33M117 32L138 31M91 36L119 35M47 38L74 38" opacity=".54"/>
+                    <path d="M34 41H59M66 41L92 40M52 44L79 44M102 38H112" opacity=".27"/>
+                </g>
+                <g stroke="var(--sumi-paper-glow)" fill="none" stroke-width=".8">
+                    <path d="M31 26Q56 30 115 26M70 14Q66 15 65 25M78 13Q73 15 73 25M84 14Q79 17 79 25"/>
+                </g>
+                <path fill="var(--sumi-lantern)" d="M87 19Q90 17 92 19L92 24L87 24Z"/>
+            </svg>
             <div class="sumi-ghost-layer" aria-hidden="true"></div>
             <div class="sumi-scroll-frame">
                 <div class="sumi-scroll-body"></div>
@@ -281,6 +314,11 @@ export class SumiVisualizer extends VisualizerBase {
         if (typeof ResizeObserver !== 'undefined') {
             this._ro = new ResizeObserver(() => this.handleResize());
             this._ro.observe(this.viewContainer);
+        }
+
+        if (document.fonts?.addEventListener) {
+            this._onFonts = () => this._queueLayout();
+            document.fonts.addEventListener('loadingdone', this._onFonts);
         }
 
         if (!isPrev && this.container) {
@@ -350,6 +388,7 @@ export class SumiVisualizer extends VisualizerBase {
         s.setProperty('--sumi-sub', p.textSub);
         s.setProperty('--sumi-emotion', p.emotionColor);
         s.setProperty('--sumi-seal', p.seal);
+        s.setProperty('--sumi-lantern', p.isLight ? p.seal : p.emotionColor);
         s.setProperty('--sumi-seal-ink', p.sealInk || (p.isLight ? '#f4eee2' : '#f5efe6'));
         s.setProperty('--sumi-paper-glow', paperGlow);
         s.setProperty('--sumi-bar-bg', p.barBg);
@@ -363,11 +402,13 @@ export class SumiVisualizer extends VisualizerBase {
 
     _resolveLayoutMode(activeLineText = '') {
         const pref = this.opts.sumiLayout || 'auto';
-        const lineIsLatin = Boolean(activeLineText && isLineLatinDominant(activeLineText));
-        if (pref === 'horizontal') this._isVertical = false;
-        else if (lineIsLatin) this._isVertical = false;
-        else if (pref === 'vertical') this._isVertical = this.lines.length > 0 ? isCjkDominant(this.lines) : true;
-        else this._isVertical = this.lines.length > 0 ? isCjkDominant(this.lines) : true;
+        // 自动模式中的长拉丁词改用横卷，不把整段英文竖着塞到月亮旁。
+        const hasCjk = CJK_RE.test(activeLineText);
+        const longWord = /[A-Za-zÀ-ÖØ-öø-ÿ0-9]{3,}/.test(activeLineText);
+        const allowVertical = !activeLineText || hasCjk;
+        this._isVertical = pref !== 'horizontal' && allowVertical && (
+            pref === 'vertical' || (!longWord && (this.lines.length ? isCjkDominant(this.lines) : true))
+        );
         if (this.viewContainer) {
             this.viewContainer.classList.toggle('is-vertical', this._isVertical);
             this.viewContainer.classList.toggle('is-horizontal', !this._isVertical);
@@ -386,7 +427,8 @@ export class SumiVisualizer extends VisualizerBase {
 
     /** 散墨归岚：将离场旧句提升为绝对定位残影柔和化岚，并向生宣注入两道轻透余墨 */
     _spawnLeavingGhost() {
-        if (!this._scrollEl || !this._ghostLayer || !this.viewContainer || this._perfLow) return;
+        if (!this._scrollEl || !this._ghostLayer || !this.viewContainer || this._perfLow
+            || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
         const oldPoem = this._scrollEl.querySelector('.sumi-poem');
         if (!oldPoem) return;
         const stageRect = this.viewContainer.getBoundingClientRect();
@@ -409,8 +451,12 @@ export class SumiVisualizer extends VisualizerBase {
         ghost.classList.add('sumi-poem-leaving', this._isVertical ? 'is-leave-vert' : 'is-leave-horiz');
         ghost.style.left = `${poemRect.left - stageRect.left}px`;
         ghost.style.top = `${poemRect.top - stageRect.top}px`;
-        ghost.style.width = `${poemRect.width}px`;
-        ghost.style.height = `${poemRect.height}px`;
+        ghost.style.transformOrigin = 'top left';
+        ghost.style.scale = this._scrollEl.style.getPropertyValue('--sumi-fit') || '1';
+        // offsetWidth 会舍掉亚像素，英文刚好占满时少 0.1px 就会折成两行。
+        const oldBox = getComputedStyle(oldPoem);
+        ghost.style.width = `${Math.ceil(parseFloat(oldBox.width) * 16) / 16}px`;
+        ghost.style.height = oldBox.height;
         this._ghostLayer.appendChild(ghost);
 
         if (this._renderer) {
@@ -441,6 +487,8 @@ export class SumiVisualizer extends VisualizerBase {
         this._droppedUnitIdx = -1;
         this._sealCadenceFired = false;
         this._linePanOffset = 0;
+        this._ambientPan = this._scrollPan = 0;
+        this._lastLyricTime = null;
         if (this._renderer) {
             this._renderer.clearInk();
             this._renderer.injectDrop(0.30, 0.38, 0.14, 0.42, 0.48);
@@ -472,11 +520,11 @@ export class SumiVisualizer extends VisualizerBase {
         if (this.viewContainer) {
             this.viewContainer.style.setProperty('--sumi-scale', String(this.opts.fontSize));
             this.viewContainer.classList.toggle('is-seal-hidden', !this.opts.sumiSeal);
+            this.viewContainer.classList.toggle('is-plain-paper', !this.opts.sumiLandscape);
             // 仅当用户在「视觉工坊 → 浮墨」中专门指定了单模式字体时才覆盖默认点字刻宋/书卷衬线
-            const modeFont = settings.fontFamily;
+            const modeFont = this.settings.fontFamily;
             if (modeFont && modeFont !== 'default' && modeFont !== 'inherit') {
-                const containerFont = this.container ? this.container.style.getPropertyValue('--vis-font-family').trim() : '';
-                if (containerFont) this.viewContainer.style.setProperty('--sumi-font-override', containerFont);
+                this.viewContainer.style.setProperty('--sumi-font-override', 'var(--vis-font-family)');
             } else {
                 this.viewContainer.style.removeProperty('--sumi-font-override');
             }
@@ -492,16 +540,24 @@ export class SumiVisualizer extends VisualizerBase {
             this._resolveLayoutMode(curText);
             this._activeRenderedIdx = -2;
             this._renderActiveLine(Math.max(0, this.activeLineIndex), false);
+        } else if (settings.fontSize !== undefined || settings.fontFamily !== undefined) {
+            this._queueLayout();
         }
     }
 
     onResize(w, h) {
         const maxDpr = this._perfLow || this._isPreview() ? 1.0 : 1.5;
         if (this._renderer) this._renderer.resize(w, h, maxDpr);
+        this._queueLayout();
     }
 
     onLineChange(idx) {
-        this._linePanOffset = Math.max(0, idx) * 0.11;
+        if (this._posterLocked) return;
+        const cue = this.getLineDirection(idx);
+        const step = cue?.sectionRole === 'chorus' ? 0.145
+            : (cue?.motionVector === 'still' || cue?.sectionRole === 'bridge' ? 0.065 : 0.11);
+        // 拖动进度条也只缓移一个镜头，不把跳过的几十句一起做成快速横扫。
+        this._linePanOffset += Math.sign(idx - Math.max(0, this._activeRenderedIdx)) * step;
         this._renderActiveLine(idx, true);
     }
 
@@ -516,6 +572,7 @@ export class SumiVisualizer extends VisualizerBase {
             const cls = [
                 'sumi-unit',
                 isLatinWord ? 'is-latin-word' : '',
+                PUNCT_BREAK_RE.test(u.text) ? 'is-judou' : '',
                 u.isEmotion ? 'is-emotion' : '',
             ].filter(Boolean).join(' ');
             return `<span class="${cls}" data-u="${u.idx}" style="--u-i:${order};--ink-p:-16%">${esc(u.text)}</span>`;
@@ -580,66 +637,55 @@ export class SumiVisualizer extends VisualizerBase {
 
         const curLineObj = activeIdx >= 0 && activeIdx < this.lines.length ? this.lines[activeIdx] : null;
         const curText = curLineObj ? getLineText(curLineObj) : '';
-        this._resolveLayoutMode(curText);
+        const title = curText || (typeof globalThis !== 'undefined' && (globalThis.currentSongData?.title || globalThis.currentSongData?.song)) || '浮墨 · Sumi';
+        this._resolveLayoutMode(title);
 
         const sealText = SEAL_TEXTS[Math.abs(Math.max(0, activeIdx)) % SEAL_TEXTS.length];
 
         if (!this.lines || this.lines.length === 0 || activeIdx < 0 || !curLineObj) {
-            const title = (typeof globalThis !== 'undefined' && (globalThis.currentSongData?.title || globalThis.currentSongData?.song)) || '浮墨 · Sumi';
             const sealHtml = this._renderSealHtml(sealText, this._isVertical ? 'vertical' : 'horiz');
             if (this.viewContainer) this.viewContainer.style.setProperty('--sumi-len-scale', '1');
             this._scrollEl.innerHTML = this._isVertical
                 ? `<div class="sumi-poem is-vertical-poem"><div class="sumi-v-pillar"><div class="sumi-line is-active is-interlude"><span class="sumi-unit is-lit" style="--u-i:0;--ink-p:116%">${esc(title)}</span></div>${sealHtml}</div></div>`
                 : `<div class="sumi-poem is-horiz-poem is-cjk-horiz"><div class="sumi-horiz-head"><div class="sumi-line is-active is-interlude"><span class="sumi-unit is-lit" style="--u-i:0;--ink-p:116%">${esc(title)}</span></div>${sealHtml}</div></div>`;
+            this._queueLayout();
             return;
         }
 
         const timing = getLineTiming(curLineObj, activeIdx, this.lines);
         this._activeTiming = timing;
-        this._units = buildSumiLineUnits(curLineObj, timing.start, timing.end, this._emotionSet);
+        const cue = this.getLineDirection(activeIdx);
+        let lineEmotionSet = this._emotionSet;
+        if (cue && cue.focalWord) {
+            const fw = cue.focalWord.trim().toLowerCase();
+            if (fw && !lineEmotionSet.has(fw)) {
+                lineEmotionSet = new Set(lineEmotionSet);
+                lineEmotionSet.add(fw);
+            }
+        }
+        this._units = buildSumiLineUnits(curLineObj, timing.start, timing.end, lineEmotionSet);
         const lineIsLatin = isLineLatinDominant(curText);
         const sub = this._buildSubtitleInnerHtml(curLineObj);
 
-        const couplet = this._isVertical ? splitPoeticCouplet(this._units) : null;
         let lenScale = 1;
 
         if (this._isVertical) {
-            if (couplet) {
-                const upperVis = couplet.upper.filter((u) => !u.isSpace).length;
-                const lowerVis = couplet.lower.filter((u) => !u.isSpace).length;
-                const maxCol = Math.max(upperVis, lowerVis);
-                lenScale = maxCol > 7 ? clamp(7.4 / maxCol, 0.70, 1) : 1;
-                const sealHtml = this._renderSealHtml(sealText, 'vertical');
-                const subHtml = sub.hasSub ? `<div class="sumi-poem-sub is-vert-sub">${sub.html}</div>` : '';
-                this._scrollEl.innerHTML =
-                    `<div class="sumi-poem is-vertical-poem is-couplet-poem${sub.hasSub ? ' has-sub' : ''}">` +
-                    `<div class="sumi-line is-active is-couplet">` +
-                    `<div class="sumi-clause is-upper" style="--col-delay:0ms">${this._renderUnitSpans(couplet.upper, 0)}<span class="sumi-judou" aria-hidden="true"></span></div>` +
-                    `<div class="sumi-clause-tail">` +
-                    `<div class="sumi-clause is-lower" style="--col-delay:140ms">${this._renderUnitSpans(couplet.lower, 0)}</div>` +
-                    `${sealHtml}` +
-                    `</div>` +
-                    `</div>` +
-                    `${subHtml}` +
-                    `</div>`;
-            } else {
-                const visLen = this._units.filter((u) => !u.isSpace).length;
-                lenScale = visLen > 7 ? clamp(7.3 / visLen, 0.68, 1) : 1;
-                const sealHtml = this._renderSealHtml(sealText, 'vertical');
-                const subHtml = sub.hasSub ? `<div class="sumi-poem-sub is-vert-sub">${sub.html}</div>` : '';
-                const activeSpans = this._renderUnitSpans(this._units, 0);
-                this._scrollEl.innerHTML =
-                    `<div class="sumi-poem is-vertical-poem${sub.hasSub ? ' has-sub' : ''}">` +
-                    `<div class="sumi-v-pillar">` +
-                    `<div class="sumi-line is-active">${activeSpans || esc(curText)}</div>` +
-                    `${sealHtml}` +
-                    `</div>` +
-                    `${subHtml}` +
-                    `</div>`;
-            }
+            const columns = composeSumiColumns(this._units);
+            const seal = this._renderSealHtml(sealText, 'vertical');
+            const note = sub.hasSub ? `<div class="sumi-poem-sub is-vert-sub">${sub.html}</div>` : '';
+            const isCouplet = columns.length > 1;
+            const columnHtml = columns.map((units, column) => {
+                const isLast = column === columns.length - 1;
+                const delay = Math.round(column * Math.min(95, (timing.end - timing.start) * 0.035));
+                return `<div class="sumi-v-pillar" style="--col:${column};--col-delay:${delay}ms">` +
+                    `<div class="sumi-clause">${this._renderUnitSpans(units)}</div>${isLast ? seal : ''}</div>`;
+            }).join('');
+            this._scrollEl.innerHTML =
+                `<div class="sumi-poem is-vertical-poem${isCouplet ? ' is-couplet-poem' : ''}${sub.hasSub ? ' has-sub' : ''}">` +
+                `<div class="sumi-line is-active${isCouplet ? ' is-couplet' : ''}">${columnHtml}</div>${note}</div>`;
         } else if (lineIsLatin) {
             const charLen = curText.length;
-            lenScale = charLen > 40 ? clamp(42 / charLen, 0.72, 1) : 1;
+            lenScale = charLen > 52 ? clamp(Math.sqrt(52 / charLen), 0.72, 1) : 1;
             const sealHtml = this._renderSealHtml(sealText, 'latin');
             const activeSpans = this._renderUnitSpans(this._units, 0);
             const footContent = sub.hasSub
@@ -668,9 +714,12 @@ export class SumiVisualizer extends VisualizerBase {
                 `</div>`;
         }
 
-        if (this.viewContainer) {
-            this.viewContainer.style.setProperty('--sumi-len-scale', lenScale.toFixed(3));
-        }
+        const poem = this._scrollEl.querySelector('.sumi-poem');
+        poem.style.setProperty('--sumi-len-scale', lenScale.toFixed(3));
+        // 急句也要在唱到前读得见，不能等到逐字入场结束才显示整句。
+        const duration = timing.end - timing.start;
+        poem.style.setProperty('--sumi-entry', `${clamp(duration * 0.22, 90, 440)}ms`);
+        poem.style.setProperty('--sumi-step', `${clamp(duration * 0.008, 2, 24)}ms`);
 
         const elByIdx = new Array(this._units.length).fill(null);
         this._scrollEl.querySelectorAll('.sumi-line.is-active .sumi-unit').forEach((el) => {
@@ -684,41 +733,59 @@ export class SumiVisualizer extends VisualizerBase {
         this._unitLastState = new Array(this._units.length).fill(0);
         this._unitCoords = new Array(this._units.length).fill(null);
         this._sealCoord = null;
-        /* ★ 2026-11-29 一次性合批采集字符与朱印归一化坐标，彻底消除 onUpdate 每字写后读 Layout Thrashing */
-        if (typeof requestAnimationFrame === 'function' && this.viewContainer) {
-            const coordSnap = this._unitCoords;
-            const elsSnap = elByIdx;
-            requestAnimationFrame(() => {
-                if (this._destroyed || this._unitCoords !== coordSnap || !this.viewContainer) return;
-                const sr = this.viewContainer.getBoundingClientRect();
-                if (sr.width <= 0 || sr.height <= 0) return;
-                for (let i = 0; i < elsSnap.length; i++) {
-                    const el = elsSnap[i];
-                    if (!el) continue;
-                    const er = el.getBoundingClientRect();
-                    coordSnap[i] = {
-                        nx: (er.left + er.width * 0.5 - sr.left) / sr.width,
-                        ny: (er.top + er.height * 0.5 - sr.top) / sr.height,
-                    };
-                }
-                const sealEl = this._scrollEl?.querySelector('.sumi-seal-stamp');
-                if (sealEl) {
-                    const er = sealEl.getBoundingClientRect();
-                    this._sealCoord = {
-                        nx: (er.left + er.width * 0.5 - sr.left) / sr.width,
-                        ny: (er.top + er.height * 0.5 - sr.top) / sr.height,
-                    };
-                }
-            });
+        // 切句可发生在 rAF 内部，首帧就校正，不能让新句先沿用上一句的压缩比。
+        this._measurePoem();
+    }
+
+    // 仅在换句、字体就绪、容器改变时批量量字并更新落墨坐标。按未变换的正文盒
+    // 计算，缩放后再取坐标；不会随一次次 ResizeObserver 回调越缩越小。
+    _queueLayout() {
+        if (this._layoutRaf !== null || !this._scrollEl || this._destroyed || typeof requestAnimationFrame !== 'function') return;
+        this._layoutRaf = requestAnimationFrame(() => {
+            this._layoutRaf = null;
+            this._measurePoem();
+        });
+    }
+
+    _measurePoem() {
+        if (!this.viewContainer || this._destroyed) return;
+        const body = this._scrollEl;
+        const poem = body?.querySelector('.sumi-poem');
+        const frame = body?.parentElement;
+        if (!poem || !frame || !frame.clientWidth || !frame.clientHeight) return;
+        const line = poem.querySelector('.sumi-line');
+        const seal = poem.querySelector('.sumi-seal-stamp');
+        // 先只收正文字号，保留旁注和落款的可读尺寸。预览、极窄窗口或超长
+        // 不可分词才让整幅诗等比缩放；每次都从设置值开始，放大窗口能恢复字号。
+        if (line) {
+            poem.style.removeProperty('--sumi-scale');
+            const fixed = this._isVertical && seal ? seal.offsetHeight + 12 : 0;
+            const typeH = Math.max(1, line.offsetHeight - fixed);
+            const heightRatio = 1 + (frame.clientHeight - poem.offsetHeight) / typeH;
+            const widthRatio = 1 + (frame.clientWidth - poem.offsetWidth) / Math.max(1, line.offsetWidth);
+            const ratio = this._isVertical ? Math.min(widthRatio, heightRatio) : Math.sqrt(Math.max(0, heightRatio));
+            if (ratio < 1) poem.style.setProperty('--sumi-scale', String(this.opts.fontSize * Math.max(0.34, ratio)));
         }
+        const fit = Math.min(1, frame.clientWidth / Math.max(1, poem.offsetWidth), frame.clientHeight / Math.max(1, poem.offsetHeight));
+        body.style.setProperty('--sumi-fit', String(fit));
+        const sr = this.viewContainer.getBoundingClientRect();
+        if (!sr.width || !sr.height) return;
+        const coord = (el) => {
+            if (!el) return null;
+            const er = el.getBoundingClientRect();
+            return {
+                nx: (er.left + er.width * 0.5 - sr.left) / sr.width,
+                ny: (er.top + er.height * 0.5 - sr.top) / sr.height,
+            };
+        };
+        this._unitCoords = this._unitEls.map(coord);
+        this._sealCoord = coord(seal);
     }
 
     onUpdate(timeMs, _timeSec, activeIdx) {
+        this._lastLyricTime = timeMs;
         if (this._posterLocked) return;
-        if (activeIdx >= 0 && activeIdx !== this._activeRenderedIdx) {
-            this._linePanOffset = Math.max(0, activeIdx) * 0.11;
-            this._renderActiveLine(activeIdx, true);
-        }
+        if (activeIdx >= 0 && activeIdx !== this._activeRenderedIdx) this.onLineChange(activeIdx);
         if (this._unitEls.length === 0 || this._units.length === 0) return;
 
         let latestLit = -1;
@@ -729,9 +796,10 @@ export class SumiVisualizer extends VisualizerBase {
             if (!el) continue;
             const dur = Math.max(80, u.end - u.start);
             const raw = clamp((timeMs - u.start) / dur, 0, 1);
-            // 毛笔润墨非线性吸收曲线（入纸快、收锋缓）
+            // 毛笔润墨非线性吸收曲线（入纸快、收锋缓；量化到 2% 步进以大幅降低 drop-shadow/background-clip 重光栅，视觉无差）
             const eased = raw <= 0 ? 0 : (raw >= 1 ? 1 : 1 - Math.pow(1 - raw, 1.35));
-            const inkPct = Math.round((-16 + eased * 132) * 2) / 2;
+            const rawInk = -16 + eased * 132;
+            const inkPct = (raw <= 0) ? -16 : (raw >= 1 ? 116 : Math.round(rawInk * 0.5) * 2);
             if (this._unitLastInkP[i] !== inkPct) {
                 this._unitLastInkP[i] = inkPct;
                 el.style.setProperty('--ink-p', `${inkPct}%`);
@@ -745,14 +813,24 @@ export class SumiVisualizer extends VisualizerBase {
             }
         }
 
-        // 逐字/逐词落墨：消费合批缓存坐标，零每字 getBoundingClientRect 回流
+        // 逐字/逐词落墨：消费合批缓存坐标，融合拖腔延展度与重拍瞬态，零每字回流
+        const mf = this.musicalFrame;
+        const susBoost = mf ? clamp(mf.vocalSustain || 0, 0, 1) : 0;
+        const kickBoost = mf ? clamp(mf.beatKick || 0, 0, 1) : 0;
         if (latestLit > this._droppedUnitIdx) {
             this._droppedUnitIdx = latestLit;
             const u = this._units[latestLit];
             const coord = this._unitCoords && this._unitCoords[latestLit];
             if (coord && this._renderer) {
                 const isEm = Boolean(u?.isEmotion);
-                this._renderer.injectDrop(coord.nx, coord.ny, isEm ? 0.115 : 0.085, isEm ? 0.78 : 0.52, isEm ? 0.92 : 0.48);
+                const radius = (isEm ? 0.115 : 0.085) * (1 + susBoost * 0.38 + kickBoost * 0.22);
+                const strength = clamp((isEm ? 0.78 : 0.52) * (1 + susBoost * 0.25 + kickBoost * 0.28), 0.35, 1.0);
+                this._renderer.injectDrop(coord.nx, coord.ny, radius, strength, isEm ? 0.92 : 0.48);
+            }
+        } else if (mf && mf.isBeatHit && kickBoost >= 0.48 && this._renderer && latestLit >= 0) {
+            const coord = this._unitCoords && this._unitCoords[latestLit];
+            if (coord) {
+                this._renderer.injectDrop(coord.nx, coord.ny, 0.095 + kickBoost * 0.04, 0.48 + kickBoost * 0.30, 0.58);
             }
         }
 
@@ -811,6 +889,8 @@ export class SumiVisualizer extends VisualizerBase {
         if (!this.viewContainer || !this._scrollEl) return null;
         this._posterLocked = true;
         const prevIdx = this._activeRenderedIdx;
+        const prevPan = this._scrollPan;
+        const prevOffset = this._linePanOffset;
         const idx = (Number.isInteger(targetLineIndex) && targetLineIndex >= 0 && targetLineIndex < this.lines.length)
             ? targetLineIndex
             : Math.max(0, Math.min(this.lines.length - 1, Number(this.activeLineIndex) || 0));
@@ -872,10 +952,13 @@ export class SumiVisualizer extends VisualizerBase {
             savedSvgAttrs.push([t, t.getAttribute('fill'), null]);
             t.setAttribute('fill', sealInk);
         }
+        this._measurePoem();
         this._renderCurrentFrame();
 
         return () => {
             this._posterLocked = false;
+            this._scrollPan = prevPan;
+            this._linePanOffset = prevOffset;
             for (const [node, prevFill, prevStroke] of savedSvgAttrs) {
                 if (prevFill != null) node.setAttribute('fill', prevFill);
                 else node.removeAttribute('fill');
@@ -896,9 +979,13 @@ export class SumiVisualizer extends VisualizerBase {
                 m.style.opacity = op;
             }
             this._activeRenderedIdx = -1;
-            const restoreIdx = (Number.isInteger(prevIdx) && prevIdx >= 0 && prevIdx < this.lines.length)
-                ? prevIdx : this.activeLineIndex;
-            if (restoreIdx >= 0) this._renderActiveLine(restoreIdx, false);
+            const restoreIdx = this.activeLineIndex >= 0 ? this.activeLineIndex : prevIdx;
+            if (!this._destroyed && restoreIdx >= 0 && restoreIdx < this.lines.length) {
+                this._renderActiveLine(restoreIdx, false);
+                if (Number.isFinite(this._lastLyricTime)) {
+                    this.onUpdate(this._lastLyricTime, this._lastLyricTime / 1000, restoreIdx);
+                }
+            }
         };
     }
 
@@ -921,21 +1008,38 @@ export class SumiVisualizer extends VisualizerBase {
 
         this._ptrSmoothX += (this._ptrX - this._ptrSmoothX) * 0.08;
         this._ptrSmoothY += (this._ptrY - this._ptrSmoothY) * 0.08;
-        const audio = this._sampleAudio();
+        const rawAudio = this._sampleAudio();
+        const mf = this.musicalFrame;
+        const cue = mf ? mf.cue : this.getLineDirection(this.activeLineIndex);
+        const sus = mf ? clamp(mf.vocalSustain || 0, 0, 1) : 0;
+        const kick = mf ? clamp(mf.beatKick || 0, 0, 1) : 0;
+        const rest = mf ? clamp(mf.restDepth || 0, 0, 1) : 0;
+        const audio = clamp(Math.max(rawAudio, mf ? (mf.energy * 0.65 + kick * 0.35) : 0) * (1 - rest * 0.32), 0, 1);
 
-        // 展卷缓行：切句时山水卷轴以指数阻尼平滑滑移，绝不生硬跳帧
-        const targetPan = this._elapsed * 0.032 + this._linePanOffset;
+        // 展卷缓行：副歌展卷更开阔、空拍/静谧意象沉静如镜
+        const isChorus = Boolean(cue && cue.sectionRole === 'chorus');
+        const isStill = Boolean(cue && (cue.motionVector === 'still' || cue.sectionRole === 'bridge' || cue.sectionRole === 'outro'));
+        const flowSpeed = (isStill ? 0.012 : (isChorus ? 0.048 : 0.030)) * (1 - rest * 0.55);
+        // 积分速度而非用当前速度乘整首已播时长；否则后段一进副歌群山会猛冲。
+        if (!this._posterLocked) this._ambientPan += flowSpeed * dt;
+        const targetPan = this._ambientPan + this._linePanOffset;
         this._scrollPan += (targetPan - this._scrollPan) * (1 - Math.exp(-dt * 1.45));
 
-        this._ambientDropTimer += dt;
-        if (this._ambientDropTimer > 3.2 && this._renderer) {
+        this._ambientDropTimer += dt * (1 + kick * 0.85 + (isChorus ? 0.35 : 0) - rest * 0.45);
+        if (this._ambientDropTimer > 2.9 && this._renderer) {
             this._ambientDropTimer = 0;
+            /* 意象矢量引导宣纸墨滴落点与浓淡：fall 自高天倾落、rise 从谷底蒸腾 */
+            const mv = cue ? cue.motionVector : 'drift';
+            const ny = mv === 'fall'
+                ? (0.08 + Math.random() * 0.18)
+                : (mv === 'rise' ? (0.60 + Math.random() * 0.24) : (0.24 + Math.random() * 0.42));
+            const dropRad = (mv === 'fall' || isChorus ? 0.128 : 0.102) * (1 + sus * 0.35);
             this._renderer.injectDrop(
-                0.18 + Math.random() * 0.64,
-                0.24 + Math.random() * 0.42,
-                0.105,
-                0.30 + audio * 0.24,
-                0.48,
+                0.16 + Math.random() * 0.68,
+                ny,
+                dropRad,
+                clamp(0.32 + audio * 0.28 + (isChorus ? 0.14 : 0), 0.22, 0.92),
+                isChorus ? 0.62 : 0.48,
             );
         }
 
@@ -944,7 +1048,7 @@ export class SumiVisualizer extends VisualizerBase {
                 time: this._elapsed,
                 dt,
                 audio,
-                bleed: this.opts.sumiBleed,
+                bleed: clamp(this.opts.sumiBleed * (1 + sus * 0.42 + (isChorus ? 0.24 : 0) - rest * 0.22), 0.15, 2.0),
                 gold: this.opts.sumiGold,
                 landscape: this.opts.sumiLandscape,
                 palette: this._palette,
@@ -968,6 +1072,14 @@ export class SumiVisualizer extends VisualizerBase {
             this.container.classList.remove('sumi-light-paper');
             if (this._onPtrMove) this.container.removeEventListener('pointermove', this._onPtrMove);
             if (this._onPtrLeave) this.container.removeEventListener('pointerleave', this._onPtrLeave);
+        }
+        if (this._layoutRaf !== null) {
+            cancelAnimationFrame(this._layoutRaf);
+            this._layoutRaf = null;
+        }
+        if (this._onFonts) {
+            document.fonts.removeEventListener('loadingdone', this._onFonts);
+            this._onFonts = null;
         }
         if (this._ro) { this._ro.disconnect(); this._ro = null; }
         if (this._hubMo) { this._hubMo.disconnect(); this._hubMo = null; }

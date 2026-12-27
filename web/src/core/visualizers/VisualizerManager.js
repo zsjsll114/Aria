@@ -10,12 +10,14 @@ import { logCatch } from '../../services/log.js';
  *   会暂存在管理器状态上，模块落地后按当前播放时刻无缝挂载；若加载完成前已切走或
  *   destroy，则通过代际号 _switchGen 丢弃过期回调，杜绝重影与泄漏。
  */
-const WEBGL_MODES = new Set(['vitrail', 'hakoniwa', 'sumi', 'dimension']);
-const CONTAINER_MODE_HELPER_CLASSES = ['hako-light-scene', 'auto-light-dial', 'sumi-light-paper'];
-/* ★ 严格内存预算：不保留重型 WebGL/Canvas 待机实例（此前 6 实例/4 WebGL 常驻会吃掉 770MB+ GPU 进程与 350MB+ 渲染内存），
-   仅保留 this.registry 的已加载 ES 模块类缓存（<2MB），兼顾低内存与切入免重拉代码。 */
-const MAX_STANDBY_INSTANCES = 0;
+const WEBGL_MODES = new Set(['vitrail', 'hakoniwa', 'voxelium', 'sumi', 'dimension']);
+const CONTAINER_MODE_HELPER_CLASSES = ['hako-light-scene', 'vox-light-scene', 'auto-light-dial', 'sumi-light-paper'];
+/* ★ 内存与丝滑平衡：WebGL 模式切离即释放（MAX_WEBGL_STANDBY = 0，避免 GPU 显存暴涨），
+   轻量 2D/DOM 视觉器保留最多 2 个温热待机实例，切回毫秒级零卡顿。 */
+const MAX_STANDBY_INSTANCES = 2;
 const MAX_WEBGL_STANDBY = 0;
+/* 仅为没有独立无词画面的画布显示曲目信息。保留谱面、纯音乐页、预览和 MOD 的原始语义。 */
+const TRACK_HEADING_MODES = new Set(['weave', 'focalcut', 'dimension', 'prism', 'astrolabe']);
 
 export class VisualizerManager {
   constructor() {
@@ -24,8 +26,11 @@ export class VisualizerManager {
     this._loadingPromises = new Map();
     /** @type {Map<string, { instance: any, linesRef: any, aiDataRef: any, settingsRef: any, helperClasses: string[], width: number, height: number }>} */
     this._standby = new Map();
+    this._pendingDestroys = new Set();
     this._switchGen = 0;
     this._lastTimeSec = 0;
+    this._trackTitle = '';
+    this._trackArtist = '';
     this._stopped = false;
     this.activeInstance = null;
     this.currentMode = null;
@@ -34,6 +39,18 @@ export class VisualizerManager {
     this.aiData = {};
     this.settings = {};
     this._modeSettingsMap = new Map();
+    this._onMusicalContextUpdated = () => {
+      if (this.activeInstance && typeof this.activeInstance.refreshMusicalDirection === 'function') {
+        try {
+          this.activeInstance.refreshMusicalDirection();
+        } catch (e) {
+          logCatch('visManager', e);
+        }
+      }
+    };
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('aria:musical-context-updated', this._onMusicalContextUpdated);
+    }
 
     this._registerBuiltins();
   }
@@ -82,14 +99,40 @@ export class VisualizerManager {
     const inst = this.activeInstance;
     this.activeInstance = null;
 
+    /* ★ 先读尺寸再删辅助类：避免 classList.remove 后立刻读 clientWidth/clientHeight 触发同步强制回流 */
+    const parkWidth = this.container ? this.container.clientWidth : 0;
+    const parkHeight = this.container ? this.container.clientHeight : 0;
+    const helperClasses = [];
     if (this.container && this.container.classList) {
       for (let i = 0; i < CONTAINER_MODE_HELPER_CLASSES.length; i++) {
-        this.container.classList.remove(CONTAINER_MODE_HELPER_CLASSES[i]);
+        const cls = CONTAINER_MODE_HELPER_CLASSES[i];
+        if (this.container.classList.contains(cls)) {
+          helperClasses.push(cls);
+          this.container.classList.remove(cls);
+        }
       }
     }
 
-    if (MAX_STANDBY_INSTANCES <= 0 || !modeId || this._isPreviewContainer(this.container) || !inst.viewContainer) {
-      try { inst.destroy(); } catch (e) { logCatch('visManager', e); }
+    if (MAX_STANDBY_INSTANCES <= 0 || !modeId || WEBGL_MODES.has(modeId) || !inst.viewContainer) {
+      /* ★ 先停帧并摘除可见 DOM（<0.1ms），再异步释放 WebGL 上下文/缓冲区，
+         避免 gl.loseContext() 同步卡死模式切换首帧 100~390ms */
+      try { if (typeof inst.stop === 'function') inst.stop(); } catch (e) { logCatch('visManager', e); }
+      try {
+        if (inst.viewContainer) {
+          if (inst.viewContainer.style) inst.viewContainer.style.display = 'none';
+          if (inst.viewContainer.parentNode) inst.viewContainer.parentNode.removeChild(inst.viewContainer);
+        }
+      } catch (e) { logCatch('visManager', e); }
+      if (typeof setTimeout === 'function' && WEBGL_MODES.has(modeId)) {
+        const entry = { inst, timer: 0 };
+        this._pendingDestroys.add(entry);
+        entry.timer = setTimeout(() => {
+          this._pendingDestroys.delete(entry);
+          try { inst.destroy(); } catch (e) { logCatch('visManager', e); }
+        }, 120);
+      } else {
+        try { inst.destroy(); } catch (e) { logCatch('visManager', e); }
+      }
       return;
     }
 
@@ -99,7 +142,6 @@ export class VisualizerManager {
       logCatch('visManager', e);
     }
 
-    const helperClasses = [];
     if (inst.viewContainer && inst.viewContainer.style) {
       inst.viewContainer.style.display = 'none';
     }
@@ -111,8 +153,8 @@ export class VisualizerManager {
       aiDataRef: this.aiData,
       settingsRef: this._modeSettingsMap.get(modeId) || this.settings,
       helperClasses,
-      width: this.container ? this.container.clientWidth : 0,
-      height: this.container ? this.container.clientHeight : 0,
+      width: parkWidth,
+      height: parkHeight,
     });
     this._enforceStandbyLimits();
   }
@@ -155,8 +197,26 @@ export class VisualizerManager {
     this.registerLazy('automaton', () =>
       import('./AutomatonVisualizer.js').then((m) => m.AutomatonVisualizer)
     );
+    this.registerLazy('shadowplay', () =>
+      import('./ShadowplayVisualizer.js').then((m) => m.ShadowplayVisualizer)
+    );
+    this.registerLazy('linebreak', () =>
+      import('./LinebreakVisualizer.js').then((m) => m.LinebreakVisualizer)
+    );
+    this.registerLazy('echomap', () =>
+      import('./EchoMapVisualizer.js').then((m) => m.EchoMapVisualizer)
+    );
+    this.registerLazy('mist', () =>
+      import('./MistVisualizer.js').then((m) => m.MistVisualizer)
+    );
+    this.registerLazy('weave', () =>
+      import('./WeaveVisualizer.js').then((m) => m.WeaveVisualizer)
+    );
     this.registerLazy('hakoniwa', () =>
       import('./HakoniwaVisualizer.js').then((m) => m.HakoniwaVisualizer)
+    );
+    this.registerLazy('voxelium', () =>
+      import('./VoxeliumVisualizer.js').then((m) => m.VoxeliumVisualizer)
     );
   }
 
@@ -223,6 +283,27 @@ export class VisualizerManager {
     return p;
   }
 
+  /* 曲目信息只用于空画布上的题签，不伪造歌词行，也不进入 AI、下载或时间轴。 */
+  beginTrack(track, emptyLines, timeSec = 0) {
+    this._trackTitle = String(track?.title || track?.song || track?.name || '').trim();
+    this._trackArtist = String(track?.artist || track?.singer || '').trim();
+    this._lastTimeSec = timeSec;
+    this.setLyrics(emptyLines, {});
+  }
+
+  _syncTrackHeading() {
+    const data = this.activeInstance?.viewContainer?.dataset;
+    if (!data) return;
+    if (this._trackTitle && !this.lines?.length && TRACK_HEADING_MODES.has(this.currentMode)
+        && !this._isPreviewContainer(this.container)) {
+      data.visTrackTitle = this._trackTitle;
+      data.visTrackArtist = this._trackArtist;
+    } else {
+      delete data.visTrackTitle;
+      delete data.visTrackArtist;
+    }
+  }
+
   _mountClass(VisualizerCls) {
     if (!VisualizerCls) return null;
     this.activeInstance = new VisualizerCls(this.container);
@@ -237,9 +318,10 @@ export class VisualizerManager {
       }
     }
 
-    if (this.lines && this.lines.length > 0) {
+    if (this.lines?.length || this._trackTitle) {
       this.activeInstance.setLyrics(this.lines, this.aiData);
     }
+    this._syncTrackHeading();
     const modeSet = (this.currentMode && this._modeSettingsMap.get(this.currentMode)) || this.settings;
     if (modeSet) {
       this.activeInstance.applySettings(modeSet);
@@ -248,7 +330,7 @@ export class VisualizerManager {
       linesRef: this.lines,
       aiDataRef: this.aiData,
     };
-    if (this._lastTimeSec > 0 && typeof this.activeInstance.update === 'function') {
+    if (typeof this.activeInstance.update === 'function') {
       this.activeInstance.update(this._lastTimeSec);
     }
     if (!this._stopped) {
@@ -267,8 +349,11 @@ export class VisualizerManager {
     if (this.currentMode === modeId && this.activeInstance && targetContainer === this.container) {
       this._stopped = false;
       if (this.activeInstance.viewContainer && this.activeInstance.viewContainer.style) {
-        this.activeInstance.viewContainer.style.display = '';
+        // .visualizer-stage 的 CSS 默认是 display:none；清空内联值会让后续所有歌曲都不可见。
+        this.activeInstance.viewContainer.style.display = 'block';
       }
+      this.setLyrics(this.lines, this.aiData);
+      this.activeInstance.update?.(this._lastTimeSec);
       if (typeof this.activeInstance.start === 'function') {
         try { this.activeInstance.start(); } catch (e) { logCatch('visManager', e); }
       }
@@ -286,17 +371,16 @@ export class VisualizerManager {
       return null;
     }
 
-    /* ★ 命中温热待机池：毫秒级恢复原实例与 WebGL/DOM 上下文，零着色器编译与场景重建 */
+    /* ★ 命中温热待机池：毫秒级恢复原实例与 DOM/2D 上下文，零场景重建 */
     const standby = this._standby.get(modeId);
     if (standby && standby.instance && standby.instance.viewContainer
         && standby.instance.viewContainer.isConnected
-        && standby.instance.container === this.container
-        && !this._isPreviewContainer(this.container)) {
+        && standby.instance.container === this.container) {
       this._standby.delete(modeId);
       const inst = standby.instance;
       this.activeInstance = inst;
       if (inst.viewContainer.style) {
-        inst.viewContainer.style.display = '';
+        inst.viewContainer.style.display = 'block';
       }
       if (this.container && this.container.classList && Array.isArray(standby.helperClasses)) {
         for (let i = 0; i < standby.helperClasses.length; i++) {
@@ -304,10 +388,9 @@ export class VisualizerManager {
         }
       }
       if (standby.linesRef !== this.lines || standby.aiDataRef !== this.aiData) {
-        if (this.lines && this.lines.length > 0 && typeof inst.setLyrics === 'function') {
-          inst.setLyrics(this.lines, this.aiData);
-        }
+        if (typeof inst.setLyrics === 'function') inst.setLyrics(this.lines, this.aiData);
       }
+      this._syncTrackHeading();
       this._activeMeta = {
         linesRef: this.lines,
         aiDataRef: this.aiData,
@@ -317,7 +400,7 @@ export class VisualizerManager {
       if ((curW !== standby.width || curH !== standby.height) && typeof inst.handleResize === 'function') {
         inst.handleResize();
       }
-      if (this._lastTimeSec > 0 && typeof inst.update === 'function') {
+      if (typeof inst.update === 'function') {
         inst.update(this._lastTimeSec);
       }
       if (!this._stopped && typeof inst.start === 'function') {
@@ -346,8 +429,9 @@ export class VisualizerManager {
       if (this._activeMeta && this._activeMeta.linesRef === lines && this._activeMeta.aiDataRef === aiData) {
         return;
       }
-      this._activeMeta = { linesRef: lines, aiDataRef: aiData };
       this.activeInstance.setLyrics(lines, aiData);
+      this._activeMeta = { linesRef: lines, aiDataRef: aiData };
+      this._syncTrackHeading();
     }
   }
 
@@ -429,9 +513,19 @@ export class VisualizerManager {
   destroy() {
     this._switchGen++;
     this._stopped = false;
+    if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function' && this._onMusicalContextUpdated) {
+      window.removeEventListener('aria:musical-context-updated', this._onMusicalContextUpdated);
+    }
     if (this.activeInstance) {
       this.activeInstance.destroy();
       this.activeInstance = null;
+    }
+    if (this._pendingDestroys && this._pendingDestroys.size > 0) {
+      for (const entry of Array.from(this._pendingDestroys)) {
+        if (entry.timer) clearTimeout(entry.timer);
+        this._pendingDestroys.delete(entry);
+        try { entry.inst.destroy(); } catch (e) { logCatch('visManager', e); }
+      }
     }
     if (this._standby && this._standby.size > 0) {
       for (const entry of this._standby.values()) {
@@ -440,6 +534,7 @@ export class VisualizerManager {
       this._standby.clear();
     }
     this._activeMeta = null;
+    this._trackTitle = this._trackArtist = '';
     this.currentMode = null;
   }
 }

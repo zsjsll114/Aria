@@ -186,8 +186,8 @@ html#ariaRoot[data-aria-mod-id="aria-original-ui"] #ariaWsBottomBar.aria-ws-bott
 
 html#ariaRoot:not([data-aria-mod-id]) .aria-ws-now-cover,
 html#ariaRoot[data-aria-mod-id="aria-original-ui"] .aria-ws-now-cover {
-    border-radius: 11px;
-    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.14);
+    border-radius: 12px;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.32), 0 0 0 1px rgba(255, 255, 255, 0.12);
 }
 
 html#ariaRoot:not([data-aria-mod-id]) .aria-ws-ctrl-btn.is-play,

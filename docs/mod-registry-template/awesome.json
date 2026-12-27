@@ -1,0 +1,19 @@
+{
+  "format": "aria-awesome",
+  "version": 1,
+  "entries": [
+    {
+      "id": "aria-player",
+      "name": "Aria 桌面歌词播放器",
+      "kind": "tool",
+      "category": "external",
+      "author": "zsjsll114",
+      "description": "Aria 主仓库：多源歌词播放器、23 种视觉模式、模组系统与桌面歌词。",
+      "tags": ["官方主仓", "桌面端"],
+      "license": "MIT",
+      "url": "https://github.com/zsjsll114/Aria",
+      "release": false,
+      "addedAt": "2026-12-26"
+    }
+  ]
+}

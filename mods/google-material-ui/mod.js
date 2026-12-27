@@ -152,6 +152,11 @@
         ctx.setVar('--aria-text-1', onSurf);
         ctx.setVar('--aria-text-2', onSurfVar);
         ctx.setVar('--aria-text-3', onSurfMuted);
+        ctx.setVar('--aria-success', isLight ? '#146c43' : '#7ce49d');
+        ctx.setVar('--aria-danger', isLight ? '#b3261e' : '#ffb4ab');
+        ctx.setVar('--aria-warning', isLight ? '#9a5b00' : '#ffb870');
+        ctx.setVar('--aria-surface-1', map['--md-sys-color-surface-container-low'] || (isLight ? '#f4f0f8' : '#252130'));
+        ctx.setVar('--aria-surface-2', map['--md-sys-color-surface-container'] || (isLight ? '#ece7f2' : '#2b2638'));
         ctx.setVar('--aria-glass-bg', surfHigh);
         ctx.setVar('--aria-glass-border', outlineVar);
         ctx.setVar('--aria-mod-win-border', outlineVar);
@@ -721,6 +726,7 @@
         ['ariaWsProgTrack', 'ariaWsProgFill'],
         ['progressTrack', 'progress'],
         ['bottomProgressTrack', 'bottomProgressBar'],
+        ['previewProgressBar', 'previewProgressFill'],
     ];
 
     function syncTrackWidth(track, fill) {
@@ -867,8 +873,16 @@
     }
 
     ensureWavyLayers();
+    if (typeof window !== 'undefined' && window.Aria) {
+        window.Aria.__m3eEnsureWavy = ensureWavyLayers;
+    }
     ctx.setTimeout(ensureWavyLayers, 350);
     ctx.setTimeout(ensureWavyLayers, 1200);
+    ctx.onCleanup(() => {
+        if (typeof window !== 'undefined' && window.Aria && window.Aria.__m3eEnsureWavy === ensureWavyLayers) {
+            delete window.Aria.__m3eEnsureWavy;
+        }
+    });
     if (typeof window !== 'undefined') {
         ctx.on(window, 'resize', () => {
             for (const [trackId, fillId] of TRACK_PAIRS) {

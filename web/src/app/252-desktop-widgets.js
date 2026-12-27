@@ -484,7 +484,8 @@ export async function openDesktopWidget(kind) {
             refreshToolbarBtn();
             renderModalIfOpen();
             if (typeof globalThis.showToast === 'function') {
-                globalThis.showToast(tx('无法打开桌面小组件（请确认已使用最新桌面版 Aria）'));
+                const detail = String(e?.message || e || '').trim();
+                globalThis.showToast(tx('无法打开桌面小组件（请确认已使用最新桌面版 Aria）') + (detail ? `：${detail}` : ''));
             }
             return false;
         }

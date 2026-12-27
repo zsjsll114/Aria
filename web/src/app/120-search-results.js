@@ -89,13 +89,13 @@ searchOverlay?.addEventListener('click', (e) => {
    继续往下判到更底层的浮层（如收藏页）再关一次。
    现在 ESC 只有一处实现：150 的逐层链（顺序即层序）。 */
 
-function showResults(html) {
+function showResults(html, opts) {
 /* ★ 走骨架时序规范（005-skeleton.js）：骨架没出现过就同步写入（与旧行为一致），
    出现过则补足最短展示时长再替换，避免"闪一下"。 */
 if (Aria.skeleton) Aria.skeleton.settle(searchResultsEl, html);
 else searchResultsEl.innerHTML = html;
-/* 搜索结果滚动复位到顶端 */
-searchResultsEl.scrollTop = 0;
+/* 搜索结果滚动复位到顶端（切回已缓存音源恢复位置时跳过） */
+if (!opts || !opts.skipScrollReset) searchResultsEl.scrollTop = 0;
 }
 
 /* ★ 搜索中骨架：原先这里是 hideResults() 把面板清空，而搜索要过第三方接口
@@ -106,8 +106,10 @@ function showResultsSkeleton(n, prefix) {
 if (!searchResultsEl) return;
 const num = n || 8;
 const pre = prefix || '';
-if (Aria.skeleton) Aria.skeleton.load(searchResultsEl, 'list', num, { prefix: pre });
-else searchResultsEl.innerHTML = pre + ((typeof Aria.__skeleton === 'function') ? Aria.__skeleton('list', num) : '');
+const listHead = '<div class="sk sk-search-count" aria-hidden="true"></div><div class="sk sk-play-all" aria-hidden="true"></div>';
+const skOpts = { prefix: pre + listHead, skipHero: true, skipFilterBar: true, showIndex: false };
+if (Aria.skeleton) Aria.skeleton.load(searchResultsEl, 'detail-songs', num, skOpts);
+else searchResultsEl.innerHTML = pre + listHead + ((typeof Aria.__skeleton === 'function') ? Aria.__skeleton('detail-songs', num, { skipHero: true, skipFilterBar: true, showIndex: false }) : '');
 }
 
 function hideResults() {

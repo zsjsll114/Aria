@@ -122,7 +122,7 @@ export function updatePlaybackPosition() {
  * 初始化音频事件监听器
  * @param {Object} callbacks - 回调函数集合
  */
-export function initAudioEvents(callbacks) {
+export function initAudioEvents(_callbacks) {
     const audio = dom.audio;
 
     registerAudioListener('play', () => {

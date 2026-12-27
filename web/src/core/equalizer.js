@@ -274,6 +274,8 @@ export function getEqAudioSnapshot() {
         channelMode: state.channelMode || CHANNEL_DEFAULT,
         hasChannelMatrix: !!state.chGains,
         channelGains,
+        loudnessNorm: _loudnessNormOn,
+        loudnessStrength: _loudnessStrength,
     };
 }
 
@@ -709,6 +711,56 @@ export const CHANNEL_MODES = {
 export const CHANNEL_MODES_ORDER = ['stereo', 'mono', 'left', 'right', 'swap'];
 export const CHANNEL_DEFAULT = 'stereo';
 
+/**
+ * 歌曲音量平衡（响度归一化）档位参数：
+ * - off：threshold 0 / ratio 1，完全透明 1:1 旁通（不 disconnect，零咔哒）
+ * - gentle：轻柔压限，保留动态
+ * - normal：均衡（与历史默认压缩参数一致）
+ * - strong：强力平衡，缩小轻歌与响歌差异
+ */
+const LOUDNESS_OFF_PROFILE = { threshold: 0, knee: 0, ratio: 1, attack: 0.008, release: 0.18 };
+export const LOUDNESS_PROFILES = {
+    gentle: { threshold: -16, knee: 12, ratio: 2.0, attack: 0.012, release: 0.22 },
+    normal: { threshold: -22, knee: 8, ratio: 3.2, attack: 0.008, release: 0.18 },
+    strong: { threshold: -28, knee: 6, ratio: 4.5, attack: 0.005, release: 0.15 },
+};
+/** @type {'gentle' | 'normal' | 'strong'} */
+export const LOUDNESS_DEFAULT = 'normal';
+let _loudnessNormOn = true;
+/** @type {'gentle' | 'normal' | 'strong'} */
+let _loudnessStrength = LOUDNESS_DEFAULT;
+
+/**
+ * 应用歌曲音量平衡（响度归一化）。图未建时只记状态，建图后 initEqAudioGraph 直接写入初始值。
+ * @param {boolean} on
+ * @param {string} [strength] 'gentle' | 'normal' | 'strong'
+ */
+export function applyLoudnessNorm(on, strength = _loudnessStrength) {
+    _loudnessNormOn = !!on;
+    _loudnessStrength = Object.prototype.hasOwnProperty.call(LOUDNESS_PROFILES, strength)
+        ? /** @type {'gentle' | 'normal' | 'strong'} */ (strength)
+        : LOUDNESS_DEFAULT;
+    const comp = typeof window !== 'undefined' ? window.playerLoudnessComp : null;
+    const ctx = state.audioCtx;
+    if (!comp || !ctx) return;
+    const p = _loudnessNormOn ? LOUDNESS_PROFILES[_loudnessStrength] : LOUDNESS_OFF_PROFILE;
+    const t = ctx.currentTime;
+    const k = STAGE_SMOOTH;
+    /** @type {(param: any, v: number) => void} */
+    const setP = (param, v) => {
+        try {
+            if (typeof param.setTargetAtTime === 'function') param.setTargetAtTime(v, t, k);
+            else param.value = v;
+        } catch (/** @type {any} */ e) { logCatch('eq', e); }
+    };
+    setP(comp.threshold, p.threshold);
+    setP(comp.knee, p.knee);
+    setP(comp.ratio, p.ratio);
+    setP(comp.attack, p.attack);
+    setP(comp.release, p.release);
+    logInfo('eq', `loudness norm -> ${_loudnessNormOn ? _loudnessStrength : 'off'}`);
+}
+
 /** @param {any} inputNode @returns {any} */
 function _buildChannelMatrix(inputNode) {
     const ctx = state.audioCtx;
@@ -951,15 +1003,16 @@ export async function initEqAudioGraph() {
            结构性失败（老浏览器不支持 splitter/convolver）则整体旁通，不阻断 EQ 链路。 */
         node = _buildSpatialGraph(node);
         node = _buildStageGraph(node);
-        /* ★ 响度归一化：EQ 输出前插一个温和的 DynamicsCompressor，
-           压低过响峰值、抬升总体响度，使不同歌曲（尤其不同音源）听感更一致 */
+        /* ★ 响度归一化 / 歌曲音量平衡：EQ 输出前插一个可调 DynamicsCompressor，
+           压低过响峰值、让不同歌曲（尤其不同音源）听感更一致；关闭时 1:1 旁通不拆链 */
         try {
             window.playerLoudnessComp = state.audioCtx.createDynamicsCompressor();
-            window.playerLoudnessComp.threshold.value = -22;
-            window.playerLoudnessComp.knee.value = 8;
-            window.playerLoudnessComp.ratio.value = 3.2;
-            window.playerLoudnessComp.attack.value = 0.008;
-            window.playerLoudnessComp.release.value = 0.18;
+            const lp = _loudnessNormOn ? LOUDNESS_PROFILES[_loudnessStrength] : LOUDNESS_OFF_PROFILE;
+            window.playerLoudnessComp.threshold.value = lp.threshold;
+            window.playerLoudnessComp.knee.value = lp.knee;
+            window.playerLoudnessComp.ratio.value = lp.ratio;
+            window.playerLoudnessComp.attack.value = lp.attack;
+            window.playerLoudnessComp.release.value = lp.release;
             node.connect(window.playerLoudnessComp);
             node = window.playerLoudnessComp;
         } catch { /* 不支持则跳过 */ }
@@ -987,6 +1040,7 @@ export async function initEqAudioGraph() {
         );
         applyVirtualStage(!!state.stageOn, state.stageLevel || STAGE_DEFAULT);
         applyChannelMode(state.channelMode || CHANNEL_DEFAULT);
+        applyLoudnessNorm(_loudnessNormOn, _loudnessStrength);
 
         if (state.audioCtx.state === 'suspended') {
             await state.audioCtx.resume();
@@ -1044,7 +1098,7 @@ export function loadEqSettings() {
 
 /** 用户自定义预设表（分享码导入的预设也落在这里） */
 export function getCustomEqs() {
-    try { return JSON.parse(localStorage.getItem(CUSTOM_EQ_KEY) || '{}'); } catch (/** @type {any} */ e) { return {}; }
+    try { return JSON.parse(localStorage.getItem(CUSTOM_EQ_KEY) || '{}'); } catch (/** @type {any} */ _e) { return {}; }
 }
 
 /** @param {string} name @returns {any} */

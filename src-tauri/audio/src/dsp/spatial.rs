@@ -200,10 +200,14 @@ pub struct SpatialChain {
 
 impl SpatialChain {
     pub fn new(sample_rate: u32) -> Self {
-        let sr = sample_rate.max(1) as f64;
+        let sample_rate = match sample_rate {
+            1..=crate::MAX_SAMPLE_RATE => sample_rate,
+            _ => IR_SAMPLE_RATE,
+        };
+        let sr = sample_rate as f64;
         let (ir_l, ir_r) = ir_pair_for(IR_DEFAULT);
-        let fir_l = resample_linear(ir_l, IR_SAMPLE_RATE, sample_rate.max(1));
-        let fir_r = resample_linear(ir_r, IR_SAMPLE_RATE, sample_rate.max(1));
+        let fir_l = resample_linear(ir_l, IR_SAMPLE_RATE, sample_rate);
+        let fir_r = resample_linear(ir_r, IR_SAMPLE_RATE, sample_rate);
         /* ★★ `taps` 必须取**重采样后的实际长度**，不能直接用常量 IR_TAPS。
            IR 是 48k、输出采样率却可能是 44.1k：512 → 470（44100/48000×512）。
            用常量做循环上界 / 开历史缓冲 ⇒ 44.1k 下直接越界 panic。
@@ -352,8 +356,8 @@ impl SpatialChain {
 
         for f in 0..frames {
             let idx = f * 2;
-            let l = buf[idx];
-            let r = buf[idx + 1];
+            let l = super::clean_sample(buf[idx]);
+            let r = super::clean_sample(buf[idx + 1]);
 
             /* ---- 每样本推进平滑（与 Web 侧 setTargetAtTime 的时间常数等价） ----
                ★ 单极平滑是几何衰减，永远到不了精确目标值；靠近时吸附，
@@ -380,8 +384,8 @@ impl SpatialChain {
 
             /* dry/wet 并联：dry 保清晰度（HRTF 天然低通，方案 §1.1） */
             let wet = self.wet_cur as f32;
-            let sl = l + (cl - l) * wet;
-            let sr_ = r + (cr - r) * wet;
+            let sl = super::clean_sample(l + (cl - l) * wet);
+            let sr_ = super::clean_sample(r + (cr - r) * wet);
 
             /* ---- ② 虚拟声场：M/S 展宽（a/b 同侧·对侧）+ Haas ---- */
             /* 延迟线写入（Haas 用对侧声道的历史，两条线都要写） */
@@ -405,14 +409,8 @@ impl SpatialChain {
             let out_l = sl * a + sr_ * b + dr * hmix;
             let out_r = sr_ * a + sl * b + dl * hmix;
 
-            /* NaN 兜底：一个 Inf 进延迟线会永久回响，整条链报废
-               （与 EqChain 同一处理）。 */
-            if out_l.is_finite() {
-                buf[idx] = out_l;
-            }
-            if out_r.is_finite() {
-                buf[idx + 1] = out_r;
-            }
+            buf[idx] = super::clean_sample(out_l);
+            buf[idx + 1] = super::clean_sample(out_r);
         }
     }
 
@@ -655,6 +653,26 @@ mod tests {
             /* 顺带钉住"taps 与实际 FIR 长度一致"这条不变量 */
             assert_eq!(c.taps, c.fir_l.len());
             assert_eq!(c.hist_l.len(), c.taps * 2);
+        }
+    }
+
+    #[test]
+    fn invalid_rates_and_samples_never_contaminate_delay_lines() {
+        for rate in [0, 1, 48_000, u32::MAX] {
+            let mut c = SpatialChain::new(rate);
+            let mut block = [f32::NAN, f32::INFINITY, f32::MAX, f32::from_bits(1)];
+            let bits = block.map(f32::to_bits);
+            c.process_interleaved(&mut block);
+            assert_eq!(block.map(f32::to_bits), bits);
+            c.apply(&settings(true, 2, 2, true, 1));
+            c.process_interleaved(&mut block);
+            assert_eq!(block, [0.; 4]);
+            c.apply(&settings(true, 1, 0, true, 0));
+            c.process_interleaved(&mut block);
+            assert_eq!(block, [0.; 4]);
+        }
+        for (from, to) in [(0, 48000), (48000, 0), (1, u32::MAX)] {
+            assert_eq!(resample_linear(&[1., 2.], from, to), [1., 2.]);
         }
     }
 }

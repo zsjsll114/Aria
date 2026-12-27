@@ -20,7 +20,7 @@
 .next-up-layer {
     position: fixed;
     left: 50%;
-    bottom: calc(var(--nu-bottom, 18px) + var(--nu-lift, 0px) + env(safe-area-inset-bottom, 0px));
+    bottom: calc(max(var(--nu-bottom, 18px), var(--nu-lift, 0px)) + env(safe-area-inset-bottom, 0px));
     transform: translateX(-50%);
     /* 底栏 z-index 10、飞入翻译区 85、全景模式底栏 90、弹窗/遮罩 1000+：
        取 900 —— 浮在播放器一切内容之上，但被任何弹窗压在底下（预告不该盖住设置面板） */
@@ -40,6 +40,18 @@ html#ariaRoot .next-up-layer.nu-on {
     pointer-events: auto;
     transition: opacity var(--d-base) var(--e-enter),
                 visibility 0s linear 0s;
+}
+
+/* 非默认封面模式下，预告/过渡条停靠在舞台左下角并避开悬浮底栏（--nu-lift 抬升）与窄导轨；默认模式保持底部居中 */
+html#ariaRoot body.aria-ws-ready > .player-container:not(.preview-player):not(.view-cover) ~ .next-up-layer {
+    left: 72px;
+    bottom: calc(max(var(--nu-bottom, 18px), var(--nu-lift, 0px)) + env(safe-area-inset-bottom, 0px));
+    transform: none;
+    max-width: min(440px, calc(100vw - 110px));
+}
+html#ariaRoot[data-aria-mod-rail="m3-rail"] body.aria-ws-ready > .player-container:not(.preview-player):not(.view-cover) ~ .next-up-layer {
+    left: 104px;
+    max-width: min(440px, calc(100vw - 142px));
 }
 
 /* ---------- 提示条本体（毛玻璃，约束 16 的搜索页配方） ---------- */
@@ -318,16 +330,15 @@ html#ariaRoot body.perf-low .next-up-item-title {
 .next-up-layer.nu-crossing .next-up-bar::after {
     content: '';
     position: absolute;
-    left: 1px;
-    right: 1px;
-    bottom: 1px;
-    height: 2px;
-    border-radius: 0 0 22px 22px;
+    left: 24px;
+    right: 24px;
+    bottom: 4px;
+    height: 2.5px;
+    border-radius: 999px;
     background: var(--aria-accent);
-    opacity: 0.9;
+    opacity: 0.92;
     transform: scaleX(var(--nu-progress, 0));
     transform-origin: left center;
-    transition: transform 0.16s linear;
     pointer-events: none;
 }
 

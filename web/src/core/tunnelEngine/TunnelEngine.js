@@ -20,8 +20,10 @@ import { TunnelDirector } from './TunnelDirector.js';
 import { buildMosaicPatterns, applyPalette, MOSAIC_COLOR_SETS } from './mondrianTemplates.js';
 import { TunnelCameraController } from './TunnelCameraTrack.js';
 import { TunnelDepthStack, TunnelParticle3DLayer } from './TunnelDepthStack.js';
+import { TunnelMosaicCanvas } from './TunnelMosaicCanvas.js';
 import { playEnterAnimation, playExitAnimation, playMaskTransition, playFlashOverlay, buildDecorationComboSVG, MONDRIAN_ENTER_POOL } from './TunnelAnimations.js';
 import { mvBackdropAlpha, onMvBackdropChange } from '../visualizers/mvBackdrop.js';
+import { compileMusicalDirection, MusicalFrameTracker, getAcousticDirectorContext } from '../musicalDirector.js';
 import { logCatch } from '../../services/log.js';
 
 export class TunnelEngine {
@@ -69,6 +71,9 @@ export class TunnelEngine {
 
     this.mosaicMode = true;
     this.currentAlignment = 'center';
+    this.musicalDirection = null;
+    this._musicalTracker = new MusicalFrameTracker();
+    this.musicalFrame = null;
   }
 
   _generateMosaicPatterns() {
@@ -170,6 +175,21 @@ export class TunnelEngine {
     this.viewContainer.innerHTML = '';
     this.viewContainer.style.display = 'block';
     this.viewContainer.classList.toggle('is-mondrian-mode', !!this.mosaicMode);
+    this._cachedVW = view.clientWidth || (typeof window !== 'undefined' ? window.innerWidth : 1280) || 1280;
+    this._cachedVH = view.clientHeight || (typeof window !== 'undefined' ? window.innerHeight : 720) || 720;
+    if (typeof ResizeObserver !== 'undefined') {
+      if (this._tunnelRO) try { this._tunnelRO.disconnect(); } catch (_e) { /* 断开忽略 */ }
+      this._tunnelRO = new ResizeObserver((entries) => {
+        for (let i = 0; i < entries.length; i++) {
+          const cr = entries[i].contentRect;
+          if (cr && cr.width > 0 && cr.height > 0) {
+            this._cachedVW = cr.width;
+            this._cachedVH = cr.height;
+          }
+        }
+      });
+      this._tunnelRO.observe(view);
+    }
 
     /* ★ 重入修复（蒙德里安概率性无背景的根因）：复用实例二次 init（220-shortcuts-viewmode
        切回隧道模式时 L864 无守卫再 init）会在这里 innerHTML='' 丢弃整个图层树，
@@ -178,6 +198,7 @@ export class TunnelEngine {
        首次进入模式正常（新实例），退出重进必现。与图层树一起重置全部
        绑定 DOM 的蒙德里安运行时状态；消费点（_renderShot 等）均有哈希兜底，置 null 安全。 */
     this._mosaicBlockPool = null;
+    this._mosaicCanvas = null;
     this._mosaicBgEl = null;
     this._mosaicDecoEl = null;
     this._lastMosaicFamily = null;
@@ -195,6 +216,7 @@ export class TunnelEngine {
     // Layer 0.5: Mosaic background layer (color blocks/grids/shapes)
     this.mosaicLayer = document.createElement('div');
     this.mosaicLayer.className = 'tunnel-layer tunnel-layer-mosaic';
+    this._ensureMosaicGrain();
     this.viewContainer.appendChild(this.mosaicLayer);
 
     // Layer 1: 组级纹理层（组内共享，纹理类型切换时重建）
@@ -382,6 +404,18 @@ export class TunnelEngine {
     const { sections } = this.director.build(rawLyrics, effectiveAiData);
     this.sections = sections;
 
+    /* ★ 编译乐段-语义导演总谱，驱动蒙德里安几何闸门方向与重拍线框轻抛 */
+    const acousticCtx = getAcousticDirectorContext();
+    const gFull = (typeof globalThis !== 'undefined' && Array.isArray(globalThis.fullChorusSegments)) ? globalThis.fullChorusSegments : [];
+    const gCur = (typeof globalThis !== 'undefined' && Array.isArray(globalThis.currentChorusSegments)) ? globalThis.currentChorusSegments : [];
+    this.musicalDirection = compileMusicalDirection(rawLyrics, {
+      chorusSegments: acousticCtx.chorusSegments.length > 0 ? acousticCtx.chorusSegments : (gFull.length > 0 ? gFull : gCur),
+      spectralProfile: acousticCtx.spectralProfile,
+      emotionWords: Array.isArray(effectiveAiData?.emotion_words) ? effectiveAiData.emotion_words : [],
+    });
+    if (this._musicalTracker) this._musicalTracker.reset();
+    this.musicalFrame = null;
+
     // 重置三级运行时状态
     this.currentSectionId = -1;
     this.currentGroupId = -1;
@@ -425,6 +459,9 @@ export class TunnelEngine {
       if (!isFirst) {
         playFlashOverlay(this.flashOverlay, 260);
         if (this.depthStack) this.depthStack.clearAllForSectionTransition();
+        if (this.particles && typeof this.particles.triggerAccent === 'function') {
+          this.particles.triggerAccent();
+        }
       }
       this._applySectionTheme(section);
     }
@@ -473,8 +510,13 @@ export class TunnelEngine {
       }
     }
 
-    // 8. 3D 粒子（19.14）
-    if (this.particles) this.particles.update(camState, timeMs / 1000);
+    // 8. 3D 粒子与蒙德里安乐句克制几何轻抛（融合 MusicalFrameTracker 重拍/留白）
+    const activeRawIdx = (shot.line && Number.isInteger(shot.line.index)) ? shot.line.index : (shot.lineIndex ?? -1);
+    if (this._musicalTracker) {
+      this.musicalFrame = this._musicalTracker.step(timeMs, activeRawIdx, this.musicalDirection);
+    }
+    if (this.particles) this.particles.update(camState, timeMs / 1000, this.musicalFrame);
+    if (this._mosaicCanvas) this._mosaicCanvas.step(now, this._cachedVW, this._cachedVH);
 
     // 9. 前景变换（摄像机层 transform）
     if (this.stageLayer) this.stageLayer.style.transform = this._stageTransform(camState);
@@ -755,9 +797,7 @@ export class TunnelEngine {
     let pattern = usePool[idx];
     try {
       const csIdx = (shot.sectionId * 3 + (shot.groupId || 0)) % MOSAIC_COLOR_SETS.length;
-      if (pattern.paletteIdx !== csIdx || true) {
-        pattern = applyPalette(pattern, csIdx, (b) => this._normMosaicBlock(b));
-      }
+      pattern = applyPalette(pattern, csIdx, (b) => this._normMosaicBlock(b));
     } catch (_e) { /* 换色失败退回原 pattern */ }
     this._lastMosaicFamily = pattern.family;
     /* ★ 当前段选中的幅面存档：歌词贴靠/反色判定（_renderShot）必须用同一幅，
@@ -767,19 +807,11 @@ export class TunnelEngine {
     this.currentAlignment = shotAlignment;
     this._currentMosaicEdges = this._computeMosaicEdges(pattern);
 
-    // ★★ 稳定块池：一次性创建固定数量的块，之后每次只更新目标样式（颜色/位置/尺寸/透明度），
-    //     由 CSS transition 平滑过渡到目标值 —— 不再重新生成 innerHTML。多余块淡出隐藏。
-    const MAX_BLOCKS = 9; // v4 风格派构图最多 9 格（boogie/lattice）
-    if (!this._mosaicBlockPool) this._mosaicBlockPool = [];
-    while (this._mosaicBlockPool.length < MAX_BLOCKS) {
-      const el = document.createElement('div');
-      el.className = 't-m-block t-m-rect-mondrian';
-      const gridInner = document.createElement('div');
-      gridInner.className = 't-m-grid-inner';
-      el.appendChild(gridInner);
-      this.mosaicLayer.appendChild(el);
-      this._mosaicBlockPool.push(el);
+    // ★★ 蒙德里安色块拼画：由单层 TunnelMosaicCanvas 驱动 1.2s 错峰变形（零 left/top/width/height Layout 抖动）
+    if (!this._mosaicCanvas && this.mosaicLayer) {
+      this._mosaicCanvas = new TunnelMosaicCanvas(this.mosaicLayer);
     }
+    if (!this._mosaicBlockPool) this._mosaicBlockPool = [];
 
     // 背景底层固定一个元素，只切换背景渐变
     if (!this._mosaicBgEl) {
@@ -836,65 +868,37 @@ export class TunnelEngine {
    *   （`style.opacity='0'`）一起覆盖掉，MAX_BLOCKS 个块会全部显形。
    *   所以在这里乘因子，并把它抽成独立方法，供 MV 开关事件复用。
    */
-  _paintMosaicBlocks(blocks) {
-    if (!this.mosaicLayer || !this._mosaicBlockPool) return;
-    const list = Array.isArray(blocks) ? blocks : [];
-    /* 因子在开关 MV 时跳一次；这里一处读取，下面整批复用。
-       ★ 必须带宿主：设置面板里的预览隧道（.preview-player）底下没有 MV，
-         压薄只会让它变透明。 */
-    const backdrop = mvBackdropAlpha(this.container);
-    list.forEach((b, i) => {
-      const el = this._mosaicBlockPool[i];
-      if (!el) return;
-      const gridInner = el.querySelector('.t-m-grid-inner');
-      if (!gridInner) return;
-      const opacity = (b.opacity != null ? b.opacity : (b.isGrid ? 0.5 : 0.35)) * backdrop;
-      el.classList.toggle('t-m-invert-text', !!b.invertText);
-      el.dataset.invert = b.invertText ? '1' : '0';
-      el.style.left = `${b.x.toFixed(3)}%`;
-      el.style.top = `${b.y.toFixed(3)}%`;
-      el.style.width = `${b.w.toFixed(3)}%`;
-      el.style.height = `${b.h.toFixed(3)}%`;
-      /* 对角体量族的斜置块：transform 旋转（mosaicLayer overflow hidden 裁掉溢出） */
-      el.style.transform = b.rotation ? `rotate(${b.rotation}deg)` : '';
-      /* ★ 透明度烘焙进背景色，块保持 opacity:1 —— 栅格子层不再被父 opacity 连带压暗 */
-      el.style.backgroundColor = this._hexWithAlpha(b.color, opacity);
-      /* v4 风格派：粗墨线 = 每格半线宽 border（CSS --m-line），颜色随 MV 因子压薄 */
-      el.style.borderColor = b.ink ? this._hexWithAlpha(b.ink, Math.min(1, backdrop)) : '';
-      el.dataset.tone = b.toneIdx != null ? String(b.toneIdx) : '';
-      /* 换构图时逐格错峰变形，像一格一格重新刷漆 */
-      el.style.transitionDelay = `${i * 45}ms`;
-      el.style.opacity = '1';
-      /* ★ 栅格/条形线条自己的不透明度也要跟着压薄：它是 rg 白线（默认 .5），
-         不跟块走的话 MV 一铺上就只剩一张"方格纸"，比色块还抢眼（实测：
-         块压到 0.24 时方格线仍是全强度，整屏观感没变）。 */
-      const decoAlpha = backdrop < 1 ? backdrop : 1;
-      // ★ 栅格/条形线条渲染：绝大多数色块显示【方格】网格（横+竖交叉线，用户明确要求
-      //   方格而非斜纹条纹），少量条线，其余无装饰
-      if (b.isGrid) {
-        el.classList.add('is-grid-block');
-        gridInner.style.opacity = String(decoAlpha);
-        const gcolor = b.gridColor || 'rgba(255,255,255,0.5)';
-        const gline = (b.gridLineWidth != null ? b.gridLineWidth : 1.5);
-        const gsp = (b.gridSpacing != null && b.gridSpacing > 0) ? b.gridSpacing : 22;
-        /* ★ 方格 = 两组垂直的 repeating-linear-gradient（0°/90°）交叉，可读的棋格网格 */
-        gridInner.style.backgroundImage =
-          `repeating-linear-gradient(0deg, ${gcolor} 0 ${gline}px, transparent ${gline}px ${gsp}px), ` +
-          `repeating-linear-gradient(90deg, ${gcolor} 0 ${gline}px, transparent ${gline}px ${gsp}px)`;
-      } else if (b.isBar) {
-        el.classList.remove('is-grid-block');
-        gridInner.style.opacity = String(decoAlpha);
-        gridInner.style.backgroundImage =
-          `repeating-linear-gradient(${b.barAngle}deg, ${b.barColor} 0 2px, transparent 2px ${b.barSpacing}px)`;
-      } else {
-        el.classList.remove('is-grid-block');
-        gridInner.style.opacity = '0';
-      }
-    });
-    // 新 pattern 块数少于池容量：多余块淡出隐藏（保持位置以便平滑回收）
-    for (let i = list.length; i < this._mosaicBlockPool.length; i++) {
-      this._mosaicBlockPool[i].style.opacity = '0';
+  /* 预烘焙一次 SVG feTurbulence 丝网颗粒为 160×160 静态 PNG（零每帧 SVG 滤镜开销，像素完全一致） */
+  _ensureMosaicGrain() {
+    if (!this.mosaicLayer || typeof document === 'undefined') return;
+    if (!TunnelEngine._grainDataUrl && !TunnelEngine._grainLoading) {
+      TunnelEngine._grainLoading = true;
+      const svg = "<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>";
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const cv = document.createElement('canvas');
+          cv.width = 160;
+          cv.height = 160;
+          cv.getContext('2d').drawImage(img, 0, 0);
+          TunnelEngine._grainDataUrl = `url("${cv.toDataURL('image/png')}")`;
+          if (this.mosaicLayer && this.mosaicLayer.isConnected) {
+            this.mosaicLayer.style.setProperty('--tunnel-grain-url', TunnelEngine._grainDataUrl);
+          }
+        } catch (_e) { /* 保留默认 SVG 背景 */ }
+      };
+      img.onerror = () => { TunnelEngine._grainLoading = false; };
+      img.src = `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+    } else if (TunnelEngine._grainDataUrl) {
+      this.mosaicLayer.style.setProperty('--tunnel-grain-url', TunnelEngine._grainDataUrl);
     }
+  }
+
+  _paintMosaicBlocks(blocks) {
+    if (!this.mosaicLayer || !this._mosaicCanvas) return;
+    const backdrop = mvBackdropAlpha(this.container);
+    this._mosaicCanvas.setBlocks(blocks, backdrop, (c, a) => this._hexWithAlpha(c, a));
+    this._mosaicCanvas.step(performance.now(), this._cachedVW, this._cachedVH);
   }
 
   /** MV 背景开/关时重刷当前色块的透明度（pattern 不重建，只改烘焙 alpha） */
@@ -982,16 +986,17 @@ export class TunnelEngine {
         }
       }
       if (bestDeep && bestDeep.w >= 46 && bestDeep.h >= 34) {
-        const padX = 0.04;
+        const padX = 0.055;
         const padY = 0.04;
-        let x0 = Math.max(0.10, bestDeep.x / 100 + padX);
-        let x1 = Math.min(0.90, (bestDeep.x + bestDeep.w) / 100 - padX);
+        /* ★ 左右收口至 13%~85% 安全画廊走廊：彻底避让左侧边栏与右侧 0.0 s 偏移胶囊 */
+        let x0 = Math.max(0.13, bestDeep.x / 100 + padX);
+        let x1 = Math.min(0.85, (bestDeep.x + bestDeep.w) / 100 - padX);
         let y0 = Math.max(0.16, bestDeep.y / 100 + padY);
         let y1 = Math.min(0.72, (bestDeep.y + bestDeep.h) / 100 - padY);
         if (x1 - x0 < 0.44) {
-          const cx = (x0 + x1) / 2;
-          x0 = Math.max(0.08, cx - 0.24);
-          x1 = Math.min(0.92, x0 + 0.48);
+          const cx = Math.max(0.36, Math.min(0.62, (x0 + x1) / 2));
+          x0 = Math.max(0.13, cx - 0.24);
+          x1 = Math.min(0.85, x0 + 0.48);
         }
         if (y1 - y0 < 0.28) {
           y0 = Math.max(0.18, y0 - 0.04);
@@ -1007,7 +1012,7 @@ export class TunnelEngine {
     let y0 = bandCenter - bh / 2;
     y0 = Math.max(0.20, Math.min(0.46, y0));
     const y1 = y0 + bh;
-    return { x0: 0.12, y0, x1: 0.88, y1, w_: 0.76, h_: bh };
+    return { x0: 0.14, y0, x1: 0.84, y1, w_: 0.70, h_: bh };
   }
 
   /**
@@ -1068,7 +1073,7 @@ export class TunnelEngine {
     const T = shot.timing || {};
     const gran = shot.granularity || 'char';
     const buildT = (typeof buildTimeMs === 'number' && isFinite(buildTimeMs)) ? buildTimeMs : (shot.start || 0);
-    const MAX_DELAY = 700;  // 再收紧：唱起来 0.7s 内必须显示
+    const _MAX_DELAY = 700;  // 再收紧：唱起来 0.7s 内必须显示
 
     const shotEl = document.createElement('div');
     // ★ 整页所有歌词整体居中：蒙德里安模式强制居中排版（用户明确要求）。
@@ -1085,7 +1090,7 @@ export class TunnelEngine {
     this.chars = [];
     const blocks = (shot.line && shot.line.blocks) || [];
     const activeAccent = (group.scene && group.scene.palette && group.scene.palette.accent) || this.themeColor;
-    const wordStagger = (P.enter && P.enter.stagger) || 0;
+    const _wordStagger = (P.enter && P.enter.stagger) || 0;
 
     // ★ AI 分页：计算行分组，用于行内换行排版
     const rowsGroups = this._computeRowsWithBreaks(blocks, lineBreaks);
@@ -1311,8 +1316,23 @@ export class TunnelEngine {
         }
 
         if (this.mosaicMode) {
-          /* 风格派直角几何揭示：禁用模糊与乱转，改用直角闸门切入 */
-          const mType = MONDRIAN_ENTER_POOL[(shot.sectionId * 5 + (shot.groupId || 0) * 3 + bi) % MONDRIAN_ENTER_POOL.length];
+          /* 风格派直角几何揭示：由乐段-语义动势驱动闸门切入方向，告别纯取模轮换 */
+          const shotLineIdx = (shot.line && Number.isInteger(shot.line.index)) ? shot.line.index : (shot.lineIndex ?? -1);
+          const mCue = this.musicalDirection ? this.musicalDirection.getLine(shotLineIdx) : null;
+          let mType;
+          if (mCue && (mCue.phraseRelation === 'parallel' || mCue.phraseRelation === 'echo')) {
+            mType = mCue.pairSlot === 1 ? 'mondrian-wipe-l' : 'mondrian-wipe-r';
+          } else if (mCue && mCue.motionVector === 'fall') {
+            mType = 'mondrian-wipe-down';
+          } else if (mCue && mCue.motionVector === 'rise') {
+            mType = 'mondrian-wipe-up';
+          } else if (mCue && (mCue.motionVector === 'expand' || (mCue.sectionRole === 'chorus' && mCue.isSectionEntry))) {
+            mType = 'mondrian-gate';
+          } else if (mCue && (mCue.motionVector === 'still' || mCue.sectionRole === 'bridge')) {
+            mType = 'mondrian-snap-y';
+          } else {
+            mType = MONDRIAN_ENTER_POOL[(shot.sectionId * 5 + (shot.groupId || 0) * 3 + bi) % MONDRIAN_ENTER_POOL.length];
+          }
           const mRot = this.allowTilt && b.__charAnims && b.__charAnims[ci] ? (b.__charAnims[ci].rotation || 0) : 0;
           span.style.setProperty('--char-rotate', `${mRot.toFixed(2)}deg`);
           const charAt = (gran === 'char' && typeof ch.start === 'number') ? ch.start : wordAt;
@@ -1390,7 +1410,7 @@ export class TunnelEngine {
     this.currentShot = shot;
   }
 
-  _computeTranslateFrom(blockIdx, totalBlocks, alignment, finalX) {
+  _computeTranslateFrom(blockIdx, totalBlocks, alignment, _finalX) {
     const vw = (typeof window !== 'undefined') ? window.innerWidth : 1280;
     const vh = (typeof window !== 'undefined') ? window.innerHeight : 720;
     // ★ 入场方向与对齐方式保持一致：
@@ -1536,8 +1556,8 @@ export class TunnelEngine {
     const wl = block && block.__wordLayout;
     if (!wl || !this.viewContainer) return null;
     try {
-      const vw = this.viewContainer.clientWidth || window.innerWidth || 1280;
-      const vh = this.viewContainer.clientHeight || window.innerHeight || 720;
+      const vw = this._cachedVW || (typeof window !== 'undefined' ? window.innerWidth : 1280) || 1280;
+      const vh = this._cachedVH || (typeof window !== 'undefined' ? window.innerHeight : 720) || 720;
       const wx = Math.round((wl.x - 0.5) * vw);
       const wy = Math.round((wl.y - 0.5) * vh);
       return { x: wx, y: wy, worldX: wx, worldY: wy };
@@ -1637,6 +1657,10 @@ export class TunnelEngine {
   destroy() {
     this.stop();
     this.clear();
+    if (this._mosaicCanvas) {
+      this._mosaicCanvas.destroy();
+      this._mosaicCanvas = null;
+    }
     if (typeof this._unsubBackdrop === 'function') {
       try { this._unsubBackdrop(); } catch { /* 退订失败不影响销毁 */ }
       this._unsubBackdrop = null;

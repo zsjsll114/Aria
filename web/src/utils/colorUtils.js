@@ -274,3 +274,292 @@ export function hueOfName(name) {
     for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 360;
     return h;
 }
+
+/**
+ * 解析任意合法颜色输入（#rgb / #rrggbb / rgb(r,g,b)）为 RGB 三元组。
+ * @param {string|null|undefined} color
+ * @returns {[number, number, number]|null}
+ */
+function parseAnyRgb(color) {
+    if (!color || typeof color !== 'string') return null;
+    const s = color.trim();
+    if (s.startsWith('#')) {
+        if (s.length === 4) {
+            const c1 = s.charAt(1);
+            const c2 = s.charAt(2);
+            const c3 = s.charAt(3);
+            const r = parseInt(c1 + c1, 16);
+            const g = parseInt(c2 + c2, 16);
+            const b = parseInt(c3 + c3, 16);
+            if (!Number.isNaN(r) && !Number.isNaN(g) && !Number.isNaN(b)) return [r, g, b];
+        }
+        return hexToRgb(s);
+    }
+    const m = /^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})/i.exec(s);
+    if (m) {
+        return [
+            Math.max(0, Math.min(255, Number(m[1]))),
+            Math.max(0, Math.min(255, Number(m[2]))),
+            Math.max(0, Math.min(255, Number(m[3]))),
+        ];
+    }
+    return null;
+}
+
+/**
+ * @param {number} r
+ * @param {number} g
+ * @param {number} b
+ * @returns {string}
+ */
+function rgbTripletToHex(r, g, b) {
+    return '#' + [r, g, b].map((x) => Math.max(0, Math.min(255, Math.round(x))).toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * 线性插值两个十六进制颜色（用于同色系/邻近色多字情感词的连续平滑切片，
+ * 避免 HSL 弧线跨色相时意外绕过荧光品红/荧光绿）。
+ * @param {string} hexA
+ * @param {string} hexB
+ * @param {number} t
+ * @returns {string}
+ */
+export function interpolateHexColor(hexA, hexB, t) {
+    const a = parseAnyRgb(hexA);
+    const b = parseAnyRgb(hexB);
+    if (!a && !b) return '#8fa8b8';
+    if (!a) return rgbTripletToHex(/** @type {[number, number, number]} */ (b)[0], /** @type {[number, number, number]} */ (b)[1], /** @type {[number, number, number]} */ (b)[2]);
+    if (!b) return rgbTripletToHex(a[0], a[1], a[2]);
+    const k = Math.max(0, Math.min(1, Number(t) || 0));
+    return rgbTripletToHex(
+        a[0] + (b[0] - a[0]) * k,
+        a[1] + (b[1] - a[1]) * k,
+        a[2] + (b[2] - a[2]) * k
+    );
+}
+
+/**
+ * 歌词主体高亮极淡微染色：
+ * 以封面色 / AI 情绪主色为色相锚点，与纯白（暗底）或炭黑（亮底）做克制融合，
+ * 严格守住主体仍是白字/黑字的高可读观感，同时带有契合封面与情绪的丝绒色调。
+ * - 暗底：约 86% #FFFFFF + 14% 主题色，L 守在 [0.91, 0.965]，S ≤ 0.28
+ * - 亮底：约 84% #111318 + 16% 主题色，L 守在 [0.10, 0.19]，S ≤ 0.30
+ * @param {string|null|undefined} hexColor
+ * @param {boolean} [isLightBg]
+ * @returns {string}
+ */
+export function deriveSubtleLyricTint(hexColor, isLightBg = false) {
+    const fallback = isLightBg ? '#111318' : '#ffffff';
+    const rgb = parseAnyRgb(hexColor);
+    if (!rgb) return fallback;
+    const [h, s] = rgbToHsl(rgb[0], rgb[1], rgb[2]);
+    if (s < 0.04) return fallback;
+    if (isLightBg) {
+        const accent = hslToRgb(h, Math.max(0.36, Math.min(0.72, s)), 0.34);
+        const mr = 0x11 * 0.84 + accent[0] * 0.16;
+        const mg = 0x13 * 0.84 + accent[1] * 0.16;
+        const mb = 0x18 * 0.84 + accent[2] * 0.16;
+        const [mh, ms, ml] = rgbToHsl(mr, mg, mb);
+        const out = hslToRgb(mh, Math.min(0.30, ms), Math.max(0.10, Math.min(0.19, ml)));
+        return rgbTripletToHex(out[0], out[1], out[2]);
+    }
+    const accent = hslToRgb(h, Math.max(0.38, Math.min(0.74, s)), 0.62);
+    const mr = 255 * 0.86 + accent[0] * 0.14;
+    const mg = 255 * 0.86 + accent[1] * 0.14;
+    const mb = 255 * 0.86 + accent[2] * 0.14;
+    const [mh, ms, ml] = rgbToHsl(mr, mg, mb);
+    const out = hslToRgb(mh, Math.min(0.28, ms), Math.max(0.91, Math.min(0.965, ml)));
+    return rgbTripletToHex(out[0], out[1], out[2]);
+}
+
+/**
+ * 情感词高级丝绒渐变派生（去彩虹俗艳 + 去全曲同质化）：
+ * - 不再对每个词机械套用同一套 +30° 彩虹撞色，而是以「同色系流明光影 + 极克制冷暖微偏（≤18°）」
+ *   为核心，按词语种子与色相分化为三种质感（珠光流明 / 丝绒沉韵 / 柔光微偏），
+ *   保留每个情感词自身鲜明色相，避免跨色相发灰或出现糖果色；
+ * - 若 AI 给出 `endHex`，将其色相跨度严格约束在 ≤20° 并补足明暗层次，杜绝彩虹撞色；
+ * - 亮底模式下采用钢笔墨韵质感（高饱和深墨芯 → 温润中调，严格过 ≥4.5:1 对比护栏）。
+ * @param {string|null|undefined} startHex
+ * @param {string|null|undefined} [endHex]
+ * @param {boolean} [isLightBg]
+ * @param {{ seed?: string, variant?: number }} [opts]
+ * @returns {{ start: string, end: string, mid: string, angle: number, style: string, css: string }}
+ */
+export function deriveEmotionGradient(startHex, endHex = null, isLightBg = false, opts = {}) {
+    const startRgb = parseAnyRgb(startHex) || [143, 168, 184];
+    const startNorm = /** @type {string} */ (normalizeEmotionColor(rgbTripletToHex(startRgb[0], startRgb[1], startRgb[2]))) || '#8fa8b8';
+    const nStartRgb = /** @type {[number, number, number]} */ (parseAnyRgb(startNorm) || [143, 168, 184]);
+    const [sh, ss, sl] = rgbToHsl(nStartRgb[0], nStartRgb[1], nStartRgb[2]);
+
+    /* 稳定选择三种高级过渡风格，避免整首歌所有词千篇一律 */
+    const seedStr = String((opts && opts.seed) || startNorm);
+    const variantIdx = (opts && typeof opts.variant === 'number')
+        ? (Math.abs(Math.floor(opts.variant)) % 3)
+        : (hueOfName(seedStr) % 3);
+
+    /* 冷暖感知微偏方向：暖色系微向琥珀/珊瑚，冷色系微向天青/月蓝 */
+    const isWarm = sh < 0.16 || sh > 0.84;
+    const subtleSign = (variantIdx === 1 ? -1 : 1) * (isWarm ? 1 : -1);
+
+    let c1Rgb;
+    let c2Rgb;
+    /** @type {number} */
+    let angle;
+    /** @type {string} */
+    let styleName;
+
+    const rawEndRgb = parseAnyRgb(endHex);
+    let customHueDelta = null;
+    let customEndS = ss;
+    let customEndL = sl;
+    if (rawEndRgb) {
+        const candidate = /** @type {string} */ (normalizeEmotionColor(rgbTripletToHex(rawEndRgb[0], rawEndRgb[1], rawEndRgb[2]))) || '';
+        const cRgb = parseAnyRgb(candidate);
+        if (cRgb) {
+            const [eh, es, el] = rgbToHsl(cRgb[0], cRgb[1], cRgb[2]);
+            let dh = eh - sh;
+            if (dh > 0.5) dh -= 1;
+            else if (dh < -0.5) dh += 1;
+            /* 严控色相跨度 ≤18°，防止 AI 输出蓝→橙/绿→粉等彩虹俗艳渐变 */
+            const maxArc = 18 / 360;
+            if (Math.abs(dh) >= 4 / 360) {
+                customHueDelta = Math.max(-maxArc, Math.min(maxArc, dh));
+                customEndS = es;
+                customEndL = el;
+            }
+        }
+    }
+
+    if (isLightBg) {
+        /* 浅色纸面：钢笔彩墨质感（深墨字芯 → 温润明度微提，干净锐利不发泥） */
+        const baseS = Math.max(0.42, Math.min(0.72, ss < 0.28 ? 0.46 : ss * 1.06));
+        if (variantIdx === 0) {
+            styleName = 'ink-sheen';
+            angle = 124;
+            const dh = customHueDelta !== null ? customHueDelta * 0.7 : subtleSign * (8 / 360);
+            c1Rgb = hslToRgb(sh, Math.min(0.74, baseS * 1.05), 0.30);
+            c2Rgb = hslToRgb((sh + dh + 1) % 1, Math.max(0.38, baseS * 0.92), 0.43);
+        } else if (variantIdx === 1) {
+            styleName = 'analogous-ink';
+            angle = 104;
+            const dh = customHueDelta !== null ? customHueDelta : subtleSign * (15 / 360);
+            c1Rgb = hslToRgb(sh, baseS, 0.33);
+            c2Rgb = hslToRgb((sh + dh + 1) % 1, Math.max(0.40, Math.min(0.72, customEndS || baseS)), 0.41);
+        } else {
+            styleName = 'velvet-ink';
+            angle = 136;
+            const dh = customHueDelta !== null ? customHueDelta * 0.6 : subtleSign * (10 / 360);
+            c1Rgb = hslToRgb((sh + dh + 1) % 1, Math.max(0.38, baseS * 0.90), 0.42);
+            c2Rgb = hslToRgb(sh, Math.min(0.74, baseS * 1.08), 0.28);
+        }
+    } else {
+        /* 暗色舞台：流明珠光 → 雅致情感字芯，清晰柔和、一眼高级 */
+        const coreS = Math.max(0.34, Math.min(0.70, ss));
+        const coreL = Math.max(0.56, Math.min(0.72, sl));
+        if (variantIdx === 0) {
+            /* 珠光流明：左上亮边轻扫入情绪本色 */
+            styleName = 'pearl-silk';
+            angle = 126;
+            const dh = customHueDelta !== null ? customHueDelta * 0.65 : subtleSign * (8 / 360);
+            c1Rgb = hslToRgb((sh + dh + 1) % 1, Math.max(0.24, coreS * 0.74), Math.min(0.89, coreL + 0.16));
+            c2Rgb = hslToRgb(sh, Math.min(0.72, coreS * 1.04), Math.max(0.54, coreL - 0.03));
+        } else if (variantIdx === 1) {
+            /* 丝绒微偏：极克制冷暖呼吸（≤16°），拒绝糖果彩虹 */
+            styleName = 'warm-cool-breath';
+            angle = 102;
+            const dh = customHueDelta !== null ? customHueDelta : subtleSign * (15 / 360);
+            const endL = Math.max(0.62, Math.min(0.84, Math.abs(customEndL - coreL) >= 0.08 ? customEndL : coreL + 0.11));
+            c1Rgb = hslToRgb(sh, coreS, Math.max(0.56, coreL));
+            c2Rgb = hslToRgb((sh + dh + 1) % 1, Math.max(0.30, Math.min(0.68, customEndS * 0.92)), endL);
+        } else {
+            /* 深韵垂光：柔亮中心滑向沉静尾韵 */
+            styleName = 'velvet-depth';
+            angle = 138;
+            const dh = customHueDelta !== null ? customHueDelta * 0.55 : -subtleSign * (10 / 360);
+            c1Rgb = hslToRgb(sh, Math.max(0.28, coreS * 0.82), Math.min(0.86, coreL + 0.13));
+            c2Rgb = hslToRgb((sh + dh + 1) % 1, Math.min(0.72, coreS * 1.06), Math.max(0.53, coreL - 0.06));
+        }
+    }
+
+    const rawStart = rgbTripletToHex(c1Rgb[0], c1Rgb[1], c1Rgb[2]);
+    const rawEnd = rgbTripletToHex(c2Rgb[0], c2Rgb[1], c2Rgb[2]);
+
+    const start = isLightBg
+        ? (/** @type {string} */ (ensureEmotionContrast(rawStart, '#f3f1ec', 4.5)) || rawStart)
+        : rawStart;
+    const end = isLightBg
+        ? (/** @type {string} */ (ensureEmotionContrast(rawEnd, '#f3f1ec', 4.5)) || rawEnd)
+        : rawEnd;
+    const mid = interpolateHexColor(start, end, 0.5);
+    return {
+        start,
+        end,
+        mid,
+        angle,
+        style: styleName,
+        css: `linear-gradient(${angle}deg, ${start} 0%, ${end} 100%)`,
+    };
+}
+
+/**
+ * 批量情感词色板去同质化护栏：
+ * 若 AI 返回的多个不同情感词色相扎堆在极窄区间（相邻词色相差 < 22°），
+ * 在保留整体审美克制的前提下按情感语义温和拉开色相与冷暖对比，避免满屏同色泥糊。
+ * @param {Array<{word?:string, color?:string, color_end?:string, colorEnd?:string, emotion?:string, [key:string]:any}>} entries
+ * @returns {Array<any>}
+ */
+export function diversifyEmotionPalette(entries) {
+    if (!Array.isArray(entries) || entries.length <= 1) return Array.isArray(entries) ? entries : [];
+    /** @type {number[]} */
+    const usedHues = [];
+    const MIN_SEP = 24 / 360;
+    /* 克制的色相分离偏移序列（先邻近冷暖，再舒展宝石/矿石色相，不走荧光色） */
+    const OFFSETS_DEG = [32, -32, 58, -58, 92, -92, 130, -130];
+
+    return entries.map((item) => {
+        if (!item || !item.color) return item;
+        const rgb = parseAnyRgb(item.color);
+        if (!rgb) return item;
+        const [h0, s0, l0] = rgbToHsl(rgb[0], rgb[1], rgb[2]);
+
+        /** @param {number} cand */
+        const tooClose = (cand) => usedHues.some((u) => {
+            const d = Math.abs(cand - u);
+            return Math.min(d, 1 - d) < MIN_SEP;
+        });
+
+        let finalH = h0;
+        if (tooClose(finalH)) {
+            let bestH = finalH;
+            let bestMinDist = -1;
+            for (const deg of OFFSETS_DEG) {
+                const cand = (h0 + deg / 360 + 1) % 1;
+                if (!tooClose(cand)) {
+                    bestH = cand;
+                    break;
+                }
+                let minD = 1;
+                for (const u of usedHues) {
+                    const d = Math.abs(cand - u);
+                    minD = Math.min(minD, Math.min(d, 1 - d));
+                }
+                if (minD > bestMinDist) {
+                    bestMinDist = minD;
+                    bestH = cand;
+                }
+            }
+            finalH = bestH;
+        }
+        usedHues.push(finalH);
+        if (Math.abs(finalH - h0) < 0.001) return item;
+        const [nr, ng, nb] = hslToRgb(finalH, Math.max(0.32, Math.min(0.68, s0)), Math.max(0.56, Math.min(0.76, l0)));
+        const nextColor = rgbTripletToHex(nr, ng, nb);
+        return {
+            ...item,
+            color: nextColor,
+            /* 若原词发生去扎堆移色，丢弃已不再匹配的旧 color_end，交由 deriveEmotionGradient 按新主色自然派生 */
+            color_end: undefined,
+            colorEnd: undefined,
+        };
+    });
+}

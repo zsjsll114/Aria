@@ -39,6 +39,7 @@ async function pollJob(jobId, onProgress, signal) {
         const res = await fetch(`/api/ai-audio/job/${encodeURIComponent(jobId)}`, { cache: 'no-store', ...(signal ? { signal } : {}) });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const j = await res.json();
+        if (j.status === 'cancelled') throw new DOMException('已取消', 'AbortError');
         if (typeof onProgress === 'function') {
             onProgress(Number(j.progress) || 0, String(j.message || ''));
         }
@@ -48,26 +49,58 @@ async function pollJob(jobId, onProgress, signal) {
 }
 
 /**
+ * 提交阶段也可能收到取消。保留提交响应以取得任务号，只撤销本次订阅。
+ * @param {string} action
+ * @param {Record<string, unknown>} payload
+ * @param {{ signal?: AbortSignal, onProgress?: (p: number, msg: string) => void }} opts
+ */
+async function runJob(action, payload, { signal, onProgress }) {
+    if (signal?.aborted) throw new DOMException('已取消', 'AbortError');
+    const clientId = Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(16).padStart(8, '0')).join('');
+    const submission = fetch('/api/ai-audio/' + action, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...payload, async: true, clientId }),
+        signal: AbortSignal.timeout(30000),
+    }).then(async res => {
+        if (!res.ok) throw new Error(action === 'align' ? `离线对齐请求失败 (${res.status})` : `分轨请求失败 (${res.status})`);
+        const job = await res.json();
+        if (!job.ok) throw new Error(job.error || (action === 'align' ? '离线对齐启动失败' : '分轨启动失败'));
+        return job;
+    });
+    const run = submission.then(job => job.jobId ? pollJob(job.jobId, onProgress, signal) : job);
+    if (!signal) return run;
+    /** @type {(() => void) | undefined} */
+    let abort = undefined;
+    const cancelled = new Promise((_, reject) => {
+        abort = () => {
+            reject(new DOMException('已取消', 'AbortError'));
+            void submission.then(async job => {
+                if (!job.jobId) return;
+                const res = await fetch('/api/ai-audio/job/' + encodeURIComponent(job.jobId) + '/cancel', {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ clientId }), keepalive: true,
+                });
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            }).catch(e => logCatch(TAG, e));
+        };
+        signal.addEventListener('abort', abort, { once: true });
+    });
+    try {
+        return await Promise.race([run, cancelled]);
+    } finally {
+        if (abort) signal.removeEventListener('abort', abort);
+    }
+}
+
+/**
  * 启动多音轨分离（2stem / 6stem / 7stem）。
  * @param {{ audioUrl: string, filename?: string, mode?: '2stem'|'6stem'|'7stem', onProgress?: (p: number, msg: string) => void, signal?: AbortSignal }} opts
  */
 export async function separateAudioStems(opts) {
-    const res = await fetch('/api/ai-audio/separate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-            audioUrl: opts.audioUrl,
-            filename: opts.filename || 'track.mp3',
-            mode: opts.mode || '6stem',
-            async: true,
-        }),
-        ...(opts.signal ? { signal: opts.signal } : {}),
-    });
-    if (!res.ok) throw new Error(`分轨请求失败 (${res.status})`);
-    const j = await res.json();
-    if (!j.ok) throw new Error(j.error || '分轨启动失败');
-    if (j.jobId) return await pollJob(j.jobId, opts.onProgress, opts.signal);
-    return j;
+    return runJob('separate', {
+        audioUrl: opts.audioUrl, filename: opts.filename || 'track.mp3', mode: opts.mode || '6stem',
+    }, opts);
 }
 
 /**
@@ -80,22 +113,9 @@ export async function alignLyricsOffline(opts) {
         end: Number(l.end) || 0,
         text: String(l.original || l.text || ''),
     }));
-    const res = await fetch('/api/ai-audio/align', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-            audioUrl: opts.audioUrl,
-            filename: opts.filename || 'track.mp3',
-            lines: payloadLines,
-            async: true,
-        }),
-        ...(opts.signal ? { signal: opts.signal } : {}),
-    });
-    if (!res.ok) throw new Error(`离线对齐请求失败 (${res.status})`);
-    const j = await res.json();
-    if (!j.ok) throw new Error(j.error || '离线对齐启动失败');
-    if (j.jobId) return await pollJob(j.jobId, opts.onProgress, opts.signal);
-    return j;
+    return runJob('align', {
+        audioUrl: opts.audioUrl, filename: opts.filename || 'track.mp3', lines: payloadLines,
+    }, opts);
 }
 
 export async function unloadAiAudioVram() {

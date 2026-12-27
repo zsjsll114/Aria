@@ -8,6 +8,8 @@ import { audio } from './20-lyrics-render.js';
 import { saveSettings } from './180-boot-config.js';
 import { logCatch } from '../services/log.js';
 import { registerSettingsHook } from '../core/settingsRegistry.js';
+import { translatePhrase } from '../core/i18n.js';
+import { deriveEmotionGradient, diversifyEmotionPalette } from '../utils/colorUtils.js';
 
 (function () {
   /* 动态壁纸镜像窗绝不向桌面歌词写状态或争夺窗口控制权 */
@@ -92,12 +94,25 @@ import { registerSettingsHook } from '../core/settingsRegistry.js';
   async function showWin() {
     syncPushTimer();
     const invoke = getInvoke();
-    if (!invoke) return;
+    if (!invoke) return false;
     const pos = readSavedPos();
-    await invoke('desktop_lyrics_show', { show: true, x: pos ? pos[0] : null, y: pos ? pos[1] : null }).catch((e) => logCatch('desktopLyrics', e));
+    try {
+      await invoke('desktop_lyrics_show', { show: true, x: pos ? pos[0] : null, y: pos ? pos[1] : null });
+    } catch (e) {
+      logCatch('desktopLyrics', e);
+      enabled = false;
+      localStorage.setItem(LS_ENABLED, '0');
+      refreshBtn();
+      syncPushTimer();
+      if (typeof globalThis.showToast === 'function') {
+        globalThis.showToast(`${translatePhrase('无法打开桌面歌词')}：${String(e?.message || e || translatePhrase('未知错误'))}`);
+      }
+      return false;
+    }
     if (localStorage.getItem(LS_LOCKED) === '1') {
       await invoke('desktop_lyrics_click_through', { enable: true }).catch((e) => logCatch('desktopLyrics', e));
     }
+    return true;
   }
 
   function hideWin() {
@@ -186,9 +201,11 @@ import { registerSettingsHook } from '../core/settingsRegistry.js';
     try {
       const ws = (typeof globalThis !== 'undefined' && Array.isArray(globalThis.aiEmotionWords)) ? globalThis.aiEmotionWords : [];
       const max = Math.min(ws.length, 120);
-      for (let i = 0; i < max; i++) {
-        const w = ws[i];
-        if (w && w.word && w.color) map[String(w.word).trim()] = w.color;
+      const list = diversifyEmotionPalette(ws.slice(0, max).filter(w => w && w.word && w.color));
+      for (let i = 0; i < list.length; i++) {
+        const w = list[i];
+        const g = deriveEmotionGradient(w.color, w.color_end || w.colorEnd || null, false, { seed: String(w.word), variant: i % 3 });
+        map[String(w.word).trim()] = { c1: g.start, c2: g.end };
       }
     } catch (e) { logCatch('desktopLyrics', e); }
     return map;
@@ -209,11 +226,13 @@ import { registerSettingsHook } from '../core/settingsRegistry.js';
     try {
       let visualMode = false;
       if (typeof document !== 'undefined' && document.querySelector('.player-container')) {
-        visualMode = /(?:view-wordcloud|view-pv|view-tunnel|view-dimension|view-letterpress|view-neon|view-prism|view-astrolabe|view-vitrail|view-focalcut|view-sumi|view-automaton|view-hakoniwa)/.test(document.querySelector('.player-container').className);
+        visualMode = /(?:view-wordcloud|view-pv|view-tunnel|view-dimension|view-letterpress|view-neon|view-prism|view-astrolabe|view-vitrail|view-focalcut|view-sumi|view-automaton|view-hakoniwa|view-voxelium|view-weave|view-echomap|view-mist|view-linebreak|view-shadowplay)/.test(document.querySelector('.player-container').className);
       }
       const el = document.querySelector('.player-container:not(.preview-player) .lrc-original')
               || document.querySelector('.lrc-original');
       st.lyricFontFamily = el ? getComputedStyle(el).fontFamily : undefined;
+      const rootFw = document.documentElement ? document.documentElement.style.getPropertyValue('--aria-lyric-font-weight').trim() : '';
+      st.lyricFontWeight = rootFw ? Number(rootFw) : undefined;
       if (visualMode) {
         st.lyricFontSize = undefined;
       } else {
@@ -234,7 +253,16 @@ import { registerSettingsHook } from '../core/settingsRegistry.js';
     const i = globalThis.activeLineIndex;
     let l1 = '', l2 = '', words1 = null, words2 = null, trans1 = '', fills = null;
     let curStart = null, nextStart = null;
-    const tms = (typeof globalThis.currentTime === 'number' ? globalThis.currentTime : 0) + (globalThis.lyricOffset || 0);
+    const rawSec = audio && Number.isFinite(audio.currentTime) ? audio.currentTime : NaN;
+    const playingNow = !!(audio && !audio.paused && !(globalThis.isBuffering));
+    const baseMs = (playingNow && Number.isFinite(rawSec))
+      ? rawSec * 1000
+      : (typeof globalThis.currentTime === 'number' ? globalThis.currentTime : (Number.isFinite(rawSec) ? rawSec * 1000 : 0));
+    const tms = baseMs + (globalThis.lyricOffset || 0);
+    const rate = (audio && Number.isFinite(audio.playbackRate) && audio.playbackRate > 0) ? audio.playbackRate : 1;
+    const sentAt = (typeof performance !== 'undefined' && typeof performance.timeOrigin === 'number')
+      ? (performance.timeOrigin + performance.now())
+      : Date.now();
 
     /* ★ 性能（2026-09-20）：words 数组与行文本只随「活动行/歌词对象」变化，按行缓存复用——
        原本每 120ms 重建两行逐字数组是纯浪费（fills 才是逐帧变的量） */
@@ -264,16 +292,17 @@ import { registerSettingsHook } from '../core/settingsRegistry.js';
       title: tr.title || '',
       artist: tr.artist || tr.singer || '',
       l1, l2, words1, words2, trans1, fills,
-      /* ★ 供桌面歌词窗口做本地 rAF 插值：tms=当前音频时间(ms)，
-         curStart/nextStart=上下行起始时间，用于行内逐字推进计算 */
-      tms, curStart, nextStart,
-      playing: !!(audio && !audio.paused && !(globalThis.isBuffering)),
+      /* ★ 供桌面歌词窗口做本地 rAF 连续时钟插值：tms=高精度音频时间(ms)，
+         rate=倍速，sentAt=发送时刻，curStart/nextStart=上下行起始时间 */
+      tms, rate, sentAt, curStart, nextStart,
+      playing: playingNow,
       /* ★ 主题色跟随（2s TTL 缓存）：主界面当前主题色随推送带上，桌面歌词按此给逐字高亮上色 */
       themeColor: probeStyles().themeColor || '#E8BE6A',
       /* ★ 字体跟随（2s TTL 缓存）：主界面字体设置变量 → 桌面歌词窗口 */
       fontFamily: probeStyles().fontFamily,
       /* ★ 歌词样式跟随（2s TTL 缓存，与主界面歌词一致）：实测主界面歌词行 font-family / font-size */
       lyricFontFamily: probeStyles().lyricFontFamily,
+      lyricFontWeight: probeStyles().lyricFontWeight,
       /* ★ 字号跟随（2s TTL 缓存）：主界面原文行字号 → --fs-main；视觉模式下不加前缀，
            避免它们的 .lrc-original 超大排版字号把桌面歌词"无端放大很多倍" */
       lyricFontSize: probeStyles().lyricFontSize,
@@ -321,7 +350,7 @@ import { registerSettingsHook } from '../core/settingsRegistry.js';
       _pushIntervalId = setInterval(() => {
         if (!enabled) { syncPushTimer(); return; }
         push(false);
-      }, 120);
+      }, 100);
     } else if (!enabled && _pushIntervalId) {
       clearInterval(_pushIntervalId);
       _pushIntervalId = 0;

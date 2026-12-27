@@ -56,15 +56,13 @@ test('AS2 全 13 模式的 Schema 变量全收录于 MODE_FIELDS_BY_MODE，且�
   }
 });
 
-test('AS3 SETTINGS_NAV 的 3 组 10 页签与 SETTINGS_SECTIONS_SCHEMA / listSchemaTabs 严格 1:1', () => {
+test('AS3 独立工坊之外的 3 组设置页签与 Schema 严格 1:1', () => {
   assert.equal(SETTINGS_NAV.length, 3);
   const navTabs = SETTINGS_NAV.flatMap((g) => g.items.map((it) => it.tab));
-  assert.equal(navTabs.length, 10);
-  assert.equal(new Set(navTabs).size, 10, 'SETTINGS_NAV 存在重复页签');
+  assert.deepEqual(navTabs, ['interface', 'background', 'lyrics', 'playback', 'audio', 'selfhost', 'ai', 'performance', 'about']);
   assert.deepEqual(listSchemaTabs(), navTabs);
 
-  const nonAppearance = navTabs.filter((t) => t !== 'appearance');
-  assert.deepEqual(Object.keys(SETTINGS_SECTIONS_SCHEMA).sort(), [...nonAppearance].sort());
+  assert.deepEqual(Object.keys(SETTINGS_SECTIONS_SCHEMA).sort(), [...navTabs].sort());
 
   const allSchemaHtml = Object.values(SETTINGS_SECTIONS_SCHEMA)
     .flat()

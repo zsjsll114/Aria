@@ -98,19 +98,19 @@ def main():
         idle = probe(page)
         check("no_idle_autocenter", idle["zen"] is False, {"zen": idle["zen"]})
 
-        # —— 2. 真实鼠标点击进入（精简舞台顶栏下走「⋯」菜单 → 专注模式，进入后 #zenModeBtn 留在最右作唯一出口）——
+        # —— 2. 真实鼠标点击进入（单一底部控制面板入口 →「样式」页 → 专注模式，进入后 #zenModeBtn 留在最右作唯一出口）——
         if page.locator("#zenModeBtn").is_visible():
             page.locator("#zenModeBtn").click()
         else:
-            page.locator("#ariaStageMoreBtn").click()
-            page.locator('#ariaStageMoreMenu .aria-stage-menu-item[data-stage-target="zenModeBtn"]').click()
+            page.evaluate("Aria.stagePanel && Aria.stagePanel.open('style')")
+            page.locator('#ariaStagePanel [data-a4-act="toggle-zen"]').click()
         zen1 = probe(page)
         check("button_enters_zen", zen1["zen"] is True and zen1["btnPressed"] == "true", zen1)
         check("top_others_hidden_bar_contracted_btn_rightmost",
               zen1["normalTopBtn"] == "hidden" and zen1["zenBtn"] == "shown"
               and zen1["zenBtnPos"] != "fixed" and zen1["btnInBar"]
               and zen1["btnInsideViewport"]
-              and zen1["barWidth"] < idle["barWidth"] * 0.45
+              and zen1["barWidth"] < idle["barWidth"] * 0.6
               and abs(zen1["barRight"] - zen1["btnRight"]) <= 12
               and abs(zen1["barRight"] - idle["barRight"]) <= 4, zen1)
         check("info_text_hidden_cover_shown",

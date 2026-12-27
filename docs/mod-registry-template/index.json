@@ -1,0 +1,37 @@
+{
+  "format": "aria-compound-index",
+  "version": 1,
+  "updatedAt": "2026-12-26T12:41:45.269Z",
+  "mods": [
+    {
+      "id": "aria-original-ui",
+      "name": "Aria 原生外观 · 液态毛玻璃",
+      "version": "1.0.0",
+      "author": "Aria Official",
+      "description": "Aria 原始默认液态毛玻璃桌面壳与经典配色；启用此项将一键还原所有外观与布局覆盖，同时完整保留你开启的歌词视觉模组。",
+      "kind": "appearance",
+      "tier": "L2",
+      "tags": [
+        "原生",
+        "默认外观",
+        "一键还原",
+        "液态玻璃"
+      ],
+      "homepage": "https://github.com/zsjsll114/Aria",
+      "license": "MIT",
+      "nativeBaseline": true,
+      "previewFile": "preview.webp",
+      "previewGradient": "linear-gradient(135deg, #0c101b 0%, #1b2a4a 48%, #7093e6 100%)",
+      "permissions": [
+        "恢复 Aria 原生默认外观与窗口样式（保留歌词视觉器）"
+      ],
+      "origin": "official",
+      "channel": "release",
+      "path": "mods/official/aria-original-ui",
+      "digest": "sha256:7ef5ca8270ebbc20e1749dad2432c3daaac6b9267fd72c5cd4e075256abca1ef",
+      "signed": false,
+      "keyId": "",
+      "signedAt": ""
+    }
+  ]
+}

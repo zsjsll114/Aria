@@ -26,8 +26,10 @@ import {
     LIBRARY_TABS,
     PERSISTABLE_ROUTES,
     ROUTE_META,
+    STUDIO_TABS,
     routeForOverlay,
 } from '../core/workspaceRouter.js';
+import { commands, registerCommandHandlers } from '../core/playback/commands.js';
 import { fetchHotWords, fetchSuggestions, suggestSupported } from '../services/searchSuggest.js';
 import { prewarmAdjacentRoutes, prewarmRoute, scheduleIdleHubPrewarm } from '../services/hubPreloader.js';
 import { logCatch } from '../services/log.js';
@@ -59,13 +61,13 @@ const ICON_BACK = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" s
 const ICON_FWD = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>';
 const ICON_SEARCH = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7.5"/><line x1="20" y1="20" x2="16.5" y2="16.5"/></svg>';
 const ICON_CLOSE = '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>';
-const ICON_MORE = '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>';
 const ICON_PLAY = '<svg viewBox="0 0 32 28" width="22" height="20" fill="currentColor" aria-hidden="true"><path d="M10.345 23.287c.415 0 .763-.15 1.22-.407l12.742-7.404c.838-.481 1.178-.855 1.178-1.46 0-.599-.34-.972-1.178-1.462L11.565 5.158c-.457-.265-.805-.407-1.22-.407-.789 0-1.345.606-1.345 1.57V21.71c0 .971.556 1.577 1.345 1.577z" fill-rule="nonzero"/></svg>';
 const ICON_PAUSE = '<svg viewBox="0 0 32 28" width="22" height="20" fill="currentColor" aria-hidden="true"><path d="M13.293 22.772c.955 0 1.436-.481 1.436-1.436V6.677c0-.98-.481-1.427-1.436-1.427h-2.457c-.954 0-1.436.473-1.436 1.427v14.66c-.008.954.473 1.435 1.436 1.435h2.457zm7.87 0c.954 0 1.427-.481 1.427-1.436V6.677c0-.98-.473-1.427-1.428-1.427h-2.465c-.955 0-1.428.473-1.428 1.427v14.66c0 .954.473 1.435 1.428 1.435h2.465z" fill-rule="nonzero"/></svg>';
-const ICON_PREV = '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><rect x="5" y="5.2" width="2.1" height="13.6" rx="1"/><path d="M18.6 5.65c0-.88-.96-1.42-1.72-.97l-8.1 4.82a1.12 1.12 0 0 0 0 1.94l8.1 4.82c.76.45 1.72-.09 1.72-.97V5.65z"/></svg>';
-const ICON_NEXT = '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><rect x="16.9" y="5.2" width="2.1" height="13.6" rx="1"/><path d="M5.4 5.65c0-.88.96-1.42 1.72-.97l8.1 4.82a1.12 1.12 0 0 1 0 1.94l-8.1 4.82c-.76.45-1.72-.09-1.72-.97V5.65z"/></svg>';
-const ICON_VOL = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>';
-const ICON_VOL_MUTE = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg>';
+const ICON_PREV = '<svg viewBox="0 0 32 28" width="20" height="18" fill="currentColor" style="transform:scaleX(-1)" aria-hidden="true"><path d="M18.14 20.68c.365 0 .672-.107 1.038-.323l8.508-4.997c.623-.365.938-.814.938-1.37 0-.564-.307-.988-.938-1.361l-8.508-4.997c-.366-.216-.68-.324-1.046-.324-.73 0-1.337.556-1.337 1.569v4.773c-.108-.399-.406-.73-.904-1.021L7.382 7.632c-.357-.216-.672-.324-1.037-.324-.73 0-1.345.556-1.345 1.569v10.235c0 1.013.614 1.569 1.345 1.569.365 0 .68-.108 1.037-.324l8.509-4.997c.49-.29.796-.631.904-1.038v4.79c0 1.013.615 1.569 1.345 1.569z" fill-rule="nonzero"/></svg>';
+const ICON_NEXT = '<svg viewBox="0 0 32 28" width="20" height="18" fill="currentColor" aria-hidden="true"><path d="M18.14 20.68c.365 0 .672-.107 1.038-.323l8.508-4.997c.623-.365.938-.814.938-1.37 0-.564-.307-.988-.938-1.361l-8.508-4.997c-.366-.216-.68-.324-1.046-.324-.73 0-1.337.556-1.337 1.569v4.773c-.108-.399-.406-.73-.904-1.021L7.382 7.632c-.357-.216-.672-.324-1.037-.324-.73 0-1.345.556-1.345 1.569v10.235c0 1.013.614 1.569 1.345 1.569.365 0 .68-.108 1.037-.324l8.509-4.997c.49-.29.796-.631.904-1.038v4.79c0 1.013.615 1.569 1.345 1.569z" fill-rule="nonzero"/></svg>';
+const ICON_VOL = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5.5 6.5 9h-3a1 1 0 0 0-1 1v4a1 1 0 0 0 1 1h3l4.5 3.5c.65.51 1.6.05 1.6-.78V6.28c0-.83-.95-1.29-1.6-.78Z"/><path d="M16.1 8.85a4.6 4.6 0 0 1 0 6.3"/><path d="M18.95 6.2a8.2 8.2 0 0 1 0 11.6"/></svg>';
+const ICON_VOL_LOW = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5.5 6.5 9h-3a1 1 0 0 0-1 1v4a1 1 0 0 0 1 1h3l4.5 3.5c.65.51 1.6.05 1.6-.78V6.28c0-.83-.95-1.29-1.6-.78Z"/><path d="M16.1 8.85a4.6 4.6 0 0 1 0 6.3"/></svg>';
+const ICON_VOL_MUTE = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5.5 6.5 9h-3a1 1 0 0 0-1 1v4a1 1 0 0 0 1 1h3l4.5 3.5c.65.51 1.6.05 1.6-.78V6.28c0-.83-.95-1.29-1.6-.78Z"/><path d="M21 9.5l-5 5M16 9.5l5 5"/></svg>';
 const ICON_QUEUE = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="6" x2="19" y2="6"/><line x1="4" y1="12" x2="14" y2="12"/><line x1="4" y1="18" x2="12" y2="18"/><circle cx="18.2" cy="17.2" r="2.2"/><path d="M20.4 17.2V10.5l2.6.9"/></svg>';
 const ICON_SETTINGS = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>';
 const ICON_STAGE_EXPAND = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>';
@@ -73,6 +75,9 @@ const ICON_FAV_STAR = '<svg viewBox="0 0 24 24" width="16" height="16" fill="non
 const ICON_LYRIC_WAVE = '<svg viewBox="0 0 12 12" width="11" height="11" fill="currentColor" aria-hidden="true"><rect x="1.5" y="4" width="1.6" height="5" rx="0.8"/><rect x="5.2" y="2" width="1.6" height="8.5" rx="0.8"/><rect x="8.9" y="4.5" width="1.6" height="4.5" rx="0.8"/></svg>';
 
 const NAV_ICONS = Object.freeze({
+    home: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5"/><path d="M9.5 21v-6h5v6"/></svg>',
+    studio: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2a10 10 0 1 0 0 20 1.65 1.65 0 0 0 1.65-1.65c0-.44-.18-.84-.44-1.13a1.65 1.65 0 0 1 1.23-2.76h1.96A5.6 5.6 0 0 0 22 10.8C22 5.9 17.5 2 12 2Z"/></svg>',
+    localMusic: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><circle cx="12" cy="13.5" r="2"/></svg>',
     daily: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>',
     hotPlaylists: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7.5" height="7.5" rx="1.8"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.8"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.8"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.8"/></svg>',
     roaming: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="2.2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.48"/><path d="M7.76 16.24a6 6 0 0 1 0-8.48"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/><path d="M4.93 19.07a10 10 0 0 1 0-14.14"/></svg>',
@@ -87,7 +92,7 @@ const NAV_ICONS = Object.freeze({
 });
 
 const DEFAULT_COVER_SVG = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(
-    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 88 88"><defs><radialGradient id="g" cx="50%" cy="42%" r="65%"><stop offset="0%" stop-color="#223a33"/><stop offset="100%" stop-color="#11161f"/></radialGradient></defs><rect width="88" height="88" rx="16" fill="url(#g)"/><circle cx="44" cy="44" r="20" fill="none" stroke="rgba(104,199,159,0.28)" stroke-width="1.5"/><path d="M48 31v18.5a5.5 5.5 0 1 1-3-4.9V34.5l12-3v15a5.5 5.5 0 1 1-3-4.9V35l-6 1.5z" fill="#68C79F" opacity="0.88"/></svg>'
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 88 88"><rect width="88" height="88" fill="#808080" fill-opacity="0.12"/><circle cx="44" cy="44" r="26" fill="none" stroke="#808080" stroke-opacity="0.22" stroke-width="1.5"/><circle cx="44" cy="44" r="18" fill="none" stroke="#808080" stroke-opacity="0.16" stroke-width="1.2"/><circle cx="44" cy="44" r="6.5" fill="#808080" fill-opacity="0.26"/><circle cx="44" cy="44" r="2.2" fill="#ffffff" fill-opacity="0.65"/></svg>'
 );
 
 const SUPPRESS_OVERLAY_IDS = ['ariaOobeOverlay', 'welcomeOverlay', 'performanceDialog'];
@@ -119,10 +124,8 @@ function initWorkspaceHub() {
     let stageMenuOpen = false;
     let initialRouteRestored = false;
 
-    /* 标记固定骨架就绪：首帧停靠无弹窗闪跳、精简舞台右上角工具栏 */
-    document.body.classList.add('aria-ws-ready');
-    const slimPref = !(typeof window !== 'undefined' && window.appSettings && window.appSettings.interface && window.appSettings.interface.slimStageToolbar === false);
-    document.body.classList.toggle('aria-ws-slim-tb', slimPref);
+    /* 标记固定骨架就绪：首帧停靠无弹窗闪跳、舞台右上角固定仅留桌面歌词与切换样式 */
+    document.body.classList.add('aria-ws-ready', 'aria-ws-slim-tb');
 
     /* ==================== 1. 增强固定 48px 标题栏（← → + 唯一真搜索框） ==================== */
     const titlebar = byId('appTitlebar');
@@ -146,8 +149,9 @@ function initWorkspaceHub() {
             searchWrap.className = 'aria-tb-search aria-tb-nodrag';
             searchWrap.innerHTML = `
                 <span class="aria-tb-search-ico" aria-hidden="true">${ICON_SEARCH}</span>
-                <input type="text" class="aria-tb-search-input" id="ariaGlobalSearchInput" autocomplete="off" spellcheck="false" placeholder="${esc(tx('搜索歌曲、歌手…'))}" aria-label="${esc(tx('搜索'))}" />
+                <input type="text" class="aria-tb-search-input" id="ariaGlobalSearchInput" autocomplete="off" spellcheck="false" placeholder="${esc(tx('搜索歌曲、歌手、专辑或歌词…'))}" aria-label="${esc(tx('搜索'))}" />
                 <button type="button" class="aria-tb-search-clear" id="ariaGlobalSearchClear" hidden title="${esc(tx('清空'))}" aria-label="${esc(tx('清空'))}">${ICON_CLOSE}</button>
+                <button type="button" class="aria-tb-search-mic" id="ariaGlobalSearchMicBtn" title="${esc(tx('听歌识曲'))}" aria-label="${esc(tx('听歌识曲'))}">${NAV_ICONS.recognize}</button>
                 <span class="aria-ws-kbd aria-tb-search-kbd">Ctrl K</span>
             `;
             tbCenter.appendChild(searchWrap);
@@ -191,7 +195,8 @@ function initWorkspaceHub() {
                 <span class="aria-ws-rail-lbl" data-ws-zh="正在播放">${esc(tx('正在播放'))}</span>
             </button>
             ${renderRailGroup('发现', DISCOVER_TABS)}
-            ${renderRailGroup('曲库', LIBRARY_TABS)}
+            ${renderRailGroup('我的音乐', LIBRARY_TABS)}
+            ${renderRailGroup('视觉与扩展', STUDIO_TABS)}
         </div>
         <div class="aria-ws-rail-foot">
             <button type="button" class="aria-ws-rail-item aria-ws-rail-util" data-ws-route="settings" id="ariaWsRailSettingsBtn" data-tooltip="${esc(tx('设置'))}" title="${esc(tx('设置'))}">
@@ -224,7 +229,7 @@ function initWorkspaceHub() {
                         <span class="aria-ws-now-sep" aria-hidden="true"></span>
                         <span class="aria-ws-now-lyric-wrap">
                             <span class="aria-ws-now-lyric-ico" aria-hidden="true">${ICON_LYRIC_WAVE}</span>
-                            <span class="aria-ws-now-lyric" id="ariaWsNowLyric"></span>
+                            <span class="aria-ws-now-lyric-slot" id="ariaWsNowLyricSlot"><span class="aria-ws-now-lyric" id="ariaWsNowLyric"></span></span>
                         </span>
                     </div>
                 </div>
@@ -274,26 +279,11 @@ function initWorkspaceHub() {
     document.body.appendChild(stageMenu);
     document.body.appendChild(globalSearchDropEl);
 
-    /* ==================== 3. 舞台右上角精简为「切换样式 / 桌面歌词 / ⋯」 ==================== */
+    /* ==================== 3. 舞台右上角已收口为单一底部控制面板入口（移除冗余「⋯」） ==================== */
     function mountStageOverflowButton() {
-        const bar = document.querySelector('.top-action-buttons');
-        if (!bar || byId('ariaStageMoreBtn')) return;
-        const moreBtn = document.createElement('button');
-        moreBtn.type = 'button';
-        moreBtn.id = 'ariaStageMoreBtn';
-        moreBtn.className = 'icon-action-btn aria-stage-more-btn';
-        moreBtn.setAttribute('data-tooltip', tx('更多舞台控制'));
-        moreBtn.setAttribute('aria-label', tx('更多舞台控制'));
-        moreBtn.setAttribute('aria-haspopup', 'menu');
-        moreBtn.setAttribute('aria-expanded', 'false');
-        moreBtn.innerHTML = ICON_MORE;
-        bar.appendChild(moreBtn);
-
-        moreBtn.addEventListener('click', (e) => {
-            e.stopPropagation();
-            if (stageMenuOpen) closeStageMenu();
-            else openStageMenu();
-        });
+        const old = byId('ariaStageMoreBtn');
+        if (old) old.remove();
+        closeStageMenu();
     }
 
     /* 舞台右上角「⋯」菜单统一 15px 线性 SVG 图标表（统一 1.8 线宽，每个入口语义独立无重复图标） */
@@ -325,7 +315,6 @@ function initWorkspaceHub() {
         sleepTimerBtn: _mkMenuIco('<path d="M12.5 3.5a6.2 6.2 0 0 0 8 8A8.5 8.5 0 1 1 12.5 3.5Z"/>'),
         readabilityBtn: _mkMenuIco('<path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12s-3.5 6.5-9.5 6.5S2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="2.8"/>'),
         zenModeBtn: _mkMenuIco('<path d="M8 3.5H5.5a2 2 0 0 0-2 2V8"/><path d="M20.5 8V5.5a2 2 0 0 0-2-2H16"/><path d="M3.5 16v2.5a2 2 0 0 0 2 2H8"/><path d="M16 20.5h2.5a2 2 0 0 0 2-2V16"/>'),
-        'customize-toolbar': _mkMenuIco('<line x1="3.5" y1="6.5" x2="20.5" y2="6.5"/><line x1="3.5" y1="12" x2="20.5" y2="12"/><line x1="3.5" y1="17.5" x2="20.5" y2="17.5"/><circle cx="8.5" cy="6.5" r="1.8" fill="currentColor"/><circle cx="15.5" cy="12" r="1.8" fill="currentColor"/><circle cx="10.5" cy="17.5" r="1.8" fill="currentColor"/>'),
         'shortcut-guide': _mkMenuIco('<rect x="2.5" y="5.5" width="19" height="13" rx="2.5"/><line x1="6.5" y1="9.5" x2="6.51" y2="9.5"/><line x1="10" y1="9.5" x2="10.01" y2="9.5"/><line x1="14" y1="9.5" x2="14.01" y2="9.5"/><line x1="17.5" y1="9.5" x2="17.51" y2="9.5"/><line x1="8" y1="14.5" x2="16" y2="14.5"/>'),
         'sub-create': _mkMenuIco('<path d="M12 3.5 13.7 8.3 18.5 10l-4.8 1.7L12 16.5l-1.7-4.8L5.5 10l4.8-1.7Z"/><path d="M18.5 15.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7Z"/>'),
         'sub-tools': _mkMenuIco('<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.3-3.3a5.5 5.5 0 0 1-7.3 7.3l-6.6 6.6a2 2 0 0 1-2.8-2.8l6.6-6.6a5.5 5.5 0 0 1 7.3-7.3l-3.5 3.1Z"/>'),
@@ -534,15 +523,6 @@ function initWorkspaceHub() {
                 isAvailable: () => Boolean(window.Aria && Aria.diagnostics && typeof Aria.diagnostics.show === 'function'),
                 onClick: () => {
                     try { Aria.diagnostics && Aria.diagnostics.show(); } catch (e) { logCatch(TAG, e); }
-                },
-            },
-            {
-                key: 'customize-toolbar',
-                label: '自定义右上角栏',
-                onClick: () => {
-                    if (window.Aria && Aria.__toolbar && typeof Aria.__toolbar.openSettings === 'function') {
-                        Aria.__toolbar.openSettings();
-                    }
                 },
             },
             {
@@ -966,7 +946,7 @@ function initWorkspaceHub() {
     function findScrollableInOverlay(overlayId) {
         const root = byId(overlayId);
         if (!root) return null;
-        return root.querySelector('.search-results, .favorites-list, .playlists-body, .artist-body, .stats-body, .rank-content, .rank-list, .ls-results, .roam-body, .hp-body, .mm-body, .settings-body')
+        return root.querySelector('.a4-hub-scroll, .artist-list, .search-results, .favorites-list, .playlists-body, .artist-body, .stats-body, .rank-content, .rank-list, .ls-results, .roam-body, .hp-body, .mm-body, .settings-body')
             || root.querySelector('.search-modal, .artist-modal, .settings-panel');
     }
 
@@ -976,8 +956,16 @@ function initWorkspaceHub() {
         if (sc) router.saveScrollTop(sc.scrollTop || 0);
     }
 
-    const ROUTE_ORDER = ['stage', 'daily', 'hotPlaylists', 'roaming', 'rankings', 'mods', 'search', 'lyricSearch', 'recognize', 'playlists', 'favorites', 'recent', 'stats', 'settings'];
+    const ROUTE_ORDER = ['stage', 'home', 'localMusic', 'studio', 'daily', 'hotPlaylists', 'roaming', 'rankings', 'mods', 'search', 'lyricSearch', 'recognize', 'playlists', 'favorites', 'recent', 'stats', 'settings'];
     let lastRenderedRoute = 'stage';
+    // 搜索、榜单等页面会重建列表。原页面仍在时，后退/前进直接还原原来的 DOM。
+    const renderedEntries = new Map();
+    const detailRestorers = Aria.__wsDetailRestorers instanceof Map
+        ? Aria.__wsDetailRestorers
+        : (Aria.__wsDetailRestorers = new Map());
+    function pageKey(route, query, detailKey) {
+        return JSON.stringify([route, query || '', detailKey || '']);
+    }
 
     /* ★ 4 槽温热标签页 LRU：最近访问过的 Hub 浮层挂 data-ws-warm="1"，保持 LayoutObject 树
        不被 content-visibility:hidden 销毁，多标签往返切换 0ms 布局重建；回到舞台 5s 后冷却释放 */
@@ -1041,25 +1029,53 @@ function initWorkspaceHub() {
         return iTo > iFrom ? 'down' : 'up';
     }
 
+    let lastPageNavAt = 0;
+    /** @type {WeakMap<HTMLElement, number>} */
+    const pageEnterTimers = new WeakMap();
+
     /** @param {string} overlayId @param {string} dir @param {boolean} [forceReflow] */
     function replayPageEnter(overlayId, dir, forceReflow = false) {
         const root = byId(overlayId);
         if (!root) return;
         const pane = /** @type {HTMLElement|null} */ (root.querySelector(':scope > .search-modal, :scope > .artist-modal, :scope > .audio-recognize-modal, :scope > .settings-panel'));
         if (!pane) return;
+        const prevTimer = pageEnterTimers.get(pane);
+        if (prevTimer) {
+            clearTimeout(prevTimer);
+            pageEnterTimers.delete(pane);
+        }
+        const nowTs = (typeof performance !== 'undefined' && typeof performance.now === 'function') ? performance.now() : Date.now();
+        const isBurstNav = lastPageNavAt > 0 && (nowTs - lastPageNavAt) < 180;
+        lastPageNavAt = nowTs;
+        const isDrill = dir === 'fwd' || dir === 'back';
+        const effectiveDir = (!isDrill && isBurstNav) ? 'quick' : (dir || 'down');
+        pane.setAttribute('data-ws-in-dir', effectiveDir);
+        const clearAfter = () => {
+            const t = pageEnterTimers.get(pane);
+            if (t) {
+                clearTimeout(t);
+                pageEnterTimers.delete(pane);
+            }
+            pane.classList.remove('aria-ws-page-enter');
+        };
+        const armCleanup = () => {
+            pane.addEventListener('animationend', clearAfter, { once: true });
+            pageEnterTimers.set(pane, window.setTimeout(clearAfter, effectiveDir === 'quick' ? 280 : 440));
+        };
+        if (!forceReflow) {
+            /* 首次进场同步挂类：原地去雾淡显，动画结束即卸类释放模糊层 */
+            pane.classList.add('aria-ws-page-enter');
+            armCleanup();
+            return;
+        }
+        /* 同浮层内切换大页面（如 榜单 ↔ 每日推荐）移除后下一帧重播 */
         pane.classList.remove('aria-ws-page-enter');
-        pane.setAttribute('data-ws-in-dir', dir || 'down');
-        /* 零同步 offsetWidth 强排：同浮层内切子页用双 rAF 重启动画，首次进场单 rAF */
-        const commit = () => {
+        window.requestAnimationFrame(() => {
             if (root.classList.contains('visible')) {
                 pane.classList.add('aria-ws-page-enter');
+                armCleanup();
             }
-        };
-        if (forceReflow) {
-            window.requestAnimationFrame(() => window.requestAnimationFrame(commit));
-        } else {
-            window.requestAnimationFrame(commit);
-        }
+        });
     }
 
     /** @param {HTMLElement|null} pane */
@@ -1071,8 +1087,8 @@ function initWorkspaceHub() {
         });
     }
 
-    /** 关闭除 keepId 之外的所有工作区内容浮层（保留 160ms 退场交叉过渡） */
-    function closeOtherHubOverlays(keepId, outDir = 'down') {
+    /** 关闭除 keepId 之外的所有工作区内容浮层（保留对称退场交叉过渡，并复位进场类） */
+    function closeOtherHubOverlays(keepId, outDir = 'down', instantHubSwap = false) {
         for (const id of HUB_OVERLAY_IDS) {
             const el = byId(id);
             if (!el) continue;
@@ -1081,7 +1097,11 @@ function initWorkspaceHub() {
                 continue;
             }
             if (el.classList.contains('visible')) {
-                el.setAttribute('data-ws-out-dir', outDir);
+                /* Hub 同级大页面之间（含后退/前进切换不同侧栏页）旧页 0ms 即时退场，避免双层叠影透字 */
+                const resolvedOut = (keepId && (instantHubSwap || outDir === 'down' || outDir === 'up')) ? 'instant' : outDir;
+                el.setAttribute('data-ws-out-dir', resolvedOut);
+                const pane = el.querySelector(':scope > .search-modal, :scope > .artist-modal, :scope > .audio-recognize-modal, :scope > .settings-panel');
+                if (pane) pane.classList.remove('aria-ws-page-enter');
                 if (id === 'audioRecognizeOverlay') {
                     byId('audioRecognizeCloseBtn')?.click();
                 } else {
@@ -1094,19 +1114,26 @@ function initWorkspaceHub() {
         }
     }
 
+    let prewarmAfterNavTimer = 0;
+
     /** 根据路由打开对应的既有业务浮层 */
     function triggerRouteOverlay(route, opts = {}) {
+        if (prewarmAfterNavTimer) {
+            clearTimeout(prewarmAfterNavTimer);
+            prewarmAfterNavTimer = 0;
+        }
         const prevRoute = lastRenderedRoute;
         const dir = opts.dir || resolveNavDirection(prevRoute, route);
         lastRenderedRoute = route || 'stage';
         if (!route || route === 'stage') {
+            document.body.classList.remove('aria-hub-subpage');
             applyingRoute = true;
             try {
                 closeOtherHubOverlays(null, dir);
                 lastScrollTargetOverlayId = null;
                 scheduleCoolWarmOverlays();
             } finally {
-                setTimeout(() => { applyingRoute = false; }, 60);
+                queueMicrotask(() => { applyingRoute = false; });
             }
             return;
         }
@@ -1117,10 +1144,51 @@ function initWorkspaceHub() {
         markOverlayWarm(meta.overlayId);
         const wasAlreadyVisible = isOverlayVisible(meta.overlayId);
         const sameOverlaySwap = wasAlreadyVisible && prevRoute !== route;
+        /* 同步切换 subpage 状态，避免面包屑/容器在 .visible 之后晚一帧才跳位 */
+        document.body.classList.toggle('aria-hub-subpage', Boolean(meta.isSubpage));
         applyingRoute = true;
         try {
-            closeOtherHubOverlays(meta.overlayId, dir);
-            switch (route) {
+            const isSubpageSwap = Boolean(meta.isSubpage || prevMeta?.isSubpage);
+            closeOtherHubOverlays(meta.overlayId, dir, !isSubpageSwap);
+            const detailKey = typeof opts.detailKey === 'string' ? opts.detailKey : '';
+            const detailData = opts.detailData !== undefined ? opts.detailData : null;
+            const key = pageKey(route, opts.query, detailKey);
+            const restorer = detailRestorers.get(route);
+            const reuse = opts.history && renderedEntries.get(meta.overlayId) === key
+                && ['search', 'playlists', 'rankings', 'daily', 'hotPlaylists', 'artist'].includes(route);
+            if (reuse) {
+                byId(meta.overlayId)?.classList.add('visible');
+            } else if (restorer && (opts.history || detailKey || detailData !== null)) {
+                byId(meta.overlayId)?.classList.add('visible');
+                restorer({
+                    route,
+                    detailKey,
+                    detailData,
+                    subTitle: opts.subTitle || '',
+                    fromHistory: Boolean(opts.history),
+                });
+            } else switch (route) {
+                case 'home':
+                    if (Aria.homeWorkspace && typeof Aria.homeWorkspace.open === 'function') {
+                        Aria.homeWorkspace.open();
+                    } else {
+                        byId('ariaHomeOverlay')?.classList.add('visible');
+                    }
+                    break;
+                case 'studio':
+                    if (Aria.visualStudio && typeof Aria.visualStudio.open === 'function') {
+                        Aria.visualStudio.open(opts.subTitle || '');
+                    } else {
+                        byId('ariaStudioOverlay')?.classList.add('visible');
+                    }
+                    break;
+                case 'localMusic':
+                    if (Aria.localLibrary && typeof Aria.localLibrary.open === 'function') {
+                        Aria.localLibrary.open();
+                    } else {
+                        byId('ariaLibraryOverlay')?.classList.add('visible');
+                    }
+                    break;
                 case 'daily':
                     byId('openDailyBtn')?.click();
                     break;
@@ -1195,42 +1263,104 @@ function initWorkspaceHub() {
                 default:
                     break;
             }
+            renderedEntries.set(meta.overlayId, key);
             if (!wasAlreadyVisible || sameOverlaySwap) {
                 replayPageEnter(meta.overlayId, dir, sameOverlaySwap);
             }
-            requestAnimationFrame(() => syncSegmentedHostsInOverlay(meta.overlayId, { animate: false }));
+            requestAnimationFrame(() => {
+                mountSegmentedTabController(meta.overlayId);
+                syncSegmentedHostsInOverlay(meta.overlayId, { animate: false });
+            });
             lastScrollTargetOverlayId = meta.overlayId;
-            if (typeof opts.scrollTop === 'number' && opts.scrollTop > 0) {
+            if (opts.history && typeof opts.scrollTop === 'number') {
                 const targetTop = opts.scrollTop;
+                const scNow = findScrollableInOverlay(meta.overlayId);
+                if (scNow) scNow.scrollTop = targetTop;
                 requestAnimationFrame(() => {
+                    if (router.snapshot().route !== route) return;
                     const sc = findScrollableInOverlay(meta.overlayId);
-                    if (sc) sc.scrollTop = targetTop;
+                    if (sc && Math.abs(sc.scrollTop - targetTop) > 1) sc.scrollTop = targetTop;
                 });
             }
-            prewarmAdjacentRoutes(route);
+            /* 等 220ms 进场过渡落稳后再预热邻近路由，避免第 0 帧主线程抢占造成卡顿 */
+            prewarmAfterNavTimer = window.setTimeout(() => {
+                prewarmAfterNavTimer = 0;
+                if (router.snapshot().route === route) prewarmAdjacentRoutes(route);
+            }, 320);
         } catch (e) {
             logCatch(TAG, e);
         } finally {
-            setTimeout(() => { applyingRoute = false; }, 60);
+            queueMicrotask(() => { applyingRoute = false; });
         }
     }
 
-    function applyHistorySnap(snap, dirOverride) {
+    function applyHistorySnap(snap, dirOverride, history = false) {
         if (!snap.inHub || !snap.route) {
             triggerRouteOverlay('stage', { dir: dirOverride });
             return;
         }
         triggerRouteOverlay(snap.route, {
+            history,
+            subTitle: snap.current?.subTitle || '',
             query: snap.current ? snap.current.query : '',
+            detailKey: snap.current?.detailKey || '',
+            detailData: snap.current?.detailData ?? null,
             scrollTop: snap.current ? snap.current.scrollTop : 0,
             dir: dirOverride,
         });
+    }
+
+    function pushDetail(route, opts = {}) {
+        if (applyingRoute) return false;
+        const snap = router.snapshot();
+        if (snap.route !== route) return false;
+        const detailKey = typeof opts.detailKey === 'string' ? opts.detailKey : '';
+        if ((snap.current?.detailKey || '') === detailKey) {
+            if (opts.detailData !== undefined || opts.subTitle !== undefined) {
+                router.updateCurrent({
+                    detailData: opts.detailData,
+                    subTitle: opts.subTitle,
+                });
+            }
+            return false;
+        }
+        captureCurrentScroll();
+        const meta = ROUTE_META[route];
+        router.navigate(route, {
+            detailKey,
+            detailData: opts.detailData !== undefined ? opts.detailData : null,
+            subTitle: opts.subTitle || '',
+            replace: Boolean(opts.replace),
+        });
+        if (meta && meta.overlayId) {
+            renderedEntries.set(meta.overlayId, pageKey(route, '', detailKey));
+            lastScrollTargetOverlayId = meta.overlayId;
+        }
+        return true;
+    }
+
+    function popDetail(route) {
+        if (applyingRoute) return false;
+        const snap = router.snapshot();
+        if (snap.route !== route || !snap.current?.detailKey || !snap.canGoBack) return false;
+        captureCurrentScroll();
+        applyHistorySnap(router.back(), 'back', true);
+        return true;
+    }
+
+    function setDetailData(route, detailData, subTitle) {
+        const snap = router.snapshot();
+        if (snap.route !== route) return;
+        router.updateCurrent({ detailData, subTitle });
     }
 
     function navigateTo(route, opts = {}) {
         initialRouteRestored = true;
         closeSearchDrop();
         closeStageMenu();
+        if (route !== 'stage' && commands.panels.state()?.open) {
+            commands.panels.close();
+        }
         byId('eqPanel')?.classList.remove('visible');
         captureCurrentScroll();
         const snap = route === 'stage'
@@ -1240,23 +1370,54 @@ function initWorkspaceHub() {
         return snap;
     }
 
+    function leaveDetail(route) {
+        if (route === 'studio') return Boolean(Aria.visualStudio?.backToList?.());
+        if (route === 'playlists' && Aria.__playlistBackToRoute === 'home') {
+            Aria.__playlistBackToRoute = '';
+            return false;
+        }
+        const selector = {
+            localMusic: '[data-lib-act="back-drill"]',
+            playlists: '#playlistBackBtn.visible',
+            rankings: '#rankNav:not([hidden]) #rankBackBtn',
+            hotPlaylists: '#hpBackGridBtn',
+            artist: '#artistAlbumBackBtn',
+        }[route];
+        const action = selector && document.querySelector(selector);
+        if (!action || action.disabled || !action.getClientRects().length) return false;
+        action.click();
+        return true;
+    }
+
     function goBack() {
-        if (!router.snapshot().canGoBack) return;
+        const current = router.snapshot();
         closeSearchDrop();
         closeStageMenu();
+        if (commands.panels.state()?.open) {
+            commands.panels.close();
+            return;
+        }
+        /* 子详情已入栈时直接退历史栈，保留前进分支；仅对未入栈的兜底状态走 leaveDetail */
+        if (!current.current?.detailKey && leaveDetail(current.route)) return;
+        if (!current.canGoBack) {
+            if (current.current?.detailKey && leaveDetail(current.route)) return;
+            if (current.inHub) navigateTo('stage');
+            return;
+        }
         captureCurrentScroll();
-        const wasSub = Boolean(router.snapshot().route && ROUTE_META[router.snapshot().route]?.isSubpage);
-        const snap = router.back();
-        applyHistorySnap(snap, wasSub ? 'back' : undefined);
+        applyHistorySnap(router.back(), 'back', true);
     }
 
     function goForward() {
         if (!router.snapshot().canGoForward) return;
         closeSearchDrop();
         closeStageMenu();
+        if (commands.panels.state()?.open) {
+            commands.panels.close();
+        }
         captureCurrentScroll();
         const snap = router.forward();
-        applyHistorySnap(snap);
+        applyHistorySnap(snap, 'fwd', true);
     }
 
     /* ==================== 7. 顶栏唯一全局搜索框（历史 / 热门 / 联想下拉） ==================== */
@@ -1687,6 +1848,14 @@ function initWorkspaceHub() {
     let railIndLastH = -1;
     let railIndLastVis = false;
     let railIndRafId = 0;
+    /** @type {WeakMap<HTMLElement, { y: number, h: number }>} */
+    let railItemMetrics = new WeakMap();
+    let railMetricsKey = '';
+
+    function invalidateRailMetrics() {
+        railMetricsKey = '';
+        railItemMetrics = new WeakMap();
+    }
 
     function _applyRailIndicatorNow(animateOpt) {
         const scrollEl = byId('ariaWsRailScroll');
@@ -1709,11 +1878,30 @@ function initWorkspaceHub() {
             }
             return;
         }
-        const sr = scrollEl.getBoundingClientRect();
-        const br = activeBtn.getBoundingClientRect();
-        if (br.height <= 0) return;
-        const y = Math.round(br.top - sr.top + scrollEl.scrollTop);
-        const h = Math.round(br.height);
+        const curKey = `${window.innerWidth}x${window.innerHeight}:${scrollEl.childElementCount}:${document.documentElement.getAttribute('data-aria-mod-id') || ''}`;
+        if (curKey !== railMetricsKey) {
+            railMetricsKey = curKey;
+            railItemMetrics = new WeakMap();
+        }
+        let cached = railItemMetrics.get(activeBtn);
+        if (!cached) {
+            /* 一次批量测完所有导轨项几何，后续切任意侧栏页 100% 命中缓存（零 getBoundingClientRect） */
+            const sr = scrollEl.getBoundingClientRect();
+            const st = scrollEl.scrollTop;
+            const allBtns = scrollEl.querySelectorAll('.aria-ws-rail-item[data-ws-route]');
+            for (const btn of allBtns) {
+                const r = btn.getBoundingClientRect();
+                if (r.height > 0) {
+                    railItemMetrics.set(/** @type {HTMLElement} */ (btn), {
+                        y: Math.round(r.top - sr.top + st),
+                        h: Math.round(r.height),
+                    });
+                }
+            }
+            cached = railItemMetrics.get(activeBtn);
+            if (!cached) return;
+        }
+        const { y, h } = cached;
         if (railIndLastVis && railIndLastY === y && railIndLastH === h) return;
         railIndLastY = y;
         railIndLastH = h;
@@ -1746,23 +1934,83 @@ function initWorkspaceHub() {
         });
     }
 
+    /* 音源切换页（榜单/日推/歌单广场/搜索）自带封面水墨点阵过渡，不再整页淡出为白屏 */
     const SEG_SPECS = [
-        { hostSel: '#rankingsOverlay .rank-source-toggle', paneId: 'rankList' },
-        { hostSel: '#hotPlaylistsOverlay .hp-source-toggle', paneId: 'hpBody' },
+        { hostSel: '#rankingsOverlay .rank-source-toggle', paneId: '' },
+        { hostSel: '#hotPlaylistsOverlay .hp-source-toggle', paneId: '' },
         { hostSel: '#modMarketplaceOverlay .mm-tab-toggle', paneId: 'mmBody' },
-        { hostSel: '#searchOverlay .source-toggle', paneId: 'searchResults' },
+        { hostSel: '#ariaStudioOverlay .a4-studio-seg', paneId: '' },
+        { hostSel: '#searchOverlay .source-toggle', paneId: '' },
         { hostSel: '#audioRecognizeOverlay .source-toggle', paneId: '' },
         { hostSel: '#artistOverlay .artist-tabs', paneId: 'artistList' },
     ];
     /** @type {WeakMap<Element, { left: number, top: number, width: number, height: number }>} */
     const segThumbCache = new WeakMap();
+    // 日推切源时卡片也在换图。只在布局完成后记录按钮几何，避免滑块每次激活
+    // 都在 rAF 里强制提交刚写入的整张列表。换字体、缩放、按钮增删均会重测。
+    const rankTabRects = new WeakMap();
+    function observeRankTabSizes(host) {
+        if (typeof ResizeObserver !== 'function') return;
+        const observer = new ResizeObserver(() => {
+            for (const btn of host.querySelectorAll('.source-btn')) {
+                if (btn.offsetWidth > 0) {
+                    rankTabRects.set(btn, {
+                        left: btn.offsetLeft, top: btn.offsetTop,
+                        width: btn.offsetWidth, height: btn.offsetHeight,
+                    });
+                } else rankTabRects.delete(btn);
+            }
+            syncSegmentedHost(host, { animate: false, forceLayout: true });
+        });
+        const watch = () => {
+            observer.disconnect();
+            observer.observe(host);
+            for (const btn of host.querySelectorAll('.source-btn')) {
+                rankTabRects.delete(btn);
+                observer.observe(btn);
+            }
+        };
+        watch();
+        new MutationObserver(watch).observe(host, { childList: true });
+    }
 
-    /** @param {HTMLElement} host @param {{ animate?: boolean, paneId?: string }} [opts] */
+    /** @param {HTMLElement} host @param {{ animate?: boolean, paneId?: string, forceLayout?: boolean }} [opts] */
     function syncSegmentedHost(host, opts = {}) {
         if (!host) return;
         const activeBtn = /** @type {HTMLElement|null} */ (host.querySelector('.source-btn.active, .artist-tab.active'));
         let thumb = /** @type {HTMLElement|null} */ (host.querySelector(':scope > .aria-seg-thumb'));
         let newlyMounted = false;
+        if (!activeBtn) {
+            if (thumb) thumb.classList.remove('is-visible');
+            return;
+        }
+        const prevRect = segThumbCache.get(host);
+        const tabKey = activeBtn.getAttribute('data-rsrc')
+            || activeBtn.getAttribute('data-daily')
+            || activeBtn.getAttribute('data-hpsrc')
+            || activeBtn.getAttribute('data-st-tab')
+            || activeBtn.getAttribute('data-source')
+            || activeBtn.getAttribute('data-atab')
+            || (activeBtn.textContent || '').trim();
+        const keyChanged = Boolean(host.dataset.wsSegKey && tabKey && host.dataset.wsSegKey !== tabKey);
+        if (thumb && !keyChanged && !opts.forceLayout && prevRect && thumb.classList.contains('is-visible')
+            && host.dataset.wsSegKey === tabKey) {
+            /* 零布局快路径：键与可见态均未变，直接跳过 offsetWidth/offsetLeft 读取 */
+            return;
+        }
+        /* 先完成全部布局读取再插入 thumb 节点，彻底避免 Write-then-Read 强制同步重排 */
+        const measured = !opts.forceLayout && rankTabRects.get(activeBtn);
+        const btnW = measured ? measured.width : activeBtn.offsetWidth;
+        if (btnW <= 0) {
+            if (thumb) thumb.classList.remove('is-visible');
+            return;
+        }
+        const nextRect = measured || {
+            left: activeBtn.offsetLeft,
+            top: activeBtn.offsetTop,
+            width: btnW,
+            height: activeBtn.offsetHeight,
+        };
         if (!thumb) {
             thumb = document.createElement('span');
             thumb.className = 'aria-seg-thumb';
@@ -1770,24 +2018,6 @@ function initWorkspaceHub() {
             host.insertBefore(thumb, host.firstChild);
             newlyMounted = true;
         }
-        if (!activeBtn || activeBtn.offsetWidth <= 0) {
-            thumb.classList.remove('is-visible');
-            return;
-        }
-        const nextRect = {
-            left: activeBtn.offsetLeft,
-            top: activeBtn.offsetTop,
-            width: activeBtn.offsetWidth,
-            height: activeBtn.offsetHeight,
-        };
-        const prevRect = segThumbCache.get(host);
-        const tabKey = activeBtn.getAttribute('data-rsrc')
-            || activeBtn.getAttribute('data-daily')
-            || activeBtn.getAttribute('data-hpsrc')
-            || activeBtn.getAttribute('data-source')
-            || activeBtn.getAttribute('data-atab')
-            || (activeBtn.textContent || '').trim();
-        const keyChanged = Boolean(host.dataset.wsSegKey && tabKey && host.dataset.wsSegKey !== tabKey);
         host.dataset.wsSegKey = tabKey;
 
         if (!newlyMounted && !keyChanged && prevRect && thumb.classList.contains('is-visible')
@@ -1801,27 +2031,48 @@ function initWorkspaceHub() {
             thumb.style.height = `${r.height}px`;
             thumb.style.transform = `translate3d(${r.left}px, ${r.top}px, 0)`;
         };
+        /* 纯 GPU 合成器 FLIP（transform translate3d + scaleX/scaleY），彻底消灭 width/height 逐帧布局与 1599×791 重绘 */
+        const animateThumbFlip = (fromR, toR) => {
+            if (!fromR || !toR || toR.width <= 0 || toR.height <= 0) {
+                commitThumb(toR);
+                return;
+            }
+            const sx = fromR.width / toR.width;
+            const sy = fromR.height / toR.height;
+            const dx = fromR.left - toR.left;
+            const dy = fromR.top - toR.top;
+            thumb.classList.add('is-no-anim');
+            commitThumb(toR);
+            if (thumb._segFlipAnim) {
+                try { thumb._segFlipAnim.cancel(); } catch { /* ignore */ }
+                thumb._segFlipAnim = null;
+            }
+            if (typeof thumb.animate === 'function' && (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5 || Math.abs(sx - 1) > 0.005 || Math.abs(sy - 1) > 0.005)) {
+                thumb.style.transformOrigin = 'top left';
+                const anim = thumb.animate(
+                    [
+                        { transform: `translate3d(${toR.left + dx}px, ${toR.top + dy}px, 0) scale(${sx}, ${sy})` },
+                        { transform: `translate3d(${toR.left}px, ${toR.top}px, 0) scale(1, 1)` },
+                    ],
+                    { duration: 280, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+                );
+                thumb._segFlipAnim = anim;
+                anim.onfinish = () => { if (thumb._segFlipAnim === anim) thumb._segFlipAnim = null; };
+            }
+            window.requestAnimationFrame(() => thumb.classList.remove('is-no-anim'));
+        };
 
         const animate = opts.animate !== false && Boolean(prevRect);
-        if (animate && newlyMounted && prevRect) {
-            thumb.classList.add('is-no-anim');
-            commitThumb(prevRect);
+        if (animate && prevRect) {
             host.classList.add('aria-seg-ready');
             thumb.classList.add('is-visible');
-            window.requestAnimationFrame(() => {
-                thumb.classList.remove('is-no-anim');
-                commitThumb(nextRect);
-            });
-        } else if (!animate || !prevRect) {
+            animateThumbFlip(prevRect, nextRect);
+        } else {
             thumb.classList.add('is-no-anim');
             commitThumb(nextRect);
             host.classList.add('aria-seg-ready');
             thumb.classList.add('is-visible');
             window.requestAnimationFrame(() => thumb.classList.remove('is-no-anim'));
-        } else {
-            host.classList.add('aria-seg-ready');
-            commitThumb(nextRect);
-            thumb.classList.add('is-visible');
         }
         segThumbCache.set(host, nextRect);
         if (keyChanged && opts.paneId) {
@@ -1829,31 +2080,34 @@ function initWorkspaceHub() {
         }
     }
 
-    /** @param {string} overlayId @param {{ animate?: boolean }} [opts] */
+    /** @param {string} overlayId @param {{ animate?: boolean, forceLayout?: boolean }} [opts] */
     function syncSegmentedHostsInOverlay(overlayId, opts = {}) {
         const prefix = overlayId ? `#${overlayId} ` : '';
         for (const spec of SEG_SPECS) {
             if (prefix && !spec.hostSel.startsWith(prefix)) continue;
             const host = /** @type {HTMLElement|null} */ (document.querySelector(spec.hostSel));
-            if (host) syncSegmentedHost(host, { animate: opts.animate, paneId: spec.paneId });
+            if (host) syncSegmentedHost(host, { animate: opts.animate, paneId: spec.paneId, forceLayout: opts.forceLayout });
         }
     }
 
-    /** @param {{ animate?: boolean }} [opts] */
+    /** @param {{ animate?: boolean, forceLayout?: boolean }} [opts] */
     function syncAllSegmentedHosts(opts = {}) {
         for (const spec of SEG_SPECS) {
             const host = /** @type {HTMLElement|null} */ (document.querySelector(spec.hostSel));
-            if (host) syncSegmentedHost(host, { animate: opts.animate, paneId: spec.paneId });
+            if (host) syncSegmentedHost(host, { animate: opts.animate, paneId: spec.paneId, forceLayout: opts.forceLayout });
         }
     }
 
-    function mountSegmentedTabController() {
+    function mountSegmentedTabController(overlayId = '') {
+        const prefix = overlayId ? `#${overlayId} ` : '';
         for (const spec of SEG_SPECS) {
+            if (prefix && !spec.hostSel.startsWith(prefix)) continue;
             const host = /** @type {HTMLElement|null} */ (document.querySelector(spec.hostSel));
             if (!host || host.dataset.wsSegObserved) continue;
             host.dataset.wsSegObserved = '1';
             syncSegmentedHost(host, { animate: false });
             try {
+                if (host.id === 'rankTabs') observeRankTabSizes(host);
                 const segObs = new MutationObserver((muts) => {
                     const realChange = muts.some((m) => {
                         if (m.type === 'attributes') {
@@ -1878,7 +2132,7 @@ function initWorkspaceHub() {
         /* 更新顶栏 ← → 按钮可用态 */
         const backBtn = /** @type {HTMLButtonElement|null} */ (byId('ariaTbBackBtn'));
         const fwdBtn = /** @type {HTMLButtonElement|null} */ (byId('ariaTbFwdBtn'));
-        if (backBtn) backBtn.disabled = !snap.canGoBack;
+        if (backBtn) backBtn.disabled = !(snap.canGoBack || snap.inHub);
         if (fwdBtn) fwdBtn.disabled = !snap.canGoForward;
 
         /* 同步左侧常驻导航导轨选中态（永远与当前页面一一对应） */
@@ -1904,7 +2158,7 @@ function initWorkspaceHub() {
         const isSub = Boolean(snap.inHub && curMeta && curMeta.isSubpage);
         document.body.classList.toggle('aria-hub-subpage', isSub);
         if (!isSub) {
-            left.innerHTML = '';
+            if (left.firstChild) left.replaceChildren();
             return;
         }
         const backLbl = snap.prev ? tx(snap.prev.label) : tx('发现');
@@ -1924,10 +2178,679 @@ function initWorkspaceHub() {
         byId('ariaWsSubBackBtn')?.addEventListener('click', () => goBack());
     }
 
+    // 切页 Container Transform：整个底栏圆角收缩/展开，封面、标题、播放按钮与进度条同步相呼应变形
+    let _morphLayer = null;
+    /** @type {Animation[]} */
+    let _morphAnims = [];
+    let _morphCleanupTimer = 0;
+
+    function cancelBarMorph() {
+        if (_morphCleanupTimer) {
+            clearTimeout(_morphCleanupTimer);
+            _morphCleanupTimer = 0;
+        }
+        for (const a of _morphAnims) {
+            try { a.cancel(); } catch (e) { logCatch(TAG, e); }
+        }
+        _morphAnims = [];
+        if (_morphLayer) {
+            _morphLayer.remove();
+            _morphLayer = null;
+        }
+        document.body.classList.remove('aria-bar-morphing', 'aria-bar-morph-card', 'aria-bar-morph-snap', 'aria-bar-extras-in');
+    }
+
+    function shouldRunBarMorph() {
+        try {
+            if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
+        } catch (e) { logCatch(TAG, e); }
+        const html = document.documentElement;
+        const body = document.body;
+        if (html && html.classList.contains('is-software-renderer')) return false;
+        if (body && (body.classList.contains('perf-low') || body.classList.contains('perf-minimal'))) return false;
+        return true;
+    }
+
+    function rectOf(el) {
+        if (!el || !el.isConnected) return null;
+        const r = el.getBoundingClientRect();
+        if (r.width < 4 || r.height < 4) return null;
+        /* 严格校验元素在当前可视窗口内，杜绝过渡期/隐藏态异常坐标把变形元素甩出窗口 */
+        const vw = window.innerWidth || 1200;
+        const vh = window.innerHeight || 800;
+        if (r.right < -24 || r.left > vw + 24 || r.bottom < -24 || r.top > vh + 24) return null;
+        return r;
+    }
+
+    function getCoverBoxTarget(coverEl) {
+        if (!coverEl) return null;
+        const rect = rectOf(coverEl);
+        if (!rect) return null;
+        const cs = window.getComputedStyle(coverEl);
+        const area = coverEl.closest?.('.cover-area');
+        const areaCs = area ? window.getComputedStyle(area) : null;
+        const shadow = (areaCs && areaCs.boxShadow && areaCs.boxShadow !== 'none')
+            ? areaCs.boxShadow
+            : (cs.boxShadow || 'none');
+        const filter = (areaCs && areaCs.filter && areaCs.filter !== 'none')
+            ? areaCs.filter
+            : (cs.filter && cs.filter !== 'none' ? cs.filter : 'none');
+        const radius = (cs.borderRadius && cs.borderRadius !== '0px')
+            ? cs.borderRadius
+            : ((areaCs && areaCs.borderRadius) || '0px');
+        return { el: coverEl, rect, cs, shadow, filter, radius };
+    }
+
+    function captureStageTargets() {
+        const pc = document.querySelector('.player-container:not(.preview-player)');
+        if (!pc) return null;
+        /* 非封面歌词/视觉模式：目标容器为舞台悬浮播控条 #bottomControlBar */
+        const bar = byId('bottomControlBar');
+        if (bar && !pc.classList.contains('view-cover')) {
+            const bs = window.getComputedStyle(bar);
+            const barRect = bs.display !== 'none' ? rectOf(bar) : null;
+            if (barRect) {
+                const collapsed = bar.classList.contains('is-collapsed');
+                const coverEl = collapsed ? null : byId('bottomSongCover');
+                const metaEl = collapsed ? null : bar.querySelector('.bottom-song-info');
+                const prevEl = collapsed ? null : byId('bottomPrevBtn');
+                const playEl = collapsed ? null : byId('bottomPlayBtn');
+                const nextEl = collapsed ? null : byId('bottomNextBtn');
+                const progEl = byId('bottomProgressTrack');
+                const curTimeEl = collapsed ? null : byId('bottomCurrentTime');
+                const durTimeEl = collapsed ? null : byId('bottomTotalTime');
+                return {
+                    kind: 'bar',
+                    shell: { el: bar, rect: barRect, cs: bs },
+                    panel: null,
+                    cover: coverEl ? getCoverBoxTarget(coverEl) : null,
+                    meta: metaEl ? { el: metaEl, rect: rectOf(metaEl), cs: window.getComputedStyle(metaEl) } : null,
+                    prev: prevEl ? { el: prevEl, rect: rectOf(prevEl), cs: window.getComputedStyle(prevEl) } : null,
+                    play: playEl ? { el: playEl, rect: rectOf(playEl), cs: window.getComputedStyle(playEl) } : null,
+                    next: nextEl ? { el: nextEl, rect: rectOf(nextEl), cs: window.getComputedStyle(nextEl) } : null,
+                    prog: progEl ? { el: progEl, rect: rectOf(progEl), cs: window.getComputedStyle(progEl) } : null,
+                    curTime: curTimeEl ? { el: curTimeEl, rect: rectOf(curTimeEl), cs: window.getComputedStyle(curTimeEl) } : null,
+                    durTime: durTimeEl ? { el: durTimeEl, rect: rectOf(durTimeEl), cs: window.getComputedStyle(durTimeEl) } : null,
+                };
+            }
+        }
+        /* 默认封面模式：目标容器为舞台主播控卡 .player-controls-wrapper */
+        if (pc.classList.contains('view-cover')) {
+            const card = pc.querySelector('.player-controls-wrapper');
+            const c1 = byId('songCover');
+            const c2 = byId('songCover2');
+            const hasRealSrc = (img) => {
+                if (!img) return false;
+                const s = img.currentSrc || img.getAttribute('src') || '';
+                return Boolean(s && !s.startsWith('data:image/svg'));
+            };
+            const op1 = c1 ? parseFloat(window.getComputedStyle(c1).opacity || '0') : 0;
+            const op2 = c2 ? parseFloat(window.getComputedStyle(c2).opacity || '0') : 0;
+            const coverEl = (c2 && hasRealSrc(c2) && op2 > 0.05 && op2 >= op1) ? c2
+                : (c1 && hasRealSrc(c1) && op1 > 0.05) ? c1
+                : (c2 && hasRealSrc(c2)) ? c2
+                : (c1 && hasRealSrc(c1)) ? c1
+                : (c2 || c1);
+            const metaEl = pc.querySelector('.song-info-container');
+            const panelEl = card ? card.querySelector('.controls-area') : null;
+            const prevEl = byId('prevBtn');
+            const playEl = byId('playBtn');
+            const nextEl = byId('nextBtn');
+            const progEl = byId('progressTrack');
+            const curTimeEl = byId('currentTime');
+            const durTimeEl = byId('totalTime');
+            const shellRect = rectOf(card) || rectOf(coverEl);
+            if (shellRect) {
+                const shellEl = card || coverEl;
+                const panelRect = panelEl ? rectOf(panelEl) : null;
+                return {
+                    kind: 'card',
+                    shell: { el: shellEl, rect: shellRect, cs: window.getComputedStyle(shellEl) },
+                    panel: (panelEl && panelRect) ? { el: panelEl, rect: panelRect, cs: window.getComputedStyle(panelEl) } : null,
+                    cover: coverEl ? getCoverBoxTarget(coverEl) : null,
+                    meta: metaEl ? { el: metaEl, rect: rectOf(metaEl), cs: window.getComputedStyle(metaEl) } : null,
+                    prev: prevEl ? { el: prevEl, rect: rectOf(prevEl), cs: window.getComputedStyle(prevEl) } : null,
+                    play: playEl ? { el: playEl, rect: rectOf(playEl), cs: window.getComputedStyle(playEl) } : null,
+                    next: nextEl ? { el: nextEl, rect: rectOf(nextEl), cs: window.getComputedStyle(nextEl) } : null,
+                    prog: progEl ? { el: progEl, rect: rectOf(progEl), cs: window.getComputedStyle(progEl) } : null,
+                    curTime: curTimeEl ? { el: curTimeEl, rect: rectOf(curTimeEl), cs: window.getComputedStyle(curTimeEl) } : null,
+                    durTime: durTimeEl ? { el: durTimeEl, rect: rectOf(durTimeEl), cs: window.getComputedStyle(durTimeEl) } : null,
+                };
+            }
+        }
+        return null;
+    }
+
+    function captureHubTargets() {
+        const bar = byId('ariaWsBottomBar');
+        const barRect = rectOf(bar);
+        if (!bar || !barRect) return null;
+        const coverEl = byId('ariaWsNowCover');
+        const metaEl = bar.querySelector('.aria-ws-now-meta');
+        const prevEl = byId('ariaWsPrevBtn');
+        const playEl = byId('ariaWsPlayBtn');
+        const nextEl = byId('ariaWsNextBtn');
+        const progEl = byId('ariaWsProgTrack');
+        const curTimeEl = byId('ariaWsTimeCur');
+        const durTimeEl = byId('ariaWsTimeDur');
+        return {
+            kind: 'hub',
+            shell: { el: bar, rect: barRect, cs: window.getComputedStyle(bar) },
+            panel: null,
+            cover: coverEl ? getCoverBoxTarget(coverEl) : null,
+            meta: metaEl ? { el: metaEl, rect: rectOf(metaEl), cs: window.getComputedStyle(metaEl) } : null,
+            prev: prevEl ? { el: prevEl, rect: rectOf(prevEl), cs: window.getComputedStyle(prevEl) } : null,
+            play: playEl ? { el: playEl, rect: rectOf(playEl), cs: window.getComputedStyle(playEl) } : null,
+            next: nextEl ? { el: nextEl, rect: rectOf(nextEl), cs: window.getComputedStyle(nextEl) } : null,
+            prog: progEl ? { el: progEl, rect: rectOf(progEl), cs: window.getComputedStyle(progEl) } : null,
+            curTime: curTimeEl ? { el: curTimeEl, rect: rectOf(curTimeEl), cs: window.getComputedStyle(curTimeEl) } : null,
+            durTime: durTimeEl ? { el: durTimeEl, rect: rectOf(durTimeEl), cs: window.getComputedStyle(durTimeEl) } : null,
+        };
+    }
+
+    function resolveOpaqueBg(cs, el) {
+        const raw = cs.backgroundColor || '';
+        const m = raw.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
+        if (m && (m[4] === undefined || parseFloat(m[4]) >= 0.85)) return raw;
+        /* 半透明/渐变底色（如原版毛玻璃）回退到对应主题不透明底色，杜绝变形过程中底栏发虚渐隐 */
+        const root = document.documentElement;
+        const rootCs = window.getComputedStyle(root);
+        const modDock = rootCs.getPropertyValue('--md-dock-bg').trim();
+        const surf = rootCs.getPropertyValue('--md-sys-color-surface-container').trim();
+        if (el && el.id === 'ariaWsBottomBar' && root.getAttribute('data-aria-mod-bottombar') === 'docked' && surf) return surf;
+        if (root.hasAttribute('data-aria-mod-id') && modDock) return modDock;
+        return m ? `rgb(${m[1]}, ${m[2]}, ${m[3]})` : (surf || 'rgb(18, 22, 32)');
+    }
+
+    function snapshotPair(fromHub) {
+        if (!shouldRunBarMorph()) return null;
+        const snap = fromHub ? captureHubTargets() : captureStageTargets();
+        if (!snap || !snap.shell) return null;
+        const freeze = (item) => {
+            if (!item || !item.rect) return null;
+            const cs = item.cs;
+            const titleEl = item.el.querySelector?.('.aria-ws-now-title, .bottom-song-title, .song-title');
+            const artistEl = item.el.querySelector?.('.aria-ws-now-artist, .bottom-song-artist, .song-artist');
+            const tCs = titleEl ? window.getComputedStyle(titleEl) : null;
+            const aCs = artistEl ? window.getComputedStyle(artistEl) : null;
+            return {
+                rect: { left: item.rect.left, top: item.rect.top, width: item.rect.width, height: item.rect.height },
+                radius: item.radius || cs.borderRadius || '0px',
+                bg: resolveOpaqueBg(cs, item.el),
+                rawBg: cs.backgroundColor || 'transparent',
+                bgImg: cs.backgroundImage && cs.backgroundImage !== 'none' ? cs.backgroundImage : '',
+                shadow: item.shadow || cs.boxShadow || 'none',
+                filter: item.filter || 'none',
+                border: cs.border || 'none',
+                color: cs.color || '',
+                fontSize: cs.fontSize || '',
+                justifyContent: cs.justifyContent || 'center',
+                gap: cs.gap || '3px',
+                src: item.el.tagName === 'IMG' ? (item.el.currentSrc || item.el.getAttribute('src') || '') : '',
+                html: item.el.tagName === 'BUTTON' ? item.el.innerHTML : '',
+                title: titleEl?.textContent || '',
+                artist: artistEl?.textContent || '',
+                titleRect: titleEl ? titleEl.getBoundingClientRect() : null,
+                artistRect: artistEl ? artistEl.getBoundingClientRect() : null,
+                titleStyle: tCs ? `font-family:${tCs.fontFamily};font-size:${tCs.fontSize};font-weight:${tCs.fontWeight};line-height:${tCs.lineHeight};letter-spacing:${tCs.letterSpacing};color:${tCs.color};text-align:${tCs.textAlign};` : '',
+                artistStyle: aCs ? `font-family:${aCs.fontFamily};font-size:${aCs.fontSize};font-weight:${aCs.fontWeight};line-height:${aCs.lineHeight};color:${aCs.color};text-align:${aCs.textAlign};` : '',
+                textAlign: cs.textAlign || 'start',
+                text: (item.el.textContent || '').trim(),
+            };
+        };
+        return {
+            kind: snap.kind,
+            shell: freeze(snap.shell),
+            panel: freeze(snap.panel),
+            cover: freeze(snap.cover),
+            meta: freeze(snap.meta),
+            prev: freeze(snap.prev),
+            play: freeze(snap.play),
+            next: freeze(snap.next),
+            prog: freeze(snap.prog),
+            curTime: freeze(snap.curTime),
+            durTime: freeze(snap.durTime),
+        };
+    }
+
+    function launchBarContainerMorph(fromSnap, toHub) {
+        if (!fromSnap || !fromSnap.shell) return;
+        cancelBarMorph();
+        /* 识别默认封面卡 ↔ 宽底栏跨形态过渡：保留完整壳体、内卡片、封面阴影、歌名/歌手、进度条、时间与次要按钮 */
+        const isCardTransition = fromSnap.kind === 'card' || (!toHub && Boolean(document.querySelector('.player-container:not(.preview-player)')?.classList.contains('view-cover')));
+        const clampRect = (r, minMargin = 24) => {
+            const vw = window.innerWidth || 1200;
+            const vh = window.innerHeight || 800;
+            const left = Math.max(0, Math.min(vw - minMargin, r.left));
+            const top = Math.max(0, Math.min(vh - minMargin, r.top));
+            const width = Math.max(4, Math.min(vw - left, r.width));
+            const height = Math.max(4, Math.min(vh - top, r.height));
+            return { left, top, width, height };
+        };
+
+        /* 同步先挂载变形层 + 初始封面（完全不透明，0 空白帧），再静默隐藏真实源/目标栏 */
+        const layer = document.createElement('div');
+        layer.className = 'aria-bar-morph-layer';
+        layer.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:100080;overflow:hidden;';
+        const shellEl = document.createElement('div');
+        const s0 = { ...fromSnap.shell, rect: clampRect(fromSnap.shell.rect) };
+        const _shellSrcShadow = s0.shadow || 'none';
+        let shellSrcShadowEl = null;
+        if (_shellSrcShadow !== 'none') {
+            shellSrcShadowEl = document.createElement('div');
+            shellSrcShadowEl.style.cssText = `position:fixed;box-sizing:border-box;pointer-events:none;background:transparent;opacity:1;border-radius:${s0.radius};box-shadow:${_shellSrcShadow};left:${s0.rect.left}px;top:${s0.rect.top}px;width:${s0.rect.width}px;height:${s0.rect.height}px;`;
+            layer.appendChild(shellSrcShadowEl);
+        }
+        shellEl.style.cssText = `position:fixed;box-sizing:border-box;overflow:hidden;opacity:1;background:${s0.bg};box-shadow:none;border-radius:${s0.radius};left:${s0.rect.left}px;top:${s0.rect.top}px;width:${s0.rect.width}px;height:${s0.rect.height}px;`;
+        layer.appendChild(shellEl);
+
+        let coverPreEl = null;
+        let coverSrcShadowEl = null;
+        const _coverSrcShadow = (fromSnap.cover && fromSnap.cover.shadow) || 'none';
+        if (fromSnap.cover && fromSnap.cover.src) {
+            const cr0 = clampRect(fromSnap.cover.rect);
+            if (_coverSrcShadow !== 'none') {
+                coverSrcShadowEl = document.createElement('div');
+                coverSrcShadowEl.style.cssText = `position:fixed;margin:0;box-sizing:border-box;pointer-events:none;background:transparent;left:${cr0.left}px;top:${cr0.top}px;width:${cr0.width}px;height:${cr0.height}px;border-radius:${fromSnap.cover.radius};box-shadow:${_coverSrcShadow};opacity:1;`;
+                layer.appendChild(coverSrcShadowEl);
+            }
+            coverPreEl = document.createElement('img');
+            coverPreEl.src = fromSnap.cover.src;
+            coverPreEl.alt = '';
+            coverPreEl.style.cssText = `position:fixed;margin:0;box-sizing:border-box;pointer-events:none;object-fit:cover;left:${cr0.left}px;top:${cr0.top}px;width:${cr0.width}px;height:${cr0.height}px;border-radius:${fromSnap.cover.radius};box-shadow:none;${fromSnap.cover.filter && fromSnap.cover.filter !== 'none' ? `filter:${fromSnap.cover.filter};` : ''}`;
+            layer.appendChild(coverPreEl);
+        }
+
+        document.body.appendChild(layer);
+        _morphLayer = layer;
+        document.body.classList.add('aria-bar-morphing');
+        if (isCardTransition) document.body.classList.add('aria-bar-morph-card');
+
+        requestAnimationFrame(() => {
+            /* ★ 严格 Read-then-Write 分批：在写入任何 DOM/样式之前一次性完成所有目标测量，杜绝帧内强制重排 */
+            const dstRaw = toHub ? captureHubTargets() : captureStageTargets();
+            if (!dstRaw || !dstRaw.shell || !dstRaw.shell.rect) {
+                cancelBarMorph();
+                return;
+            }
+            const dstShell = {
+                rect: clampRect(dstRaw.shell.rect),
+                radius: dstRaw.shell.cs.borderRadius || '0px',
+                bg: resolveOpaqueBg(dstRaw.shell.cs, dstRaw.shell.el),
+                shadow: dstRaw.shell.cs.boxShadow || 'none',
+            };
+            const dstPanelRect = dstRaw.panel?.rect ? clampRect(dstRaw.panel.rect) : null;
+            const dstProgSurfaceBg = dstRaw.panel ? resolveOpaqueBg(dstRaw.panel.cs, dstRaw.panel.el) : dstShell.bg;
+            const dstTitleEl = dstRaw.meta?.el?.querySelector?.('.aria-ws-now-title, .bottom-song-title, .song-title') || null;
+            const dstArtistEl = dstRaw.meta?.el?.querySelector?.('.aria-ws-now-artist, .bottom-song-artist, .song-artist') || null;
+            const dstTitleRect = dstTitleEl ? rectOf(dstTitleEl) : null;
+            const dstArtistRect = dstArtistEl ? rectOf(dstArtistEl) : null;
+            const dstTitleCs = dstTitleEl ? window.getComputedStyle(dstTitleEl) : null;
+            const dstArtistCs = dstArtistEl ? window.getComputedStyle(dstArtistEl) : null;
+            const dstFillEl = dstRaw.prog?.el?.querySelector?.('.aria-ws-prog-fill, .bottom-progress-bar, .progress-bar, #ariaWsProgFill, #bottomProgressBar, #progress') || null;
+            const dstFillCs = dstFillEl ? window.getComputedStyle(dstFillEl) : null;
+            const dstFillWidthStr = dstFillEl
+                ? (dstFillEl.style.width || `${((dstFillEl.getBoundingClientRect().width / Math.max(1, dstRaw.prog.rect.width)) * 100).toFixed(2)}%`)
+                : '';
+            const srcWaveEl = dstFillEl ? dstFillEl.querySelector('.m3e-wave-inner') : null;
+            const liveWaveAnim = srcWaveEl && typeof srcWaveEl.getAnimations === 'function' ? srcWaveEl.getAnimations()[0] : null;
+            const liveWavePhaseMs = liveWaveAnim && typeof liveWaveAnim.currentTime === 'number' ? -(liveWaveAnim.currentTime % 1350) : null;
+
+            const dur = isCardTransition ? 260 : 240;
+            const ease = 'cubic-bezier(0.22, 1, 0.36, 1)';
+            const s1 = dstShell;
+            /* ★ 100% GPU 合成器变换（仅动画 transform + opacity，彻底消除旧版 left/top/width/height/borderRadius/boxShadow
+               及深层次要按钮重克隆引起的每帧主线程 Layout + Paint，确保 300Hz 满帧切页） */
+            if (shellSrcShadowEl) shellSrcShadowEl.remove();
+            const sxShell = s0.rect.width / Math.max(1, s1.rect.width);
+            const syShell = s0.rect.height / Math.max(1, s1.rect.height);
+            const dxShell = s0.rect.left - s1.rect.left;
+            const dyShell = s0.rect.top - s1.rect.top;
+            shellEl.style.left = `${s1.rect.left}px`;
+            shellEl.style.top = `${s1.rect.top}px`;
+            shellEl.style.width = `${s1.rect.width}px`;
+            shellEl.style.height = `${s1.rect.height}px`;
+            shellEl.style.borderRadius = s1.radius;
+            shellEl.style.backgroundColor = s1.bg;
+            shellEl.style.boxShadow = s1.shadow || 'none';
+            shellEl.style.transformOrigin = 'top left';
+            shellEl.style.contain = 'layout paint';
+            const shellAnim = shellEl.animate(
+                [
+                    { transform: `translate3d(${dxShell}px, ${dyShell}px, 0) scale(${sxShell}, ${syShell})`, opacity: 0.92 },
+                    { transform: 'translate3d(0, 0, 0) scale(1, 1)', opacity: 1 },
+                ],
+                { duration: dur, easing: ease, fill: 'forwards' }
+            );
+            _morphAnims.push(shellAnim);
+
+            /* 0. 默认封面卡内部控件底座面板（M3E m3-split / minimal 的圆角 controls-area）：平滑淡出/淡入，绝不突然消失或闪现 */
+            const appendPanelGhost = (pRect, pCs, fadeIn) => {
+                if (!pRect || !pCs) return;
+                const pEl = document.createElement('div');
+                pEl.style.cssText = `position:fixed;box-sizing:border-box;pointer-events:none;left:${pRect.left}px;top:${pRect.top}px;width:${pRect.width}px;height:${pRect.height}px;border-radius:${pCs.borderRadius || pCs.radius || '24px'};background:${pCs.backgroundColor || pCs.rawBg || 'transparent'};border:${pCs.border || 'none'};box-shadow:${pCs.boxShadow || pCs.shadow || 'none'};`;
+                layer.appendChild(pEl);
+                const pa = pEl.animate(
+                    fadeIn
+                        ? [
+                            { opacity: 0, transform: 'translate3d(0, 10px, 0) scale(0.97)' },
+                            { opacity: 0, offset: 0.22, transform: 'translate3d(0, 8px, 0) scale(0.98)' },
+                            { opacity: 1, transform: 'translate3d(0, 0, 0) scale(1)' },
+                        ]
+                        : [
+                            { opacity: 1, transform: 'translate3d(0, 0, 0) scale(1)' },
+                            { opacity: 0, offset: 0.38, transform: 'translate3d(0, 6px, 0) scale(0.98)' },
+                            { opacity: 0, transform: 'translate3d(0, 6px, 0) scale(0.98)' },
+                        ],
+                    { duration: dur, easing: ease, fill: 'forwards' }
+                );
+                _morphAnims.push(pa);
+            };
+            if (fromSnap.panel && fromSnap.panel.rect) {
+                appendPanelGhost(clampRect(fromSnap.panel.rect), fromSnap.panel, false);
+            }
+            if (dstPanelRect && dstRaw.panel) {
+                appendPanelGhost(dstPanelRect, dstRaw.panel.cs, true);
+            }
+
+            /* 纯 GPU 合成器变换（目标尺寸锚定 + translate3d/scale，零每帧 Layout/Paint） */
+            const morphBox = (aSnap, bItem, buildNode) => {
+                if (!aSnap || !bItem || !bItem.rect) return null;
+                const r0 = clampRect(aSnap.rect, 2);
+                const r1 = clampRect(bItem.rect, 2);
+                if (r0.width < 4 || r1.width < 4) return null;
+                const node = buildNode(aSnap, bItem);
+                if (!node) return null;
+                node.style.position = 'fixed';
+                node.style.margin = '0';
+                node.style.boxSizing = 'border-box';
+                node.style.pointerEvents = 'none';
+                node.style.left = `${r1.left}px`;
+                node.style.top = `${r1.top}px`;
+                node.style.width = `${r1.width}px`;
+                node.style.height = `${r1.height}px`;
+                node.style.borderRadius = bItem.radius || bItem.cs.borderRadius || aSnap.radius;
+                node.style.transformOrigin = 'top left';
+                layer.appendChild(node);
+                const dx = r0.left - r1.left;
+                const dy = r0.top - r1.top;
+                const sx = r0.width / Math.max(1, r1.width);
+                const sy = r0.height / Math.max(1, r1.height);
+                const a = node.animate(
+                    [
+                        { transform: `translate3d(${dx}px, ${dy}px, 0) scale(${sx}, ${sy})`, opacity: 0.92 },
+                        { transform: 'translate3d(0, 0, 0) scale(1, 1)', opacity: 1 },
+                    ],
+                    { duration: dur, easing: ease, fill: 'forwards' }
+                );
+                _morphAnims.push(a);
+                return node;
+            };
+
+            /* 1. 封面：复用首帧已挂载的 coverPreEl 并以纯 GPU transform 缩放滑移（正方形等比零畸变，零每帧重排与阴影重绘） */
+            if (coverPreEl && dstRaw.cover) {
+                if (coverSrcShadowEl) coverSrcShadowEl.remove();
+                const rawDstShadow = dstRaw.cover.shadow || 'none';
+                const dstFilter = dstRaw.cover.filter || 'none';
+                const srcFilter = fromSnap.cover.filter || 'none';
+                const r0 = clampRect(fromSnap.cover.rect, 2);
+                const r1 = clampRect(dstRaw.cover.rect, 2);
+                const dstRadius = dstRaw.cover.radius || dstRaw.cover.cs.borderRadius || fromSnap.cover.radius;
+                const dx = r0.left - r1.left;
+                const dy = r0.top - r1.top;
+                const sx = r0.width / Math.max(1, r1.width);
+                const sy = r0.height / Math.max(1, r1.height);
+                layer.appendChild(coverPreEl);
+                coverPreEl.style.left = `${r1.left}px`;
+                coverPreEl.style.top = `${r1.top}px`;
+                coverPreEl.style.width = `${r1.width}px`;
+                coverPreEl.style.height = `${r1.height}px`;
+                coverPreEl.style.borderRadius = dstRadius;
+                coverPreEl.style.boxShadow = rawDstShadow;
+                coverPreEl.style.transformOrigin = 'top left';
+                if (dstFilter !== 'none') coverPreEl.style.filter = dstFilter;
+                else if (srcFilter !== 'none') coverPreEl.style.filter = srcFilter;
+                else coverPreEl.style.filter = 'none';
+                const dstSrc = dstRaw.cover.el.currentSrc || dstRaw.cover.el.getAttribute('src') || '';
+                if (!coverPreEl.src && dstSrc) coverPreEl.src = dstSrc;
+                _morphAnims.push(coverPreEl.animate(
+                    [
+                        { transform: `translate3d(${dx}px, ${dy}px, 0) scale(${sx}, ${sy})`, opacity: 1 },
+                        { transform: 'translate3d(0, 0, 0) scale(1, 1)', opacity: 1 },
+                    ],
+                    { duration: dur, easing: ease, fill: 'forwards' }
+                ));
+            } else {
+                if (coverSrcShadowEl) coverSrcShadowEl.remove();
+                if (coverPreEl) coverPreEl.remove();
+            }
+
+            /* 2. 歌名与歌手：复用首帧批量读取的真实坐标与样式（零帧内强制重排） */
+            const srcTitleText = (fromSnap.meta?.title || '').trim();
+            const srcArtistText = (fromSnap.meta?.artist || '').trim();
+            const makeExactTextNode = (rect, csOrStyle, text, alignOverride = '') => {
+                if (!rect || !text) return null;
+                const el = document.createElement('div');
+                const css = typeof csOrStyle === 'string'
+                    ? csOrStyle
+                    : `font-family:${csOrStyle.fontFamily};font-size:${csOrStyle.fontSize};font-weight:${csOrStyle.fontWeight};line-height:${csOrStyle.lineHeight};letter-spacing:${csOrStyle.letterSpacing};color:${csOrStyle.color};text-align:${csOrStyle.textAlign};`;
+                el.textContent = text;
+                el.style.cssText = `position:fixed;margin:0;padding:0;box-sizing:border-box;pointer-events:none;left:${rect.left}px;top:${rect.top}px;width:${rect.width}px;height:${rect.height}px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;${css}${alignOverride ? `text-align:${alignOverride};` : ''}`;
+                layer.appendChild(el);
+                return el;
+            };
+            const morphTextPair = (srcRect, srcStyle, srcText, dstEl, dstRect, dCs, fallbackAlign = 'left') => {
+                if (!dstEl || !dstRect || !dCs) return;
+                const txt = (dstEl.textContent || srcText || '').trim();
+                if (!txt) return;
+                const dAlign = dCs.textAlign === 'center' && dstRect.width > 120 ? fallbackAlign : dCs.textAlign;
+                if (isCardTransition && srcRect && srcStyle) {
+                    const outEl = makeExactTextNode(srcRect, srcStyle, srcText || txt, fallbackAlign);
+                    if (outEl) {
+                        _morphAnims.push(outEl.animate(
+                            [
+                                { transform: 'translate3d(0, 0, 0)', opacity: 1 },
+                                { transform: 'translate3d(0, -4px, 0)', opacity: 0, offset: 0.36 },
+                                { transform: 'translate3d(0, -4px, 0)', opacity: 0 },
+                            ],
+                            { duration: dur, easing: ease, fill: 'forwards' }
+                        ));
+                    }
+                    const inEl = makeExactTextNode(dstRect, dCs, txt, dAlign);
+                    if (inEl) {
+                        _morphAnims.push(inEl.animate(
+                            [
+                                { transform: 'translate3d(0, 5px, 0)', opacity: 0 },
+                                { transform: 'translate3d(0, 5px, 0)', opacity: 0, offset: 0.36 },
+                                { transform: 'translate3d(0, 0, 0)', opacity: 1 },
+                            ],
+                            { duration: dur, easing: ease, fill: 'forwards' }
+                        ));
+                    }
+                } else if (srcRect) {
+                    const node = makeExactTextNode(dstRect, dCs, txt, dAlign);
+                    if (node) {
+                        const dx = srcRect.left - dstRect.left;
+                        const dy = srcRect.top - dstRect.top;
+                        _morphAnims.push(node.animate(
+                            [
+                                { transform: `translate3d(${dx}px, ${dy}px, 0)`, opacity: 1 },
+                                { transform: 'translate3d(0, 0, 0)', opacity: 1 },
+                            ],
+                            { duration: dur, easing: ease, fill: 'forwards' }
+                        ));
+                    }
+                }
+            };
+            if (fromSnap.meta && dstRaw.meta) {
+                morphTextPair(fromSnap.meta.titleRect, fromSnap.meta.titleStyle, srcTitleText, dstTitleEl, dstTitleRect, dstTitleCs, 'left');
+                morphTextPair(fromSnap.meta.artistRect, fromSnap.meta.artistStyle, srcArtistText, dstArtistEl, dstArtistRect, dstArtistCs, 'left');
+            }
+
+            /* 3. 上一曲 / 播放 / 下一曲：目标外观静态落位 + 纯 GPU transform 平滑滑移（零每帧重绘） */
+            const morphButton = (srcP, dstP) => {
+                if (!srcP || !dstP || !dstP.rect) return;
+                const dBg = dstP.cs.backgroundColor || srcP.bg;
+                const dSh = dstP.cs.boxShadow && dstP.cs.boxShadow !== 'none' ? dstP.cs.boxShadow : (srcP.shadow || 'none');
+                const dCol = dstP.cs.color || srcP.color;
+                morphBox(
+                    srcP,
+                    dstP,
+                    () => {
+                        const btn = document.createElement('div');
+                        btn.style.cssText = `display:flex;align-items:center;justify-content:center;position:relative;overflow:hidden;background:${dBg};color:${dCol};box-shadow:${dSh};`;
+                        const ico = document.createElement('div');
+                        ico.style.cssText = 'position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none;';
+                        ico.innerHTML = dstP.el.innerHTML || srcP.html;
+                        btn.appendChild(ico);
+                        return btn;
+                    }
+                );
+            };
+            morphButton(fromSnap.prev, dstRaw.prev);
+            morphButton(fromSnap.play, dstRaw.play);
+            morphButton(fromSnap.next, dstRaw.next);
+
+            /* 4. 进度条：目标底色静态落位 + 纯 GPU transform 平滑过渡 */
+            if (fromSnap.prog && dstRaw.prog) {
+                const dTrBg = dstRaw.prog.cs.backgroundColor || fromSnap.prog.rawBg || fromSnap.prog.bg;
+                morphBox(
+                    fromSnap.prog,
+                    dstRaw.prog,
+                    (srcTr, dstTr) => {
+                        const tr = document.createElement('div');
+                        tr.className = dstTr.el.className;
+                        tr.style.background = dTrBg;
+                        tr.style.overflow = 'visible';
+                        tr.style.setProperty('--md-prog-surface-bg', dstProgSurfaceBg);
+                        tr.innerHTML = dstTr.el.innerHTML;
+                        const cloneFill = tr.querySelector('.aria-ws-prog-fill, .bottom-progress-bar, .progress-bar, #ariaWsProgFill, #bottomProgressBar, #progress');
+                        if (dstFillCs && cloneFill) {
+                            cloneFill.style.width = dstFillWidthStr;
+                            cloneFill.style.backgroundColor = dstFillCs.backgroundColor;
+                            cloneFill.style.setProperty('--m3e-track-w', `${dstTr.rect.width}px`);
+                            const waveLayer = cloneFill.querySelector('.m3e-wave-layer');
+                            if (waveLayer && document.body.classList.contains('aria-ws-playing') && document.documentElement.getAttribute('data-aria-mod-wavy') === '1') {
+                                waveLayer.style.transition = 'none';
+                                waveLayer.style.opacity = '1';
+                                waveLayer.style.transform = 'translateY(-50%) scaleY(1)';
+                            }
+                            const flatChorus = cloneFill.querySelector('.m3e-flat-chorus');
+                            if (flatChorus && document.body.classList.contains('aria-ws-playing') && document.documentElement.getAttribute('data-aria-mod-wavy') === '1') {
+                                flatChorus.style.transition = 'none';
+                                flatChorus.style.opacity = '0';
+                            }
+                            /* 同步波形 CSS 动画相位与 running 状态，避免过渡期静止或跳相 */
+                            const dstWave = cloneFill.querySelector('.m3e-wave-inner');
+                            if (dstWave && document.body.classList.contains('aria-ws-playing')) {
+                                dstWave.style.animationPlayState = 'running';
+                                const waveRail = /** @type {HTMLElement|null} */ (dstWave.querySelector('.m3e-chorus-rail'));
+                                if (waveRail) waveRail.style.animationPlayState = 'running';
+                                if (liveWavePhaseMs !== null) {
+                                    dstWave.style.animationDelay = `${liveWavePhaseMs}ms`;
+                                    if (waveRail) waveRail.style.animationDelay = `${liveWavePhaseMs}ms`;
+                                }
+                            }
+                        }
+                        return tr;
+                    }
+                );
+            }
+
+            /* 5. 当前时间 & 总时长：精确复制 width/height/textAlign，bar ↔ hub 1:1 滑移；card ↔ hub 原地交叉淡入淡出 */
+            const morphTime = (aSnap, bItem) => {
+                if (!aSnap || !bItem || !bItem.rect || !aSnap.text) return;
+                const dCs = bItem.cs;
+                if (isCardTransition) {
+                    const outEl = document.createElement('span');
+                    outEl.textContent = aSnap.text;
+                    outEl.style.cssText = `position:fixed;margin:0;pointer-events:none;white-space:nowrap;box-sizing:border-box;font-variant-numeric:tabular-nums;color:${aSnap.color};left:${aSnap.rect.left}px;top:${aSnap.rect.top}px;width:${aSnap.rect.width}px;height:${aSnap.rect.height}px;text-align:${aSnap.textAlign || 'start'};font-size:${aSnap.fontSize || dCs.fontSize};font-weight:${dCs.fontWeight};line-height:${dCs.lineHeight};font-family:${dCs.fontFamily};`;
+                    layer.appendChild(outEl);
+                    _morphAnims.push(outEl.animate(
+                        [{ opacity: 1 }, { opacity: 0, offset: 0.34 }, { opacity: 0 }],
+                        { duration: dur, easing: ease, fill: 'forwards' }
+                    ));
+                    const inEl = document.createElement('span');
+                    inEl.textContent = (bItem.el.textContent || aSnap.text).trim();
+                    inEl.style.cssText = `position:fixed;margin:0;pointer-events:none;white-space:nowrap;box-sizing:border-box;font-family:${dCs.fontFamily};font-size:${dCs.fontSize};font-weight:${dCs.fontWeight};font-variant-numeric:tabular-nums;line-height:${dCs.lineHeight};color:${dCs.color};text-align:${dCs.textAlign};left:${bItem.rect.left}px;top:${bItem.rect.top}px;width:${bItem.rect.width}px;height:${bItem.rect.height}px;`;
+                    layer.appendChild(inEl);
+                    _morphAnims.push(inEl.animate(
+                        [{ opacity: 0 }, { opacity: 0, offset: 0.36 }, { opacity: 1 }],
+                        { duration: dur, easing: ease, fill: 'forwards' }
+                    ));
+                    return;
+                }
+                const el = document.createElement('span');
+                el.textContent = (bItem.el.textContent || aSnap.text).trim();
+                el.style.cssText = `position:fixed;margin:0;pointer-events:none;white-space:nowrap;box-sizing:border-box;font-family:${dCs.fontFamily};font-size:${dCs.fontSize};font-weight:${dCs.fontWeight};font-variant-numeric:tabular-nums;line-height:${dCs.lineHeight};color:${dCs.color};text-align:${dCs.textAlign};left:${bItem.rect.left}px;top:${bItem.rect.top}px;width:${bItem.rect.width}px;height:${bItem.rect.height}px;`;
+                layer.appendChild(el);
+                const dx = aSnap.rect.left - bItem.rect.left;
+                const dy = aSnap.rect.top - bItem.rect.top;
+                const ta = el.animate(
+                    [
+                        { transform: `translate3d(${dx}px, ${dy}px, 0)`, opacity: 0.92 },
+                        { transform: 'translate3d(0, 0, 0)', opacity: 1 },
+                    ],
+                    { duration: dur, easing: ease, fill: 'forwards' }
+                );
+                _morphAnims.push(ta);
+            };
+            morphTime(fromSnap.curTime, dstRaw.curTime);
+            morphTime(fromSnap.durTime, dstRaw.durTime);
+
+            /* 等待动画真正抵达最后一帧（100% 0.0px 接棒，不再因 rAF 延迟提前 16ms 撕下动画层导致漂移！） */
+            const finishMorph = () => {
+                if (_morphLayer !== layer) return;
+                document.body.classList.add('aria-bar-morph-snap');
+                document.body.classList.remove('aria-bar-morphing');
+                if (!toHub) {
+                    document.body.classList.remove('aria-bar-extras-in');
+                    requestAnimationFrame(() => document.body.classList.add('aria-bar-extras-in'));
+                }
+                requestAnimationFrame(() => {
+                    if (_morphLayer === layer) {
+                        layer.remove();
+                        _morphLayer = null;
+                        _morphAnims = [];
+                    }
+                    requestAnimationFrame(() => {
+                        document.body.classList.remove('aria-bar-morph-snap', 'aria-bar-morph-card');
+                    });
+                });
+                if (!toHub) {
+                    window.setTimeout(() => document.body.classList.remove('aria-bar-extras-in'), 340);
+                }
+            };
+            _morphCleanupTimer = window.setTimeout(finishMorph, dur + 120);
+            shellAnim.finished.then(() => {
+                if (_morphCleanupTimer) { clearTimeout(_morphCleanupTimer); _morphCleanupTimer = 0; }
+                finishMorph();
+            }).catch((err) => logCatch(TAG, err));
+        });
+    }
+
+    // The live editor occupies a workspace route but still needs the active player.
+    function syncStageVisibility() {
+        const snapshot = router.snapshot();
+        const editing = snapshot.route === 'studio' && document.body.classList.contains('a4-studio-live');
+        const occluded = snapshot.inHub && !editing;
+        document.body.classList.toggle('aria-hub-open', occluded);
+        setStageOccluded(occluded);
+    }
+
     router.subscribe((snap) => {
+        if (snap.route !== 'playlists' && Aria.__playlistBackToRoute) {
+            Aria.__playlistBackToRoute = '';
+        }
         const prevInHub = lastInHub;
-        lastInHub = Boolean(snap.inHub);
-        document.body.classList.toggle('aria-hub-open', snap.inHub);
+        const nextInHub = Boolean(snap.inHub);
+        const crossingSpace = prevInHub !== nextInHub;
+        const barSnap = crossingSpace ? snapshotPair(prevInHub) : null;
+        lastInHub = nextInHub;
+        syncStageVisibility();
+        if (barSnap) {
+            launchBarContainerMorph(barSnap, nextInHub);
+        }
         if (snap.inHub) {
             clearRailClosing();
             document.body.classList.remove('aria-rail-idle');
@@ -1954,7 +2877,6 @@ function initWorkspaceHub() {
         }
 
         /* 景深休眠：切进发现/曲库玻璃层时暂停底层重型 GPU 视觉循环，回舞台即刻恢复 */
-        try { setStageOccluded(snap.inHub); } catch (e) { logCatch(TAG, e); }
         if (snap.inHub) {
             syncBottomBarNowPlaying();
         }
@@ -1986,7 +2908,7 @@ function initWorkspaceHub() {
 
     scheduleIdleHubPrewarm();
 
-    /* 底栏点击左侧封面/歌名回舞台（唯一除侧栏「正在播放」外的回舞台方式） */
+    /* 底栏点击左侧封面/歌名回舞台（未选歌也直接进入播放页） */
     byId('ariaWsNowLeft')?.addEventListener('click', (e) => {
         if (e.target && /** @type {HTMLElement} */ (e.target).closest?.('#ariaWsNowArtist')) return;
         navigateTo('stage');
@@ -2008,14 +2930,21 @@ function initWorkspaceHub() {
         }
     });
 
-    byId('ariaWsFavBtn')?.addEventListener('click', () => {
-        if (typeof Aria !== 'undefined' && typeof Aria.toggleFavorite === 'function') Aria.toggleFavorite();
-        else byId('favoriteBtn')?.click();
+    byId('ariaGlobalSearchMicBtn')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        navigateTo('recognize');
     });
-    byId('ariaWsPrevBtn')?.addEventListener('click', () => byId('prevBtn')?.click());
-    byId('ariaWsPlayBtn')?.addEventListener('click', () => byId('playBtn')?.click());
-    byId('ariaWsNextBtn')?.addEventListener('click', () => byId('nextBtn')?.click());
-    byId('ariaWsQueueBtn')?.addEventListener('click', () => byId('playlistManagerToggle')?.click());
+    byId('ariaWsFavBtn')?.addEventListener('click', () => commands.playback.toggleFavorite());
+    byId('ariaWsPrevBtn')?.addEventListener('click', () => commands.playback.previous());
+    byId('ariaWsPlayBtn')?.addEventListener('click', () => {
+        if (!window.currentSongData && !commands.queue.getTracks().length && !audio?.currentSrc) {
+            Aria.workspaceHub?.focusSearch();
+        } else commands.playback.toggle();
+    });
+    byId('ariaWsNextBtn')?.addEventListener('click', () => commands.playback.next());
+    byId('ariaWsQueueBtn')?.addEventListener('click', () => {
+        commands.panels.toggle('queue');
+    });
     byId('ariaWsStageBtn')?.addEventListener('click', () => navigateTo('stage'));
     byId('ariaWsVolBtn')?.addEventListener('click', () => {
         byId('volumeIcon')?.click();
@@ -2175,8 +3104,9 @@ function initWorkspaceHub() {
             resizeRaf = 0;
             if (dropOpen) positionSearchDrop();
             if (window.innerWidth <= 820 && railPeeking) setRailPeek(false);
+            invalidateRailMetrics();
             syncRailIndicator({ animate: false });
-            syncAllSegmentedHosts({ animate: false });
+            syncAllSegmentedHosts({ animate: false, forceLayout: true });
         });
     }, { passive: true });
 
@@ -2207,7 +3137,7 @@ function initWorkspaceHub() {
                 return String(list[0].text || list[0].original).trim();
             }
         } catch (e) { logCatch(TAG, e); }
-        return tx('纯音乐 / 暂无歌词');
+        return '';
     }
 
     function formatBottomTime(sec) {
@@ -2225,7 +3155,7 @@ function initWorkspaceHub() {
     let lastWsPct = '';
     let lastWsCurStr = '';
     let lastWsDurStr = '';
-    let lastWsMuted = null;
+    let lastWsVolState = null;
 
     function syncBottomBarProgress() {
         if (Aria.__draggingProgress) return;
@@ -2264,12 +3194,56 @@ function initWorkspaceHub() {
             if (document.activeElement !== slider) slider.value = String(pct);
             slider.style.setProperty('--vol-pct', `${pct}%`);
         }
-        if (btn && lastWsMuted !== muted) {
-            lastWsMuted = muted;
-            btn.innerHTML = muted ? ICON_VOL_MUTE : ICON_VOL;
+        const volState = muted ? 'mute' : (pct <= 50 ? 'low' : 'high');
+        if (btn && lastWsVolState !== volState) {
+            lastWsVolState = volState;
+            btn.innerHTML = volState === 'mute' ? ICON_VOL_MUTE : (volState === 'low' ? ICON_VOL_LOW : ICON_VOL);
         }
     }
     Aria.__syncBottomBarVolume = syncBottomBarVolume;
+
+    let _wsLyricExitTimer = 0;
+    function setBottomBarLyric(lyricEl, nextText) {
+        if (!lyricEl) return;
+        const next = String(nextText || '');
+        const prev = lyricEl.textContent || '';
+        if (prev === next) return;
+        const slot = lyricEl.parentElement;
+        const canAnim = Boolean(
+            slot
+            && prev
+            && next
+            && document.body.classList.contains('aria-hub-open')
+            && !document.documentElement.classList.contains('is-software-renderer')
+            && !document.body.classList.contains('perf-low')
+            && !document.body.classList.contains('perf-minimal')
+        );
+        if (!canAnim) {
+            lyricEl.classList.remove('is-entering');
+            lyricEl.textContent = next;
+            return;
+        }
+        if (_wsLyricExitTimer) {
+            clearTimeout(_wsLyricExitTimer);
+            _wsLyricExitTimer = 0;
+        }
+        slot.querySelectorAll('.aria-ws-now-lyric-exit').forEach((n) => n.remove());
+        const exitEl = document.createElement('span');
+        exitEl.className = 'aria-ws-now-lyric-exit';
+        exitEl.setAttribute('aria-hidden', 'true');
+        exitEl.textContent = prev;
+        slot.insertBefore(exitEl, lyricEl);
+        lyricEl.textContent = next;
+        lyricEl.classList.remove('is-entering');
+        requestAnimationFrame(() => {
+            if (lyricEl.isConnected) lyricEl.classList.add('is-entering');
+        });
+        _wsLyricExitTimer = window.setTimeout(() => {
+            _wsLyricExitTimer = 0;
+            exitEl.remove();
+            lyricEl.classList.remove('is-entering');
+        }, 360);
+    }
 
     function syncBottomBarNowPlaying() {
         const song = (typeof window !== 'undefined' && window.currentSongData) || null;
@@ -2279,18 +3253,17 @@ function initWorkspaceHub() {
         const lyricEl = byId('ariaWsNowLyric');
         const playBtn = byId('ariaWsPlayBtn');
 
-        const title = (song && (song.title || song.name)) || (byId('songTitle')?.textContent || '').trim() || '--';
-        const artist = (song && (song.artist || song.singer)) || (byId('songArtist')?.textContent || '').trim() || '--';
-        const songCoverEl = /** @type {HTMLImageElement|null} */ (byId('songCover'));
-        const domCoverAttr = songCoverEl ? (songCoverEl.getAttribute('src') || '').trim() : '';
-        const coverSrc = (song && song.cover) || domCoverAttr || DEFAULT_COVER_SVG;
+        const title = song?.title || song?.name || song?.song || tx('未选择歌曲');
+        const artist = song?.artist || song?.singer || '';
+        const coverSrc = song?.cover || song?.coverUrl || DEFAULT_COVER_SVG;
+        byId('ariaWsNowLeft')?.classList.toggle('is-empty', !song);
 
         if (titleEl && titleEl.textContent !== title) titleEl.textContent = title;
         if (artistEl && artistEl.textContent !== artist) artistEl.textContent = artist;
-        if (coverEl && coverEl.src !== coverSrc) coverEl.src = coverSrc;
+        if (coverEl && coverEl.getAttribute('src') !== coverSrc) coverEl.src = coverSrc;
 
-        const lyricStr = readCurrentLyricText();
-        if (lyricEl && lyricEl.textContent !== lyricStr) lyricEl.textContent = lyricStr;
+        const lyricStr = song ? readCurrentLyricText() : '';
+        setBottomBarLyric(lyricEl, lyricStr);
 
         const playing = !!(audio && !audio.paused);
         document.body.classList.toggle('aria-ws-playing', playing);
@@ -2314,7 +3287,7 @@ function initWorkspaceHub() {
         syncBottomBarProgress();
         const lyricEl = wsNowLyricEl || byId('ariaWsNowLyric');
         const lyricStr = readCurrentLyricText();
-        if (lyricEl && lyricEl.textContent !== lyricStr) lyricEl.textContent = lyricStr;
+        setBottomBarLyric(lyricEl, lyricStr);
     });
     registerAudioListener('play', syncBottomBarNowPlaying);
     registerAudioListener('pause', syncBottomBarNowPlaying);
@@ -2366,23 +3339,36 @@ function initWorkspaceHub() {
             captureCurrentScroll();
             const route = routeForOverlay(id, { isDaily: detectRankingsIsDaily() });
             if (!route) return;
+            const before = router.snapshot();
+            if (before.route === route) return;
             const dir = resolveNavDirection(lastRenderedRoute, route);
             lastRenderedRoute = route;
+            document.body.classList.toggle('aria-hub-subpage', Boolean(ROUTE_META[route]?.isSubpage));
             applyingRoute = true;
             try {
                 closeOtherHubOverlays(id, dir);
                 replayPageEnter(id, dir);
-                requestAnimationFrame(() => syncAllSegmentedHosts({ animate: false }));
+                requestAnimationFrame(() => syncSegmentedHostsInOverlay(id, { animate: false }));
                 lastScrollTargetOverlayId = id;
-                router.navigate(route);
+                if (before.route === 'artist' && before.prev?.route === route) {
+                    const prevSnap = router.back();
+                    renderedEntries.set(id, pageKey(route, prevSnap.current?.query, prevSnap.current?.detailKey));
+                } else {
+                    renderedEntries.set(id, pageKey(route, '', ''));
+                    router.navigate(route);
+                }
             } finally {
-                setTimeout(() => { applyingRoute = false; }, 60);
+                queueMicrotask(() => { applyingRoute = false; });
             }
         } else {
+            const closing = byId(id);
+            const closingPane = closing?.querySelector(':scope > .search-modal, :scope > .artist-modal, :scope > .audio-recognize-modal, :scope > .settings-panel');
+            if (closingPane) closingPane.classList.remove('aria-ws-page-enter');
             const anyLeft = HUB_OVERLAY_IDS.some((oid) => isOverlayVisible(oid));
             if (!anyLeft && router.snapshot().inHub) {
-                lastRenderedRoute = 'stage';
-                router.toStage();
+                // 页面自身的关闭按钮也返回来源页，不把舞台再压入历史。
+                const snap = router.snapshot();
+                applyHistorySnap(snap.canGoBack ? router.back() : router.toStage(), 'back', true);
             }
         }
     }
@@ -2494,8 +3480,10 @@ function initWorkspaceHub() {
             }
         }
         if (key === 'escape') {
-            /* 1. 由 ui/overlay.js 托管的模态确认/输入弹窗优先自己消费 Escape，不向下穿透 */
+            /* 1. 由 ui/overlay.js 托管的模态确认/输入弹窗、控制面板下拉菜单与导演设置弹窗优先消费 Escape */
             if (overlayDepth() > 0) return;
+            if (document.querySelector('.a4-dd-menu.is-open')) return;
+            if (byId('a4DirectorSettingsOverlay')?.classList.contains('visible')) return;
 
             /* 2. 顶部浮动菜单 / 弹出气泡（单次 Escape 只收起最顶层） */
             const openCtx = byId('ctxMenu');
@@ -2533,6 +3521,13 @@ function initWorkspaceHub() {
                 return;
             }
 
+            const panel = commands.panels.state();
+            if (panel?.open && !panel.pinned) {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                commands.panels.close();
+                return;
+            }
             /* 3. 补齐原先缺失 Escape 闭环的 5 个高频弹层 / 队列抽屉（单层收起且不穿透背景页） */
             const plmPanelEl = byId('plmPanel');
             if (plmPanelEl && plmPanelEl.classList.contains('visible')) {
@@ -2564,11 +3559,11 @@ function initWorkspaceHub() {
             }
 
             const hasTopModal = overlayDepth() > 0
-                || Boolean(document.querySelector('.aria-dialog-overlay, .aria-modal-backdrop.visible, #viewModeOverlay.visible, #colorPickerOverlay.visible, #eqOverlay.visible, #eqPanel.visible, #ariaStemMixerPanel.visible, #ctxMenu.visible, #plmPanel.visible, #vfxRecipeOverlay.visible, #lyricSearchOverlay.visible, #lyricPosterOverlay.visible, #aiModelsOverlay.visible, #aiTestResultOverlay.visible, #lyricSourceOverlay.visible, #playSourceOverlay.visible, #lyricDownloadOverlay.visible, #sleepTimerOverlay.visible, #selfhostQrOverlay.visible, #diagnosticsOverlay.visible, #addToPlaylistOverlay.visible, #importPlaylistOverlay.visible, #createPlaylistModalOverlay.visible, #desktopWidgetsOverlay.visible, #ariaMvExportOverlay.visible, #ariaLyricNotesOverlay.visible, #ariaRoomOverlay.visible'));
+                || Boolean(document.querySelector('.aria-dialog-overlay, .aria-modal-backdrop.visible, #viewModeOverlay.visible, #colorPickerOverlay.visible, #eqOverlay.visible, #eqPanel.visible, #ariaStemMixerPanel.visible, #ctxMenu.visible, #plmPanel.visible, #vfxRecipeOverlay.visible, #lyricSearchOverlay.visible, #lyricPosterOverlay.visible, #aiModelsOverlay.visible, #aiTestResultOverlay.visible, #lyricSourceOverlay.visible, #playSourceOverlay.visible, #lyricDownloadOverlay.visible, #sleepTimerOverlay.visible, #selfhostQrOverlay.visible, #diagnosticsOverlay.visible, #addToPlaylistOverlay.visible, #importPlaylistOverlay.visible, #createPlaylistModalOverlay.visible, #desktopWidgetsOverlay.visible, #ariaMvExportOverlay.visible, #ariaLyricNotesOverlay.visible, #ariaRoomOverlay.visible, #a4DirectorSettingsOverlay.visible'));
             if (router.snapshot().inHub && !hasBlockingModalOpen() && !hasTopModal) {
                 e.preventDefault();
                 e.stopImmediatePropagation();
-                navigateTo('stage');
+                goBack();
             }
         }
     }, true);
@@ -2576,8 +3571,9 @@ function initWorkspaceHub() {
     window.addEventListener('aria:languagechange', () => {
         syncShellText();
         renderSubbar(router.snapshot());
+        invalidateRailMetrics();
         syncRailIndicator({ animate: false });
-        syncAllSegmentedHosts({ animate: false });
+        syncAllSegmentedHosts({ animate: false, forceLayout: true });
         if (dropOpen) renderSearchDrop();
         if (stageMenuOpen) renderStageMenu();
     });
@@ -2592,7 +3588,8 @@ function initWorkspaceHub() {
             const saved = localStorage.getItem(LAST_ROUTE_KEY) || '';
             if (!saved || saved === 'stage' || !PERSISTABLE_ROUTES.includes(saved)) return;
             if (HUB_OVERLAY_IDS.some((oid) => isOverlayVisible(oid))) return;
-            const snap = router.navigate(saved, { replace: true });
+            /* 保留索引 0 的 stage，避免启动后点返回把 stage 追加到末尾导致前进按钮失效 */
+            const snap = router.navigate(saved);
             applyHistorySnap(snap);
         } catch (e) { logCatch(TAG, e); }
     }
@@ -2611,12 +3608,34 @@ function initWorkspaceHub() {
 
     Aria.openStageMenu = openStageMenu;
     Aria.closeStageMenu = closeStageMenu;
+    Aria.__returnFromPlaylistDetail = () => {
+        Aria.__playlistBackToRoute = '';
+        if (router.snapshot().canGoBack) {
+            captureCurrentScroll();
+            applyHistorySnap(router.back(), 'back', true);
+        } else {
+            navigateTo('home');
+        }
+    };
+
+    registerCommandHandlers({
+        navigate: (route, opts) => navigateTo(route, opts),
+        openStudio: (mode) => navigateTo('studio', mode ? { subTitle: String(mode) } : {}),
+        openHome: () => navigateTo('home'),
+    });
 
     Aria.set('workspaceHub', {
         router,
+        syncStageVisibility,
         toStage: () => navigateTo('stage'),
         back: goBack,
         forward: goForward,
+        pushDetail,
+        popDetail,
+        setDetailData,
+        registerDetailRestorer(route, fn) {
+            if (route && typeof fn === 'function') detailRestorers.set(route, fn);
+        },
         focusSearch() {
             if (globalSearchInput) {
                 globalSearchInput.focus();

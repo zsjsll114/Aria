@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 
 import { cleanKugouSongMeta } from '../../web/src/utils/formatters.js';
 import { fetchKugouVendorSearch } from '../../web/src/services/musicApi.js';
-import { normQQTracks, selfhostQQPlayUrl } from '../../web/src/app/selfhost-runtime.js';
+import { invalidateSelfhostCaches, normQQTracks, selfhostPlaylists, selfhostQQPlayUrl } from '../../web/src/app/selfhost-runtime.js';
 
 test('cleanKugouSongMeta：各种酷狗返回结构均输出纯歌名', () => {
     assert.deepEqual(
@@ -125,9 +125,9 @@ test('normQQTracks & selfhostQQPlayUrl：透传 mediaId 并包含 m4a 兜底阶�
             const p = decodeURIComponent(s.split('path=')[1]);
             requestedPaths.push(p);
             if (p.includes('quality=m4a')) {
-                return { ok: true, json: async () => ({ data: { playUrl: { '0039MnYb0qxYhV': { url: 'https://isure.stream.qqmusic.qq.com/C400.m4a' } } } }) };
+                return { ok: true, json: async () => ({ data: { playUrl: { other: { url: 'https://example.test/wrong.mp3' }, '0039MnYb0qxYhV': { url: 'https://isure.stream.qqmusic.qq.com/C400.m4a' } } } }) };
             }
-            return { ok: true, json: async () => ({ data: { playUrl: { '0039MnYb0qxYhV': { url: '' } } } }) };
+            return { ok: true, json: async () => ({ data: { playUrl: { other: { url: 'https://example.test/wrong.mp3' }, '0039MnYb0qxYhV': { url: '' } } } }) };
         }
         throw new Error(`Unexpected fetch: ${s}`);
     };
@@ -142,4 +142,80 @@ test('normQQTracks & selfhostQQPlayUrl：透传 mediaId 并包含 m4a 兜底阶�
             '/getMusicPlay?songmid=0039MnYb0qxYhV&quality=m4a&mediaId=003Qui1q2u1Zho',
         ]
     );
+});
+
+test('selfhostPlaylists(kugou)：过滤空重复内置收藏、替换 {size} 占位符并保留非空真实歌单名', async (t) => {
+    const prevFetch = globalThis.fetch;
+    const prevStorage = globalThis.localStorage;
+    t.after(() => {
+        globalThis.fetch = prevFetch;
+        globalThis.localStorage = prevStorage;
+    });
+
+    invalidateSelfhostCaches();
+    globalThis.localStorage = {
+        getItem: (k) => (k === 'selfhost_prefs' ? JSON.stringify({ enabled: { kugou: true } }) : null),
+        setItem: () => {},
+        removeItem: () => {},
+    };
+
+    const makeFetch = (info) => async (url) => {
+        const s = String(url);
+        if (s === '/api/selfhost/status') {
+            return { ok: true, json: async () => ({ kugou: { alive: true, loggedIn: true, uid: '2256708976' } }) };
+        }
+        if (s.includes('/api/selfhost/kugou/proxy')) {
+            return { ok: true, json: async () => ({ status: 1, error_code: 0, data: { info } }) };
+        }
+        throw new Error(`Unexpected fetch: ${s}`);
+    };
+
+    // 场景 1：is_def=1「默认收藏」(28首) + is_def=2「我喜欢」(0首) -> 只保留前者并替换 {size}
+    globalThis.fetch = makeFetch([
+        {
+            listid: 1,
+            is_def: 1,
+            name: '默认收藏',
+            count: 28,
+            m_count: 28,
+            pic: 'http://c1.kgimg.com/stdmusic/{size}/20210429/20210429175429237155.jpg',
+            global_collection_id: 'collection_3_2256708976_1_0',
+        },
+        {
+            listid: 2,
+            is_def: 2,
+            name: '我喜欢',
+            count: 0,
+            m_count: 0,
+            pic: '',
+            global_collection_id: 'collection_3_2256708976_2_0',
+        },
+    ]);
+    const r1 = await selfhostPlaylists('kugou');
+    assert.equal(r1.ok, true);
+    assert.equal(r1.cards.length, 1);
+    assert.equal(r1.cards[0].name, '默认收藏');
+    assert.equal(r1.cards[0].count, 28);
+    assert.equal(r1.cards[0].cover, 'http://c1.kgimg.com/stdmusic/300/20210429/20210429175429237155.jpg');
+    assert.equal(r1.cards[0].isDefaultFav, true);
+
+    // 场景 2：两个内置列表都有歌时均保留且各自维持真实名字
+    globalThis.fetch = makeFetch([
+        { listid: 1, is_def: 1, name: '默认收藏', count: 10, global_collection_id: 'g1', pic: '' },
+        { listid: 2, is_def: 2, name: '我喜欢', count: 5, global_collection_id: 'g2', pic: '' },
+        { listid: 9, is_def: 0, name: '我喜欢的摇滚', count: 3, global_collection_id: 'g3', pic: '' },
+    ]);
+    const r2 = await selfhostPlaylists('kugou');
+    assert.equal(r2.ok, true);
+    assert.deepEqual(r2.cards.map(c => c.name), ['默认收藏', '我喜欢', '我喜欢的摇滚']);
+
+    // 场景 3：两个内置列表都为空时只保留一条「默认收藏」
+    globalThis.fetch = makeFetch([
+        { listid: 1, is_def: 1, name: '默认收藏', count: 0, global_collection_id: 'g1', pic: '' },
+        { listid: 2, is_def: 2, name: '我喜欢', count: 0, global_collection_id: 'g2', pic: '' },
+    ]);
+    const r3 = await selfhostPlaylists('kugou');
+    assert.equal(r3.ok, true);
+    assert.equal(r3.cards.length, 1);
+    assert.equal(r3.cards[0].name, '默认收藏');
 });

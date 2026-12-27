@@ -9,6 +9,7 @@
  *   - 共享材质调色板与单场景纹理缓存，确保 20+ 种高精植物合批后仅占极少 DrawCall。
  * ============================================================ */
 import { THREE } from '../threeRef.js';
+import { buildHydrangeaHeads } from './miniatureDetails.js';
 import {
     getFiddleLeafTexture,
     getMonsteraLeafTexture,
@@ -212,14 +213,25 @@ export function buildPlantPot(opts = {}) {
         });
     const soilMat = new THREE.MeshStandardMaterial({ color: 0x332419, roughness: 0.96 });
 
-    const body = new THREE.Mesh(new THREE.CylinderGeometry(rTop, rBot, h, 14), potMat);
-    body.position.y = h * 0.5;
+    // A capped cylinder hid the soil and made the bucket look filled with
+    // porcelain. Revolve a continuous foot/wall/rolled-lip/inner-wall section.
+    const wall = [
+        [rBot * 0.96, 0.014], [rBot, 0.022], [rBot, h * 0.19],
+        [rTop * 0.96, h * 0.83], [rTop * 1.035, h * 0.846],
+        [rTop * 1.070, h * 0.952], [rTop * 1.066, h * 0.991],
+        [rTop * 1.02, h], [rTop * 0.945, h - 0.003], [rTop * 0.915, h - 0.030],
+    ].map(([r, y]) => new THREE.Vector2(r, y));
+    const body = new THREE.Mesh(new THREE.LatheGeometry(wall, h > 0.30 ? 26 : 14), potMat);
+    body.userData.noOutline = true;
     body.castShadow = Boolean(opts.castShadow !== false && h >= 0.24);
     body.receiveShadow = true;
 
-    const rim = new THREE.Mesh(new THREE.CylinderGeometry(rTop * 1.09, rTop * 1.04, h * 0.15, 14), potMat);
-    rim.position.y = h - h * 0.075;
-    const lipRing = new THREE.Mesh(new THREE.TorusGeometry(rTop * 1.05, Math.min(0.014, rTop * 0.07), 6, 16), potMat);
+    const band = new THREE.MeshStandardMaterial({
+        color: opts.zinc ? 0x87949b : (opts.ceramic ? 0x335d61 : 0x914329),
+        roughness: opts.zinc ? 0.35 : 0.54,
+        metalness: opts.zinc ? 0.48 : 0.08,
+    });
+    const lipRing = new THREE.Mesh(new THREE.TorusGeometry(rTop * 1.056, Math.min(0.008, rTop * 0.041), 4, rTop >= 0.17 ? 24 : 14), band);
     lipRing.rotation.x = Math.PI / 2;
     lipRing.position.y = h - 0.004;
     lipRing.userData.noOutline = true;
@@ -227,10 +239,24 @@ export function buildPlantPot(opts = {}) {
     const saucer = new THREE.Mesh(new THREE.CylinderGeometry(rBot * 1.15, rBot * 1.05, 0.024, 14), potMat);
     saucer.position.y = 0.012;
 
-    const soil = new THREE.Mesh(new THREE.CylinderGeometry(rTop * 0.94, rTop * 0.90, 0.036, 12), soilMat);
-    soil.position.y = h - 0.024;
+    const soil = new THREE.Mesh(new THREE.CylinderGeometry(rTop * 0.96, rTop * 0.90, 0.021, 20), soilMat);
+    soil.position.y = h - 0.022;
     soil.userData.noOutline = true;
-    g.add(body, rim, lipRing, saucer, soil);
+    g.add(body, lipRing, saucer, soil);
+    if (rTop >= 0.17) {
+        const chip = new THREE.OctahedronGeometry(1);
+        const fleck = [0x896849, 0x533524, 0xceaa7c].map((color) =>
+            new THREE.MeshStandardMaterial({ color, roughness: 0.94 }));
+        for (let i = 0; i < 27; i++) {
+            const bit = new THREE.Mesh(chip, fleck[i % 3]);
+            const a = i * 2.39996, r = rTop * Math.sqrt((i + 1) / 27) * 0.83;
+            bit.position.set(r * Math.cos(a), h - 0.011, r * Math.sin(a));
+            bit.scale.set(0.009 + i % 4 * 0.002, 0.006, 0.007);
+            bit.rotation.y = a;
+            bit.userData.noOutline = true;
+            g.add(bit);
+        }
+    }
 
     if (opts.zinc) {
         const wireMat = new THREE.MeshStandardMaterial({ color: 0x363a42, metalness: 0.72, roughness: 0.36 });
@@ -246,12 +272,20 @@ export function buildPlantPot(opts = {}) {
         const rTag = rBot + (rTop - rBot) * 0.56 + 0.009;
         const tag = new THREE.Mesh(
             new THREE.BoxGeometry(0.105, 0.068, 0.009),
-            new THREE.MeshStandardMaterial({ color: 0x20242a, roughness: 0.72 })
+            new THREE.MeshStandardMaterial({ color: 0x3d554e, roughness: 0.72 })
         );
         tag.position.set(0, h * 0.56, rTag);
-        tag.rotation.x = -Math.atan2(rTop - rBot, h);
+        tag.rotation.x = Math.atan2(rTop - rBot, h);
         tag.userData.noOutline = true;
         g.add(tag);
+        for (const s of [-1, 1]) {
+            const ink = new THREE.Mesh(new THREE.BoxGeometry(s < 0 ? 0.041 : 0.067, 0.007, 0.002),
+                new THREE.MeshStandardMaterial({ color: 0xf4deaa, roughness: 0.78 }));
+            ink.position.set(0, h * 0.56 + s * 0.011, rTag + 0.005 + s * 0.011 * Math.sin(tag.rotation.x));
+            ink.rotation.x = tag.rotation.x;
+            ink.userData.noOutline = true;
+            g.add(ink);
+        }
         for (const sx of [-1, 1]) {
             const rEar = rBot + (rTop - rBot) * 0.86;
             const ear = new THREE.Mesh(new THREE.TorusGeometry(0.028, 0.005, 5, 10, Math.PI), wireMat);
@@ -317,7 +351,10 @@ export function buildFiddleLeafFig(opts = {}) {
     }
 
     // 24 片提琴大叶：每片均从真实主干/侧枝采样点出发，通过四元数精准对齐的实心叶柄直连叶基！
-    const leafGeo = createSculptedLeafCard(0.40, 0.52, { segX: 4, segY: 6, droop: 0.28, vFold: 0.09, ruffle: 0.018 });
+    const leafGeo = createSculptedLeafCard(0.40, 0.52, {
+        // Anchor at the first opaque midrib, not the transparent texture border.
+        baseOffset: -0.030, segX: 6, segY: 10, droop: 0.33, vFold: 0.125, ruffle: 0.012,
+    });
     const leafMat = new THREE.MeshStandardMaterial({
         map: getFiddleLeafTexture(),
         alphaTest: 0.45,
@@ -499,7 +536,7 @@ export function buildCalatheaPot(opts = {}) {
     g.add(buildPlantPot({ rTop: 0.17, height: potH, color: opts.potColor || 0x8ea0b5, ceramic: true }));
 
     const stemMat = new THREE.MeshStandardMaterial({ color: 0x3b6e3c, roughness: 0.62 });
-    const leafGeo = createSculptedLeafCard(0.24, 0.36, { droop: 0.34, vFold: 0.08 });
+    const leafGeo = createSculptedLeafCard(0.24, 0.36, { baseOffset: -0.073, droop: 0.34, vFold: 0.105 });
     const leafMat = new THREE.MeshStandardMaterial({
         map: getCalatheaLeafTexture(),
         alphaTest: 0.46,
@@ -553,7 +590,7 @@ export function buildPeaceLilyOrPalm(opts = {}) {
 
     const leafGeo = isPalm
         ? createSculptedLeafCard(0.28, 0.86, { droop: 0.54, vFold: 0.06 })
-        : createSculptedLeafCard(0.17, 0.46, { droop: 0.46, vFold: 0.09 });
+        : createSculptedLeafCard(0.17, 0.46, { baseOffset: -0.036, droop: 0.46, vFold: 0.09 });
     const leafMat = new THREE.MeshStandardMaterial({
         map: isPalm ? getFernFrondTexture() : getPeaceLilyLeafTexture(),
         alphaTest: 0.45,
@@ -655,7 +692,7 @@ export function buildSunflowerBucket(opts = {}) {
 
         const head = new THREE.Group();
         head.position.copy(headCenter);
-        head.rotation.set(0.28, yaw, 0);
+        head.rotation.set(-0.24 + yaw * 0.22, yaw, yaw * 0.28);
 
         // 绿色锥形花萼杯（衔接花茎与花盘背面，绝不漏空断层！）
         const calyx = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.015, 0.042, 10), stemMat);
@@ -672,7 +709,7 @@ export function buildSunflowerBucket(opts = {}) {
             const a = (i / 18) * Math.PI * 2;
             dummy.position.set(Math.cos(a) * 0.046, Math.sin(a) * 0.046, (i % 2) * 0.006);
             dummy.rotation.order = 'XYZ';
-            dummy.rotation.set(-0.14, 0, a - Math.PI / 2);
+            dummy.rotation.set(-0.14 + Math.sin(3 * a) * 0.22, 0, a - Math.PI / 2);
             dummy.scale.setScalar(i % 2 === 0 ? 1.0 : 0.88);
             dummy.updateMatrix();
             petals.setMatrixAt(i, dummy.matrix);
@@ -753,18 +790,6 @@ export function buildFlowerBucket(opts = {}) {
         ? `#${opts.bloomColor.toString(16).padStart(6, '0')}`
         : (opts.bloomColor || '#9e82e0');
     const cObj = new THREE.Color(cHex);
-    const lightHex = `#${cObj.clone().lerp(new THREE.Color(0xffffff), 0.42).getHexString()}`;
-    const darkHex = `#${cObj.clone().multiplyScalar(0.68).getHexString()}`;
-
-    const hydTex = getHydrangeaClusterTexture(cHex, lightHex, darkHex);
-    const hydMat = new THREE.MeshStandardMaterial({
-        map: hydTex,
-        alphaTest: 0.42,
-        roughness: 0.52,
-        side: THREE.DoubleSide,
-    });
-    const puffGeo = createCrossedBloomGeo(0.15);
-
     // 花球下沉稳坐于绿叶领圈之上，4 面交织蓬松花簇（彻底告别塑料蛋穿帮！）+ 每朵深插盆土的真花梗！
     const puffs = opts.tall
         ? [
@@ -778,12 +803,30 @@ export function buildFlowerBucket(opts = {}) {
             [-0.082, potH + 0.135, 0.052, 0.84],
             [0.082, potH + 0.140, -0.048, 0.86],
         ];
-    for (const [px, py, pz, sc] of puffs) {
+    for (const [px, py, pz] of puffs) {
         const p0 = new THREE.Vector3(px * 0.28, potH - 0.03, pz * 0.28);
         const p1 = new THREE.Vector3(px, py - 0.01, pz);
         const stem = createCylinderSegment(p0, p1, 0.008, 0.006, stemMat, 5);
         if (stem) g.add(stem);
+    }
 
+    if (opts.sculpted) {
+        g.add(buildHydrangeaHeads(puffs, cObj));
+        return g;
+    }
+
+    const lightHex = `#${cObj.clone().lerp(new THREE.Color(0xffffff), 0.42).getHexString()}`;
+    const darkHex = `#${cObj.clone().multiplyScalar(0.68).getHexString()}`;
+
+    const hydTex = getHydrangeaClusterTexture(cHex, lightHex, darkHex);
+    const hydMat = new THREE.MeshStandardMaterial({
+        map: hydTex,
+        alphaTest: 0.42,
+        roughness: 0.52,
+        side: THREE.DoubleSide,
+    });
+    const puffGeo = createCrossedBloomGeo(0.15);
+    for (const [px, py, pz, sc] of puffs) {
         const m = new THREE.Mesh(puffGeo, hydMat);
         m.position.set(px, py, pz);
         m.scale.setScalar(sc);
@@ -1258,101 +1301,5 @@ export function buildJapaneseCedar(opts = {}) {
     return g;
 }
 
-/** 13. 吉卜力日系手绘风后院大樟树（三级真实树枝骨架直伸每一团树冠心 + 内核体积云团 + 紧密叠叶，零浮叶！） */
-export function buildBackyardTree(opts = {}) {
-    const g = new THREE.Group();
-    g.name = 'asset_camphor_tree';
-    const barkMat = new THREE.MeshStandardMaterial({ color: 0x574131, roughness: 0.92 });
-
-    // 微曲主干与树根板根（牢牢扎入树池深土 y=0）
-    const trunkCurve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(0, 0, 0),
-        new THREE.Vector3(0.05, 0.95, 0.03),
-        new THREE.Vector3(-0.04, 1.85, -0.02),
-        new THREE.Vector3(0.0, 2.55, 0.0),
-    ]);
-    const trunk = new THREE.Mesh(new THREE.TubeGeometry(trunkCurve, 10, 0.21, 9, false), barkMat);
-    trunk.castShadow = true;
-    const rootFlare = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.34, 0.42, 9), barkMat);
-    rootFlare.position.y = 0.21;
-    g.add(trunk, rootFlare);
-
-    // 7 个主冠云团中心：每个云团均由真实一级大枝直接伸入其中心，绝不悬空！
-    const domes = [
-        { c: new THREE.Vector3(0.0, 3.65, 0.0), r: 1.05, forkT: 0.96 },
-        { c: new THREE.Vector3(-0.88, 3.18, 0.48), r: 0.86, forkT: 0.72 },
-        { c: new THREE.Vector3(0.92, 3.28, -0.42), r: 0.92, forkT: 0.76 },
-        { c: new THREE.Vector3(0.54, 2.95, 0.76), r: 0.82, forkT: 0.68 },
-        { c: new THREE.Vector3(-0.62, 3.36, -0.68), r: 0.88, forkT: 0.80 },
-        { c: new THREE.Vector3(0.10, 4.30, -0.14), r: 0.86, forkT: 1.00 },
-        { c: new THREE.Vector3(-0.18, 3.10, 0.82), r: 0.76, forkT: 0.70 },
-    ];
-
-    const foliageGroup = new THREE.Group();
-    const coreMat = new THREE.MeshStandardMaterial({ color: 0x214820, roughness: 0.92 });
-    const coreGeo = new THREE.IcosahedronGeometry(1.0, 1);
-
-    for (const d of domes) {
-        const start = trunkCurve.getPoint(d.forkT);
-        const mid = start.clone().lerp(d.c, 0.55);
-        mid.y += 0.16;
-        const limb = new THREE.Mesh(
-            new THREE.TubeGeometry(new THREE.CatmullRomCurve3([start, mid, d.c]), 7, 0.082, 6, false),
-            barkMat
-        );
-        limb.castShadow = true;
-        limb.userData.noOutline = true;
-        g.add(limb);
-
-        for (const sgn of [-1, 1]) {
-            const twigTip = d.c.clone().add(new THREE.Vector3(sgn * d.r * 0.46, d.r * 0.22, -sgn * d.r * 0.34));
-            const twig = createCylinderSegment(mid, twigTip, 0.052, 0.024, barkMat, 5);
-            if (twig) g.add(twig);
-        }
-
-        // 深暗藏内阴影核（仅占 0.42 半径，绝不露出塑料球壳，仅做内部暗部遮蔽！）
-        const inner = new THREE.Mesh(coreGeo, coreMat);
-        inner.position.copy(d.c);
-        inner.scale.set(d.r * 0.42, d.r * 0.36, d.r * 0.42);
-        inner.userData.noOutline = true;
-        foliageGroup.add(inner);
-    }
-
-    // 84 簇浓郁吉卜力手绘叠叶枝团紧密包裹枝端外廓（外层全为自然松软手绘树叶！）
-    const clusterGeo = createCrossedBloomGeo(0.60);
-    const clusterMat = new THREE.MeshStandardMaterial({
-        map: getCamphorClusterTexture(),
-        alphaTest: 0.40,
-        roughness: 0.66,
-        side: THREE.DoubleSide,
-    });
-    const count = 84;
-    const inst = new THREE.InstancedMesh(clusterGeo, clusterMat, count);
-    inst.castShadow = true;
-    const dummy = new THREE.Object3D();
-
-    for (let i = 0; i < count; i++) {
-        const d = domes[i % domes.length];
-        const a1 = i * 2.39996;
-        const a2 = ((i * 7) % 13) / 13 * Math.PI - Math.PI * 0.38;
-        const r = d.r * (0.30 + ((i * 5) % 8) * 0.062);
-        dummy.position.set(
-            d.c.x + Math.cos(a1) * Math.cos(a2) * r,
-            d.c.y + Math.sin(a2) * r * 0.72,
-            d.c.z + Math.sin(a1) * Math.cos(a2) * r
-        );
-        dummy.rotation.set((i % 5 - 2) * 0.25, a1, (i % 3 - 1) * 0.22);
-        dummy.scale.setScalar(0.88 + (i % 4) * 0.14);
-        dummy.updateMatrix();
-        inst.setMatrixAt(i, dummy.matrix);
-        const shade = 0.84 + Math.min(0.28, Math.max(0, (dummy.position.y - 2.6) * 0.14));
-        inst.setColorAt(i, new THREE.Color(shade * 0.96, shade * 1.03, shade * 0.93));
-    }
-    inst.instanceMatrix.needsUpdate = true;
-    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
-    foliageGroup.add(inst);
-    g.add(foliageGroup);
-    g.userData.foliage = foliageGroup;
-    if (opts.scale) g.scale.setScalar(opts.scale);
-    return g;
-}
+/** 13. 花房专用樟树，保留原有的构造函数与摇动挂点。 */
+export { buildBackyardTree } from './greenhouseCamphor.js';

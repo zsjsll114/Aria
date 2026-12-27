@@ -45,7 +45,7 @@ const MICRO_PATTERNS = [
  * @param {HTMLElement} wordsContainer 行内歌词容器
  * @param {Object} line 歌词行对象（取 line.words）
  * @param {number} lineIndex 行索引（写入元素 dataset.index）
- * @param {{isFlyinMode: boolean}} opts 渲染选项（飞入模式影响多处分叉）
+ * @param {{isFlyinMode: boolean, isWordcloud: boolean}} opts 按建行时的模式渲染
  * @returns {boolean} 该行是否含 RTL 文字（供外层设置容器 direction）
  */
 function buildWordsInto(wordsContainer, line, lineIndex, opts) {
@@ -60,7 +60,7 @@ function buildWordsInto(wordsContainer, line, lineIndex, opts) {
                         if (isRTL) lineHasRTL = true;
                         /* 单词间距已由 yrcParser 内嵌到 word.text 中，不再额外插入空格 span，
                            避免与内嵌空格叠加造成正式歌词英文词间距过大 */
-                        const charCount = word.text.length;
+                        const _charCount = word.text.length;
                         const duration = word.end - word.start;
                         /* ★ RTL 文字（阿拉伯语等）：在飞入模式下逐字拆分以实现飞入效果，
                            普通模式下不拆字以保持连写形变 */
@@ -108,7 +108,7 @@ function buildWordsInto(wordsContainer, line, lineIndex, opts) {
                                ★ 2026-09-27 曾扩到歌词/默认三模式（治英文卡顿），用户实测否决：
                                逐字符上浮动画与情感词逐字符高亮是刻意设计，整词上浮/整词直显不可接受。
                                卡顿另按字符路径实测修（见 57 消费端 NaN 兜底与 20 渲染端 charEnd 钳位）。 */
-                            const isLatinWholeMode = playerContainer.classList.contains('view-wordcloud') && isLatin && !isRTL && !isWsOnly;
+                            const isLatinWholeMode = opts.isWordcloud && isLatin && !isRTL && !isWsOnly;
                             const wordCore = isLatinWholeMode ? coreText : '';
                             const hasGap = isLatinWholeMode && (leadingWs || trailingWs);
                             if (isLatinWholeMode && wordCore.length > 0 && wordCore.length <= 10) {
@@ -147,10 +147,9 @@ function buildWordsInto(wordsContainer, line, lineIndex, opts) {
                                 }
                                 continue;
                             }
-                            /* ★ 飞入模式下的 RTL：不使用 wordWrap 包裹，每个字符直接
-                               作为 flex item 放入 wordsContainer，这样 flex-wrap 可以
-                               在字符之间自由换行，避免长词导致整行不换行 */
-                            const useWordWrap = !(isRTL && isFlyinMode);
+                            /* ★ 飞入模式：CJK 多字词不套 nowrap wordWrap（让 flyinLayout 能按自然字边界拆出 3~4 行），
+                               拉丁英文单词仍整词包裹避免断词；RTL 亦直接铺开字符自由换行 */
+                            const useWordWrap = isFlyinMode ? (isLatin && !isRTL) : !(isRTL && isFlyinMode);
                             const wordWrap = useWordWrap ? document.createElement('span') : null;
                             if (wordWrap) {
                                 wordWrap.style.display = 'inline-block';
@@ -211,6 +210,7 @@ function buildWordsInto(wordsContainer, line, lineIndex, opts) {
                                 textEl.textContent = coreText[c];
                                 wordEl.appendChild(highlightEl);
                                 wordEl.appendChild(textEl);
+                                if (isFlyinMode) wordEl.dataset.ch = coreText[c];
                                 wordEl.dataset.index = lineIndex;
                                 wordEl.dataset.wordIndex = j;
                                 wordEl.dataset.charIndex = c;
@@ -310,6 +310,16 @@ const stripLeadingCreditLines = (lyrics) => {
     return (i > 0 && lyrics.length - i >= 2) ? lyrics.slice(i) : lyrics;
 };
 
+// 滚动模式的远行仅保留原文。滚入视口、跳转或 AI 读取逐字缓存时才展开。
+const pendingWords = new WeakMap();
+
+export function ensureLineWords(el) {
+    const build = pendingWords.get(el);
+    if (!build) return;
+    pendingWords.delete(el);
+    build();
+}
+
 function renderLyrics(lyrics) {
             /* ★ 逐字兜底：只有行级时间戳的歌词（普通 LRC、多数外部源）按行时长摊平出
                逐字时间，否则下面 `line.words.length` 分支不成立、整行一跳。
@@ -337,7 +347,7 @@ function renderLyrics(lyrics) {
                不在此同步会导致 PV/Tunnel 等场景拿到的仍是上一首歌的旧歌词 */
             globalThis.lyrics = lyrics;
             const scrollEl = typeof document !== 'undefined' ? document.getElementById('lyricsScroll') : null;
-            if (scrollEl) scrollEl.innerHTML = '';
+            if (scrollEl && scrollEl.firstChild) scrollEl.replaceChildren();
 
             const styleId = 'lyrics-render-style';
             let style = document.getElementById(styleId);
@@ -366,6 +376,10 @@ function renderLyrics(lyrics) {
 
             /* 虚拟滚动：只渲染视口附近的歌词，其余用占位符；用 DocumentFragment 一次挂载避免逐行回流 */
             const totalLines = lyrics.length;
+            const isWordcloud = playerContainer.classList.contains('view-wordcloud');
+            const deferWords = LYRICS_VIRTUAL_SCROLL.enabled && totalLines > 24
+                && (currentViewMode === 'lyrics' || currentViewMode === 'cover');
+            const eagerLimit = deferWords ? 8 : 12;
             const isFlyinModeNow = Boolean(playerContainer && playerContainer.classList.contains('view-flyin'));
             const showTrans = Boolean(appSettings.lyrics && appSettings.lyrics.showTranslation);
             const showRoma = Boolean(appSettings.lyrics && appSettings.lyrics.showRomaji);
@@ -394,10 +408,15 @@ function renderLyrics(lyrics) {
                     wordsContainer.className = 'words-container';
                     /* ★ 行内单词渲染（RTL 整词/飞入逐字/词云英文整词/空白占位/微动画
                        全部分叉已收敛到模块级私有函数 buildWordsInto，见文件头部） */
-                    const lineHasRTL = buildWordsInto(wordsContainer, line, i, {
-                        isFlyinMode: isFlyinModeNow
-                    });
-                    if (lineHasRTL) {
+                    if (deferWords && i > eagerLimit) {
+                        wordsContainer.textContent = line.original || line.words.map(w => w.text).join('');
+                        pendingWords.set(lineEl, () => {
+                            wordsContainer.replaceChildren();
+                            if (buildWordsInto(wordsContainer, line, i, { isFlyinMode: false, isWordcloud: false })) {
+                                wordsContainer.style.direction = 'rtl';
+                            }
+                        });
+                    } else if (buildWordsInto(wordsContainer, line, i, { isFlyinMode: isFlyinModeNow, isWordcloud })) {
                         wordsContainer.style.direction = 'rtl';
                     }
                     originalEl.appendChild(wordsContainer);
@@ -417,7 +436,6 @@ function renderLyrics(lyrics) {
                     )
                     : null;
                 if (lineLang) { originalEl.dataset.lineLang = lineLang; }
-                else { originalEl.removeAttribute('data-line-lang'); }
 
                 lineEl.appendChild(originalEl);
 
@@ -454,12 +472,33 @@ function renderLyrics(lyrics) {
         }
 
 /* 渲染后缓存行/单词/高亮元素，避免每次动画帧全量查询DOM */
+let _emotionRetryTimer = 0;
 function cacheLyricElements() {
             const mainScroll = typeof document !== 'undefined' ? document.getElementById('lyricsScroll') : null;
             lineElements = mainScroll ? Array.from(mainScroll.querySelectorAll('.line')) : [];
             wordElementsByLine = [];
             wordHighlightElementsByLine = [];
-            lineElements.forEach(line => {
+            lineElements.forEach((line, index) => {
+                if (pendingWords.has(line)) {
+                    // 两个缓存同时填充，原有按行读数组的消费者（含情感词）仍能同步拿到 DOM。
+                    let words, highlights;
+                    const read = () => {
+                        if (!words) {
+                            ensureLineWords(line);
+                            words = Array.from(line.querySelectorAll('.word'));
+                            highlights = words.map(w => w.firstElementChild);
+                        }
+                        return words;
+                    };
+                    Object.defineProperty(wordElementsByLine, index, {
+                        configurable: true, enumerable: true, get: read
+                    });
+                    Object.defineProperty(wordHighlightElementsByLine, index, {
+                        configurable: true, enumerable: true,
+                        get() { read(); return highlights; }
+                    });
+                    return;
+                }
                 const words = Array.from(line.querySelectorAll('.word'));
                 wordElementsByLine.push(words);
                 /* ★ 性能（2026-09-26）：原实现对每个字再发一次 querySelector('.word-highlight')——
@@ -498,10 +537,21 @@ function cacheLyricElements() {
                 globalThis.Aria.__lyricsRebuildChain();
             }
 
-            /* 如果有 AI 情感词，重新应用着色（首曲/切歌后歌词重新渲染） */
+            /* 如果有 AI 情感词，重新应用着色；仅在命中 100ms 节流窗时延后补跑一次，避免无谓双次全量 DOM 扫描 */
             if (typeof applyEmotionWordColors === 'function') {
+                if (_emotionRetryTimer) {
+                    clearTimeout(_emotionRetryTimer);
+                    _emotionRetryTimer = 0;
+                }
+                const wasThrottled = typeof applyEmotionWordColors.__t === 'number'
+                    && (Date.now() - applyEmotionWordColors.__t) < 100;
                 applyEmotionWordColors();
-                setTimeout(() => { if (typeof applyEmotionWordColors === 'function') applyEmotionWordColors(); }, 80);
+                if (wasThrottled && typeof aiEmotionWords !== 'undefined' && aiEmotionWords && aiEmotionWords.length > 0) {
+                    _emotionRetryTimer = setTimeout(() => {
+                        _emotionRetryTimer = 0;
+                        if (typeof applyEmotionWordColors === 'function') applyEmotionWordColors();
+                    }, 110);
+                }
             }
             if (currentViewMode === 'pv') {
                 /* ★ 2026-09-29：PV 引擎已替换为 folia sonnet（SonnetEngine）。
@@ -518,8 +568,16 @@ function cacheLyricElements() {
                 }
                 if (pvContainer) pvContainer.style.display = 'block';
                 /* ensureSonnetEngine 幂等：引擎在则复用（切回不重拉 Pixi），不在则懒建 */
-                import('../core/visualizers/sonnet/sonnetMode.js').then(m => {
-                    return m.ensureSonnetEngine(pvContainer);
+                const renderSwitchGen = typeof globalThis !== 'undefined' && globalThis.Aria
+                    ? globalThis.Aria.__viewSwitchGeneration : undefined;
+                import('../core/visualizers/sonnet/sonnetMode.js').then(async (m) => {
+                    if (currentViewMode !== 'pv') return;
+                    await m.ensureSonnetEngine(pvContainer);
+                    if (currentViewMode !== 'pv'
+                        || (typeof globalThis !== 'undefined' && globalThis.Aria
+                            && globalThis.Aria.__viewSwitchGeneration !== renderSwitchGen)) {
+                        if (typeof m.destroySonnetEngine === 'function') await m.destroySonnetEngine();
+                    }
                 }).catch(e => logCatch('lyricsRender', e));
             }
             if (currentViewMode === 'tunnel') {
@@ -623,10 +681,13 @@ function updateLineBlur(lineIndex) {
             if (!lineElements[lineIndex]) return;
             const el = lineElements[lineIndex];
             const level = activeLineIndex < 0 ? 8 : Math.min(Math.abs(lineIndex - activeLineIndex), 8);
-            if (el.dataset.blur === String(level)) return;
-            el.dataset.blur = String(level);
-            el.classList.remove('blur-d0', 'blur-d1', 'blur-d2', 'blur-d3', 'blur-d4', 'blur-d5', 'blur-d6', 'blur-d7', 'blur-d8');
+            const isPast = activeLineIndex >= 0 && lineIndex < activeLineIndex;
+            const key = `${level}${isPast ? 'p' : 'f'}`;
+            if (el.dataset.blur === key) return;
+            el.dataset.blur = key;
+            el.classList.remove('blur-d0', 'blur-d1', 'blur-d2', 'blur-d3', 'blur-d4', 'blur-d5', 'blur-d6', 'blur-d7', 'blur-d8', 'blur-past');
             el.classList.add(`blur-d${level}`);
+            if (isPast) el.classList.add('blur-past');
         }
 
 /* ========== 播放器配置和状态 ========== */

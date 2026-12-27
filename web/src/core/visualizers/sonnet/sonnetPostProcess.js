@@ -133,6 +133,10 @@ export const applySonnetScenePostProcess = (
     }
 
     if (filters.length > 0) {
+        // 仅首通道承接容器矢量/文字光栅化抗锯齿；后续全屏后处理均为平面四边形，关闭 MSAA 免除逐 Pass 4× blit 开销
+        for (let i = 0; i < filters.length; i++) {
+            filters[i].antialias = i === 0 ? 'on' : 'off';
+        }
         container.filters = filters;
     }
     return filters;

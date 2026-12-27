@@ -53,6 +53,7 @@ html#ariaRoot .player-container .player-controls-wrapper {
 }
 html#ariaRoot .player-container .bottom-control-bar {
     transition: opacity var(--zen-fade-in) var(--zen-ease),
+                transform var(--d-layer) var(--e-enter),
                 visibility 0s,
                 width var(--d-layer) var(--e-enter-soft),
                 min-width var(--d-layer) var(--e-enter-soft),
@@ -66,6 +67,7 @@ html#ariaRoot .player-container .bottom-control-bar {
 }
 html#ariaRoot .player-container .bottom-control-bar.is-collapsed {
     transition: opacity var(--zen-fade-in) var(--zen-ease),
+                transform var(--d-layer) var(--e-enter),
                 visibility 0s,
                 width var(--d-layer) cubic-bezier(0.4, 0, 0.2, 1),
                 min-width var(--d-layer) cubic-bezier(0.4, 0, 0.2, 1),

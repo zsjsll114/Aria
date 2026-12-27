@@ -59,6 +59,16 @@ impl Default for EqSettings {
 }
 
 impl EqSettings {
+    pub(crate) fn sanitize(&mut self) {
+        for gain in &mut self.gains_db {
+            *gain = if gain.is_finite() {
+                gain.clamp(-EQ_MAX_GAIN_DB, EQ_MAX_GAIN_DB)
+            } else {
+                0.0
+            };
+        }
+    }
+
     /// 是否等价于"什么都不做"（未启用，或全部增益为 0）。
     /// 用于让引擎在 EQ 闲置时完全跳过这条链。
     pub fn is_noop(&self) -> bool {
@@ -94,18 +104,20 @@ impl EqChain {
     /// 应用新设置。设置没变时**不重算系数**（否则每个音频块都要跑 10 次
     /// 三角函数，纯浪费——播放中这个函数每块都会被调用一次）。
     pub fn apply(&mut self, s: &EqSettings) {
+        let mut s = *s;
+        s.sanitize();
         if self.applied.enabled == s.enabled && self.applied.gains_db == s.gains_db {
             return;
         }
-        for i in 0..EQ_BAND_COUNT {
-            let g = if s.enabled {
-                s.gains_db[i].clamp(-EQ_MAX_GAIN_DB, EQ_MAX_GAIN_DB)
-            } else {
-                0.0
-            };
-            self.coeffs[i] = design(kind_of(i), EQ_BANDS[i], EQ_Q, g, self.sample_rate);
+        for (i, &freq) in EQ_BANDS.iter().enumerate() {
+            let g = if s.enabled { s.gains_db[i] } else { 0.0 };
+            self.coeffs[i] = design(kind_of(i), freq, EQ_Q, g, self.sample_rate);
+            if self.coeffs[i].is_pass() {
+                self.states_l[i].reset();
+                self.states_r[i].reset();
+            }
         }
-        self.applied = *s;
+        self.applied = s;
     }
 
     /// 换曲/换采样率后重建（系数依赖采样率）。
@@ -140,31 +152,26 @@ impl EqChain {
             return;
         }
         /* 只对非直通的段做循环：默认全 0 时这里一个 band 都不进 */
-        let active: Vec<usize> = (0..EQ_BAND_COUNT)
-            .filter(|&i| !self.coeffs[i].is_pass())
-            .collect();
-        if active.is_empty() {
-            return;
+        let mut active = [0usize; EQ_BAND_COUNT];
+        let mut count = 0;
+        for (i, c) in self.coeffs.iter().enumerate() {
+            if !c.is_pass() {
+                active[count] = i;
+                count += 1;
+            }
         }
-
         let frames = buf.len() / 2;
         for f in 0..frames {
             let idx = f * 2;
-            let mut l = buf[idx] as f64;
-            let mut r = buf[idx + 1] as f64;
-            for &b in &active {
+            let mut l = super::clean_sample(buf[idx]) as f64;
+            let mut r = super::clean_sample(buf[idx + 1]) as f64;
+            for &b in &active[..count] {
                 let c = &self.coeffs[b];
                 l = self.states_l[b].process(l, c);
                 r = self.states_r[b].process(r, c);
             }
-            /* 系数是稳定设计，理论上不会发散；但一旦出现 NaN 就必须切断，
-               否则一个采样点的 Inf 会在滤波器状态里永久回响（整条链报废）。 */
-            if l.is_finite() {
-                buf[idx] = l as f32;
-            }
-            if r.is_finite() {
-                buf[idx + 1] = r as f32;
-            }
+            buf[idx] = super::clean_sample(l as f32);
+            buf[idx + 1] = super::clean_sample(r as f32);
         }
     }
 }
@@ -325,5 +332,36 @@ mod tests {
         let mut buf = vec![0.3f32; 1024];
         c.process_interleaved(&mut buf);
         assert!(buf.iter().all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn active_eq_recovers_from_bad_input_and_resets_bypassed_bands() {
+        let mut c = EqChain::new(0);
+        let mut settings = EqSettings {
+            enabled: true,
+            gains_db: [6.; EQ_BAND_COUNT],
+        };
+        settings.gains_db[1] = f64::NAN;
+        settings.gains_db[2] = f64::INFINITY;
+        c.apply(&settings);
+        assert_eq!(&c.settings().gains_db[1..3], &[0., 0.]);
+        for rate in [0, u32::MAX, 48_000] {
+            c.set_sample_rate(rate);
+            let mut samples = [
+                f32::NAN,
+                f32::INFINITY,
+                f32::MAX,
+                f32::from_bits(1),
+                0.1,
+                0.2,
+            ];
+            c.process_interleaved(&mut samples);
+            assert!(samples.iter().all(|x| x.is_finite() && !x.is_subnormal()));
+            c.apply(&EqSettings::default());
+            c.apply(&settings);
+            let mut silence = [0.; 8];
+            c.process_interleaved(&mut silence);
+            assert_eq!(silence, [0.; 8]);
+        }
     }
 }

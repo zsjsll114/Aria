@@ -1,0 +1,27 @@
+{
+  "ariaMod": 1,
+  "id": "folia-verse",
+  "name": "诗境 · Verse（Folia 提取）",
+  "version": "1.0.0",
+  "author": "Folia (folia-major) · Aria 社区移植",
+  "kind": "visualizer",
+  "tier": "L3-N",
+  "defaultEnabled": true,
+  "description": "从开源歌词引擎 Folia (folia-major, AGPL-3.0) 提取并移植的诗意动态文字 PV 舞台（Sonnet 引擎）：多段场景分组、逐字光韵粒子与电影级镜头摇移，在文学留白与丝滑节奏间取得平衡。默认开启，可随时在模组市场启停。",
+  "tags": [
+    "Folia 提取",
+    "AGPL-3.0",
+    "诗境 PV",
+    "Sonnet",
+    "默认开启"
+  ],
+  "previewGradient": "linear-gradient(135deg, #0f172a 0%, #312e81 42%, #7c3aed 76%, #f0abfc 100%)",
+  "visualizer": {
+    "modeId": "pv",
+    "builtinMode": "pv",
+    "title": "诗境 · Verse",
+    "desc": "从 Folia 提取 · 诗意多段动态文字 PV 舞台（Sonnet）"
+  },
+  "preview": "preview.webp",
+  "homepage": "https://github.com/zsjsll114/Aria"
+}

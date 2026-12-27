@@ -3,24 +3,25 @@
  * 来源区间: 原第 9260-12644 行 | 单元数: 4
  * 参照源 web/src/app.js 已删除（拆分完成，勿按旧行号定位）；仅改分片
  * ============================================================ */
+import Aria from './000-aria-ns.js';
 import { AI_PROVIDERS, EQ_STORAGE_KEY, FAV_STORAGE_KEY, FONT_DB_NAME, PLAYLIST_STORAGE_KEY, SETTINGS_STORAGE_KEY } from '../config/constants.js';
 import { DEFAULT_SETTINGS, DEFAULT_SHORTCUTS } from '../config/defaults.js';
 import PreviewEngine from '../core/previewEngine.js';
-import ChorusDetector from '../core/chorusDetector.js';
 import { audio, renderLyrics } from './20-lyrics-render.js';
 import { searchResultsEl } from './30-dom-refs.js';
 import { wcApplyLerpToTween, wcLerpToDuration } from './55-wc-tuning.js';
 import { layoutWordCloud } from './56-playback-misc.js';
+import { notifyLyricWaveConfigChanged } from './57-wordcloud-camera.js';
 import { applyPreservesPitch, practiceRateOf, setPracticeMode, setPracticeRate } from './85-rate-download.js';
 import { PRACTICE_MAX, PRACTICE_MIN, PRACTICE_STEP, formatPracticeRate } from '../core/practiceRate.js';
-import { applyAutoEqText, applyChannelMode, applySpatialAudio, applyVirtualStage, ensureAudioGraph, initEqAudioGraph, openEqPanel } from './90-eq.js';
+import { applyAutoEqText, applyChannelMode, applyLoudnessNorm, applySpatialAudio, applyVirtualStage, ensureAudioGraph, initEqAudioGraph, openEqPanel } from './90-eq.js';
 import { getFavorites } from './120-search-results.js';
 import { getPlaylists } from './130-playlists.js';
 import { saveSettings } from './180-boot-config.js';
 import { perCharSynthesisWanted } from '../config/wordPerChar.js';
 import { stripSyntheticWords } from '../parsers/wordTiming.js';
 import { applyBackgroundSettings, applyModeSettings, applyThemeColor } from './190-settings-fontsize.js';
-import { applyFontFamily, applyGlassStrength, hydrateColorRows, setColorSwatchChannel, syncColorRowActive } from './210-color-multilang.js';
+import { applyFontFamily, applyFontWeight, applyGlassStrength, hydrateColorRows, setColorSwatchChannel, syncColorRowActive } from './210-color-multilang.js';
 import { buildAdvancedFontUI, initFontUploadBindings, refreshFontDropdown, renderFontManagerUI } from './215-multilang-fonts.js';
 import { downloadJSON, importData, initCustomDropdowns, initPerformanceSettings, initShortcutRecording, refreshSettingsUI, refreshShortcutUI, showSettingsHint } from './220-shortcuts-viewmode.js';
 import { initSelfhostSection } from './selfhost-settings.js';
@@ -45,8 +46,17 @@ const LYRIC_COLOR_FIELDS = ['highlightColor', 'highlightInactiveColor', 'inactiv
    维度这类走 VisualizerManager 的预览**根本没被暂停**（previewEngine.stop()
    里调 visManager.stop() 一直抛异常，见 VisualizerManager 新增的 stop()）。
    于是关闭设置后它们仍在隐藏的 overlay 后面满帧渲染、烧 GPU 与帧预算。 */
-function pausePreview() {
+function pausePreview(force = false) {
     if (!previewEngineInstance) return;
+    /* 若共享 #appearancePanel 正挂载在打开的「视觉工坊」里，关闭设置或切设置页签不得误杀工坊实时预览 */
+    if (!force && typeof document !== 'undefined') {
+        const studioOv = document.getElementById('ariaStudioOverlay');
+        const mount = document.getElementById('ariaStudioWorkshopMount');
+        const panel = document.getElementById('appearancePanel');
+        if (studioOv && studioOv.classList.contains('visible') && mount && panel && mount.contains(panel)) {
+            return;
+        }
+    }
     if (typeof previewEngineInstance.suspendPreviews === 'function') {
         try { previewEngineInstance.suspendPreviews(); } catch (e) { logCatch('settingsPanel', e); }
         return;
@@ -55,7 +65,11 @@ function pausePreview() {
     try { previewEngineInstance.updatePlayIcon(); } catch (e) { logCatch('settingsPanel', e); }
 }
 
+let _settingsPanelInited = false;
+
 function initSettingsPanel() {
+            if (_settingsPanelInited) return;
+            _settingsPanelInited = true;
             /* ★ 预设色块的写入通道：函数体第一句就注册（read/writeColorField 是下面
                的函数声明，靠提升可见）。放最前面是因为再往下 initCustomDropdowns()
                与 buildAppearanceControls() 没包 try，一旦抛错就会连带整块设置面板失效，
@@ -68,7 +82,6 @@ function initSettingsPanel() {
             const tabsEl = typeof document !== 'undefined' ? document.getElementById('settingsTabs') : null;
             const bodyEl = typeof document !== 'undefined' ? document.getElementById('settingsBody') : null;
             const panel = typeof document !== 'undefined' ? document.getElementById('settingsPanel') : null;
-            const bodyWrapper = typeof document !== 'undefined' ? document.getElementById('settingsBodyWrapper') : null;
 
             /* ★ 由声明式 Schema + settingsRegistry 唯一事实源渲染全部 10 节 DOM + 色板水合 */
             if (bodyEl) {
@@ -116,12 +129,25 @@ function initSettingsPanel() {
 
             let _customDropdownsInited = false;
             let _previewBootTimer = 0;
+            let _refreshUiTimer = 0;
             const cancelDeferredPreviewBoot = () => {
                 if (_previewBootTimer) {
                     clearTimeout(_previewBootTimer);
                     _previewBootTimer = 0;
                 }
+                if (_refreshUiTimer) {
+                    clearTimeout(_refreshUiTimer);
+                    _refreshUiTimer = 0;
+                }
             };
+            const flushDeferredSettingsRefresh = () => {
+                if (!_refreshUiTimer) return;
+                clearTimeout(_refreshUiTimer);
+                _refreshUiTimer = 0;
+                if (!overlay.classList.contains('visible')) return;
+                try { refreshSettingsUI(); } catch (e) { logCatch('settingsPanel', e); }
+            };
+            panel?.addEventListener('pointerdown', flushDeferredSettingsRefresh, { passive: true, capture: true });
             /* 打开/关闭 */
             openBtn?.addEventListener('click', () => {
                 overlay.classList.add('visible');
@@ -145,11 +171,11 @@ function initSettingsPanel() {
                     _customDropdownsInited = true;
                     initCustomDropdowns();
                 }
-                /* ★ 切页流畅度：首帧立刻启动设置面板入场过渡；refreshSettingsUI 与页签回调延至下一帧，
-                   重型迷你预览引擎延至入场动画平稳后（210ms）再启动，消除打开设置瞬间的同步布局卡顿 */
+                /* ★ 切页流畅度：首帧立刻启动设置面板入场过渡；轻量页签同步放下一帧，
+                   全量 9 页签控件巡检 refreshSettingsUI() 延至 150ms 后（若提前点击则立即触发），
+                   重型迷你预览引擎延至 210ms 后启动，彻底消灭打开设置首帧 33ms 掉帧 */
                 const bootActiveTab = () => {
                     if (!overlay.classList.contains('visible')) return;
-                    try { refreshSettingsUI(); } catch (e) { logCatch('settingsPanel', e); }
                     try { syncModQuickCard(); } catch (e) { logCatch('settingsPanel', e); }
                     try { syncGalleryDefaultControls(); } catch (e) { logCatch('settingsPanel', e); }
                     try { notifyTabShow(activeTab); } catch (e) { logCatch('settingsPanel', e); }
@@ -160,6 +186,11 @@ function initSettingsPanel() {
                     bootActiveTab();
                 }
                 cancelDeferredPreviewBoot();
+                _refreshUiTimer = window.setTimeout(() => {
+                    _refreshUiTimer = 0;
+                    if (!overlay.classList.contains('visible')) return;
+                    try { refreshSettingsUI(); } catch (e) { logCatch('settingsPanel', e); }
+                }, 150);
                 if (activeTab === 'appearance') {
                     _previewBootTimer = window.setTimeout(() => {
                         _previewBootTimer = 0;
@@ -238,14 +269,19 @@ function initSettingsPanel() {
                 }
             }
 
-            function initPreviewEngine() {
-                const activeMode = (previewEngineInstance && previewEngineInstance.currentMode) || currentViewMode || 'cover';
+            function initPreviewEngine(preferredMode) {
+                const activeMode = preferredMode || (previewEngineInstance && previewEngineInstance.currentMode) || currentViewMode || 'cover';
                 if (previewEngineInstance) {
+                    // 面板休眠期间，舞台的滑块或预设可能已改写各模式参数。
+                    for (const [key, vars] of Object.entries(previewEngineInstance.modeVars || {})) {
+                        const saved = appSettings.modeSettings?.[key];
+                        if (!vars || !saved) continue;
+                        for (const field of Object.keys(vars)) {
+                            if (saved[field] !== undefined) vars[field] = saved[field];
+                        }
+                    }
                     /* 已存在：恢复播放 + 设置激活模式 + 仅同步值（不销毁重建整个视觉工坊 DOM）。
-                       ★ 2026-09-27：改用 start()（内含 cancelAnimationFrame 防重链）。
-                       原实现手动 isPlaying=true + loop()——loop 不查在途 rAF，一旦某条
-                       关闭路径漏了 pause，这里就会叠出第二条 rAF 链，与主播放器双引擎
-                       抢帧预算（用户实测「打开设置页面之后就开始卡了」的候选根因）。 */
+                       ★ 2026-09-27：改用 start()（内含 cancelAnimationFrame 防重链）。 */
                     try { previewEngineInstance.setMode(activeMode); } catch (e) { logCatch('settingsPanel', e); }
                     previewEngineInstance.start();
                     ensureAppearanceControlsBuilt(activeMode);
@@ -316,9 +352,48 @@ function initSettingsPanel() {
 
             /* ★ 注册全局主设置 Tab 切换函数（唯一生效版本；显隐切换收敛于此，
                供程序化跳转（如 130-playlists → selfhost 登录引导）与 onclick 共用） */
+            Aria.workshopHost = {
+                getPanel: () => (typeof document !== 'undefined' ? document.getElementById('appearancePanel') : null),
+                activate(targetMode) {
+                    const m = targetMode || (previewEngineInstance && previewEngineInstance.currentMode) || currentViewMode || 'cover';
+                    const controls = document.getElementById('lyricStyleControls');
+                    if (controls && m) {
+                        controls.querySelectorAll('.appearance-mode-btn').forEach((b) => {
+                            b.classList.toggle('active', b.getAttribute('data-mode') === m);
+                        });
+                        controls.querySelectorAll('[data-mode-section]').forEach((s) => {
+                            const hit = s.getAttribute('data-mode-section') === m;
+                            s.classList.toggle('active', hit);
+                            /** @type {HTMLElement} */ (s).style.setProperty('display', hit ? 'block' : 'none', 'important');
+                        });
+                    }
+                    try { initPreviewEngine(m); } catch (e) { logWarn('settingsPanel', e); }
+                    try { notifyTabShow('appearance'); } catch (e) { logCatch('settingsPanel', e); }
+                    try { syncModeSectionValues(m); } catch (e) { logCatch('settingsPanel', e); }
+                    try { refreshSectionAnchors(); } catch (e) { logCatch('settingsPanel', e); }
+                },
+                pause() {
+                    pausePreview(true);
+                },
+                currentMode() {
+                    const activeBtn = typeof document !== 'undefined'
+                        ? document.querySelector('#lyricStyleControls .appearance-mode-btn.active')
+                        : null;
+                    return activeBtn?.getAttribute('data-mode')
+                        || (previewEngineInstance && previewEngineInstance.currentMode)
+                        || currentViewMode
+                        || 'cover';
+                },
+            };
+
             window.switchSettingsTab = function(rawTabName) {
                 if (!rawTabName) return;
                 const tabName = resolveSettingsTab(rawTabName);
+                /* 视觉工坊已统一迁至侧栏一级工作区，所有旧入口自动跳转至唯一工坊 */
+                if (tabName === 'appearance' && Aria.commands?.nav?.openStudio) {
+                    Aria.commands.nav.openStudio();
+                    return;
+                }
                 const tabsEl = typeof document !== 'undefined' ? document.getElementById('settingsTabs') : null;
                 const bodyEl = typeof document !== 'undefined' ? document.getElementById('settingsBody') : null;
                 const panelEl = typeof document !== 'undefined' ? document.getElementById('settingsPanel') : null;
@@ -407,12 +482,14 @@ function initSettingsPanel() {
                         langDone = import('../core/i18n.js').then(mi => mi.applyLanguageToDocument()).catch((e) => logCatch('settingsPanel', e));
                     } catch (e) { logWarn('settingsPanel', e); }
                 }
-                /* ★ 节内锚点（阶段 2 收尾）：必须在「显示态 + i18n 文案」都定下来之后再派生 */
-                try { refreshSectionAnchors(); } catch (e) { logCatch('settingsPanel', e); }
+                /* ★ 节内锚点（阶段 2 收尾）：推迟到下一帧派生，避免与切页 DOM/下拉重建同帧争抢布局 */
+                const scheduleAnchors = () => {
+                    try { refreshSectionAnchors(); } catch (e) { logCatch('settingsPanel', e); }
+                };
+                if (typeof requestAnimationFrame === 'function') requestAnimationFrame(scheduleAnchors);
+                else scheduleAnchors();
                 if (langDone) {
-                    Promise.resolve(langDone).finally(() => {
-                        try { refreshSectionAnchors(); } catch (e) { logCatch('settingsPanel', e); }
-                    });
+                    Promise.resolve(langDone).finally(scheduleAnchors);
                 }
             };
 
@@ -505,7 +582,7 @@ function initSettingsPanel() {
                         appSettings.modeSettings[mode][name] = parsed;
                         const pc = typeof document !== 'undefined' ? document.querySelector('.player-container:not(.preview-player)') : null;
                         const activeMain = (typeof currentViewMode === 'string' && currentViewMode)
-                            || (pc && ['hakoniwa', 'sumi', 'automaton', 'focalcut', 'vitrail', 'astrolabe', 'prism', 'jizura', 'dimension', 'letterpress', 'pv', 'tempera', 'tunnel', 'flyin', 'wordcloud', 'lyrics', 'cover'].find(m => pc.classList.contains(`view-${m}`)))
+                            || (pc && ['shadowplay', 'linebreak', 'echomap', 'mist', 'weave', 'hakoniwa', 'voxelium', 'sumi', 'automaton', 'focalcut', 'vitrail', 'astrolabe', 'prism', 'jizura', 'dimension', 'letterpress', 'pv', 'tempera', 'tunnel', 'flyin', 'wordcloud', 'lyrics', 'cover'].find(m => pc.classList.contains(`view-${m}`)))
                             || 'cover';
                         if (activeMain === mode) {
                             applyBackgroundSettings(appSettings.modeSettings[mode]);
@@ -521,6 +598,16 @@ function initSettingsPanel() {
                         }
                         appSettings.modeSettings[mode][name] = value;
                         
+                        /* ★ 默认/歌词模式滚动物理 4 滑块：轻量实时快速路径（各自独立落盘 modeSettings[mode]，防抖保存） */
+                        if ((mode === 'cover' || mode === 'lyrics') && (name === 'lyricLineGap' || name === 'lyricStaggerMs' || name === 'lyricSpringSpeed' || name === 'lyricFocusPos')) {
+                            const pc = typeof document !== 'undefined' ? document.querySelector('.player-container:not(.preview-player)') : null;
+                            const isActiveMain = pc && pc.classList.contains(`view-${mode}`);
+                            if (isActiveMain) notifyLyricWaveConfigChanged();
+                            if (window._waveSaveTimer) clearTimeout(window._waveSaveTimer);
+                            window._waveSaveTimer = setTimeout(() => { saveSettings(); }, 350);
+                            return;
+                        }
+
                         /* ★ 词云字号/密度变更：轻量快速路径，跳过重型 applyModeSettings */
                         if (mode === 'wordcloud' && (name === 'wcFontMin' || name === 'wcFontMax' || name === 'wcDensity')) {
                             /* 仅更新 CSS 变量 */
@@ -571,7 +658,7 @@ function initSettingsPanel() {
                         const playerContainer = typeof document !== 'undefined' ? document.querySelector('.player-container:not(.preview-player)') : null;
                         let mainMode = 'cover';
                         if (playerContainer) {
-                            const modes = ['hakoniwa', 'sumi', 'automaton', 'focalcut', 'vitrail', 'astrolabe', 'prism', 'jizura', 'dimension', 'letterpress', 'pv', 'tempera', 'tunnel', 'flyin', 'wordcloud', 'lyrics', 'cover'];
+                            const modes = ['shadowplay', 'linebreak', 'echomap', 'mist', 'weave', 'hakoniwa', 'voxelium', 'sumi', 'automaton', 'focalcut', 'vitrail', 'astrolabe', 'prism', 'jizura', 'dimension', 'letterpress', 'pv', 'tempera', 'tunnel', 'flyin', 'wordcloud', 'lyrics', 'cover'];
                             for (const m of modes) {
                                 if (playerContainer.classList.contains(`view-${m}`)) {
                                     mainMode = m;
@@ -825,7 +912,8 @@ function initSettingsPanel() {
                 saveSettings();
                 if (mode === 'automix' && audio && audio.src) {
                     const src = audio.src;
-                    if (src.startsWith('blob:') || src.startsWith('/') || src.includes('localhost:8001') || src.includes('127.0.0.1:8001')) {
+                    const port = window.location.port || '8001';
+                    if (src.startsWith('blob:') || src.startsWith('/') || src.startsWith(`http://localhost:${port}/`) || src.startsWith(`http://127.0.0.1:${port}/`)) {
                         ensureAudioGraph('automix-toggle').catch((e) => logCatch('settings', e));
                     }
                 }
@@ -933,7 +1021,8 @@ function initSettingsPanel() {
             const syncBgConditionalRows = () => {
                 const bgOn = !!appSettings.background.dynamicBg;
                 const swOn = bgOn && !!appSettings.background.swayEnabled;
-                for (const id of ['rowBgBlur', 'rowBgBrightness', 'rowBgSway']) {
+                const pulseOn = bgOn && appSettings.background.bgAudioPulse !== false;
+                for (const id of ['rowBgBlur', 'rowBgBrightness', 'rowBgSway', 'rowBgAudioPulse']) {
                     const el = typeof document !== 'undefined' ? document.getElementById(id) : null;
                     if (el) el.style.display = bgOn ? '' : 'none';
                 }
@@ -941,6 +1030,8 @@ function initSettingsPanel() {
                     const el = typeof document !== 'undefined' ? document.getElementById(id) : null;
                     if (el) el.style.display = swOn ? '' : 'none';
                 }
+                const pulseStrRow = typeof document !== 'undefined' ? document.getElementById('rowBgAudioPulseStrength') : null;
+                if (pulseStrRow) pulseStrRow.style.display = pulseOn ? '' : 'none';
             };
             syncBgConditionalRows();
             bindToggle('setDynamicBg', appSettings.background.dynamicBg, (v) => {
@@ -985,6 +1076,33 @@ function initSettingsPanel() {
                 applyBackgroundSettings();
                 saveSettings();
             });
+
+            /* 背景随频谱律动（Apple Music 式呼吸缩放 + 流体涌动 + 泛光） */
+            const bgPulseInit = appSettings.background.bgAudioPulse !== false;
+            bindToggle('setBgAudioPulse', bgPulseInit, (v) => {
+                appSettings.background.bgAudioPulse = v;
+                syncBgConditionalRows();
+                if (typeof Aria !== 'undefined' && Aria.energyMotion && typeof Aria.energyMotion.syncBgPulse === 'function') {
+                    Aria.energyMotion.syncBgPulse();
+                }
+                saveSettings();
+            });
+            const bpStr = typeof document !== 'undefined' ? document.getElementById('setBgAudioPulseStrength') : null;
+            const bpStrVal = typeof document !== 'undefined' ? document.getElementById('setBgAudioPulseStrengthVal') : null;
+            const bpInitStrength = Number.isFinite(Number(appSettings.background.bgAudioPulseStrength))
+                ? Math.max(20, Math.min(100, Number(appSettings.background.bgAudioPulseStrength)))
+                : 60;
+            if (bpStr) bpStr.value = String(bpInitStrength);
+            if (bpStrVal) bpStrVal.textContent = bpInitStrength + '%';
+            bpStr?.addEventListener('input', () => {
+                const next = Math.max(20, Math.min(100, parseInt(bpStr.value, 10) || 60));
+                if (bpStrVal) bpStrVal.textContent = next + '%';
+                appSettings.background.bgAudioPulseStrength = next;
+                if (typeof Aria !== 'undefined' && Aria.energyMotion && typeof Aria.energyMotion.syncBgPulse === 'function') {
+                    Aria.energyMotion.syncBgPulse();
+                }
+            });
+            bpStr?.addEventListener('change', () => { saveSettings(); });
 
             const sbb = typeof document !== 'undefined' ? document.getElementById('setBgBlur') : null;
             const sbbVal = typeof document !== 'undefined' ? document.getElementById('setBgBlurVal') : null;
@@ -1167,6 +1285,46 @@ function initSettingsPanel() {
                data-active 是出厂值，用户存过自定义色就必须按 appSettings 反推）。 */
             syncColorRowActive('themeColor', null, appSettings.interface.themeColor);
 
+            /* ========== 歌词字重调节 ========== */
+            const fwSlider = typeof document !== 'undefined' ? document.getElementById('setFontWeight') : null;
+            const fwValEl = typeof document !== 'undefined' ? document.getElementById('setFontWeightVal') : null;
+            const fwResetBtn = typeof document !== 'undefined' ? document.getElementById('setFontWeightReset') : null;
+            const formatFontWeightLabel = (w) => {
+                const n = Number(w) || 0;
+                if (n <= 0) return '默认';
+                if (n <= 150) return `${n} 极细`;
+                if (n <= 250) return `${n} 特细`;
+                if (n <= 350) return `${n} 细体`;
+                if (n <= 450) return `${n} 常规`;
+                if (n <= 550) return `${n} 中等`;
+                if (n <= 650) return `${n} 半粗`;
+                if (n <= 750) return `${n} 粗体`;
+                if (n <= 850) return `${n} 特粗`;
+                return `${n} 黑体`;
+            };
+            const syncFontWeightUI = () => {
+                const cur = Number((appSettings.interface && appSettings.interface.fontWeight) || 0);
+                if (fwSlider) fwSlider.value = String(cur > 0 ? Math.max(100, Math.min(900, cur)) : 700);
+                if (fwValEl) fwValEl.textContent = formatFontWeightLabel(cur);
+                if (fwResetBtn) fwResetBtn.disabled = cur <= 0;
+            };
+            syncFontWeightUI();
+            fwSlider?.addEventListener('input', () => {
+                const w = Math.max(100, Math.min(900, parseInt(fwSlider.value, 10) || 700));
+                if (!appSettings.interface) appSettings.interface = {};
+                appSettings.interface.fontWeight = w;
+                syncFontWeightUI();
+                applyFontWeight(w);
+            });
+            fwSlider?.addEventListener('change', () => { saveSettings(); });
+            fwResetBtn?.addEventListener('click', () => {
+                if (!appSettings.interface) appSettings.interface = {};
+                appSettings.interface.fontWeight = 0;
+                syncFontWeightUI();
+                applyFontWeight(0);
+                saveSettings();
+            });
+
             /* ========== 高级字体设置 ========== */
             const advFontsToggle = typeof document !== 'undefined' ? document.getElementById('setAdvancedFonts') : null;
             const advFontsSection = typeof document !== 'undefined' ? document.getElementById('advancedFontsSection') : null;
@@ -1295,6 +1453,39 @@ function initSettingsPanel() {
             if ((appSettings.audio.channelMode || 'stereo') !== 'stereo') {
                 void ensureAudioGraph('channelMode-boot');
             }
+
+            /* ★ 歌曲音量平衡（响度归一化）：控制 WebAudio DynamicsCompressor 参数，
+               关闭时 1:1 旁通不拆链。老配置缺键时默认开启（!== false）。 */
+            const refreshLoudnessUI = () => {
+                const on = appSettings.audio.loudnessNorm !== false;
+                const row = document.getElementById('rowLoudnessStrength');
+                if (row) row.style.display = on ? '' : 'none';
+            };
+            bindToggle('setLoudnessNorm', appSettings.audio.loudnessNorm !== false, async (v) => {
+                appSettings.audio.loudnessNorm = v;
+                saveSettings();
+                refreshLoudnessUI();
+                applyLoudnessNorm(v, appSettings.audio.loudnessStrength || 'normal');
+                if (!v) return;
+                if (_nativeOutputActive()) { showSettingsHint('独占输出下音量平衡暂不生效，请先关闭独占'); return; }
+                const ok = await ensureAudioGraph('loudnessNorm');
+                if (!ok) showSettingsHint('当前音源不支持音效处理（跨域限制），音量平衡未生效');
+            });
+            bindBtnGroup('setLoudnessStrength', appSettings.audio.loudnessStrength || 'normal', async (val) => {
+                appSettings.audio.loudnessStrength = val;
+                saveSettings();
+                const on = appSettings.audio.loudnessNorm !== false;
+                applyLoudnessNorm(on, val);
+                if (!on) return;
+                if (_nativeOutputActive()) { showSettingsHint('独占输出下音量平衡暂不生效，请先关闭独占'); return; }
+                const ok = await ensureAudioGraph('loudnessNorm');
+                if (!ok) showSettingsHint('当前音源不支持音效处理（跨域限制），音量平衡未生效');
+            });
+            refreshLoudnessUI();
+            applyLoudnessNorm(
+                appSettings.audio.loudnessNorm !== false,
+                appSettings.audio.loudnessStrength || 'normal',
+            );
 
             /* ★ AutoEQ PEQ 导入（需求 3）：粘贴 AutoEQ/Peace 文本 → 折算到 10 段。
                解析与折算全在 core/autoeqImport.js（标准 RBJ 公式），这里只管收文本与提示。 */
@@ -1458,29 +1649,104 @@ function bindBtnGroup(containerId, currentVal, onChange) {
             }
         }
 
-/* ★ 设置 → 关于：作者链接呼出系统浏览器。
+/* ★ 设置 → 关于 / 全应用外链呼出系统浏览器。
    Tauri 桌面壳里 <a target="_blank"> 默认不外开（WebView 内导航风险），
-   优先走已注册的 opener 插件（capabilities 放行 opener:default），
-   网页版回退 window.open。 */
-function openExternalUrl(url) {
+   优先走已注册的 opener 插件（server-remote / app-local capabilities 放行 opener:default），
+   失败时依次回退 shell.open → window.open → 复制链接并提示，杜绝静默无反应。 */
+const ALLOWED_EXTERNAL_PROTOCOLS = new Set(['https:', 'http:', 'mailto:', 'tel:']);
+let _externalLinkDelegated = false;
+
+function normalizeExternalUrl(rawUrl) {
+    const raw = String(rawUrl || '').trim();
+    if (!raw) return '';
     try {
-        const TA = window.__TAURI__;
+        const base = typeof window !== 'undefined' && window.location ? window.location.href : 'http://localhost:8001/';
+        const parsed = new URL(raw, base);
+        if (!ALLOWED_EXTERNAL_PROTOCOLS.has(parsed.protocol)) return '';
+        return parsed.href;
+    } catch (e) {
+        logCatch('settingsPanel', e);
+        return '';
+    }
+}
+
+function fallbackOpenExternalUrl(href) {
+    try {
+        const win = window.open(href, '_blank', 'noopener,noreferrer');
+        if (win) return true;
+    } catch (e) {
+        logCatch('settingsPanel', e);
+    }
+    try {
+        if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+            navigator.clipboard.writeText(href).catch((e) => logCatch('settingsPanel', e));
+        }
+    } catch (e) {
+        logCatch('settingsPanel', e);
+    }
+    try {
+        showSettingsHint('无法自动拉起系统浏览器，已复制链接（请重启/重编译桌面端以生效）');
+    } catch (e) {
+        logCatch('settingsPanel', e);
+    }
+    return false;
+}
+
+function openExternalUrl(rawUrl) {
+    const href = normalizeExternalUrl(rawUrl);
+    if (!href) return false;
+    try {
+        const TA = typeof window !== 'undefined' ? window.__TAURI__ : null;
+        const tryShell = () => {
+            if (TA && TA.shell && typeof TA.shell.open === 'function') {
+                Promise.resolve(TA.shell.open(href)).catch((err) => {
+                    logWarn('settingsPanel', 'shell.open 失败，回退 window.open:', err);
+                    fallbackOpenExternalUrl(href);
+                });
+                return true;
+            }
+            return fallbackOpenExternalUrl(href);
+        };
         if (TA && TA.opener && typeof TA.opener.openUrl === 'function') {
-            TA.opener.openUrl(url);
-            return;
+            Promise.resolve(TA.opener.openUrl(href)).catch((err) => {
+                logWarn('settingsPanel', 'opener.openUrl 失败，回退 shell.open:', err);
+                tryShell();
+            });
+            return true;
         }
         if (TA && TA.shell && typeof TA.shell.open === 'function') {
-            TA.shell.open(url);
-            return;
+            return tryShell();
         }
-    } catch { /* 忽略：桌面 API 不可用时走网页回退 */ }
-    try { window.open(url, '_blank', 'noopener'); } catch { /* 忽略 */ }
+    } catch (e) {
+        logWarn('settingsPanel', '桌面外链接口异常，回退 window.open:', e);
+    }
+    return fallbackOpenExternalUrl(href);
+}
+
+if (Aria && typeof Aria === 'object') {
+    Aria.openExternalUrl = openExternalUrl;
+}
+
+function bindExternalLinkDelegation() {
+    if (_externalLinkDelegated || typeof document === 'undefined') return;
+    _externalLinkDelegated = true;
+    document.addEventListener('click', (ev) => {
+        if (ev.defaultPrevented) return;
+        const target = ev.target && typeof ev.target.closest === 'function' ? ev.target : null;
+        if (!target) return;
+        const link = target.closest('a[data-external-link], a.about-link-card[href], a.about-project-card[href], a.about-star-btn[href], a[target="_blank"][href^="http"], a[target="_blank"][href^="mailto:"]');
+        if (!link) return;
+        const href = link.getAttribute('href') || link.href;
+        if (!href) return;
+        ev.preventDefault();
+        openExternalUrl(href);
+    });
 }
 
 function initAboutLinks() {
-    /* 所有带 href 的链接卡片（作者 / 致谢 / folia 参考 / Star）统一呼出系统浏览器。
-       ★ .about-project-card（folia-major 致谢卡）此前不在选择器里 → Tauri 壳内
-       target=_blank 不外开且无 opener 绑定 → 用户反馈「打不开浏览器」 */
+    /* 统一全局委托 + 显式绑定，确保所有外链卡片（作者 / 致谢 / Star / Issues / 日志外链）
+       在 Tauri 壳内都能走 opener 插件呼出系统浏览器 */
+    bindExternalLinkDelegation();
     const links = typeof document !== 'undefined'
         ? document.querySelectorAll('.about-link-card[href], .about-project-card[href], .about-star-btn[href]')
         : [];

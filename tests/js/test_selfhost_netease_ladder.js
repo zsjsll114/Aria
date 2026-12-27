@@ -74,3 +74,17 @@ test('TC4 目标是标准音质且直接可用 → 一次命中，不做多余�
 });
 
 test.after(() => { globalThis.fetch = realFetch; });
+
+test('按请求 ID 选择批量回包，拒绝错曲、明显错长和双层包裹的试听', async () => {
+    const request = async data => {
+        installStub({ 'level=standard': { data } });
+        await fetchStatus(true);
+        return selfhostNeteasePlayUrl(123, 'standard', null, { expSec: 210 });
+    };
+    const wrong = { id: 999, url: 'https://example.test/wrong.mp3', time: 210000 };
+    const right = { id: '123', url: 'https://example.test/right.mp3', time: 210000 };
+    assert.equal(await request([wrong, right]), right.url);
+    assert.equal(await request([wrong]), null);
+    assert.equal(await request([{ ...right, time: 258000 }]), null);
+    assert.equal(await request({ data: { ...right, freeTrialInfo: { start: 0, end: 30 } } }), null);
+});

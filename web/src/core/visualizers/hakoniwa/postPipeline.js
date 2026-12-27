@@ -273,29 +273,15 @@ float computeStylizedInk(vec2 uv) {
     return clamp(max(silInk, creaseInk), 0.0, 1.0);
 }
 
-vec3 sampleShaded(vec2 uv) {
-    vec3 col = texture(uSceneTex, uv).rgb;
-    float ao = texture(uAoTex, uv).r;
+vec3 shadeSceneRaw(vec3 col, vec3 aoTint, float aoOcc, vec3 bloomAdd, vec3 gradeMul) {
     float lum = lumaOf(col);
-    // 发光体不受 AO 压暗，仅加深建筑与道具真实缝隙阴影！支持可调薰衣草紫画意 AO 暗部色偏
+    // 发光体不受 AO 压暗，仅加深建筑与道具真实缝隙阴影！
     float aoMask = 1.0 - smoothstep(0.65, 1.45, lum);
-    float occ = mix(1.0, ao, uAoStrength * aoMask);
-    col *= mix(uAoTint, vec3(1.0), occ);
-
-    vec3 bloom = texture(uBloomHalf, uv).rgb * 0.44 + texture(uBloomQuarter, uv).rgb * 0.56;
-    col += bloom * uBloomStrength;
-
-    // 胶片色温微调（正值暖中性、负值冷湿雨夜青灰影调）
-    col *= vec3(1.0 + uWarmth * 0.045, 1.0 + uWarmth * 0.012, 1.0 - uWarmth * 0.038);
-    col *= uExposure;
-
-    // 严格线性 ACES Filmic + 可控电影反差与饱和度校准（还原 Cycles 纪实胶片感，消除数码艳丽塑料味！）
-    vec3 mapped = acesLinearToneMap(max(col, vec3(0.0)));
-    mapped = pow(mapped, vec3(uContrast));
-    float mappedLum = lumaOf(mapped);
-    mapped = mix(vec3(mappedLum), mapped, uSaturation);
-    // 线性转 sRGB（唯一一次伽马编码，绝不双重抬灰！）
-    return pow(clamp(mapped, 0.0, 1.0), vec3(1.0 / 2.2));
+    float occ = mix(1.0, aoOcc, aoMask);
+    col *= mix(aoTint, vec3(1.0), occ);
+    col += bloomAdd;
+    col *= gradeMul;
+    return acesLinearToneMap(max(col, vec3(0.0)));
 }
 
 float filmNoise(vec2 co) {
@@ -303,22 +289,30 @@ float filmNoise(vec2 co) {
 }
 
 void main() {
-    // 轻量高效 FXAA 3.11（在 sRGB 空间柔化楼梯扶手、钢轨与荧光灯细管斜向锯齿）
-    vec3 rgbM = sampleShaded(vUv);
-    vec3 rgbNW = sampleShaded(vUv + vec2(-uTexelSize.x, -uTexelSize.y));
-    vec3 rgbNE = sampleShaded(vUv + vec2(uTexelSize.x, -uTexelSize.y));
-    vec3 rgbSW = sampleShaded(vUv + vec2(-uTexelSize.x, uTexelSize.y));
-    vec3 rgbSE = sampleShaded(vUv + vec2(uTexelSize.x, uTexelSize.y));
+    // 每像素仅采样一次 AO 与双尺度 Bloom（均已模糊处理），避免 FXAA 5~9 次采样重复 20~36 次贴图读取
+    float aoRaw = (uAoStrength > 0.001) ? texture(uAoTex, vUv).r : 1.0;
+    float aoOcc = mix(1.0, aoRaw, uAoStrength);
+    vec3 bloomAdd = (uBloomStrength > 0.001)
+        ? (texture(uBloomHalf, vUv).rgb * 0.44 + texture(uBloomQuarter, vUv).rgb * 0.56) * uBloomStrength
+        : vec3(0.0);
+    vec3 gradeMul = vec3(1.0 + uWarmth * 0.045, 1.0 + uWarmth * 0.012, 1.0 - uWarmth * 0.038) * uExposure;
 
-    float lM = lumaOf(rgbM);
-    float lNW = lumaOf(rgbNW);
-    float lNE = lumaOf(rgbNE);
-    float lSW = lumaOf(rgbSW);
-    float lSE = lumaOf(rgbSE);
+    // 轻量高效 FXAA 3.11（邻域用快速 sqrt 近似感知亮度做边缘检测，pow 仅在最终输出执行一次）
+    vec3 rgbM = shadeSceneRaw(texture(uSceneTex, vUv).rgb, uAoTint, aoOcc, bloomAdd, gradeMul);
+    vec3 rgbNW = shadeSceneRaw(texture(uSceneTex, vUv + vec2(-uTexelSize.x, -uTexelSize.y)).rgb, uAoTint, aoOcc, bloomAdd, gradeMul);
+    vec3 rgbNE = shadeSceneRaw(texture(uSceneTex, vUv + vec2(uTexelSize.x, -uTexelSize.y)).rgb, uAoTint, aoOcc, bloomAdd, gradeMul);
+    vec3 rgbSW = shadeSceneRaw(texture(uSceneTex, vUv + vec2(-uTexelSize.x, uTexelSize.y)).rgb, uAoTint, aoOcc, bloomAdd, gradeMul);
+    vec3 rgbSE = shadeSceneRaw(texture(uSceneTex, vUv + vec2(uTexelSize.x, uTexelSize.y)).rgb, uAoTint, aoOcc, bloomAdd, gradeMul);
+
+    float lM = lumaOf(sqrt(rgbM));
+    float lNW = lumaOf(sqrt(rgbNW));
+    float lNE = lumaOf(sqrt(rgbNE));
+    float lSW = lumaOf(sqrt(rgbSW));
+    float lSE = lumaOf(sqrt(rgbSE));
     float lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE)));
     float lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE)));
 
-    vec3 finalRgb = rgbM;
+    vec3 mapped = rgbM;
     if (lMax - lMin > max(0.032, lMax * 0.085)) {
         vec2 dir = vec2(
             -((lNW + lNE) - (lSW + lSE)),
@@ -329,16 +323,22 @@ void main() {
         dir = clamp(dir * rcpDirMin, vec2(-4.0), vec2(4.0)) * uTexelSize;
 
         vec3 rgbA = 0.5 * (
-            sampleShaded(vUv + dir * (1.0 / 3.0 - 0.5)) +
-            sampleShaded(vUv + dir * (2.0 / 3.0 - 0.5))
+            shadeSceneRaw(texture(uSceneTex, vUv + dir * (1.0 / 3.0 - 0.5)).rgb, uAoTint, aoOcc, bloomAdd, gradeMul) +
+            shadeSceneRaw(texture(uSceneTex, vUv + dir * (2.0 / 3.0 - 0.5)).rgb, uAoTint, aoOcc, bloomAdd, gradeMul)
         );
         vec3 rgbB = rgbA * 0.5 + 0.25 * (
-            sampleShaded(vUv + dir * -0.5) +
-            sampleShaded(vUv + dir * 0.5)
+            shadeSceneRaw(texture(uSceneTex, vUv + dir * -0.5).rgb, uAoTint, aoOcc, bloomAdd, gradeMul) +
+            shadeSceneRaw(texture(uSceneTex, vUv + dir * 0.5).rgb, uAoTint, aoOcc, bloomAdd, gradeMul)
         );
-        float lB = lumaOf(rgbB);
-        finalRgb = (lB < lMin || lB > lMax) ? rgbA : rgbB;
+        float lB = lumaOf(sqrt(rgbB));
+        mapped = (lB < lMin || lB > lMax) ? rgbA : rgbB;
     }
+
+    // 反差、饱和度与唯一一次线性→sRGB 伽马编码（每像素仅执行 1 次，省去 8~16 次 pow）
+    mapped = pow(max(mapped, vec3(0.0)), vec3(uContrast));
+    float mappedLum = lumaOf(mapped);
+    mapped = mix(vec3(mappedLum), mapped, uSaturation);
+    vec3 finalRgb = pow(clamp(mapped, 0.0, 1.0), vec3(1.0 / 2.2));
 
     // 可选风格化像素手办深靛轮廓墨线（仅 corner 启用，赋予所有曲面/建筑/黑猫/绿叶均一丝绒手绘轮廓！）
     if (uInkStrength > 0.001) {
@@ -361,8 +361,9 @@ export class HakoniwaPostPipeline {
     /**
      * @param {THREE.WebGLRenderer} renderer
      */
-    constructor(renderer) {
+    constructor(renderer, samples = 0) {
         this.renderer = renderer;
+        this._samples = samples;
         this.supported = Boolean(renderer && renderer.capabilities && renderer.capabilities.isWebGL2);
         this._width = 0;
         this._height = 0;
@@ -374,6 +375,8 @@ export class HakoniwaPostPipeline {
         this._bloomQ1 = null;
         this._bloomQ2 = null;
         this._invProj = new THREE.Matrix4();
+        this._cachedProj = new Float32Array(16);
+        this._hasCachedProj = false;
 
         this._quadScene = new THREE.Scene();
         this._quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
@@ -520,6 +523,8 @@ export class HakoniwaPostPipeline {
             depthTex.type = THREE.UnsignedIntType;
             depthTex.format = THREE.DepthFormat;
             this._sceneRT = new THREE.WebGLRenderTarget(w, h, {
+                // 几何细节只在首通道多重采样，后处理仍使用普通纹理。
+                samples: w * h <= 4000000 ? this._samples : 0,
                 type: THREE.HalfFloatType,
                 minFilter: THREE.LinearFilter,
                 magFilter: THREE.LinearFilter,
@@ -546,6 +551,22 @@ export class HakoniwaPostPipeline {
         this._quadMesh.material = mat;
         this.renderer.setRenderTarget(target);
         this.renderer.render(this._quadScene, this._quadCam);
+    }
+
+    /** 异步并行预编译 5 个后处理着色器（KHR_parallel_shader_compile，零主线程阻塞） */
+    warmUpAsync() {
+        if (!this.supported || !this.renderer || typeof this.renderer.compileAsync !== 'function') {
+            return Promise.resolve();
+        }
+        if (this._warmPromise) return this._warmPromise;
+        const s = new THREE.Scene();
+        for (const m of [this._ssaoMat, this._aoBlurMat, this._bloomExtMat, this._blurMat, this._compMat]) {
+            if (m) s.add(new THREE.Mesh(this._quadGeo, m));
+        }
+        this._warmPromise = this.renderer.compileAsync(s, this._quadCam).catch((e) => {
+            logCatch('hakoniwa.postWarm', e);
+        });
+        return this._warmPromise;
     }
 
     /**
@@ -578,43 +599,68 @@ export class HakoniwaPostPipeline {
             const qw = this._bloomQ1.width;
             const qh = this._bloomQ1.height;
 
-            // 2. 半分辨率深度-法线 SSAO + 双边滤波
-            this._invProj.copy(camera.projectionMatrix).invert();
-            this._ssaoMat.uniforms.uDepthTex.value = this._sceneRT.depthTexture;
-            this._ssaoMat.uniforms.uInvProj.value.copy(this._invProj);
-            this._ssaoMat.uniforms.uProj.value.copy(camera.projectionMatrix);
-            this._ssaoMat.uniforms.uResolution.value.set(hw, hh);
-            this._ssaoMat.uniforms.uRadius.value = cfg.aoRadius ?? 0.68;
-            this._ssaoMat.uniforms.uBias.value = cfg.aoBias ?? 0.024;
-            this._runQuad(this._ssaoMat, this._aoRT);
+            const aoStrength = cfg.aoStrength ?? cfg.aoIntensity ?? 0.72;
+            const bloomStrength = cfg.bloomStrength ?? 0.42;
+            const inkStrength = cfg.inkStrength ?? 0.0;
+            const useAo = aoStrength > 0.001;
+            const useBloom = bloomStrength > 0.001;
 
-            this._aoBlurMat.uniforms.uAoTex.value = this._aoRT.texture;
-            this._aoBlurMat.uniforms.uDir.value.set(1.0 / hw, 0.0);
-            this._runQuad(this._aoBlurMat, this._aoBlurRT);
+            // 仅在投影矩阵实际变化时重算逆矩阵（绝大多数帧直接复用）
+            if (useAo || inkStrength > 0.001) {
+                const pe = camera.projectionMatrix.elements;
+                let dirty = !this._hasCachedProj;
+                if (!dirty) {
+                    for (let i = 0; i < 16; i++) {
+                        if (pe[i] !== this._cachedProj[i]) { dirty = true; break; }
+                    }
+                }
+                if (dirty) {
+                    this._cachedProj.set(pe);
+                    this._invProj.copy(camera.projectionMatrix).invert();
+                    this._hasCachedProj = true;
+                }
+            }
 
-            this._aoBlurMat.uniforms.uAoTex.value = this._aoBlurRT.texture;
-            this._aoBlurMat.uniforms.uDir.value.set(0.0, 1.0 / hh);
-            this._runQuad(this._aoBlurMat, this._aoRT);
+            // 2. 半分辨率深度-法线 SSAO + 双边滤波（关闭 AO 时整段跳过，省 3 次全/半屏 Pass）
+            if (useAo) {
+                this._ssaoMat.uniforms.uDepthTex.value = this._sceneRT.depthTexture;
+                this._ssaoMat.uniforms.uInvProj.value.copy(this._invProj);
+                this._ssaoMat.uniforms.uProj.value.copy(camera.projectionMatrix);
+                this._ssaoMat.uniforms.uResolution.value.set(hw, hh);
+                this._ssaoMat.uniforms.uRadius.value = cfg.aoRadius ?? 0.68;
+                this._ssaoMat.uniforms.uBias.value = cfg.aoBias ?? 0.024;
+                this._runQuad(this._ssaoMat, this._aoRT);
 
-            // 3. HDR 软膝提取 + 1/2 紧密光晕 + 1/4 单轮 13-tap 广域柔滑光学晕染（零方块伪影，省 2 次全屏 Pass）
-            this._bloomExtMat.uniforms.uSceneTex.value = this._sceneRT.texture;
-            this._bloomExtMat.uniforms.uThreshold.value = cfg.bloomThreshold ?? 1.38;
-            this._bloomExtMat.uniforms.uKnee.value = 0.32;
-            this._runQuad(this._bloomExtMat, this._bloomH1);
+                this._aoBlurMat.uniforms.uAoTex.value = this._aoRT.texture;
+                this._aoBlurMat.uniforms.uDir.value.set(1.0 / hw, 0.0);
+                this._runQuad(this._aoBlurMat, this._aoBlurRT);
 
-            this._blurMat.uniforms.uTex.value = this._bloomH1.texture;
-            this._blurMat.uniforms.uDir.value.set(1.1 / hw, 0.0);
-            this._runQuad(this._blurMat, this._bloomH2);
-            this._blurMat.uniforms.uTex.value = this._bloomH2.texture;
-            this._blurMat.uniforms.uDir.value.set(0.0, 1.1 / hh);
-            this._runQuad(this._blurMat, this._bloomH1);
+                this._aoBlurMat.uniforms.uAoTex.value = this._aoBlurRT.texture;
+                this._aoBlurMat.uniforms.uDir.value.set(0.0, 1.0 / hh);
+                this._runQuad(this._aoBlurMat, this._aoRT);
+            }
 
-            this._blurMat.uniforms.uTex.value = this._bloomH1.texture;
-            this._blurMat.uniforms.uDir.value.set(1.65 / qw, 0.0);
-            this._runQuad(this._blurMat, this._bloomQ1);
-            this._blurMat.uniforms.uTex.value = this._bloomQ1.texture;
-            this._blurMat.uniforms.uDir.value.set(0.0, 1.65 / qh);
-            this._runQuad(this._blurMat, this._bloomQ2);
+            // 3. HDR 软膝提取 + 双尺度光晕（关闭 Bloom 时整段跳过，省 5 次 Pass）
+            if (useBloom) {
+                this._bloomExtMat.uniforms.uSceneTex.value = this._sceneRT.texture;
+                this._bloomExtMat.uniforms.uThreshold.value = cfg.bloomThreshold ?? 1.38;
+                this._bloomExtMat.uniforms.uKnee.value = 0.32;
+                this._runQuad(this._bloomExtMat, this._bloomH1);
+
+                this._blurMat.uniforms.uTex.value = this._bloomH1.texture;
+                this._blurMat.uniforms.uDir.value.set(1.1 / hw, 0.0);
+                this._runQuad(this._blurMat, this._bloomH2);
+                this._blurMat.uniforms.uTex.value = this._bloomH2.texture;
+                this._blurMat.uniforms.uDir.value.set(0.0, 1.1 / hh);
+                this._runQuad(this._blurMat, this._bloomH1);
+
+                this._blurMat.uniforms.uTex.value = this._bloomH1.texture;
+                this._blurMat.uniforms.uDir.value.set(1.65 / qw, 0.0);
+                this._runQuad(this._blurMat, this._bloomQ1);
+                this._blurMat.uniforms.uTex.value = this._bloomQ1.texture;
+                this._blurMat.uniforms.uDir.value.set(0.0, 1.65 / qh);
+                this._runQuad(this._blurMat, this._bloomQ2);
+            }
 
             // 4. 终极电影合成输出到屏幕
             this._compMat.uniforms.uSceneTex.value = this._sceneRT.texture;
@@ -625,13 +671,13 @@ export class HakoniwaPostPipeline {
             this._compMat.uniforms.uInvProj.value.copy(this._invProj);
             this._compMat.uniforms.uTexelSize.value.set(1.0 / this._width, 1.0 / this._height);
             this._compMat.uniforms.uExposure.value = cfg.exposure ?? prevExp ?? 1.08;
-            this._compMat.uniforms.uAoStrength.value = cfg.aoStrength ?? cfg.aoIntensity ?? 0.72;
-            this._compMat.uniforms.uBloomStrength.value = cfg.bloomStrength ?? 0.42;
+            this._compMat.uniforms.uAoStrength.value = useAo ? aoStrength : 0.0;
+            this._compMat.uniforms.uBloomStrength.value = useBloom ? bloomStrength : 0.0;
             this._compMat.uniforms.uVignette.value = cfg.vignette ?? cfg.vignetteStrength ?? 0.48;
             this._compMat.uniforms.uWarmth.value = cfg.warmth ?? 1.0;
             this._compMat.uniforms.uSaturation.value = cfg.saturation ?? 1.0;
             this._compMat.uniforms.uContrast.value = cfg.contrast ?? 1.06;
-            this._compMat.uniforms.uInkStrength.value = cfg.inkStrength ?? 0.0;
+            this._compMat.uniforms.uInkStrength.value = inkStrength;
             if (Array.isArray(cfg.inkColor) && cfg.inkColor.length === 3) {
                 this._compMat.uniforms.uInkColor.value.set(cfg.inkColor[0], cfg.inkColor[1], cfg.inkColor[2]);
             } else {

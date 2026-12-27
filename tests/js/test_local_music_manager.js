@@ -1,5 +1,5 @@
 /* ============================================================
- * tests/js/test_local_music_manager.js — localMusicManager 文件名降级解析
+ * tests/js/test_local_music_manager.js — localMusicManager 文件名降级解析与曲库并发读取
  *
  * 为什么补：`noUncheckedIndexedAccess` 在 services/localMusicManager.js 报 2 条，
  * 都是 `parts[0].trim()`（`clean.split(' - ')` / `clean.split('_')` 的首元素）。
@@ -97,4 +97,167 @@ test('回归守护：多源试探与本地匹配禁止伪造候选元数据或�
         'probeLrclib 禁止用 Math.max(score, 82) 虚抬分数');
     assert.ok(!srcLocal.includes('res.title || title') && !srcLocal.includes('res.artist || artist'),
         'localMusicManager 不得把本地歌曲标题/歌手伪造回填给未验证候选');
+});
+
+/* 所有请求在内存中完成；显式控制请求头 / JSON / 兜底的完成顺序。 */
+function pendingRead() {
+    let resolve, reject;
+    const promise = new Promise((ok, fail) => { resolve = ok; reject = fail; });
+    return { promise, resolve, reject };
+}
+
+function localLibrary(t) {
+    const manager = new LocalMusicManager();
+    const calls = [];
+    t.mock.method(globalThis, 'fetch', (url, options) => {
+        const request = { ...pendingRead(), url, options };
+        calls.push(request);
+        return request.promise;
+    });
+    return { manager, calls };
+}
+
+const response = songs => ({ ok: true, json: async () => songs });
+
+test('同一曲库的并发读取只扫描一次；8 秒从响应成功时起算，过期后仍合并', async t => {
+    const { manager, calls } = localLibrary(t);
+    let now = 10000;
+    t.mock.method(Date, 'now', () => now);
+    const readers = Array.from({ length: 20 }, () => manager.getLocalSongs());
+    assert.equal(calls.length, 1);
+    const songs = [{ title: '合并' }];
+    now += 9000;
+    calls[0].resolve(response(songs));
+    for (const result of await Promise.all(readers)) assert.equal(result, songs);
+    now += 7999;
+    assert.equal(await manager.getLocalSongs(), songs);
+    assert.equal(calls.length, 1);
+    now += 1;
+    const reload = [manager.getLocalSongs(), manager.getLocalSongs()];
+    assert.equal(calls.length, 2);
+    calls[1].resolve(response([]));
+    assert.deepEqual(await Promise.all(reload), [[], []]);
+    assert.deepEqual(await manager.getLocalSongs(), []);
+    assert.equal(calls.length, 2);
+});
+
+test('旧 JSON 晚于新列表：旧调用也返回新内容，不覆盖缓存', async t => {
+    const { manager, calls } = localLibrary(t);
+    const old = manager.getLocalSongs();
+    const body = pendingRead();
+    const parsing = pendingRead();
+    calls[0].resolve({ ok: true, json: () => { parsing.resolve(); return body.promise; } });
+    await parsing.promise;
+    manager.invalidateListCache();
+    const latest = manager.getLocalSongs();
+    assert.equal(calls.length, 2);
+    const songs = [{ title: '新' }];
+    calls[1].resolve(response(songs));
+    assert.equal(await latest, songs);
+    body.resolve([{ title: '旧' }]);
+    assert.equal(await old, songs);
+    assert.equal(await manager.getLocalSongs(), songs);
+    assert.equal(calls.length, 2);
+});
+
+test('旧请求先返回时加入新请求，旧 finally 不得清除新请求；切换 API 根不能复用旧缓存', async t => {
+    const { manager, calls } = localLibrary(t);
+    const old = manager.getLocalSongs();
+    manager.apiBase = 'http://127.0.0.1:19001';
+    const latest = manager.getLocalSongs();
+    assert.equal(calls.length, 2);
+    assert.equal(calls[1].url, manager.apiBase + '/api/local-music/list');
+    calls[0].resolve(response([{ title: '旧根' }]));
+    await new Promise(resolve => setImmediate(resolve));
+    const alsoLatest = manager.getLocalSongs();
+    assert.equal(calls.length, 2);
+    const songs = [{ title: '新根' }];
+    calls[1].resolve(response(songs));
+    for (const result of await Promise.all([old, latest, alsoLatest])) assert.equal(result, songs);
+    manager.apiBase = 'http://127.0.0.1:19002';
+    const nextRoot = manager.getLocalSongs();
+    assert.equal(calls.length, 3);
+    calls[2].resolve({ ok: false });
+    assert.deepEqual(await nextRoot, [], '另一根路径断网时不能拿旧根的曲库兜底');
+});
+
+test('错误和非列表响应不进缓存；兜底抛错释放 pending，可重试；已过期同代缓存只作临时兜底', async t => {
+    const { manager, calls } = localLibrary(t);
+    const fallback = t.mock.method(manager, '_getSongsFromIndexedDB', async () => {
+        throw new Error('offline');
+    });
+    const a = manager.getLocalSongs();
+    const b = manager.getLocalSongs();
+    assert.equal(calls.length, 1);
+    calls[0].reject(new Error('network'));
+    await Promise.all([assert.rejects(a, /offline/), assert.rejects(b, /offline/)]);
+    assert.equal(fallback.mock.callCount(), 1);
+    const retry = manager.getLocalSongs();
+    const songs = [{ title: '可回退' }];
+    calls[1].resolve(response(songs));
+    assert.equal(await retry, songs);
+    manager._LIST_TTL = 0;
+    const malformed = manager.getLocalSongs();
+    calls[2].resolve(response({ error: '不是曲库' }));
+    assert.equal(await malformed, songs);
+    const success = manager.getLocalSongs();
+    calls[3].resolve(response([]));
+    assert.deepEqual(await success, []);
+});
+
+test('删除与自定义歌词保存成功使列表失效，删除失败不破坏有效缓存', async t => {
+    const { manager, calls } = localLibrary(t);
+    const before = manager.getLocalSongs();
+    const deletion = manager.deleteLocalSong('fixture');
+    calls[1].resolve(response({ ok: true }));
+    assert.equal(await deletion, true);
+    calls[0].resolve(response([{ title: '已删除' }]));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(calls.length, 3, '失效后没有外部新读者时，旧调用应按新代重读');
+    calls[2].resolve(response([]));
+    assert.deepEqual(await before, []);
+    const failure = manager.deleteLocalSong('missing');
+    calls[3].resolve(response({ ok: false }));
+    assert.equal(await failure, false);
+    assert.deepEqual(await manager.getLocalSongs(), []);
+    assert.equal(calls.length, 4);
+    const edit = manager.uploadCustomLrc('fixture', '[00:00.00]模拟歌词');
+    calls[4].resolve(response({ ok: true }));
+    assert.equal(await edit, true);
+    const after = manager.getLocalSongs();
+    assert.equal(calls.length, 6);
+    calls[5].resolve(response([{ lrcUrl: '/fixture.lrc' }]));
+    assert.deepEqual(await after, [{ lrcUrl: '/fixture.lrc' }]);
+});
+
+test('失效主动唤醒所有读者，不等待忽略 abort 的旧请求', async t => {
+    const { manager, calls } = localLibrary(t);
+    const readers = [manager.getLocalSongs(), manager.getLocalSongs()];
+    manager.invalidateListCache();
+    assert.equal(calls[0].options.signal.aborted, true);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(calls.length, 2);
+    const latest = [{ title: '新代' }];
+    calls[1].resolve(response(latest));
+    for (const result of await Promise.all(readers)) assert.equal(result, latest);
+    calls[0].resolve(response([{ title: '应忽略' }]));
+    assert.equal(await manager.getLocalSongs(), latest);
+});
+
+test('JSON 长时间不返回则释放同代等待者；下一次可重试，迟到数据不回写', async t => {
+    const { manager, calls } = localLibrary(t);
+    manager._LIST_TIMEOUT = 0;
+    const body = pendingRead();
+    const readers = [manager.getLocalSongs(), manager.getLocalSongs()];
+    calls[0].resolve({ ok: true, json: () => body.promise });
+    assert.deepEqual(await Promise.all(readers), [[], []]);
+    assert.equal(calls[0].options.signal.aborted, true);
+    const retry = manager.getLocalSongs();
+    const songs = [{ title: '恢复' }];
+    calls[1].resolve(response(songs));
+    assert.equal(await retry, songs);
+    body.resolve([{ title: '超时' }]);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(await manager.getLocalSongs(), songs);
+    assert.equal(calls.length, 2);
 });

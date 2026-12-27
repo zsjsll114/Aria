@@ -387,7 +387,7 @@ export function scheduleIdleHubPrewarm() {
     const fastWave = ['mods', 'favorites', 'recent', 'playlists'];
     const netWave = ['daily', 'rankings', 'hotPlaylists', 'roaming'];
 
-    /* 第 1 波（350ms）：本地与模组市场极快，趁首屏安定即刻并发就绪，避免拖到播放中期抢帧 */
+    /* 第 1 波延后到 1800ms：避开冷启动首屏渲染、模组水合与首曲预载高峰，悬停/点击仍走即时预热 */
     setTimeout(() => {
         if (typeof document !== 'undefined' && document.hidden) return;
         runWhenIdle(() => {
@@ -417,5 +417,5 @@ export function scheduleIdleHubPrewarm() {
                 }, 2400);
             });
         }, 600);
-    }, 350);
+    }, 1800);
 }

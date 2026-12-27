@@ -1,13 +1,13 @@
 /* ============================================================
- * focalcutPalette.js — 「镜幕 · FocalCut」专辑取色 & 双极电影级光学色板
+ * focalcutPalette.js — 「镜幕 · FocalCut」电影暗房取色 & 光学双极色板
  *
- * 从当前专辑封面抽取主色与辅色，生成两极高质感光学舞台令牌：
- *   - dark  (曜石暗房): 极深色染曜石底 + 暖白主字 + 封面流光主色 + 副视口反色暖纸
- *   - light (银盐画廊): 暖灰棉纸底 + 炭黑精印主字 + 高对比主色 + 副视口反色曜石
- * 不写死单一主题色；无封面或跨域受限时安全回退 CSS 变量 / 传入主题色。
+ * 从当前专辑封面与 AI 情绪主色提取主/辅色调，生成电影感两极光学令牌：
+ *   - dark  (胶片暗房): 封面微染深曜石暗房 + AI/封面极淡微染白字 + 体积斜光束 + 双色情感渐变
+ *   - light (银盐画廊): 暖调棉纸画廊 + AI/封面极淡微染炭黑字 + 高对比光束 + 对比护栏情感渐变
  * ============================================================ */
 
 import { getCoverLayers } from '../../../infrastructure/dom.js';
+import { deriveSubtleLyricTint, deriveEmotionGradient } from '../../../utils/colorUtils.js';
 
 function clamp(v, a, b) { return Math.min(b, Math.max(a, v)); }
 
@@ -64,8 +64,8 @@ function hslToRgb(h, s, l) {
 
 function normalizeAccent(rgb, forLightWall) {
   const [h, s, l] = rgbToHsl(rgb[0], rgb[1], rgb[2]);
-  const ns = clamp(s < 0.24 ? 0.58 : s * 1.18, 0.44, 0.92);
-  const nl = forLightWall ? clamp(l, 0.34, 0.46) : clamp(l, 0.60, 0.74);
+  const ns = clamp(s < 0.20 ? 0.46 : s * 1.06, 0.38, 0.78);
+  const nl = forLightWall ? clamp(l, 0.34, 0.46) : clamp(l, 0.58, 0.74);
   const out = hslToRgb(h, ns, nl);
   return rgbToHex(out[0], out[1], out[2]);
 }
@@ -136,7 +136,7 @@ export function extractCoverColors(fallbackHex = '#E8BE6A') {
 
   if (!secondaryRgb) {
     const [h, s, l] = rgbToHsl(primaryRgb[0], primaryRgb[1], primaryRgb[2]);
-    secondaryRgb = hslToRgb((h + 0.44) % 1, clamp(s, 0.46, 0.85), clamp(l, 0.48, 0.68));
+    secondaryRgb = hslToRgb((h + 0.12) % 1, clamp(s, 0.42, 0.78), clamp(l, 0.50, 0.70));
   }
 
   return {
@@ -145,69 +145,83 @@ export function extractCoverColors(fallbackHex = '#E8BE6A') {
   };
 }
 
-function buildSinglePole(isLight, pRgb, sRgb) {
+function buildSinglePole(isLight, pRgb, sRgb, tintAnchor) {
   const accent = normalizeAccent(pRgb, isLight);
   const secondary = normalizeAccent(sRgb, isLight);
+  const emoGrad = deriveEmotionGradient(accent, secondary, isLight);
   const [h] = rgbToHsl(pRgb[0], pRgb[1], pRgb[2]);
   const [h2] = rgbToHsl(sRgb[0], sRgb[1], sRgb[2]);
+  const litText = deriveSubtleLyricTint(tintAnchor || accent, isLight);
 
   if (isLight) {
-    const [wr, wg, wb] = hslToRgb(h, 0.12, 0.915);
-    const [sr, sg, sb] = hslToRgb(h, 0.14, 0.865);
-    const [er, eg, eb] = hslToRgb(h2, 0.10, 0.82);
+    /* 银盐画廊暖棉纸：低饱和温润底色 + 炭黑微染字墨 */
+    const [wr, wg, wb] = hslToRgb(h, 0.11, 0.925);
+    const [sr, sg, sb] = hslToRgb(h, 0.13, 0.958);
+    const [er, eg, eb] = hslToRgb(h2, 0.11, 0.855);
     return {
       polarity: 'light',
       wallBg: rgbToHex(wr, wg, wb),
       wallSurface: rgbToHex(sr, sg, sb),
       wallEdge: rgbToHex(er, eg, eb),
-      gridLine: 'rgba(18, 20, 26, 0.065)',
-      crosshair: 'rgba(18, 20, 26, 0.44)',
-      unlitText: 'rgba(18, 20, 26, 0.21)',
-      etchStroke: 'rgba(18, 20, 26, 0.22)',
-      litText: '#13151b',
-      pastText: 'rgba(18, 20, 26, 0.34)',
+      gridLine: 'rgba(18, 20, 26, 0.045)',
+      crosshair: 'rgba(18, 20, 26, 0.42)',
+      unlitText: 'rgba(18, 20, 26, 0.22)',
+      etchStroke: 'rgba(18, 20, 26, 0.20)',
+      litText,
+      pastText: 'rgba(18, 20, 26, 0.36)',
       accent,
       accentInk: contrastOnHex(accent),
       secondary,
-      beamColor: `color-mix(in srgb, ${accent} 18%, transparent)`,
-      slitColor: `color-mix(in srgb, ${accent} 58%, transparent)`,
-      shutterBg: 'rgba(14, 15, 20, 0.88)',
+      emoStart: emoGrad.start,
+      emoEnd: emoGrad.end,
+      beamColor: `color-mix(in srgb, ${accent} 16%, transparent)`,
+      beamSecondary: `color-mix(in srgb, ${secondary} 12%, transparent)`,
+      slitColor: `color-mix(in srgb, ${accent} 48%, transparent)`,
+      shutterBg: 'rgba(20, 18, 16, 0.82)',
     };
   }
 
-  const [wr, wg, wb] = hslToRgb(h, 0.20, 0.055);
-  const [sr, sg, sb] = hslToRgb(h, 0.22, 0.105);
-  const [er, eg, eb] = hslToRgb(h2, 0.24, 0.032);
+  /* 柯达胶片暗房：封面微染深曜石（告别死黑）+ 微染丝绒白字 */
+  const [wr, wg, wb] = hslToRgb(h, 0.22, 0.062);
+  const [sr, sg, sb] = hslToRgb(h, 0.24, 0.122);
+  const [er, eg, eb] = hslToRgb(h2, 0.26, 0.032);
   return {
     polarity: 'dark',
     wallBg: rgbToHex(wr, wg, wb),
     wallSurface: rgbToHex(sr, sg, sb),
     wallEdge: rgbToHex(er, eg, eb),
-    gridLine: 'rgba(247, 244, 238, 0.052)',
+    gridLine: 'rgba(247, 244, 238, 0.038)',
     crosshair: 'rgba(247, 244, 238, 0.42)',
     unlitText: 'rgba(247, 244, 238, 0.24)',
-    etchStroke: 'rgba(247, 244, 238, 0.24)',
-    litText: '#f7f4ee',
-    pastText: 'rgba(247, 244, 238, 0.35)',
+    etchStroke: 'rgba(247, 244, 238, 0.22)',
+    litText,
+    pastText: 'rgba(247, 244, 238, 0.38)',
     accent,
     accentInk: contrastOnHex(accent),
     secondary,
-    beamColor: `color-mix(in srgb, ${accent} 22%, transparent)`,
-    slitColor: `color-mix(in srgb, ${accent} 74%, #ffffff 26%)`,
-    shutterBg: 'rgba(6, 7, 11, 0.90)',
+    emoStart: emoGrad.start,
+    emoEnd: emoGrad.end,
+    beamColor: `color-mix(in srgb, ${accent} 20%, transparent)`,
+    beamSecondary: `color-mix(in srgb, ${secondary} 14%, transparent)`,
+    slitColor: `color-mix(in srgb, ${accent} 68%, #ffffff 32%)`,
+    shutterBg: 'rgba(6, 7, 11, 0.86)',
   };
 }
 
 /**
- * 构建双极墙面主题令牌（同时产出副视口反色令牌 inv，用于 62/38 双机位分屏）
+ * 构建双极光学电影色板（融入 AI 极淡微染色与双色情感渐变）
  * @param {'dark'|'light'} polarity
  * @param {{primaryHex:string, secondaryHex:string}} coverColors
+ * @param {{lyric_tint?:string, lyricTint?:string, primary_color?:string}|null} [aiTheme]
  */
-export function buildFocalCutTheme(polarity, coverColors) {
+export function buildFocalCutTheme(polarity, coverColors, aiTheme = null) {
   const isLight = polarity === 'light';
   const pRgb = parseHex(coverColors?.primaryHex) || [232, 190, 106];
   const sRgb = parseHex(coverColors?.secondaryHex) || [104, 174, 232];
-  const main = buildSinglePole(isLight, pRgb, sRgb);
-  const inv = buildSinglePole(!isLight, pRgb, sRgb);
+  const tintAnchor = (aiTheme && (aiTheme.lyric_tint || aiTheme.lyricTint || aiTheme.primary_color))
+    || coverColors?.primaryHex
+    || '#E8BE6A';
+  const main = buildSinglePole(isLight, pRgb, sRgb, tintAnchor);
+  const inv = buildSinglePole(!isLight, pRgb, sRgb, tintAnchor);
   return { ...main, inv };
 }

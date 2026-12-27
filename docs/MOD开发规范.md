@@ -2,11 +2,11 @@
 
 > 本文档面向 **人类开发者** 与 **AI Coding Agent**，完整定义 Aria 社区外观 Mod（L2 / L2+）的目录契约、令牌体系、受管运行时 API、深浅色与无障碍红线、性能降级纪律、发布校验以及 **AI 辅助/自主开发 Mod 专项规范**。
 >
-> 参考官方案例：
-> - 基线恢复模组：[mods/aria-original-ui/manifest.json](../mods/aria-original-ui/manifest.json)
-> - Material 3 Expressive：[mods/google-material-ui/](../mods/google-material-ui/)
-> - iOS 26 Liquid Glass：[mods/ios26-liquid-glass/](../mods/ios26-liquid-glass/)
-> - 运行时实现：[web/src/core/modRuntime.js](../web/src/core/modRuntime.js)
+> 参考官方案例（全仓统一口径命名）：
+> - `Aria 原生液态玻璃`（ID `aria-original-ui`）：[mods/aria-original-ui/manifest.json](../mods/aria-original-ui/manifest.json)
+> - `Material 3 Expressive`（简称 M3E，ID `google-material-ui`）：[mods/google-material-ui/](../mods/google-material-ui/)
+> - `iOS 26 Liquid Glass`（ID `ios26-liquid-glass`）：[mods/ios26-liquid-glass/](../mods/ios26-liquid-glass/)
+> - 运行时实现：[web/src/core/modRuntime.js](../web/src/core/modRuntime.js)（同模组热重载已支持原地复用 `<style data-aria-mod>` 与增量更新 CSS 变量；严禁在 `html#ariaRoot` 上对继承型 `@property <color>` 加全树过渡）
 
 ---
 

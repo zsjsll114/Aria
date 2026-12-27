@@ -383,8 +383,7 @@ html#ariaRoot[data-aria-mod-mode="light"] body.perf-minimal .blur-background.vis
 /* 浅色模式下为经典歌词舞台叠加通透日光轻雾（不抹平封面色彩），并撤掉 flyin 默认暗幕 */
 html#ariaRoot[data-aria-mod-mode="light"] .player-container.view-cover:not(.preview-player),
 html#ariaRoot[data-aria-mod-mode="light"] .player-container.view-lyrics:not(.preview-player),
-html#ariaRoot[data-aria-mod-mode="light"] .player-container.view-flyin:not(.preview-player),
-html#ariaRoot[data-aria-mod-mode="light"] .player-container.view-wordcloud:not(.preview-player) {
+html#ariaRoot[data-aria-mod-mode="light"] .player-container.view-flyin:not(.preview-player) {
   background: radial-gradient(ellipse 84% 72% at 50% 42%, rgba(255, 255, 255, 0.14) 0%, rgba(244, 247, 254, 0.28) 100%) !important;
 }
 
@@ -392,47 +391,77 @@ html#ariaRoot[data-aria-mod-mode="light"] .player-container.view-flyin:not(.prev
   background: linear-gradient(135deg, rgba(255, 255, 255, 0.18), rgba(242, 246, 255, 0.16)) !important;
 }
 
-html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .line:not(.active) .lrc-original,
-html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .line:not(.active) .word,
-html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .line:not(.active) .word-highlight,
-html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .lyric-line:not(.active) {
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin) .line:not(.active) .lrc-original,
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin) .line:not(.active) .word,
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin) .line:not(.active) .word-highlight,
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin) .lyric-line:not(.active) {
   color: rgba(14, 18, 28, 0.92) !important;
   text-shadow: 0 1px 10px rgba(255, 255, 255, 0.78) !important;
 }
 
-/* 浅色模式下显著拉升上下相邻歌词行可读性（覆盖动态 blur-style 过低透明度） */
-html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line:not(.active) { opacity: 0.68; }
-html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line.blur-d1 { opacity: 0.84 !important; }
-html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line.blur-d2 { opacity: 0.72 !important; }
-html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line.blur-d3 { opacity: 0.62 !important; }
-html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line.blur-d4 { opacity: 0.52 !important; }
-html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line.blur-d5 { opacity: 0.44 !important; }
+/* 浅色模式下显著拉升上下相邻歌词行可读性（d1~d8 全程单调递减，绝不掉回 0.68 变实；已唱行严格退后一档） */
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line:not(.active):not(.blur-d0) { opacity: 0.13; }
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line.blur-d1:not(:hover) { opacity: 0.72 !important; }
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line.blur-d2:not(:hover) { opacity: 0.58 !important; }
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line.blur-d3:not(:hover) { opacity: 0.46 !important; }
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line.blur-d4:not(:hover) { opacity: 0.36 !important; }
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line.blur-d5:not(:hover) { opacity: 0.28 !important; }
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line.blur-d6:not(:hover) { opacity: 0.22 !important; }
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line.blur-d7:not(:hover) { opacity: 0.17 !important; }
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line.blur-d8:not(:hover) { opacity: 0.13 !important; }
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line.blur-past:not(:hover).blur-d1 { opacity: 0.58 !important; }
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line.blur-past:not(:hover).blur-d2 { opacity: 0.46 !important; }
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line.blur-past:not(:hover).blur-d3 { opacity: 0.36 !important; }
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line.blur-past:not(:hover).blur-d4 { opacity: 0.28 !important; }
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line.blur-past:not(:hover).blur-d5 { opacity: 0.22 !important; }
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line.blur-past:not(:hover).blur-d6 { opacity: 0.17 !important; }
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line.blur-past:not(:hover).blur-d7 { opacity: 0.13 !important; }
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line.blur-past:not(:hover).blur-d8 { opacity: 0.10 !important; }
+/* 手动滚动浏览时立即消除全部行的模糊与透明度淡化（压过 .blur-d* 与 .blur-past 特异性） */
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .lyrics-container.user-scrolling #lyricsScroll .line {
+  filter: none !important;
+  opacity: 0.85 !important;
+}
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .lyrics-container.user-scrolling #lyricsScroll .line.active,
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .lyrics-container.user-scrolling #lyricsScroll .line:hover {
+  filter: none !important;
+  opacity: 1 !important;
+}
 html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line:hover { background-color: rgba(16, 20, 30, 0.06); }
 html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics) .line-time {
   background-color: rgba(16, 20, 30, 0.14);
   color: rgba(16, 20, 30, 0.92);
 }
 
-html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .line.active .word,
-html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .line.active .word.active {
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics):not(.view-flyin):not(.view-wordcloud) .line.active .word,
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics):not(.view-flyin):not(.view-wordcloud) .line.active .word.active {
   color: rgba(16, 20, 30, 0.62) !important;
   text-shadow: 0 1px 10px rgba(255, 255, 255, 0.76) !important;
 }
 
-html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .line.active .word:not(.word-emotion) > .word-highlight {
-  color: #10131a !important;
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics):not(.view-flyin):not(.view-wordcloud) .line.active .word:not(.word-emotion) > .word-highlight {
+  color: var(--aria-lyric-tint-light, #10131a) !important;
   text-shadow: 0 1px 12px rgba(255, 255, 255, 0.84) !important;
 }
 
-html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .line.active .word:not(.word-emotion) > .word-highlight:not(.rtl-highlight) {
-  -webkit-mask-image: linear-gradient(to right, #000 calc(var(--reveal) - 22px), transparent var(--reveal));
-  mask-image: linear-gradient(to right, #000 calc(var(--reveal) - 22px), transparent var(--reveal));
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-flyin, .view-wordcloud) .line.active .word:not(.word-emotion),
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-flyin, .view-wordcloud) .line.active .word.active:not(.word-emotion),
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-flyin, .view-wordcloud) .line.active .lrc-original.no-words {
+  color: var(--aria-lyric-tint-light, #10131a);
+}
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-flyin, .view-wordcloud) .line.active .word:not(.word-emotion) > .word-highlight {
+  color: inherit !important;
 }
 
-html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .line.active .lrc-original.no-words,
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .line.active .word:not(.word-emotion) > .word-highlight:not(.rtl-highlight) {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(var(--reveal) - 0.9em), transparent var(--reveal));
+  mask-image: linear-gradient(to right, #000 calc(var(--reveal) - 0.9em), transparent var(--reveal));
+}
+
+html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics):not(.view-flyin):not(.view-wordcloud) .line.active .lrc-original.no-words,
 html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .lyric-line.active,
 html#ariaRoot[data-aria-mod-mode="light"] .player-container:is(.view-cover, .view-lyrics, .view-flyin, .view-wordcloud) .lyric-line.active .lyric-char {
-  color: #10131a !important;
+  color: var(--aria-lyric-tint-light, #10131a) !important;
   text-shadow: 0 1px 12px rgba(255, 255, 255, 0.84) !important;
 }
 
@@ -1342,6 +1371,8 @@ html#ariaRoot body.aria-ws-ready #searchOverlay .source-toggle,
 html#ariaRoot body.aria-ws-ready #audioRecognizeOverlay .source-toggle,
 html#ariaRoot .artist-tabs,
 html#ariaRoot .rank-tabs {
+  align-self: flex-start;
+  width: fit-content;
   background-color: var(--lg-canvas-well) !important;
   background-image: none !important;
   backdrop-filter: none !important;
@@ -1966,8 +1997,96 @@ html#ariaRoot .sm-lx-item.is-active,
 html#ariaRoot .view-mode-card.active,
 html#ariaRoot .lyric-source-option.active,
 html#ariaRoot .st-preset.active {
-  border-color: rgba(var(--lg-accent-rgb), 0.50) !important;
-  box-shadow: 0 0 0 1px rgba(var(--lg-accent-rgb), 0.22), 0 10px 26px rgba(var(--lg-accent-rgb), 0.12) !important;
+  border: 1px solid rgba(var(--lg-accent-rgb), 0.52) !important;
+  box-shadow: 0 0 0 1px rgba(var(--lg-accent-rgb), 0.2), 0 10px 24px -10px rgba(var(--lg-accent-rgb), 0.22) !important;
+}
+
+html#ariaRoot .mm-detail-dialog {
+  background: var(--lg-solid-surface) !important;
+  border: 1px solid var(--lg-hairline) !important;
+  box-shadow: var(--lg-shadow-group) !important;
+}
+
+html#ariaRoot .mm-hero-sub,
+html#ariaRoot .mm-stat,
+html#ariaRoot .mm-result-count,
+html#ariaRoot .mm-sort-lbl,
+html#ariaRoot .mm-search-icon,
+html#ariaRoot .mm-trust,
+html#ariaRoot .mm-detail-desc,
+html#ariaRoot .mm-perm-item,
+html#ariaRoot .mm-spec-row,
+html#ariaRoot .mm-detail-h {
+  color: var(--lg-ink-2) !important;
+}
+
+html#ariaRoot .mm-stat b,
+html#ariaRoot .mm-panel-title,
+html#ariaRoot .mm-reg-name,
+html#ariaRoot .mm-detail-title,
+html#ariaRoot .mm-spec-row strong,
+html#ariaRoot .mm-search-input {
+  color: var(--lg-ink-1) !important;
+}
+
+html#ariaRoot .mm-search-bar {
+  background: var(--lg-solid-surface) !important;
+  border: 1px solid var(--lg-hairline) !important;
+}
+
+html#ariaRoot .mm-search-input,
+html#ariaRoot .mm-search-input:focus {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  border-radius: 0 !important;
+  padding: 0 !important;
+}
+
+html#ariaRoot .mm-spec-panel,
+html#ariaRoot .mm-detail-link-tile,
+html#ariaRoot .mm-empty-card {
+  background: var(--lg-solid-surface) !important;
+  border: 1px solid var(--lg-hairline) !important;
+}
+
+html#ariaRoot .mm-detail-footer {
+  background: var(--lg-canvas-well) !important;
+  border-top: 1px solid var(--lg-hairline) !important;
+}
+
+html#ariaRoot .mm-chip,
+html#ariaRoot .mm-tag,
+html#ariaRoot .mm-src-pill,
+html#ariaRoot .mm-code-inline {
+  background: var(--lg-canvas-well) !important;
+  color: var(--lg-ink-2) !important;
+  border-color: var(--lg-hairline) !important;
+}
+
+html#ariaRoot .mm-chip.active {
+  background: rgba(var(--lg-accent-rgb), 0.16) !important;
+  color: var(--lg-ink-1) !important;
+  border-color: rgba(var(--lg-accent-rgb), 0.42) !important;
+}
+
+html#ariaRoot .mm-btn.is-soft,
+html#ariaRoot .mm-btn.is-quiet {
+  background: var(--lg-canvas-well) !important;
+  border: 1px solid var(--lg-hairline) !important;
+  color: var(--lg-ink-1) !important;
+}
+
+html#ariaRoot .mm-btn.is-ghost {
+  background: transparent !important;
+  border: 1px solid var(--lg-hairline) !important;
+  color: var(--lg-ink-2) !important;
+}
+
+html#ariaRoot .mm-btn.is-link {
+  background: transparent !important;
+  border: none !important;
+  color: rgba(var(--lg-accent-rgb), 1) !important;
 }
 
 html#ariaRoot .mm-perms,
@@ -3284,4 +3403,346 @@ html#ariaRoot.is-zen[data-zen-scope~="info"][data-aria-mod-mode="light"] body.pe
   -webkit-backdrop-filter: none !important;
   transition: background-color var(--zen-fade-out, 420ms) var(--zen-ease, ease),
               box-shadow var(--zen-fade-out, 420ms) var(--zen-ease, ease) !important;
+}
+
+/* ==================== 舞台控制面板 SwiftUI Liquid Glass 完整适配（二层分离：外层晶透玻璃，内层 Inset Grouped 零重复模糊） ==================== */
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel.a4-stage-panel {
+  background-color: var(--lg-glass-popover-fill) !important;
+  background-image: var(--lg-sheen) !important;
+  backdrop-filter: blur(26px) saturate(195%) brightness(var(--lg-bright)) !important;
+  -webkit-backdrop-filter: blur(26px) saturate(195%) brightness(var(--lg-bright)) !important;
+  border: none !important;
+  border-radius: var(--lg-radius-sheet, 28px) !important;
+  box-shadow: var(--lg-shadow-modal) !important;
+  color: var(--lg-ink-1) !important;
+  font-family: var(--lg-font-sans) !important;
+  transform-origin: bottom right !important;
+}
+
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-panel-head {
+  padding: 12px 14px 10px !important;
+  border-bottom: 0.5px solid var(--lg-hairline) !important;
+}
+
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-panel-tabs {
+  background: var(--lg-canvas-well) !important;
+  border-radius: var(--lg-radius-pill, 9999px) !important;
+  padding: 3px !important;
+}
+
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-panel-tab-indicator {
+  background: var(--lg-glass-lens-fill) !important;
+  box-shadow: var(--lg-shadow-lens) !important;
+  border-radius: var(--lg-radius-pill, 9999px) !important;
+  transition:
+    transform 260ms var(--lg-spring),
+    width 260ms var(--lg-spring),
+    opacity 140ms var(--lg-ease) !important;
+}
+
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-panel-tab {
+  color: var(--lg-ink-2) !important;
+}
+
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-panel-tab:hover,
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-panel-tab.active {
+  color: var(--lg-ink-1) !important;
+}
+
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-panel-tab.is-aligning::after {
+  background: linear-gradient(
+    90deg,
+    var(--lg-accent) var(--a4-align-pct, 12%),
+    var(--lg-hairline) var(--a4-align-pct, 12%)
+  ) !important;
+}
+
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-icon-btn {
+  color: var(--lg-ink-2) !important;
+}
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-icon-btn:hover {
+  background: var(--lg-chrome-hover) !important;
+  color: var(--lg-ink-1) !important;
+}
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-icon-btn.active {
+  background: rgba(var(--lg-accent-rgb), 0.16) !important;
+  color: var(--lg-accent) !important;
+}
+
+/* Inset Grouped 内容卡：严禁二次模糊 */
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-card {
+  background: rgba(255, 255, 255, 0.055) !important;
+  border: none !important;
+  border-radius: var(--lg-radius-group, 16px) !important;
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.10) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"][data-aria-mod-mode="light"] #ariaStagePanel .a4-card {
+  background: rgba(255, 255, 255, 0.72) !important;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03), inset 0 0 0 0.5px rgba(0, 0, 0, 0.06) !important;
+}
+
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-card-title,
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-ctrl-label,
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-lrc-src-name,
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-queue-title,
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-align-prog-txt,
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-accordion-trigger,
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-mode-picker-trigger,
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] .ls-align-prog-txt {
+  color: var(--lg-ink-1) !important;
+  letter-spacing: -0.01em;
+}
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-accordion {
+  border-top-color: var(--lg-hairline) !important;
+}
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-accordion-trigger:hover,
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-mode-picker-trigger:hover {
+  background: var(--lg-chrome-hover) !important;
+}
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] .a4-dir-modal {
+  background-color: var(--lg-glass-popover-fill) !important;
+  background-image: var(--lg-sheen) !important;
+  border: none !important;
+  border-radius: 26px !important;
+  color: var(--lg-ink-1) !important;
+  box-shadow: var(--lg-shadow-island) !important;
+}
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] .a4-dir-modal-sec {
+  background: var(--lg-btn-fill) !important;
+  border: none !important;
+  border-radius: 16px !important;
+}
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] .a4-dir-modal .a4-dd-btn,
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] .a4-dir-modal .a4-input {
+  background: var(--lg-chrome-hover) !important;
+  border: none !important;
+  border-radius: var(--lg-radius-control, 10px) !important;
+  color: var(--lg-ink-1) !important;
+}
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] .a4-dir-modal .a4-pill {
+  background: var(--lg-chrome-hover) !important;
+  color: var(--lg-ink-1) !important;
+  border: none !important;
+}
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] .a4-dir-modal .a4-pill.primary,
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] .a4-dir-modal .a4-pill.active {
+  background: var(--aria-accent, #68c79f) !important;
+  color: #ffffff !important;
+}
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] .a4-dir-check input[type="checkbox"]:checked + .a4-dir-check-box {
+  background: var(--aria-accent, #68c79f) !important;
+  border-color: var(--aria-accent, #68c79f) !important;
+}
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] .a4-dir-check-box::after {
+  border-left-color: #ffffff !important;
+  border-bottom-color: #ffffff !important;
+}
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-lrc-line-jump {
+  color: var(--lg-ink-2) !important;
+}
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-align-seg-btn,
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] .ls-align-seg-btn {
+  color: var(--lg-ink-2) !important;
+}
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-card-sub,
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-val,
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-eq-db,
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-eq-hz {
+  color: var(--lg-ink-2) !important;
+}
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-card-head > .a4-val {
+  background: var(--lg-btn-fill) !important;
+}
+
+/* SwiftUI Capsule Buttons (.bordered / .borderedProminent) */
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-pill {
+  background: var(--lg-btn-fill) !important;
+  border: none !important;
+  border-radius: var(--lg-radius-pill, 9999px) !important;
+  color: var(--lg-ink-1) !important;
+  box-shadow: none !important;
+}
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-pill:hover {
+  background: var(--lg-btn-fill-hover) !important;
+}
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-pill.active {
+  background: rgba(var(--lg-accent-rgb), 0.16) !important;
+  color: var(--lg-accent) !important;
+  font-weight: 600 !important;
+}
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-pill.primary {
+  background: var(--lg-accent) !important;
+  color: #ffffff !important;
+  font-weight: 600 !important;
+}
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-pill.primary:hover {
+  filter: brightness(1.06);
+}
+
+/* Picker / 下拉菜单 / 输入框 / 列表行 */
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-select,
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-input,
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-dd-btn {
+  background: var(--lg-btn-fill) !important;
+  border: none !important;
+  border-radius: var(--lg-radius-control, 10px) !important;
+  color: var(--lg-ink-1) !important;
+}
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] .a4-dd-menu {
+  background-color: var(--lg-glass-popover-fill) !important;
+  background-image: var(--lg-sheen) !important;
+  backdrop-filter: blur(26px) saturate(195%) brightness(var(--lg-bright)) !important;
+  -webkit-backdrop-filter: blur(26px) saturate(195%) brightness(var(--lg-bright)) !important;
+  border: none !important;
+  border-radius: 18px !important;
+  box-shadow: var(--lg-shadow-island) !important;
+}
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] .a4-dd-opt {
+  color: var(--lg-ink-1) !important;
+  border-radius: 10px !important;
+}
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] .a4-dd-opt:hover {
+  background: var(--lg-chrome-hover) !important;
+}
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] .a4-dd-opt.is-selected {
+  background: rgba(var(--lg-accent-rgb), 0.16) !important;
+  color: var(--lg-accent) !important;
+}
+
+/* SwiftUI System Sliders & 10-Band EQ */
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-range {
+  height: 6px !important;
+  background: linear-gradient(
+    90deg,
+    var(--lg-accent) var(--a4-pct, 50%),
+    var(--lg-canvas-well) var(--a4-pct, 50%)
+  ) !important;
+}
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-range::-webkit-slider-thumb {
+  width: 18px !important;
+  height: 18px !important;
+  background: #ffffff !important;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28), 0 0 0 0.5px rgba(0, 0, 0, 0.08) !important;
+}
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-range::-moz-range-thumb {
+  width: 18px !important;
+  height: 18px !important;
+  background: #ffffff !important;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28), 0 0 0 0.5px rgba(0, 0, 0, 0.08) !important;
+}
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-eq-vrange::-webkit-slider-runnable-track {
+  background: var(--lg-canvas-well) !important;
+}
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-eq-vrange::-moz-range-track {
+  background: var(--lg-canvas-well) !important;
+}
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-eq-vrange::-webkit-slider-thumb {
+  background: #ffffff !important;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28), 0 0 0 0.5px rgba(0, 0, 0, 0.08) !important;
+}
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-eq-vrange::-moz-range-thumb {
+  background: #ffffff !important;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28), 0 0 0 0.5px rgba(0, 0, 0, 0.08) !important;
+}
+
+/* 队列 / 词源 / 歌词跳转 / 模式卡 / 标签 */
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-queue-item:hover,
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-lrc-line-jump:hover {
+  background: var(--lg-chrome-hover) !important;
+}
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-queue-item.is-current,
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-lrc-line-jump.is-active {
+  background: rgba(var(--lg-accent-rgb), 0.14) !important;
+  color: var(--lg-ink-1) !important;
+}
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-lrc-src-row,
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-match-item,
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-mono-box,
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-mode-chip {
+  background: var(--lg-btn-fill) !important;
+  border: none !important;
+  color: var(--lg-ink-1) !important;
+  border-radius: 12px !important;
+}
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-lrc-src-row.active,
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-mode-chip.active {
+  background: rgba(var(--lg-accent-rgb), 0.16) !important;
+  box-shadow: inset 0 0 0 1px rgba(var(--lg-accent-rgb), 0.45) !important;
+  color: var(--lg-accent) !important;
+}
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-mini-tag {
+  background: var(--lg-btn-fill) !important;
+  color: var(--lg-ink-2) !important;
+  border: none !important;
+}
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-mini-tag.is-accent {
+  background: rgba(var(--lg-accent-rgb), 0.16) !important;
+  color: var(--lg-accent) !important;
+}
+
+/* 本地逐字歌词解析进度条（面板 + 歌词来源弹窗同源风格） */
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-align-card.is-busy {
+  box-shadow: inset 0 0 0 1px rgba(var(--lg-accent-rgb), 0.42) !important;
+}
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-align-seg,
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] .ls-align-seg {
+  background: var(--lg-canvas-well) !important;
+}
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-align-seg-btn.active,
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] .ls-align-seg-btn.active {
+  background: var(--lg-glass-lens-fill) !important;
+  color: var(--lg-ink-1) !important;
+  box-shadow: var(--lg-shadow-lens) !important;
+}
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-align-prog,
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] .ls-align-prog {
+  background: rgba(var(--lg-accent-rgb), 0.08) !important;
+  border: 0.5px solid rgba(var(--lg-accent-rgb), 0.30) !important;
+  border-radius: 14px !important;
+}
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-align-dot,
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] .ls-align-dot {
+  background: var(--lg-accent) !important;
+}
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-align-pct,
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] .ls-align-pct {
+  color: var(--lg-accent) !important;
+}
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-align-prog-track,
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] .ls-align-prog-track {
+  background: var(--lg-canvas-well) !important;
+}
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-align-prog-fill,
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] .ls-align-prog-fill {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--lg-accent) 78%, #ffffff), var(--lg-accent)) !important;
+  box-shadow: 0 0 10px rgba(var(--lg-accent-rgb), 0.36) !important;
+}
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-align-step,
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] .ls-align-step {
+  background: var(--lg-btn-fill) !important;
+  color: var(--lg-ink-2) !important;
+}
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-align-step.is-active,
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] .ls-align-step.is-active {
+  background: var(--lg-accent) !important;
+  color: #ffffff !important;
+  font-weight: 700 !important;
+}
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] #ariaStagePanel .a4-align-step.is-done,
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] .ls-align-step.is-done {
+  background: rgba(var(--lg-accent-rgb), 0.16) !important;
+  color: var(--lg-accent) !important;
+}
+
+/* 软件渲染 / 低性能零模糊保护（严格锚定 html#ariaRoot） */
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"].is-software-renderer #ariaStagePanel.a4-stage-panel,
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] body.perf-low #ariaStagePanel.a4-stage-panel,
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] body.perf-minimal #ariaStagePanel.a4-stage-panel,
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"].is-software-renderer .a4-dd-menu,
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] body.perf-low .a4-dd-menu,
+html#ariaRoot[data-aria-mod-id="ios26-liquid-glass"] body.perf-minimal .a4-dd-menu {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
 }

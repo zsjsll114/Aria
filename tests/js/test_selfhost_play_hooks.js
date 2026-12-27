@@ -60,6 +60,7 @@ test('fetchSameSongUrlFrom(netease) 优先调用 selfhostNetease 并标记真实
         cover: 'https://img/ncm.jpg',
         id: '199999',
         provider: 'selfhostNetease',
+        lyricTrack: { source: 'netease', id: '199999', song: '晴天', singer: '周杰伦', duration: 0 },
     });
     assert.ok(!called.some((u) => u.includes('byfuns')), '自建命中时不得继续请求 byfuns');
 
@@ -103,6 +104,8 @@ test('getKugouPlayInfo 酷狗官方失败后优先尝试 QQ / 网易自建并标
     });
     const resQQ = await getKugouPlayInfo('HASH1', '晴天', '周杰伦');
     assert.equal(resQQ.provider, 'selfhostQQ');
+    assert.equal(resQQ.lyricTrack.mid, '00QQMID1');
+    assert.equal(resQQ.lyricTrack.duration, 269);
     assert.equal(resQQ.url, 'https://selfhost.qq.local/00QQMID1.m4a');
 
     registerSelfhostPlayHooks({
@@ -111,6 +114,7 @@ test('getKugouPlayInfo 酷狗官方失败后优先尝试 QQ / 网易自建并标
     });
     const resNcm = await getKugouPlayInfo('HASH2', '晴天', '周杰伦');
     assert.equal(resNcm.provider, 'selfhostNetease');
+    assert.equal(resNcm.lyricTrack.id, '288888');
     assert.equal(resNcm.url, 'https://selfhost.ncm.local/288888.mp3');
 });
 
@@ -145,6 +149,7 @@ test('getKuwoPlayInfo 直链失败后优先走 QQ 自建先于 qqResolve/vkeys�
     });
     const shHit = await getKuwoPlayInfo('998877', '七里香', '周杰伦');
     assert.equal(shHit.provider, 'selfhostQQ');
+    assert.equal(shHit.lyricTrack.mid, '00KWMID');
     assert.equal(shHit.url, 'https://selfhost.qq.local/kw/00KWMID.flac');
     assert.ok(!called.some((u) => u.includes('/api/qq/resolve')), 'QQ 自建命中时不得再走公网 qqResolve');
 

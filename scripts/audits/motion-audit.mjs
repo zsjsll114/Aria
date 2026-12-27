@@ -17,7 +17,10 @@ const STYLES = 'web/src/styles';
 const EXPRESSIVE = new Set([
     'pv.css', 'pv-tunnel.css', 'visualizers.css', 'letterpress.css', 'neon.css',
     'vitrail.css', 'astrolabe.css', 'prism.css', 'focalcut.css',
-    'appearance.css', 'motion.css',
+    'jizura.css', 'sumi.css', 'automaton.css', 'weave.css', 'mist.css',
+    'linebreak.css', 'shadowplay.css', 'echomap.css', 'hakoniwa.css',
+    'voxelium.css', 'diorama-lyrics.css',
+    'appearance.css', 'motion.css', 'viewmode.css',
 ]);
 
 /* motion.css 里定义的三条曲线，去掉空格后比对 */

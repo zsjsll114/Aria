@@ -4,6 +4,7 @@ import {
   buildPlaylistGalleryItems,
   clampStageIndex,
   collectItemCovers,
+  galleryThumbnail,
   computeCardTilt,
   computeVinylStageSlots,
   countGalleryCategories,
@@ -25,6 +26,17 @@ import {
   sampleDominantRgbFromPixels,
   stepStageIndex,
 } from '../../web/src/core/playlistGallery.js';
+
+it('sizes public covers for physical pixels plus zoom, leaving signed or smaller URLs intact', () => {
+  const url = 'https://p2.music.126.net/ab-CD_9==/123.jpg';
+  assert.equal(galleryThumbnail(url, 68, 1.5), url + '?param=160y160');
+  assert.equal(galleryThumbnail(url + '?param=500y500', 200, 1.5), url + '?param=320y320');
+  assert.equal(galleryThumbnail(url, 200, 2), url + '?param=500y500');
+  for (const src of [url + '?param=100y100', url + '?param=500y500&sign=abc',
+    url + '?param=500y400', url.replace('126.net', '126.net.invalid'), '/local.jpg']) {
+    assert.equal(galleryThumbnail(src, 200, 1.5), src);
+  }
+});
 import { computeCoverCropUv } from '../../web/src/services/mvUpscale.js';
 import {
   matchesTrackFilter,
@@ -111,6 +123,23 @@ describe('playlistGallery item aggregation & filtering', () => {
   it('deduplicates covers and skips blank tracks', () => {
     const covers = collectItemCovers('a.jpg', [{ cover: 'a.jpg' }, { cover: 'b.jpg' }, { pic: 'c.jpg' }, { cover: 'd.jpg' }, { cover: 'e.jpg' }]);
     assert.deepEqual(covers, ['a.jpg', 'b.jpg', 'c.jpg', 'd.jpg']);
+    // 跳过未替换的 {size} 占位链接，并合并酷狗不同域名的同一张封面
+    const kgCovers = collectItemCovers(
+      'http://c1.kgimg.com/stdmusic/300/20210429/20210429175429237155.jpg',
+      [
+        { cover: 'http://imge.kugou.com/stdmusic/{size}/20210429/bad.jpg' },
+        { cover: 'http://imge.kugou.com/stdmusic/300/20210429/20210429175429237155.jpg' },
+        { cover: 'http://imge.kugou.com/stdmusic/300/20210710/20210710203202568434.jpg' },
+        { cover: 'http://imge.kugou.com/stdmusic/300/20220301/20220301142901179006.jpg' },
+        { cover: 'http://imge.kugou.com/stdmusic/300/20230101/temple.jpg' },
+      ]
+    );
+    assert.deepEqual(kgCovers, [
+      'http://c1.kgimg.com/stdmusic/300/20210429/20210429175429237155.jpg',
+      'http://imge.kugou.com/stdmusic/300/20210710/20210710203202568434.jpg',
+      'http://imge.kugou.com/stdmusic/300/20220301/20220301142901179006.jpg',
+      'http://imge.kugou.com/stdmusic/300/20230101/temple.jpg',
+    ]);
     const tracks = extractPreviewTracks([{ title: '' }, { name: 'A', singer: 'S1' }, { song: 'B' }], 3);
     assert.equal(tracks.length, 2);
     assert.equal(tracks[0].title, 'A');

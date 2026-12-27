@@ -65,13 +65,16 @@ class TestModsManager(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self._orig_inst = mods_manager.INSTALLED_MODS_DIR
         self._orig_state = mods_manager.STATE_PATH
+        self._orig_cat_cache = mods_manager.CATALOG_CACHE_PATH
         mods_manager.INSTALLED_MODS_DIR = os.path.join(self._tmp.name, 'mods_installed')
         mods_manager.STATE_PATH = os.path.join(self._tmp.name, 'mods_state.json')
+        mods_manager.CATALOG_CACHE_PATH = os.path.join(self._tmp.name, 'mods_catalog_cache.json')
         mods_manager._CATALOG_CACHE['data'] = None
 
     def tearDown(self):
         mods_manager.INSTALLED_MODS_DIR = self._orig_inst
         mods_manager.STATE_PATH = self._orig_state
+        mods_manager.CATALOG_CACHE_PATH = self._orig_cat_cache
         mods_manager._CATALOG_CACHE['data'] = None
         self._tmp.cleanup()
 
@@ -117,13 +120,41 @@ class TestModsManager(unittest.TestCase):
             self.assertGreaterEqual(len(m['settingsSchema']), 5)
             self.assertEqual(m['cssErrors'], [])
 
-        # 官方目录走「宁精勿滥」精选路线
-        cat = mods_manager.fetch_catalog(force=True)
+        # 官方目录走「宁精勿滥」精选路线（含 Folia 社区提取的 Tempera & Verse 默认开启）
+        # 离线模拟：远程官方源不可达时仍能回退 builtin-starter 并返回完整 5 个内置模组
+        with mock.patch.object(mods_manager.urllib.request, 'urlopen', side_effect=OSError('offline')):
+            cat = mods_manager.fetch_catalog(force=True)
         self.assertTrue(cat['ok'])
+        reg_ids = {r['id'] for r in cat['registries']}
+        self.assertIn('builtin-starter', reg_ids)
+        self.assertIn('aria-compound-official', reg_ids)
         cat_ids = {m['id'] for m in cat['mods']}
         self.assertIn('google-material-ui', cat_ids)
         self.assertIn('ios26-liquid-glass', cat_ids)
         self.assertIn('aria-original-ui', cat_ids)
+        self.assertIn('folia-tempera', cat_ids)
+        self.assertIn('folia-verse', cat_ids)
+
+        # Folia 提取模组：默认开启、标明来源、支持独立启停且不污染 L3-A 沙箱视觉器列表
+        for fid, expect_mode in (('folia-tempera', 'tempera'), ('folia-verse', 'pv')):
+            fm = by_id[fid]
+            self.assertTrue(fm['defaultEnabled'])
+            self.assertTrue(fm['enabled'])
+            self.assertEqual(fm['kind'], 'visualizer')
+            self.assertIn('Folia', fm['name'])
+            self.assertIn('Folia', fm['description'])
+            self.assertEqual(fm['visualizer']['modeId'], expect_mode)
+
+        r_off = mods_manager.toggle_mod('folia-tempera', False)
+        self.assertTrue(r_off['ok'])
+        bv_off = {b['id']: b['enabled'] for b in r_off['bundle']['builtinVisualizers']}
+        self.assertFalse(bv_off['folia-tempera'])
+        self.assertTrue(bv_off['folia-verse'])
+
+        r_on = mods_manager.toggle_mod('folia-tempera', True)
+        self.assertTrue(r_on['ok'])
+        bv_on = {b['id']: b['enabled'] for b in r_on['bundle']['builtinVisualizers']}
+        self.assertTrue(bv_on['folia-tempera'])
 
     def test_material_ui_l2plus_settings_and_original_ui_restore_preserves_visualizers(self):
         # 安装一个临时 L3-A 歌词视觉器用于验证跨层共存
@@ -328,6 +359,23 @@ class TestModsManager(unittest.TestCase):
         r_rem = mods_manager.update_registries('remove', {'id': added['id']})
         self.assertTrue(r_rem['ok'])
         self.assertFalse(any(r['id'] == added['id'] for r in r_rem['registries']))
+
+    def test_catalog_awesome_array_parsed_safely(self):
+        fake_catalog = {
+            'schemaVersion': 1,
+            'registryName': 'Test Catalog',
+            'mods': [],
+            'awesome': [
+                {'id': 'aria-player', 'name': 'Aria Repo', 'kind': 'tool', 'url': 'https://github.com/zsjsll114/Aria', 'tags': ['MIT']},
+                {'id': 'evil-link', 'name': 'Bad', 'url': 'javascript:alert(1)'},
+            ],
+        }
+        with mock.patch.object(mods_manager, '_load_single_registry', return_value=(fake_catalog, '')):
+            res = mods_manager.fetch_catalog(force=True)
+        self.assertTrue(res['ok'])
+        self.assertIn('awesome', res)
+        ids = [a['id'] for a in res['awesome']]
+        self.assertEqual(ids, ['aria-player'])
 
 
 if __name__ == '__main__':

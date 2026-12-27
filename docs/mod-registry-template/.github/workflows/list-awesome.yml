@@ -1,0 +1,75 @@
+name: List Awesome Entry (Comment Triggered)
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+  issues: read
+
+jobs:
+  list:
+    if: startsWith(github.event.comment.body, '/list') && !github.event.issue.pull_request && contains(github.event.issue.labels.*.name, 'awesome-entry')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Verify maintainer permission & append awesome.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMENT_USER: ${{ github.event.comment.user.login }}
+          REPO_SLUG: ${{ github.repository }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        run: |
+          PERM=$(gh api "repos/${REPO_SLUG}/collaborators/${COMMENT_USER}/permission" --jq '.permission' 2>/dev/null || echo "none")
+          if [[ "$PERM" != "admin" && "$PERM" != "maintain" && "$PERM" != "write" ]]; then
+            echo "无维护者权限，忽略"
+            exit 0
+          fi
+          node --input-type=module -e '
+            import { execFileSync } from "node:child_process";
+            import fs from "node:fs";
+            import { buildIndex } from "./tools/build-index.mjs";
+
+            const body = process.env.ISSUE_BODY || "";
+            const urlMatch = body.match(/https:\/\/[A-Za-z0-9._-]+\/[A-Za-z0-9._/-]+/);
+            const idMatch = body.match(/唯一 ID[^\n]*\n+([^\n]+)/i);
+            const nameMatch = body.match(/项目名称[^\n]*\n+([^\n]+)/i);
+            const kindMatch = body.match(/类型[^\n]*\n+(source|plugin|tool|other)/i);
+            const descMatch = body.match(/一句话简介[^\n]*\n+([^\n]+)/i);
+            if (!urlMatch || !idMatch || !nameMatch) throw new Error("Issue 表单字段缺失");
+
+            const awesome = JSON.parse(fs.readFileSync("awesome.json", "utf8"));
+            const id = idMatch[1].trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "-");
+            const entry = {
+              id,
+              name: nameMatch[1].trim(),
+              kind: kindMatch ? kindMatch[1].trim() : "other",
+              category: "external",
+              description: descMatch ? descMatch[1].trim() : "",
+              tags: [],
+              url: urlMatch[0].trim(),
+              release: false,
+              addedAt: new Date().toISOString().slice(0, 10),
+            };
+            awesome.entries = (awesome.entries || []).filter(x => x.id !== id);
+            awesome.entries.push(entry);
+            fs.writeFileSync("awesome.json", JSON.stringify(awesome, null, 2) + "\n", "utf8");
+            buildIndex(process.cwd(), { requireSigned: false, writeFiles: true });
+
+            execFileSync("git", ["config", "user.name", "aria-compound-bot"]);
+            execFileSync("git", ["config", "user.email", "aria-compound-bot@users.noreply.github.com"]);
+            execFileSync("git", ["add", "awesome.json", "AWESOME.md"]);
+            execFileSync("git", ["commit", "-m", `chore(awesome): list ${id}`]);
+            execFileSync("git", ["push", "origin", "main"]);
+            execFileSync("gh", ["issue", "close", process.env.ISSUE_NUMBER, "--comment", `已登记 \`${id}\` 至 Awesome 外部索引。`]);
+          '

@@ -63,54 +63,43 @@ def main():
               boot["handles"])
         check("two-badges-registered", boot["badgeCount"] == 2, boot["badgeCount"])
 
-        # —— 1.5 默认模式左侧 5 键由 #coverEqBtn 接替 #moreBtn，底部 #bottomMoreBtn 已精简移除 ——
+        # —— 1.5 默认模式左侧 5 键由 #coverEqBtn 接替 #moreBtn，底部 #bottomMoreBtn 与右上角「⋯」均已收口至右下角控制面板 ——
         streamlined = page.evaluate("""() => ({
             hasCoverEqBtn: !!document.getElementById('coverEqBtn'),
             hasOldMoreBtn: !!document.getElementById('moreBtn'),
             hasBottomMoreBtn: !!document.getElementById('bottomMoreBtn'),
             hasStageMoreBtn: !!document.getElementById('ariaStageMoreBtn'),
+            hasPanelToggle: !!document.getElementById('playlistManagerToggle'),
             controlButtonsCount: document.querySelectorAll('.playback-controls .control-button').length,
         })""")
         check("cover-keeps-5-control-buttons",
               streamlined["controlButtonsCount"] == 5 and streamlined["hasCoverEqBtn"] and not streamlined["hasOldMoreBtn"],
               streamlined)
-        check("bottom-more-removed", not streamlined["hasBottomMoreBtn"] and streamlined["hasStageMoreBtn"], streamlined)
+        check("bottom-more-removed",
+              not streamlined["hasBottomMoreBtn"] and not streamlined["hasStageMoreBtn"] and streamlined["hasPanelToggle"],
+              streamlined)
 
-        # —— 2. 打开右上角「⋯」舞台菜单，三个入口必须在场 ——
-        page.evaluate("document.getElementById('ariaStageMoreBtn').click()")
-        page.wait_for_timeout(350)
-        menu = page.evaluate("""() => {
-            const m = document.getElementById('ariaStageMoreMenu');
-            return {
-                visible: !!m && m.classList.contains('visible'),
-                keys: m ? Array.from(m.querySelectorAll('.aria-stage-menu-item')).map(e => e.dataset.stageKey || e.dataset.stageTarget || '') : [],
-            };
-        }""")
-        check("stage-menu-open", menu["visible"])
-        for k in ("bilingual", "play-source", "diagnostics"):
-            check("menu-has-" + k, k in menu["keys"], menu["keys"])
+        # —— 2. 右下角统一控制面板承载双语排版、取链详情与诊断入口 ——
+        panel_el = page.locator("#ariaStagePanel")
+        page.evaluate("Aria.stagePanel.open('lyrics')")
+        check("stage-menu-open", panel_el.is_visible())
+        bilingual = panel_el.locator('[data-a4-act="cycle-bilingual"]')
+        check("menu-has-bilingual", bilingual.is_visible())
 
-        # 逐项点击：面板真的打开（而不是「存在但点了没反应」）。
-        for key, overlay in (("play-source", "playSourceOverlay"), ("diagnostics", "diagnosticsOverlay")):
-            page.evaluate("""() => document.querySelectorAll('.lyric-source-overlay.visible')
-                .forEach(e => e.classList.remove('visible'))""")
-            page.evaluate("Aria.closeStageMenu && Aria.closeStageMenu()")
-            page.wait_for_timeout(150)
-            page.evaluate("document.getElementById('ariaStageMoreBtn').click()")
-            page.wait_for_timeout(250)
-            page.evaluate("""(k) => document.querySelector('#ariaStageMoreMenu .aria-stage-menu-item[data-stage-key="' + k + '"]').click()""", key)
-            page.wait_for_timeout(600)
-            vis = page.evaluate(
-                "(id) => { const e = document.getElementById(id);"
-                " return !!e && e.classList.contains('visible')"
-                " && getComputedStyle(e).visibility === 'visible'; }", overlay)
-            check("opens-" + key, vis, overlay)
-        page.evaluate("""() => document.querySelectorAll('.lyric-source-overlay.visible')
-            .forEach(e => e.classList.remove('visible'))""")
+        # —— 3. 「设备」页中的取链详情与应用诊断打开弹窗且不关闭控制面板 ——
+        for act, overlay in (("open-play-source", "playSourceOverlay"), ("open-diagnostics", "diagnosticsOverlay")):
+            page.evaluate("Aria.stagePanel.open('devices')")
+            entry = panel_el.locator(f'[data-a4-act="{act}"]')
+            check("menu-tools-has-" + act, entry.is_visible())
+            entry.dispatch_event("click")
+            ov = page.locator(f"#{overlay}.visible")
+            ov.wait_for(state="visible", timeout=5000)
+            check("opens-" + act, ov.is_visible(), overlay)
+            check("panel-stays-open-" + act, panel_el.is_visible(), overlay)
+            page.evaluate("(id) => document.getElementById(id).classList.remove('visible')", overlay)
 
         # —— 4. 双语排版：点击后确实换了排版状态 ——
-        page.evaluate("document.getElementById('ariaStageMoreBtn').click()")
-        page.wait_for_timeout(250)
+        page.evaluate("Aria.stagePanel.open('lyrics')")
         bi = page.evaluate("""() => {
             globalThis.lyrics = [
                 { time: 0, text: 'hello my friend', translation: '你好，朋友' },
@@ -119,7 +108,7 @@ def main():
             const bc = window.Aria.__bilingualCycle;
             const av = bc.availability();
             const before = bc.current();
-            document.querySelector('#ariaStageMoreMenu .aria-stage-menu-item[data-stage-key="bilingual"]').click();
+            document.querySelector('#ariaStagePanel [data-a4-act="cycle-bilingual"]').click();
             const after = bc.current();
             return { av, before, after,
                      flag: !!(window.appSettings && appSettings.lyrics && appSettings.lyrics.showTranslation) };
@@ -168,29 +157,23 @@ def main():
         console_errs = page.evaluate("window.__bootErrors || []")
         check("no-boot-error-bag", not console_errs, console_errs)
 
-        # —— 7. 菜单不许溢出屏幕：补到多项后两列排版在小窗口也不得顶出底边 ——
+        # —— 7. 小窗口里控制面板与 6 个分页标签都必须完整留在视口内 ——
         page.set_viewport_size({"width": 900, "height": 520})
-        page.wait_for_timeout(300)
-        page.evaluate("Aria.closeStageMenu && Aria.closeStageMenu()")
-        page.wait_for_timeout(150)
-        page.evaluate("document.getElementById('ariaStageMoreBtn').click()")
-        page.wait_for_timeout(450)
-        fit = page.evaluate("""() => {
-            const m = document.getElementById('ariaStageMoreMenu');
-            const items = Array.from(m.querySelectorAll('.aria-stage-menu-item'));
-            const cols = [...new Set(items.map(e => Math.round(e.getBoundingClientRect().x)))];
-            const mr = m.getBoundingClientRect();
-            return {
-                multi: m.classList.contains('is-multi'),
-                cols: cols.length,
-                boxInside: mr.top >= -0.5 && mr.bottom <= innerHeight + 0.5
-                    && mr.left >= -0.5 && mr.right <= innerWidth + 0.5,
-                box: { top: Math.round(mr.top), bottom: Math.round(mr.bottom),
-                       right: Math.round(mr.right), vh: innerHeight, vw: innerWidth },
-            };
-        }""")
-        check("more-menu-two-columns", fit["multi"] and fit["cols"] == 2, fit["cols"])
-        check("more-menu-box-on-screen", fit["boxInside"], fit)
+        for tab in ("style", "queue", "lyrics", "audio", "track", "devices"):
+            page.evaluate("(t) => Aria.stagePanel.open(t)", tab)
+            page.wait_for_timeout(120)
+            fit = panel_el.evaluate("""m => {
+                const inside = e => {
+                    const r = e.getBoundingClientRect();
+                    return r.width > 0 && r.height > 0 && r.top >= -0.5 && r.bottom <= innerHeight + 0.5
+                        && r.left >= -0.5 && r.right <= innerWidth + 0.5;
+                };
+                const tabs = [...m.querySelectorAll('.a4-panel-tab[data-a4-tab]')];
+                return { panel: inside(m), tabs: tabs.length, clipped: tabs.filter(e => !inside(e))
+                    .map(e => e.getAttribute('data-a4-tab')) };
+            }""")
+            check("stage-panel-" + tab + "-on-screen", fit["panel"] and fit["tabs"] == 6
+                  and not fit["clipped"], fit)
 
         browser.close()
 

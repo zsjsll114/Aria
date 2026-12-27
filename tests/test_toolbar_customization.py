@@ -1,27 +1,13 @@
-"""右上角工具栏自定义（292-toolbar.js）：隐藏 → 「更多」菜单 → 原按钮行为 → 刷新后仍在。
-
-需求：被移除的按钮不许真的消失，得能在「更多」菜单里点到，而且点的还是那颗按钮
-自己的处理函数（不是复制一份逻辑）。
-
-两个判据上的坑（都是本仓库踩过的）：
-  · 「不在了」用 getBoundingClientRect()/computed display 判，不用「还是不是孩子」判：
-    292 刻意把隐藏的按钮留在原父节点上只加 display:none（搬走会留在 Tab 序列里，
-    而 cloneNode 会静默丢掉别的分片绑的监听器）。所以断言写的是「看不见」+「不在可见序列里」。
-  · 「更多」菜单有两面，cover 模式下只有 #moreBtn 那张动态 ctx 菜单够得着，
-    底栏的静态 .more-submenu 只在歌词/PV 那几面可见 —— 两面都得有条目。
-"""
+"""舞台右上角工具栏收口（292-toolbar.js）：固定仅留「桌面歌词」与「切换样式」，移除自定义设置卡片。"""
 import os
 import sys
-import json
 from playwright.sync_api import sync_playwright
 
 _PORT = os.environ.get("E2E_PORT", "8001")
 URL = f"http://localhost:{_PORT}/index.html"
 LYRICS_URL = f"http://localhost:{_PORT}/lyrics.html"
+EXPECTED = ["desktopLyricsBtn", "openViewModeBtn"]
 RESULTS = []
-
-TARGET = "openStatsBtn"        # 播放统计：点击后 #statsOverlay 变 visible，判据干净
-SWAPPED = "openRankingsBtn"    # 音乐榜单：用来验证「挪位置之后监听器还活着」→ #rankingsOverlay
 
 
 def check(name, ok, detail=""):
@@ -29,376 +15,104 @@ def check(name, ok, detail=""):
     print(("PASS " if ok else "FAIL ") + name + ("  " + str(detail)[:200] if detail else ""))
 
 
-def settle(page, ms=4000):
-    """等首屏装配完（Aria.__toolbar 由 292 的 boot 挂上，晚于它的是 999 审计）"""
-    page.wait_for_function(
-        "() => !!(window.Aria && Aria.__toolbar && Aria.__toolbar.controls "
-        "&& Aria.__toolbar.controls().length > 0)", timeout=30000)
-    page.wait_for_timeout(ms)
-
-
-def dismiss_blockers(page):
-    """欢迎层 / 首次设置向导 / 性能检测弹窗 / 021 的动态确认框都会拦住指针事件
-       （test_settings_smoke.py 里那批用例之所以全程用 evaluate 点击就是这个原因），
-       本用例要走真实点击，先摘掉。
-       ★ performanceDialog（2026-09-27 CI 实测）：boot 自动性能检测 auto=true 会弹
-         「性能优化配置」模态（welcome-overlay 挡全屏），reload 后重新出现——
-         必须每次 dismiss 都摘，否则设置面板里的真实点击全部 30s 超时。"""
-    page.evaluate("""() => {
-        ['welcomeOverlay', 'ariaOobeOverlay', 'performanceDialog'].forEach(id => {
-            const e = document.getElementById(id);
-            if (e) { e.classList.remove('visible'); e.style.display = 'none'; }
-        });
-        document.querySelectorAll('.aria-dialog-overlay').forEach(e => e.remove());
-    }""")
-    page.wait_for_timeout(150)
-
-
-# ★ 本机实测（2026-09-26）的两个间歇性拦路者，必须在 goto 之前预置掉（dismiss_blockers
-#   跑在 4~5s，摘不到一个「还没出生」的浮层，所以只能从源头不让它出生）：
-#   1) AI 反代隐私确认：boot 的「开篇歌单」预加载 preloadDefaultSong()
-#      → loadPlaylistTrack(preloadOnly=true) → 175-track-index-online.js:1027 在**预加载
-#      分支**里就调了 triggerAiAnalysisIfNeeded() → 201-settings-ai.js:1393 那份一次性
-#      确认（showGlassConfirm → 021 的 .aria-dialog-overlay，fixed inset:0 / z-index:2400）
-#      在启动后 ~6-8s 落屏并把整页挡住，直到有人点它。实测同一条入口 A/B：
-#      不种标记 overlays=1（正是 step4 报的那句 "intercepts pointer events"），种了 overlays=0。
-#      它只在本机 user_config.json 里 ai.enabled + apiBase 含 de5.net 时才走到
-#      （CI 默认 ai.enabled:false，201 第 1386 行直接 return），且要预加载真取到直链——
-#      这就是本用例「上一次跑绿、这一次超时」的来源。
-#   2) 首次打开引导 OOBE：000-tooltip.js 在 window load 之后 900ms 才 build()，
-#      比 dismiss_blockers 还晚，z-index 2147483000 盖住全页（实测拦过 step4/step7 的点击）。
-#   两个都是**别的功能**的一次性浮层，与右上角工具栏无关。做法沿用本仓库先例
-#   （test_pv_handoff / test_pv_scene_group / test_pv_geo_mosaic 用 add_init_script 预置
-#   lyrics_player_performance 短路启动期性能自检），把「已看过」标记种进 localStorage。
 SEED_INIT_SCRIPT = """
 try {
     localStorage.setItem('aria_ai_proxy_notice', '1');
     localStorage.setItem('aria_oobe_done', '1');
-    /* ★ 短路启动期性能自检（同 test_pv_handoff 先例）：CI 上自检 auto=true 会弹
-       「性能优化配置」模态（performanceDialog，welcome-bg 挡全屏），reload 后还会
-       再弹一次，settle 之后的所有真实点击全部 30s 超时（2026-09-27 CI 实测）。 */
     localStorage.setItem('lyrics_player_performance', JSON.stringify({ profile: 'high', manuallyConfigured: true }));
-    if (!localStorage.getItem('lyrics_player_settings')) {
-        localStorage.setItem('lyrics_player_settings', JSON.stringify({ interface: { slimStageToolbar: false } }));
-    }
+    /* 故意注入历史旧偏好，验证新逻辑会彻底忽略它们并固定仅显示桌面歌词 + 切换样式 */
+    localStorage.setItem('lyrics_player_settings', JSON.stringify({
+        interface: {
+            slimStageToolbar: false,
+            stageToolbar: { order: ['openSettingsBtn', 'openRankingsBtn'], hidden: ['desktopLyricsBtn'] },
+            toolbar: { version: 1, bars: { top: { order: ['openSettingsBtn', 'openViewModeBtn'], hidden: ['desktopLyricsBtn'] } } },
+        },
+    }));
 } catch (e) {}
 """
-
-
-def reset_stale_pref(page):
-    """清掉上一次运行残留的工具栏偏好。
-
-    saveSettings() 会把整份 settings POST 到 /api/config/save 落进 user_config.json，
-    而 8001 这份配置是全机共享的（本机那个正在播的 Aria 客户端也读写它）。
-    上一次运行只要中途崩在 step4~step8 之间，「藏了 openStatsBtn / 换了顺序」就留在
-    配置里，下一次运行第 1 步的 default-pref-absent 会因此假失败（实测踩过）。
-    走 292 自己的 reset（= 写回默认布局，buildPref 判等后把键整个删掉），不硬写 localStorage。
-    """
-    if pref(page) is None:
-        return
-    page.evaluate("Aria.__toolbar.reset()")
-    page.wait_for_function(
-        "() => { const itf = (window.appSettings && appSettings.interface) || {}; return !itf.toolbar; }",
-        timeout=8000)
-    # 400ms 防抖 + 一次 POST 要落地，否则 step7 reload 又会把脏偏好读回来
-    page.wait_for_timeout(900)
-    check("stale-pref-reset-before-run", pref(page) is None, pref(page))
-
-
-def bar_state(page):
-    """顶栏与各按钮的可见性快照（全部按 rect 判，不按「在不在 DOM 里」判）"""
-    return page.evaluate("""() => {
-        const host = document.querySelector('.top-action-buttons');
-        const hr = host.getBoundingClientRect();
-        const kids = Array.from(host.children);
-        const shown = kids.filter(e => e.getBoundingClientRect().width > 0);
-        return {
-            barVisible: hr.width > 0 && hr.height > 0,
-            barRect: {w: Math.round(hr.width), h: Math.round(hr.height)},
-            ids: kids.map(e => e.id),
-            shownIds: shown.map(e => e.id),
-            hiddenClass: kids.filter(e => e.classList.contains('tb-ctl-hidden')).map(e => e.id),
-            zeroSized: kids.filter(e => e.classList.contains('tb-ctl-hidden'))
-                           .map(e => [e.id, Math.round(e.getBoundingClientRect().width),
-                                      getComputedStyle(e).display]),
-            targetDisplay: getComputedStyle(document.getElementById('openStatsBtn')).display,
-            targetRect: (() => { const r = document.getElementById('openStatsBtn').getBoundingClientRect();
-                                 return {w: Math.round(r.width), h: Math.round(r.height)}; })(),
-        };
-    }""")
-
-
-def pref(page):
-    return page.evaluate(
-        "() => (window.appSettings && appSettings.interface && appSettings.interface.toolbar) || null")
-
-
-def ctx_entries(page):
-    return page.evaluate("""() => {
-        const menu = document.getElementById('ariaStageMoreMenu');
-        if (!menu) return { visible: false, ids: [], labels: [], byId: {}, inside: [] };
-        const items = Array.from(menu.querySelectorAll('.tb-overflow-item'));
-        return {
-            visible: menu.classList.contains('visible'),
-            ids: items.map(e => e.dataset.toolbarId),
-            labels: items.filter(e => e.dataset.toolbarId !== '@separator')
-                         .map(e => (e.querySelector('.tb-overflow-label')?.textContent || e.textContent).trim()),
-            /* 短名 / 悬停长说明 / 选中态三件事，按条目 id 一起取回来 */
-            byId: items.filter(e => e.dataset.toolbarId !== '@separator')
-                       .reduce((acc, e) => {
-                            const label = e.querySelector('.tb-overflow-label');
-                            acc[e.dataset.toolbarId] = {
-                                label: label ? label.textContent.trim() : '',
-                                tip: e.getAttribute('data-tooltip') || '',
-                                on: e.dataset.on,
-                                checked: !!e.querySelector('.tb-overflow-check svg'),
-                                bg: getComputedStyle(e).backgroundColor,
-                            };
-                            return acc; }, {}),
-            inside: items.map(e => { const b = e.getBoundingClientRect();
-                return b.width > 0 && b.top >= -0.5 && b.bottom <= innerHeight + 0.5
-                    && b.left >= -0.5 && b.right <= innerWidth + 0.5; }),
-        };
-    }""")
-
-
-def open_interface_settings(page):
-    page.evaluate("document.getElementById('openSettingsBtn').click()")
-    page.wait_for_timeout(500)
-    page.evaluate("switchSettingsTab('interface')")
-    page.wait_for_timeout(600)
-
-
-def close_settings(page):
-    """返回沉浸舞台以便点击右上角「⋯」菜单（设置页覆盖在舞台上方）。"""
-    page.evaluate("Aria.workspaceHub ? Aria.workspaceHub.toStage() : document.getElementById('settingsOverlay').classList.remove('visible')")
-    page.wait_for_function(
-        "() => getComputedStyle(document.getElementById('settingsOverlay')).visibility === 'hidden'",
-        timeout=8000)
-    page.wait_for_timeout(250)
 
 
 def main():
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
-        context = browser.new_context(viewport={"width": 1440, "height": 900})
-        # ★ 拦 config/load（2026-09-27 CI 实测）：loadConfigFromBackend 会把 server
-        #   user_config.json 里的 performance（manuallyConfigured=false，前面测试写入）
-        #   setItem 进 PERF key，**覆盖** SEED_INIT_SCRIPT 预置的手动档标记 →
-        #   性能自检照跑 → performanceDialog 弹出挡住全部真实点击（30s 超时）。
-        import re as _re
-        context.route(_re.compile(r"/api/config/load"), lambda r: r.fulfill(
-            status=200, body="{}", content_type="application/json"))
-        page = context.new_page()
-        page.add_init_script(SEED_INIT_SCRIPT)
+        page = browser.new_page(viewport={"width": 1440, "height": 900})
         errors = []
-        page.on("pageerror", lambda e: errors.append("pageerror: " + str(e)))
-
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.route("**/api/config/save", lambda r: r.fulfill(status=200, content_type="application/json", body='{"ok":true}'))
+        page.route("**/api/mods/active*", lambda r: r.fulfill(status=200, content_type="application/json", body='{"ok":true,"mods":[]}'))
+        page.add_init_script(SEED_INIT_SCRIPT)
         page.goto(URL, wait_until="load")
-        settle(page)
-        dismiss_blockers(page)
-        reset_stale_pref(page)
-
-        # —— 1. 默认态：整条工具栏可见，一颗都没藏 ——
-        # 样式必须在 index.html 里 link 上：本仓库有过 feature CSS 被漏掉、浮层裸奔的先例，
-        # 而 2026-09-26 那次脚本重写 index.html 真的把这一行冲掉过（症状只是「设置里没样式」）。
-        css = page.evaluate(
-            "() => { const l = document.querySelector('link[href*=\"toolbar.css\"]');"
-            " return l ? (l.sheet ? 'loaded' : 'linked-unloaded') : null; }")
-        check("toolbar-css-linked", css is not None, css)
-        base = bar_state(page)
-        check("top-bar-is-visible", base["barVisible"], base["barRect"])
-        check("default-nothing-hidden", base["hiddenClass"] == [], base["hiddenClass"])
-        check("default-pref-absent", pref(page) is None, pref(page))
-        check("registry-covers-bar", set(base["shownIds"]) >= {
-            "openSearchBtn", "openDailyBtn", "openRankingsBtn", TARGET,
-            "openFavoritesBtn", "openPlaylistsBtn", "openViewModeBtn", "openSettingsBtn"},
-            base["shownIds"])
-
-        # —— 2. 设置页那一组必须真的渲染出来（本仓库的 index.html 有未闭合 div，
-        #       [data-section="interface"] 会被解析进隐藏的 .appearance-section 里，
-        #       292 的 syncGroupHost 负责在这种情形下把组挪到看得见的地方）——
-        open_interface_settings(page)
-        grp = page.evaluate("""() => {
-            const g = document.getElementById('toolbarSettingsGroup');
-            if (!g) return {missing: true};
-            const r = g.getBoundingClientRect();
-            const rows = Array.from(g.querySelectorAll('[data-toolbar-id]'));
-            return {parent: g.parentElement.id || g.parentElement.className, rendered: !!g.offsetParent,
-                    h: Math.round(r.height), rows: rows.map(e => e.dataset.toolbarId),
-                    rowHeights: rows.map(e => Math.round(e.getBoundingClientRect().height)),
-                    restoreBtn: !!g.querySelector('#tbRestoreDefaults')};
-        }""")
-        check("settings-group-mounted", not grp.get("missing"), grp.get("parent"))
-        check("settings-group-rendered", grp["rendered"] and grp["h"] > 100,
-              {"parent": grp["parent"], "h": grp["h"]})
-        check("settings-lists-controls", TARGET in grp["rows"] and "openSettingsBtn" in grp["rows"],
-              grp["rows"])
-        check("every-row-has-height", all(h > 0 for h in grp["rowHeights"]), grp["rowHeights"])
-        check("restore-default-present", grp["restoreBtn"])
-
-        # 「设置」是唯一的固定项（藏掉它就等于把自己锁在配置外面）
-        pinned = page.evaluate("""() => {
-            const row = document.querySelector('#toolbarCtlRows [data-toolbar-id="openSettingsBtn"]');
-            return {disabled: !!row.querySelector('[data-tb-act="toggle"]').disabled,
-                    on: !!row.querySelector('.setting-toggle.on')};
-        }""")
-        check("settings-btn-pinned", pinned["disabled"] and pinned["on"], pinned)
-        page.evaluate("Aria.__toolbar.hide('openSettingsBtn')")
-        page.wait_for_timeout(250)
-        check("pinned-cannot-be-hidden-by-api",
-              bar_state(page)["hiddenClass"] == [], bar_state(page)["hiddenClass"])
-
-        # —— 3. 真实点击「隐藏」：按钮从可见序列里消失 —— 
-        page.click('#toolbarCtlRows [data-toolbar-id="%s"] [data-tb-act="toggle"]' % TARGET)
-        page.wait_for_timeout(400)
-        after = bar_state(page)
-        check("hidden-is-zero-sized", after["targetRect"] == {"w": 0, "h": 0}
-              and after["targetDisplay"] == "none",
-              {"rect": after["targetRect"], "display": after["targetDisplay"]})
-        check("hidden-not-in-visible-sequence", TARGET not in after["shownIds"], after["shownIds"])
-        check("bar-still-visible-after-hide", after["barVisible"]
-              and abs(after["barRect"]["h"] - base["barRect"]["h"]) <= 1
-              and after["barRect"]["w"] < base["barRect"]["w"],
-              {"after": after["barRect"], "base": base["barRect"]})
-        check("visible-and-hidden-disjoint",
-              set(after["shownIds"]).isdisjoint(set(after["hiddenClass"]))
-              and len(after["shownIds"]) + len(after["hiddenClass"]) == len(after["ids"]),
-              {"shown": after["shownIds"], "hidden": after["hiddenClass"]})
-        check("hidden-node-kept-in-place", TARGET in after["ids"],
-              "隐藏=display:none，节点留在原父节点（搬走会留在 Tab 序列里）")
-        check("pref-persisted-shape", (pref(page) or {}).get("bars", {}).get("top", {}).get("hidden")
-              == [TARGET], pref(page))
-        row_state = page.evaluate("""() => {
-            const row = document.querySelector('#toolbarCtlRows [data-toolbar-id="openStatsBtn"]');
-            return {isHidden: row.classList.contains('is-hidden'),
-                    toggleOn: !!row.querySelector('.setting-toggle.on')};
-        }""")
-        check("settings-row-reflects-hidden", row_state["isHidden"] and not row_state["toggleOn"],
-              row_state)
-
-        # —— 4. 右上角「⋯」舞台菜单承载工具栏溢出条目 ——
-        close_settings(page)
-        page.click("#ariaStageMoreBtn")
-        page.wait_for_timeout(400)
-        menu = ctx_entries(page)
-        check("stage-menu-open", menu["visible"], menu)
-        check("stage-menu-has-entry", TARGET in menu["ids"], menu["ids"])
-        check("stage-entry-uses-button-label", menu["labels"] == ["播放统计"], menu["labels"])
-        check("stage-entry-on-screen", all(menu["inside"]), menu["inside"])
-        page.click('#ariaStageMoreMenu .tb-overflow-item[data-toolbar-id="%s"]' % TARGET)
-        page.wait_for_timeout(700)
-        opened = page.evaluate("""() => ({
-            stats: document.getElementById('statsOverlay')?.classList.contains('visible'),
-            menuClosed: !document.getElementById('ariaStageMoreMenu').classList.contains('visible'),
-        })""")
-        check("menu-entry-fires-original-handler", opened["stats"], opened)
-        check("menu-entry-closes-menu", opened["menuClosed"], opened)
-        page.evaluate("Aria.workspaceHub ? Aria.workspaceHub.toStage() : document.getElementById('statsOverlay')?.classList.remove('visible')")
-        page.wait_for_timeout(250)
-
-        # —— 5. 验证 #bottomMoreBtn 与旧底栏菜单已精简移除，避免双「更多」冗余 ——
-        no_dup_more = page.evaluate("""() => ({
-            bottomMoreBtn: !!document.getElementById('bottomMoreBtn'),
-            moreSubmenu: !!document.getElementById('moreSubmenu'),
-            oldCoverMoreBtn: !!document.getElementById('moreBtn'),
-            coverEqBtn: !!document.getElementById('coverEqBtn'),
-        })""")
-        check("duplicate-more-buttons-streamlined",
-              not no_dup_more["bottomMoreBtn"] and not no_dup_more["moreSubmenu"]
-              and not no_dup_more["oldCoverMoreBtn"] and no_dup_more["coverEqBtn"],
-              no_dup_more)
-
-        # —— 6. 溢出条目的名字与「开没开」——
-        page.evaluate("Aria.__toolbar.hide('npQuickToggle')")
-        settle(page, ms=600)
-        page.evaluate("Aria.closeStageMenu && Aria.closeStageMenu()")
-        page.click("#ariaStageMoreBtn")
-        page.wait_for_timeout(400)
-        m1 = ctx_entries(page)
-        np = m1["byId"].get("npQuickToggle", {})
-        check("overflow-label-is-short", np.get("label") == "本机 Now Playing 接管", np)
-        check("overflow-long-text-moves-to-hover", "跟播其它播放器" in np.get("tip", ""), np.get("tip"))
-        check("overflow-off-has-no-check",
-              np.get("on") == "0" and not np.get("checked"), np)
-        page.evaluate("document.getElementById('npQuickToggle').classList.add('on')")
-        page.evaluate("Aria.closeStageMenu && Aria.closeStageMenu()")
-        page.click("#ariaStageMoreBtn")
-        page.wait_for_timeout(400)
-        np2 = ctx_entries(page)["byId"].get("npQuickToggle", {})
-        check("overflow-on-marks-selected", np2.get("on") == "1" and np2.get("checked"), np2)
-        check("overflow-on-tinted-like-speed-item",
-              np2.get("bg") != np.get("bg") and np2.get("bg", "").startswith("rgba("),
-              {"on": np2.get("bg"), "off": np.get("bg")})
+        page.wait_for_function(
+            "() => !!(window.Aria && Aria.__toolbar && Aria.__toolbar.controls && Aria.__toolbar.controls().length > 0)",
+            timeout=30000,
+        )
+        page.wait_for_timeout(1500)
         page.evaluate("""() => {
-            document.getElementById('npQuickToggle').classList.remove('on');
-            Aria.closeStageMenu && Aria.closeStageMenu();
-            Aria.__toolbar.show('npQuickToggle');
+            ['welcomeOverlay', 'ariaOobeOverlay', 'performanceDialog'].forEach(id => {
+                const e = document.getElementById(id); if (e) { e.classList.remove('visible'); e.style.display = 'none'; }
+            });
+            document.querySelectorAll('.aria-dialog-overlay').forEach(e => e.remove());
         }""")
-        settle(page, ms=600)
 
-        # —— 7. 排序：insertBefore 之后监听器必须还活着（cloneNode 会静默丢）——
-        before_order = bar_state(page)["ids"]
-        open_interface_settings(page)
-        page.click('#toolbarCtlRows [data-toolbar-id="%s"] [data-tb-act="up"]' % SWAPPED)
-        page.wait_for_timeout(400)
-        after_order = bar_state(page)["ids"]
-        check("reorder-changed-dom-order",
-              after_order.index(SWAPPED) < after_order.index("openDailyBtn")
-              and before_order.index(SWAPPED) > after_order.index(SWAPPED),
-              {"before": before_order[:5], "after": after_order[:5]})
-        check("reorder-kept-same-set", sorted(after_order) == sorted(before_order), after_order)
-        check("hidden-survives-reorder", TARGET in bar_state(page)["hiddenClass"])
-        close_settings(page)
-        page.click("#%s" % SWAPPED)
-        page.wait_for_timeout(800)
-        check("moved-button-still-works",
-              page.evaluate("!!document.querySelector('#rankingsOverlay.visible, .search-overlay.visible')"),
-              "挪过位置的按钮点下去仍然开它自己的面板")
-        page.evaluate("Aria.workspaceHub ? Aria.workspaceHub.toStage() : document.querySelectorAll('.search-overlay.visible').forEach(e => e.classList.remove('visible'))")
+        # 1. 即使存在历史旧偏好，舞台右上角也严格只显示 desktopLyricsBtn + openViewModeBtn
+        state = page.evaluate("""() => {
+            const host = document.querySelector('.top-action-buttons');
+            const kids = Array.from(host.children);
+            const shownIds = kids.filter(e => e.getBoundingClientRect().width > 0).map(e => e.id);
+            const hiddenIds = kids.filter(e => e.classList.contains('tb-ctl-hidden')).map(e => e.id);
+            return {
+                slimBodyClass: document.body.classList.contains('aria-ws-slim-tb'),
+                shownIds,
+                hiddenCount: hiddenIds.length,
+                apiLayoutHidden: Aria.__toolbar.layout().hidden,
+            };
+        }""")
+        check("slim-class-always-on", state["slimBodyClass"], state)
+        check("only-two-top-buttons-visible", state["shownIds"] == EXPECTED, state["shownIds"])
+        check("legacy-prefs-ignored", state["hiddenCount"] >= 10 and "desktopLyricsBtn" not in state["apiLayoutHidden"], state)
+
+        # 2. 旧 API hide/show 不得改变固定布局
+        page.evaluate("() => { Aria.__toolbar.hide('desktopLyricsBtn'); Aria.__toolbar.show('openSettingsBtn'); }")
+        page.wait_for_timeout(150)
+        after_api = page.evaluate("() => Array.from(document.querySelectorAll('.top-action-buttons > *')).filter(e => e.getBoundingClientRect().width > 0).map(e => e.id)")
+        check("api-calls-keep-locked-pair", after_api == EXPECTED, after_api)
+
+        # 3. 设置 → 界面 中不再出现「自定义工具栏」卡片
+        page.evaluate("() => { document.getElementById('openSettingsBtn')?.click(); }")
+        page.wait_for_timeout(300)
+        page.evaluate("() => { window.switchSettingsTab && window.switchSettingsTab('interface'); }")
+        page.wait_for_timeout(300)
+        settings_chk = page.evaluate("""() => ({
+            hasGroup: !!document.getElementById('toolbarSettingsGroup'),
+            hasText: (document.getElementById('settingsBody')?.innerText || '').includes('自定义工具栏'),
+        })""")
+        check("no-toolbar-settings-card", not settings_chk["hasGroup"] and not settings_chk["hasText"], settings_chk)
+        page.evaluate("() => { document.getElementById('settingsOverlay')?.classList.remove('visible'); }")
+
+        # 4. 舞台控制面板「设备」页不再有「自定义右上角栏」按钮
+        page.evaluate("() => { Aria.stagePanel && Aria.stagePanel.open('devices'); }")
         page.wait_for_timeout(250)
+        has_panel_btn = page.evaluate("() => !!document.querySelector('#ariaStagePanel [data-a4-act=\"customize-toolbar\"]')")
+        check("no-panel-customize-button", not has_panel_btn, has_panel_btn)
+        page.evaluate("() => { Aria.stagePanel && Aria.stagePanel.close(); }")
 
-        # —— 8. 刷新后仍在（偏好走 appSettings.interface.toolbar → localStorage + /api/config）——
-        page.reload(wait_until="load")
-        settle(page, ms=3000)
-        dismiss_blockers(page)
-        reloaded = bar_state(page)
-        check("persisted-hidden-after-reload", TARGET not in reloaded["shownIds"]
-              and reloaded["targetDisplay"] == "none",
-              {"shown": reloaded["shownIds"], "display": reloaded["targetDisplay"]})
-        check("persisted-order-after-reload",
-              reloaded["ids"].index(SWAPPED) < reloaded["ids"].index("openDailyBtn"),
-              reloaded["ids"][:5])
-        check("pref-still-there-after-reload",
-              (pref(page) or {}).get("bars", {}).get("top", {}).get("hidden") == [TARGET], pref(page))
-        page.click("#ariaStageMoreBtn")
-        page.wait_for_timeout(400)
-        check("menu-entry-after-reload", TARGET in ctx_entries(page)["ids"], ctx_entries(page)["ids"])
-        page.evaluate("Aria.closeStageMenu && Aria.closeStageMenu()")
+        # 5. 窄屏 680px 下右上角保持紧凑双键胶囊，不压左导轨
+        page.set_viewport_size({"width": 680, "height": 900})
+        page.wait_for_timeout(200)
+        narrow = page.evaluate("""() => {
+            const top = document.querySelector('.top-action-buttons').getBoundingClientRect();
+            const rail = document.getElementById('ariaWsRail').getBoundingClientRect();
+            const shown = Array.from(document.querySelectorAll('.top-action-buttons > *')).filter(e => e.getBoundingClientRect().width > 0).map(e => e.id);
+            return { topLeft: Math.round(top.left), railRight: Math.round(rail.right), topW: Math.round(top.width), shown };
+        }""")
+        check("narrow-pill-clear-of-rail", narrow["topLeft"] > narrow["railRight"] and narrow["shown"] == EXPECTED, narrow)
 
-        # —— 9. 恢复默认：全部回来、偏好整份删掉、菜单条目一起消失 ——
-        open_interface_settings(page)
-        page.click("#tbRestoreDefaults")
-        page.wait_for_timeout(500)
-        restored = bar_state(page)
-        check("restore-shows-everything", restored["hiddenClass"] == []
-              and len(restored["shownIds"]) == len(restored["ids"]), restored["hiddenClass"])
-        check("restore-clears-pref", pref(page) is None, pref(page))
-        close_settings(page)
-        page.click("#ariaStageMoreBtn")
-        page.wait_for_timeout(400)
-        check("restore-drops-ctx-entries", ctx_entries(page)["ids"] == [], ctx_entries(page))
-        page.evaluate("Aria.closeStageMenu && Aria.closeStageMenu()")
-        check("bar-back-to-default-geometry", bar_state(page)["barRect"] == base["barRect"],
-              bar_state(page)["barRect"])
-
-        # —— 10. 桌面歌词窗口没有右上角工具栏：整套功能必须静默缺席、不报错 ——
+        # 6. 桌面歌词窗口无顶栏：静默缺席不报错
         page.goto(LYRICS_URL, wait_until="load")
-        page.wait_for_timeout(2500)
+        page.wait_for_timeout(1500)
         lyrics = page.evaluate("""() => ({
             hasBar: !!document.querySelector('.top-action-buttons'),
             hasGroup: !!document.getElementById('toolbarSettingsGroup'),
-            hasStyle: !!document.getElementById('toolbarStyleGuard'),
             hiddenLeftover: document.querySelectorAll('.tb-ctl-hidden').length,
         })""")
         check("lyrics-window-has-no-top-bar", not lyrics["hasBar"], lyrics)

@@ -9,7 +9,10 @@
  * - ★ 设置改动同步到主播放器
  */
 import { TunnelEngine } from './tunnelEngine/TunnelEngine.js';
+import { arrangeWordCloud, isCloudHeadline, cloudLens, frameCloudAxis } from './wordCloudLayout.js';
 import { VisualizerManager } from './visualizers/VisualizerManager.js';
+import { buildFlyinStageHTML } from './shapeField.js';
+import { composeFlyinLineDOM } from './flyinLayout.js';
 import { parseYrc } from '../parsers/yrcParser.js';
 import { logWarn, logCatch } from '../services/log.js';
 
@@ -78,7 +81,7 @@ function resolveFontFamilyInner(fontKey) {
         { lang: '葡萄牙语', langCode: 'pt', title: 'MONTAGEM XONADA', artist: 'DJ Javi26 / DJ Samir / MXZI', target: 'Eu vou viver a minha vida dançando', yrc: '[19600,5200](19600,300)Eu(19900,300)vou(20200,700)viver(20900,300)a(21200,700)minha(21900,1000)vida(22900,900)dançando(23800,1000)', translation: '我要过着我的生活跳舞', romaji: '' },
         { lang: '俄语', langCode: 'ru', title: "L'internationale", artist: 'Degeyter / Yakovlevich', target: 'Воспрянет род людской!', yrc: '[24900,4100](24900,1200)Воспрянет(26100,800)род(26900,1800)людской!', translation: '人类将奋起！', romaji: '' }
     ];
-    const COVER_URL = 'https://y.qq.com/music/photo_new/T002R800x800M000002OR8wD3Lo3E5.jpg';
+    const COVER_URL = 'src/img/T002R800x800M000002OR8wD3Lo3E5.webp';
 
     /* ★ 用户原版播放/暂停 SVG 图标（精准 32x28 视口，完全居中且不裁切） */
     const PLAY_SVG = '<svg viewBox="0 0 32 28" width="18" height="16" fill="currentColor" style="display:block;margin:auto;"><path d="M10.345 23.287c.415 0 .763-.15 1.22-.407l12.742-7.404c.838-.481 1.178-.855 1.178-1.46 0-.599-.34-.972-1.178-1.462L11.565 5.158c-.457-.265-.805-.407-1.22-.407-.789 0-1.345.606-1.345 1.57V21.71c0 .971.556 1.577 1.345 1.577z" fill-rule="nonzero"></path></svg>';
@@ -99,7 +102,11 @@ function resolveFontFamilyInner(fontKey) {
             this.wcCurrentScale = 1; this.wcLayoutDone = false;
             /* 词云相机优化：布局版本号 + 焦点坐标缓存（避免每帧强制布局） */
             this._wcLayoutVer = 0; this._wcCamCache = null; this._wcLayoutTimer = null;
-            this._wcBumpedIdx = null;   /* 已做"字号上采样(真实放大)"的焦点行索引 */
+            this._wcBumpedIdx = null;
+            /* 默认/歌词预览 AM 阶梯弹簧状态 */
+            this._waveNodes = []; this._waveSwitchAt = 0; this._waveLastFrame = 0;
+            this._waveDirty = true; this._waveSettleRaf = null;
+            this._waveModeKey = ''; this._wavePadBase = -1; this._waveFocusPos = -1;
             /* 总时长：无缝循环（最后一句结束时间 = 循环周期） */
             this.cycleDuration = 29500;
             /* ★ 从主播放器 appSettings 读取初始值 */
@@ -140,6 +147,10 @@ function resolveFontFamilyInner(fontKey) {
                 cover: {
                     fontSize: getMS('cover', 'fontSize', 1.0),
                     blurLevel: getMS('cover', 'blurLevel', ly.blurLevel !== undefined ? ly.blurLevel : 2),
+                    lyricLineGap: getMS('cover', 'lyricLineGap', 12),
+                    lyricStaggerMs: getMS('cover', 'lyricStaggerMs', 48),
+                    lyricSpringSpeed: getMS('cover', 'lyricSpringSpeed', 9.2),
+                    lyricFocusPos: getMS('cover', 'lyricFocusPos', 28),
                     highlightColor: getMS('cover', 'highlightColor', ly.highlightColor || '#ffffff'),
                     highlightInactiveColor: getMS('cover', 'highlightInactiveColor', ly.highlightInactiveColor || 'rgba(255,255,255,0.6)'),
                     inactiveColor: getMS('cover', 'inactiveColor', ly.inactiveColor || 'rgba(255,255,255,0.4)'),
@@ -158,6 +169,10 @@ function resolveFontFamilyInner(fontKey) {
                 lyrics: {
                     fontSize: getMS('lyrics','fontSize', 1.0),
                     blurLevel: getMS('lyrics','blurLevel', 2),
+                    lyricLineGap: getMS('lyrics', 'lyricLineGap', 12),
+                    lyricStaggerMs: getMS('lyrics', 'lyricStaggerMs', 48),
+                    lyricSpringSpeed: getMS('lyrics', 'lyricSpringSpeed', 9.2),
+                    lyricFocusPos: getMS('lyrics', 'lyricFocusPos', 28),
                     highlightColor: getMS('lyrics','highlightColor', '#ffffff'),
                     highlightInactiveColor: getMS('lyrics','highlightInactiveColor', 'rgba(255,255,255,0.6)'),
                     inactiveColor: getMS('lyrics','inactiveColor', 'rgba(255,255,255,0.4)'),
@@ -360,6 +375,26 @@ function resolveFontFamilyInner(fontKey) {
                     automatonLens: getMS('automaton', 'automatonLens', true),
                     automatonTelemetry: getMS('automaton', 'automatonTelemetry', true),
                 }),
+                shadowplay: defaultVisModeVar('shadowplay'),
+                linebreak: defaultVisModeVar('linebreak'),
+                echomap: Object.assign({}, defaultVisModeVar('echomap'), {
+                    echoMapPaper: getMS('echomap', 'echoMapPaper', 'auto'),
+                    echoMapTour: getMS('echomap', 'echoMapTour', true),
+                    echoMapLabels: getMS('echomap', 'echoMapLabels', true),
+                    echoMapRelief: getMS('echomap', 'echoMapRelief', 1),
+                }),
+                mist: Object.assign({}, defaultVisModeVar('mist'), {
+                    mistScene: getMS('mist', 'mistScene', 'city'),
+                    mistRain: getMS('mist', 'mistRain', 1),
+                    mistTravel: getMS('mist', 'mistTravel', true),
+                    mistDrops: getMS('mist', 'mistDrops', true),
+                }),
+                weave: Object.assign({}, defaultVisModeVar('weave'), {
+                    weaveMaterial: getMS('weave', 'weaveMaterial', 'silk'),
+                    weaveScene: getMS('weave', 'weaveScene', true),
+                    weaveWidth: getMS('weave', 'weaveWidth', 1),
+                    weaveMotion: getMS('weave', 'weaveMotion', 1),
+                }),
                 hakoniwa: Object.assign({}, defaultVisModeVar('hakoniwa'), {
                     fontFamily: getMS('hakoniwa', 'fontFamily', globalFontKey),
                     showTranslation: getMS('hakoniwa', 'showTranslation', true),
@@ -370,6 +405,20 @@ function resolveFontFamilyInner(fontKey) {
                     hakoniwaDensity: getMS('hakoniwa', 'hakoniwaDensity', 'ultra'),
                     hakoniwaDiegetic: getMS('hakoniwa', 'hakoniwaDiegetic', true),
                     hakoniwaLyricPos: getMS('hakoniwa', 'hakoniwaLyricPos', 'top-left'),
+                }),
+                voxelium: Object.assign({}, defaultVisModeVar('voxelium'), {
+                    fontFamily: getMS('voxelium', 'fontFamily', globalFontKey),
+                    showTranslation: getMS('voxelium', 'showTranslation', true),
+                    showRomaji: getMS('voxelium', 'showRomaji', true),
+                    voxeliumScene: getMS('voxelium', 'voxeliumScene', 'auto'),
+                    voxeliumFrame: getMS('voxelium', 'voxeliumFrame', 'glass'),
+                    voxeliumWeather: getMS('voxelium', 'voxeliumWeather', 'auto'),
+                    voxeliumLighting: getMS('voxelium', 'voxeliumLighting', 'auto'),
+                    voxeliumEmotionSwitch: getMS('voxelium', 'voxeliumEmotionSwitch', true),
+                    voxeliumTransition: getMS('voxelium', 'voxeliumTransition', 'lift'),
+                    voxeliumCamera: getMS('voxelium', 'voxeliumCamera', 'narrative'),
+                    voxeliumDiegetic: getMS('voxelium', 'voxeliumDiegetic', true),
+                    voxeliumLyricPos: getMS('voxelium', 'voxeliumLyricPos', 'top-left'),
                 })
                 };
             this.globalVars = { 
@@ -556,7 +605,7 @@ function resolveFontFamilyInner(fontKey) {
             flyinArea.appendChild(flyinTrans); flyinArea.appendChild(flyinRoma);
 
             const wireframes = document.createElement('div'); wireframes.className = 'view-flyin-wireframes preview-wireframes';
-            wireframes.innerHTML = '<svg class="wf-svg" viewBox="0 0 100 100"><circle cx="50" cy="50" r="45" /><circle cx="50" cy="50" r="30" /><circle cx="50" cy="50" r="15" /></svg><svg class="wf-svg" viewBox="0 0 100 100"><rect x="10" y="10" width="80" height="80" rx="8" /><rect x="25" y="25" width="50" height="50" rx="4" /></svg><svg class="wf-svg" viewBox="0 0 100 100"><polygon points="50,10 90,90 10,90" /><polygon points="50,30 75,80 25,80" /></svg><svg class="wf-svg" viewBox="0 0 100 100"><path d="M10,50 Q50,10 90,50 Q50,90 10,50 Z" /><path d="M25,50 Q50,25 75,50 Q50,75 25,50 Z" /></svg><svg class="wf-svg" viewBox="0 0 100 100"><polygon points="50,5 95,50 50,95 5,50" /><polygon points="50,25 75,50 50,75 25,50" /></svg><svg class="wf-svg" viewBox="0 0 100 100"><polygon points="50,5 89,27 89,73 50,95 11,73 11,27" /></svg>';
+            wireframes.innerHTML = buildFlyinStageHTML('preview');
             this.wireframesEl = wireframes;
 
             /* ★ 播放器控件栏 — 移除前后按钮，只保留播放/暂停 + 进度条 */
@@ -574,6 +623,12 @@ function resolveFontFamilyInner(fontKey) {
             player.appendChild(bg); player.appendChild(overlay); player.appendChild(wireframes); player.appendChild(coverArea); player.appendChild(lyricsContainer); player.appendChild(flyinArea); player.appendChild(controlsBar);
             this.container.appendChild(player);
             this.bindControlEvents();
+            this.updatePlayIcon();
+            try {
+                if (typeof globalThis !== 'undefined' && globalThis.Aria && typeof globalThis.Aria.__m3eEnsureWavy === 'function') {
+                    globalThis.Aria.__m3eEnsureWavy();
+                }
+            } catch (e) { logCatch('previewEngine', e); }
         }
 
         bindControlEvents() {
@@ -595,9 +650,13 @@ function resolveFontFamilyInner(fontKey) {
             }
         }
 
-        /* ★ 修复：播放时显示暂停图标，暂停时显示播放图标 */
+        /* ★ 修复：播放时显示暂停图标，暂停时显示播放图标；切换时避免残留 rAF 双跑 */
         togglePlay() {
             this.isPlaying = !this.isPlaying;
+            if (this.rafId) {
+                cancelAnimationFrame(this.rafId);
+                this.rafId = null;
+            }
             this.updatePlayIcon();
             if (this.isPlaying) {
                 this.startTime = performance.now() - (this.lastTime || 0);
@@ -605,10 +664,13 @@ function resolveFontFamilyInner(fontKey) {
             }
         }
 
-        /* ★ 更新播放按钮图标 */
+        /* ★ 更新播放按钮图标并同步波形进度条播放态类名 */
         updatePlayIcon() {
             const btn = document.getElementById('previewPlayBtn');
             if (btn) btn.innerHTML = this.isPlaying ? PAUSE_SVG : PLAY_SVG;
+            if (this.playerEl && this.playerEl.classList) {
+                this.playerEl.classList.toggle('is-preview-playing', Boolean(this.isPlaying && !this._previewsSuspended));
+            }
         }
 
         /* ★ 修复：seekTo 不修改播放状态，只更新时间和显示 */
@@ -766,7 +828,20 @@ function resolveFontFamilyInner(fontKey) {
                                 hl.textContent = core;
                                 const te = document.createElement('span'); te.style.cssText = 'position:relative;z-index:0;'; te.textContent = core;
                                 we.appendChild(hl); we.appendChild(te); we.dataset.start = word.start; we.dataset.end = word.end;
+                                /* ★ 修复预览英文词粘连（Sittin'in thecar）：leadingWs 补在词前、trailingWs 补在词后 */
+                                if (leadingWs) {
+                                    const spL = document.createElement('span');
+                                    spL.style.cssText = 'display:inline;position:relative;white-space:pre;';
+                                    spL.textContent = ' ';
+                                    wordsContainer.appendChild(spL);
+                                }
                                 wordsContainer.appendChild(we);
+                                if (trailingWs) {
+                                    const spR = document.createElement('span');
+                                    spR.style.cssText = 'display:inline;position:relative;white-space:pre;';
+                                    spR.textContent = ' ';
+                                    wordsContainer.appendChild(spR);
+                                }
                                 if (!this.wordElementsByLine[i]) this.wordElementsByLine[i] = [];
                                 if (!this.wordHighlightElementsByLine[i]) this.wordHighlightElementsByLine[i] = [];
                                 this.wordElementsByLine[i].push(we); this.wordHighlightElementsByLine[i].push(hl);
@@ -850,45 +925,267 @@ function resolveFontFamilyInner(fontKey) {
             if (this.currentMode === 'wordcloud') { this.scrollEl.style.transition = 'none'; setTimeout(() => this.layoutWordCloud(), 60); }
             else if (this.currentMode === 'flyin') { this.scrollEl.style.width = ''; this.scrollEl.style.height = ''; this.scrollEl.style.transition = 'none'; this.scrollEl.style.transform = 'none'; }
             else if (this.currentMode === 'pv') { this.scrollEl.style.width = ''; this.scrollEl.style.height = ''; this.scrollEl.style.transition = 'none'; this.scrollEl.style.transform = 'none'; }
-            else { this.scrollEl.style.width = ''; this.scrollEl.style.height = ''; this.scrollEl.style.transition = 'transform 0.5s cubic-bezier(0.15,0.85,0.25,1)'; this.scrollEl.style.transform = 'translateY(0px)'; }
+            else { this.scrollEl.style.width = ''; this.scrollEl.style.height = ''; this.scrollEl.style.transition = 'none'; this.scrollEl.style.transform = 'translateY(0px)'; }
 
+            this._resetWaveNodes();
             this.activeLineIndex = -1; this.updateLineBlur();
             this.applyModeVars();
         }
 
-        updateLineBlur() { const a = this.activeLineIndex; for (let i = 0; i < this.lineElements.length; i++) { const el = this.lineElements[i]; const d = Math.abs(i - a); el.classList.remove('blur-d0','blur-d1','blur-d2','blur-d3','blur-d4','blur-d5','blur-d6','blur-d7','blur-d8'); if (a < 0) { el.classList.add('blur-d4'); continue; } if (d <= 8) el.classList.add('blur-d' + d); else el.classList.add('blur-d8'); } }
+        _isWaveScrollMode() {
+            return this.currentMode === 'cover' || this.currentMode === 'lyrics';
+        }
+
+        _readWaveParams() {
+            const v = (this.modeVars && this.modeVars[this.currentMode]) || {};
+            const clamp = (x, lo, hi, fb) => { const n = Number(x); return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : fb; };
+            const ch = (this.lyricsContainerEl && this.lyricsContainerEl.clientHeight) || 300;
+            const gapScale = Math.max(0.55, Math.min(1.0, ch / 460));
+            const rawGap = clamp(v.lyricLineGap, 0, 36, 12);
+            const padBase = rawGap * gapScale;
+            const padActive = (rawGap + 4) * gapScale;
+            const staggerMs = clamp(v.lyricStaggerMs, 0, 120, 48);
+            const staggerDown = staggerMs * 0.001;
+            const staggerDownMax = staggerDown === 0 ? 0 : Math.max(0.18, staggerDown * 7.5);
+            const staggerUp = staggerDown * 0.875;
+            const staggerUpMax = staggerUp === 0 ? 0 : Math.max(0.15, staggerUp * 7.14);
+            const omegaActive = clamp(v.lyricSpringSpeed, 4, 16, 9.2);
+            const omegaMin = Math.max(3.2, omegaActive - 2.2);
+            const focusPos = clamp(v.lyricFocusPos, 15, 60, 28);
+            return {
+                modeKey: this.currentMode,
+                rawGap,
+                padBase,
+                padActive,
+                padDecay: 0.72,
+                staggerDown,
+                staggerDownMax,
+                staggerUp,
+                staggerUpMax,
+                omegaActive,
+                omegaStep: 0.32,
+                omegaMin,
+                focusPos,
+                focusRatio: focusPos * 0.01,
+            };
+        }
+
+        _stepSpringAxis(pos, target, vel, omega, dt) {
+            const d = pos - target;
+            const exp = Math.exp(-omega * dt);
+            const tmp = (vel + omega * d) * dt;
+            return [target + (d + tmp) * exp, (vel - omega * tmp) * exp];
+        }
+
+        _resetWaveNodes() {
+            const els = this.lineElements || [];
+            if (!this._isWaveScrollMode() || !els.length) {
+                this._waveNodes = [];
+                for (const el of els) {
+                    if (!el) continue;
+                    el.style.position = '';
+                    el.style.left = '';
+                    el.style.top = '';
+                    el.style.width = '';
+                    el.style.transform = '';
+                }
+                return;
+            }
+            for (const el of els) {
+                el.style.position = 'absolute';
+                el.style.left = '0';
+                el.style.top = '0';
+                el.style.width = '100%';
+            }
+            const heights = els.map(el => el.clientHeight || 38);
+            this._waveNodes = els.map((el, i) => ({
+                el, y: 0, vy: 0, targetY: 0, h: heights[i],
+                delaySec: 0, omega: 9.2, scale: 0.98, lastY: -9999, lastScale: -1,
+            }));
+            this._waveDirty = true;
+            this._waveSwitchAt = 0;
+            this._waveModeKey = '';
+            this._wavePadBase = -1;
+            this._waveFocusPos = -1;
+        }
+
+        _updateWaveTargets() {
+            const nodes = this._waveNodes;
+            const n = nodes.length;
+            if (!n || !this._isWaveScrollMode()) return;
+            const ch = (this.lyricsContainerEl && this.lyricsContainerEl.clientHeight) || 0;
+            if (ch <= 0) return;
+            const wp = this._readWaveParams();
+            this._waveDirty = false;
+            this._waveModeKey = wp.modeKey;
+            this._wavePadBase = wp.rawGap;
+            this._waveFocusPos = wp.focusPos;
+            const ctr = Math.max(0, Math.min(n - 1, this.activeLineIndex < 0 ? 0 : this.activeLineIndex));
+            for (let i = 0; i < n; i++) {
+                const h = nodes[i].el.clientHeight;
+                if (h > 0) nodes[i].h = h;
+            }
+            const minTopPad = Math.min(36, ch * 0.08);
+            const center = Math.max(ch * wp.focusRatio, (nodes[ctr].h || 0) * 0.5 + minTopPad);
+            nodes[ctr].targetY = center;
+            let prevY = center;
+            for (let i = ctr - 1; i >= 0; i--) {
+                const d = ctr - i;
+                const pad = wp.padBase + (wp.padActive - wp.padBase) * Math.exp(-d * wp.padDecay);
+                nodes[i].targetY = prevY - ((nodes[i].h + nodes[i + 1].h) * 0.5 + pad);
+                prevY = nodes[i].targetY;
+            }
+            let nxtY = center;
+            for (let i = ctr + 1; i < n; i++) {
+                const d = i - ctr;
+                const pad = wp.padBase + (wp.padActive - wp.padBase) * Math.exp(-d * wp.padDecay);
+                nodes[i].targetY = nxtY + ((nodes[i].h + nodes[i - 1].h) * 0.5 + pad);
+                nxtY = nodes[i].targetY;
+            }
+        }
+
+        _setWaveActive(index, prevIndex, snap) {
+            if (!this._isWaveScrollMode()) return;
+            if (!this._waveNodes.length && this.lineElements.length) this._resetWaveNodes();
+            if (!this._waveNodes.length) return;
+            const wp = this._readWaveParams();
+            this._updateWaveTargets();
+            if (snap || prevIndex < 0 || prevIndex === index) {
+                this._waveSwitchAt = 0;
+                for (let i = 0; i < this._waveNodes.length; i++) {
+                    const nd = this._waveNodes[i];
+                    nd.y = nd.targetY;
+                    nd.vy = 0;
+                    nd.delaySec = 0;
+                    nd.omega = wp.omegaActive;
+                    const d = Math.abs(i - index);
+                    nd.scale = (i === index) ? 1.0 : Math.max(0.97, 1 - d * 0.01);
+                }
+                this._flushWaveNodes(true);
+            } else {
+                const forward = index > prevIndex;
+                this._waveSwitchAt = performance.now();
+                for (let i = 0; i < this._waveNodes.length; i++) {
+                    const nd = this._waveNodes[i];
+                    const d = i - index;
+                    if (forward) {
+                        nd.delaySec = d <= 0 ? 0 : Math.min(d * wp.staggerDown, wp.staggerDownMax);
+                        nd.omega = d <= 0 ? wp.omegaActive : Math.max(wp.omegaMin, wp.omegaActive - d * wp.omegaStep);
+                    } else {
+                        const ad = -d;
+                        nd.delaySec = d >= 0 ? 0 : Math.min(ad * wp.staggerUp, wp.staggerUpMax);
+                        nd.omega = d >= 0 ? wp.omegaActive : Math.max(wp.omegaMin, wp.omegaActive - ad * wp.omegaStep);
+                    }
+                }
+                this._ensureWaveSettleLoop();
+            }
+        }
+
+        _flushWaveNodes(force) {
+            const ctr = this.activeLineIndex < 0 ? 0 : this.activeLineIndex;
+            for (let i = 0; i < this._waveNodes.length; i++) {
+                const nd = this._waveNodes[i];
+                const targetScale = (i === ctr) ? 1.0 : Math.max(0.97, 1 - Math.abs(i - ctr) * 0.01);
+                if (force) nd.scale = targetScale;
+                if (force || Math.abs(nd.y - nd.lastY) > 0.08 || Math.abs(nd.scale - nd.lastScale) > 0.002) {
+                    nd.lastY = nd.y;
+                    nd.lastScale = nd.scale;
+                    nd.el.style.transform = `translate3d(0, ${(nd.y - nd.h * 0.5).toFixed(2)}px, 0) scale(${nd.scale.toFixed(3)})`;
+                }
+            }
+        }
+
+        _stepWave(now) {
+            if (!this._isWaveScrollMode() || !this._waveNodes.length) return true;
+            if (this.scrollEl) {
+                this.scrollEl.style.transition = 'none';
+                this.scrollEl.style.transform = 'translateY(0px)';
+            }
+            const wp = this._readWaveParams();
+            if (this._waveDirty || wp.modeKey !== this._waveModeKey || wp.rawGap !== this._wavePadBase || wp.focusPos !== this._waveFocusPos) {
+                this._updateWaveTargets();
+            }
+            const dt = this._waveLastFrame ? Math.min(Math.max((now - this._waveLastFrame) * 0.001, 0.001), 0.05) : 0.016;
+            this._waveLastFrame = now;
+            const elapsed = this._waveSwitchAt ? Math.max(0, (now - this._waveSwitchAt) * 0.001) : 99;
+            const ctr = this.activeLineIndex < 0 ? 0 : this.activeLineIndex;
+            const scaleLerp = 1 - Math.exp(-10.5 * dt);
+            let maxE = 0;
+            let waiting = false;
+            for (let i = 0; i < this._waveNodes.length; i++) {
+                const nd = this._waveNodes[i];
+                if (nd.delaySec > 0 && elapsed < nd.delaySec) {
+                    waiting = true;
+                    maxE = Math.max(maxE, Math.abs(nd.targetY - nd.y));
+                    continue;
+                }
+                const [ny, nvy] = this._stepSpringAxis(nd.y, nd.targetY, nd.vy, nd.omega || wp.omegaActive, dt);
+                nd.y = ny;
+                nd.vy = nvy;
+                const ts = (i === ctr) ? 1.0 : Math.max(0.97, 1 - Math.abs(i - ctr) * 0.01);
+                nd.scale += (ts - nd.scale) * scaleLerp;
+                maxE = Math.max(maxE, Math.abs(nd.targetY - ny), Math.abs(nvy) * 0.06, Math.abs(ts - nd.scale) * 20);
+            }
+            this._flushWaveNodes(false);
+            return !waiting && maxE < 0.14;
+        }
+
+        _ensureWaveSettleLoop() {
+            if (this.isPlaying || this._waveSettleRaf || this.destroyed || this._previewsSuspended) return;
+            const tick = (now) => {
+                if (this.destroyed || this._previewsSuspended || this.isPlaying) {
+                    this._waveSettleRaf = null;
+                    return;
+                }
+                const done = this._stepWave(now);
+                if (!done) this._waveSettleRaf = requestAnimationFrame(tick);
+                else this._waveSettleRaf = null;
+            };
+            this._waveSettleRaf = requestAnimationFrame(tick);
+        }
+
+        updateLineBlur() {
+            const a = this.activeLineIndex;
+            for (let i = 0; i < this.lineElements.length; i++) {
+                const el = this.lineElements[i];
+                const d = Math.abs(i - a);
+                el.classList.remove('blur-d0','blur-d1','blur-d2','blur-d3','blur-d4','blur-d5','blur-d6','blur-d7','blur-d8','blur-past');
+                if (a < 0) { el.classList.add('blur-d4'); continue; }
+                el.classList.add('blur-d' + Math.min(d, 8));
+                if (i < a) el.classList.add('blur-past');
+            }
+        }
 
         layoutWordCloud() {
             const c = this.lyricsContainerEl;
             if (!c) return;
             const vw = c.clientWidth, vh = c.clientHeight;
             if (vw === 0 || vh === 0) return;
-            this.wcCanvasW = Math.max(vw * 4, 2400);
-            this.wcCanvasH = Math.max(vh * 4, 2400);
+            this.wcCanvasW = Math.max(vw * 4, 2000);
+            this.wcCanvasH = Math.max(vh * 4, 2000);
             this.scrollEl.style.width = this.wcCanvasW + 'px';
             this.scrollEl.style.height = this.wcCanvasH + 'px';
             /* ★ 缓存视口尺寸供相机每帧使用，避免每帧读取 clientWidth 触发同步布局 */
             this._wcViewW = vw; this._wcViewH = vh;
-            const placed = [], cx = this.wcCanvasW / 2, cy = this.wcCanvasH / 2;
-            /* 确定性随机数生成器（固定种子，保证每次布局结果一致） */
-            let seed = 42;
-            const rand = () => { seed = (seed * 9301 + 49297) % 233280; return seed / 233280; };
             const v = this.modeVars.wordcloud;
-            const pad = parseFloat(v.wcDensity) || 24;
-            /* ★ 使用 parseFloat 确保 fmin/fmax 是数字，单位改为 px 避免 rem 受根字号影响 */
-            const WC_BASE_PX = 16;
+            /* ★ 按预览容器宽度等比缩放字号基准与间距，杜绝大字号在小预览框左右硬裁切 */
+            const wcScale = Math.max(0.38, Math.min(0.76, vw / 1120));
+            this._wcBasePx = 16 * wcScale;
+            const pad = Math.max(12, Math.round((parseFloat(v.wcDensity) || 24) * Math.max(0.55, wcScale)));
             const fmin = parseFloat(v.wcFontMin);
             const fmax = parseFloat(v.wcFontMax);
             const minRem = (isNaN(fmin) ? 1.2 : fmin);
-            const maxRem = (isNaN(fmax) ? 4.5 : fmax);
+            const maxRem = Math.min(3.4, (isNaN(fmax) ? 4.5 : fmax));
             const n = this.lineElements.length;
-            /* ★ 批量读写分离（消除布局抖动）：
-               阶段1 批量写入字号（行内随机字号存 rem，供相机按 rem 语义计算缩放） */
             for (let i = 0; i < n; i++) {
                 const el = this.lineElements[i];
-                const fr = minRem + rand() * Math.max(0.1, maxRem - minRem);
-                el.style.fontSize = (fr * WC_BASE_PX) + 'px';
-                el.dataset.wcFontSize = fr.toFixed(2);
+                const line = this.lyrics[i];
+                const text = String(line.original || line.text || line.words?.map(w => w.text).join('') || '');
+                const hero = isCloudHeadline(i, n, text);
+                const fr = hero ? maxRem : minRem + (maxRem - minRem) * .33;
+                el.style.fontSize = (fr * this._wcBasePx).toFixed(2) + 'px';
+                el.dataset.wcTier = hero ? 'hero' : 'mid';
+                el.style.setProperty('--wc-measure', (hero ? 32 : 16) * this._wcBasePx + 'px');
                 el.style.left = '0px';
                 el.style.top = '0px';
             }
@@ -897,62 +1194,26 @@ function resolveFontFamilyInner(fontKey) {
             const dims = new Array(n);
             for (let i = 0; i < n; i++) {
                 const el = this.lineElements[i];
-                dims[i] = { w: el.offsetWidth, h: el.offsetHeight };
+                dims[i] = { w: el.offsetWidth, h: el.offsetHeight, key: this.lyrics[i]?.original || this.lyrics[i]?.text, hero: el.dataset.wcTier === 'hero' };
             }
-            /* 阶段3：纯计算放置（螺旋碰撞检测 + 网格兜底），随后批量写回位置 */
-            for (let i = 0; i < n; i++) {
+            const cloud = arrangeWordCloud(dims, pad, this._wcBasePx);
+            this._wcField = { width: cloud.width, height: cloud.height };
+            this.wcCanvasW = Math.max(this.wcCanvasW, cloud.width + vw);
+            this.wcCanvasH = Math.max(this.wcCanvasH, cloud.height + vh);
+            this.scrollEl.style.width = this.wcCanvasW + 'px';
+            this.scrollEl.style.height = this.wcCanvasH + 'px';
+            cloud.points.forEach(({cx, cy, scale}, i) => {
                 const el = this.lineElements[i];
-                const w = dims[i].w, h = dims[i].h;
-                if (w === 0 || h === 0) continue;
-                /* 螺旋碰撞检测：从中心向外旋转搜索可用位置 */
-                let ok = false, ang = rand() * Math.PI * 2, rad = 0;
-                let px = 0, py = 0;
-                for (let it = 0; it < 3000; it++) {
-                    const x = cx + rad * Math.cos(ang) - w / 2, y = cy + rad * Math.sin(ang) - h / 2;
-                    if (x < pad || y < pad || x + w + pad > this.wcCanvasW || y + h + pad > this.wcCanvasH) {
-                        ang += 0.35; rad += 4;
-                        if (rad > Math.max(this.wcCanvasW, this.wcCanvasH)) break;
-                        continue;
-                    }
-                    let col = false;
-                    for (let p = 0; p < placed.length; p++) {
-                        const b = placed[p];
-                        if (x - pad < b.x + b.w && x + w > b.x - pad && y - pad < b.y + b.h && y + h > b.y - pad) {
-                            col = true; break;
-                        }
-                    }
-                    if (!col) { px = x; py = y; ok = true; break; }
-                    ang += 0.35;
-                    if (ang > Math.PI * 2) { ang -= Math.PI * 2; rad += pad; }
-                }
-                /* 兜底：螺旋搜索失败后网格扫描放置（仍做碰撞检测） */
-                if (!ok) {
-                    px = pad; py = pad;
-                    let found = false;
-                    for (let ty = pad; ty < this.wcCanvasH - h - pad; ty += h + pad) {
-                        for (let tx = pad; tx < this.wcCanvasW - w - pad; tx += w + pad) {
-                            let col = false;
-                            for (let p = 0; p < placed.length; p++) {
-                                const b = placed[p];
-                                if (tx - pad < b.x + b.w && tx + w > b.x - pad && ty - pad < b.y + b.h && ty + h > b.y - pad) {
-                                    col = true; break;
-                                }
-                            }
-                            if (!col) { px = tx; py = ty; found = true; break; }
-                        }
-                        if (found) break;
-                    }
-                }
-                el.style.left = px + 'px';
-                el.style.top = py + 'px';
-                placed.push({ x: px, y: py, w, h });
-            }
+                el.style.setProperty('--wc-print-scale', String(scale));
+                el.style.left = ((this.wcCanvasW - cloud.width - dims[i].w) / 2 + cx) + 'px';
+                el.style.top = ((this.wcCanvasH - dims[i].h) / 2 + cy) + 'px';
+            });
             this.wcLayoutDone = true;
             this._wcLayoutVer++; this._wcCamCache = null;
             this._wcTween = null; this._wcFocusEl = null; this._wcFocusSeq = 0;
             this._wcBumpedIdx = null;   /* 布局已重建，旧焦点行引用失效 */
             this.wcCurrentX = vw / 2 - this.wcCanvasW / 2;
-            this.wcCurrentY = vh / 2 - this.wcCanvasH / 2;
+            this.wcCurrentY = vh * 0.43 - this.wcCanvasH / 2;
             this.wcCurrentScale = 1;
             this._wcLastTransform = '';   /* 重布局后强制下一帧重写 transform */
             this.scrollEl.style.transform = `translate(${this.wcCurrentX}px,${this.wcCurrentY}px) scale(1)`;
@@ -987,41 +1248,38 @@ function resolveFontFamilyInner(fontKey) {
             /* ★ 缩放/坐标缓存：仅在焦点元素或布局版本变化时重算。
                getBoundingClientRect 会强制同步布局，若每帧调用会严重拖慢动画，故命中缓存时跳过 */
             const ale = this.lineElements[this.activeLineIndex];
-            const rf = parseFloat(ale?.dataset.wcFontSize || '2.5');
-            const tfr = this.getWcTargetFontRem();
-            /* ★ 与主播放器一致：真实放大焦点行字号（只放大不缩小），摄像机缩放固定 1，
-               而非靠摄像机变焦放大整个画布（文字以原生字号渲染、边缘锐利） */
             if (this._wcBumpedIdx !== this.activeLineIndex) {
-                if (this._wcBumpedIdx != null && this.lineElements[this._wcBumpedIdx]) {
-                    const prev = this.lineElements[this._wcBumpedIdx];
-                    prev.style.fontSize = (prev.dataset.wcFontSize || '2.5') * 16 + 'px';
-                    prev.style.zIndex = '';
-                }
                 this._wcBumpedIdx = this.activeLineIndex;
-                if (tfr > rf) ale.style.fontSize = (tfr * 16) + 'px';
-                ale.style.zIndex = '5';
-                this._wcCamCache = null;   /* 字号已变 → 强制重新测量焦点坐标 */
+                for (let i = 0; i < this.lineElements.length; i++) {
+                    const el = this.lineElements[i];
+                    const dist = Math.abs(i - this.activeLineIndex);
+                    if (dist === 1) el.setAttribute('data-wc-depth', '1');
+                    else if (dist <= 3 && dist > 1) el.setAttribute('data-wc-depth', '2');
+                    else el.removeAttribute('data-wc-depth');
+                }
+                this._wcCamCache = null;
             }
             if (!this._wcCamCache || this._wcCamCache.el !== fe || this._wcCamCache.ver !== this._wcLayoutVer) {
-                const ts = 1;   /* 摄像机不承担放大，缩放恒为 1 */
-
-                /* ★ 修正：测量时 DOM 处于"当前缩放 S"下，视口坐标差 = S × 未缩放画布坐标，
-                   必须除以测量时的实际缩放 S 才得到未缩放坐标。
-                   此前误除目标缩放 ts，导致跟焦目标系统性偏移（焦点行字号与前一行差异越大偏移越大），
-                   相机向错误位置飞行，表现为预览动画"莫名卡顿/乱跳" */
+                const factor = Number(ale.style.getPropertyValue('--wc-print-scale')) || 1;
+                const size = parseFloat(ale.style.fontSize) * factor;
+                const box = { w: ale.offsetWidth * factor, h: ale.offsetHeight * factor };
+                const ts = cloudLens(vw, vh, box, size);
                 const s0 = this.wcCurrentScale || 1;
-                const wr = fe.getBoundingClientRect(), cr = this.scrollEl.getBoundingClientRect();
-                const wx = (wr.left + wr.width / 2 - cr.left) / s0;
-                const wy = (wr.top + wr.height / 2 - cr.top) / s0;
+                const wr = fe.getBoundingClientRect();
+                const lr = ale.getBoundingClientRect();
+                const cr = this.scrollEl.getBoundingClientRect();
+                const wordCx = (wr.left + wr.width / 2 - cr.left) / s0;
+                const lineCx = (lr.left + lr.width / 2 - cr.left) / s0;
+                const lineCy = (lr.top + lr.height / 2 - cr.top) / s0;
+                const wx = frameCloudAxis(lineCx + (wordCx - lineCx) * .36,
+                    this.wcCanvasW / 2, this._wcField.width, vw / ts, lineCx, box.w, false);
+                const wy = frameCloudAxis(lineCy, this.wcCanvasH / 2, this._wcField.height, vh / ts, lineCy, box.h, true);
                 this._wcCamCache = { el: fe, ver: this._wcLayoutVer, wx, wy, ts };
             }
             const { wx, wy, ts } = this._wcCamCache;
-            /* ★ 与主播放器一致：用"时间驱动 + easeOutQuart"的非线性补间替代固定比例 Lerp。
-               时长由阻尼系数 wcLerpFactor 决定（wcLerpToDuration 换算），且时长有界 →
-               补间在有限时间精确收敛停稳，不会像旧 Lerp 那样无限逐帧逼近 + 持续重栅格化。
-               旧版此处写死 dur: 0.42 且从不使用 lerpFactor，导致滑块完全无效。 */
             const targetX = vw / 2 - wx * ts;
-            const targetY = vh / 2 - wy * ts;
+            /* 视觉重心上移至 43%，为底部毛玻璃译文胶囊留出呼吸空间 */
+            const targetY = vh * 0.43 - wy * ts;
             if (this._wcFocusSeq === undefined) this._wcFocusSeq = 0;
             if (this._wcFocusEl !== fe) { this._wcFocusEl = fe; this._wcFocusSeq++; }
             const sig = `${this._wcLayoutVer}:${this._wcFocusSeq}:${ts.toFixed(3)}`;
@@ -1121,16 +1379,18 @@ function resolveFontFamilyInner(fontKey) {
             const al = this.playerEl.querySelector('.preview-line.active')
                 || (this.activeLineIndex >= 0 && this.lineElements ? this.lineElements[this.activeLineIndex] : null);
             if (!al) return;
-            const le = al.querySelector('.lrc-original');
+            const le = al.querySelector('.lrc-original, .preview-lrc-original');
             if (!le) return;
             if (c.clientWidth < 50 || c.clientHeight < 60) {
                 le.style.maxHeight = '';
                 this._flyinNeedsScale = true;
                 return;
             }
-            const tr = 20, br = fa ? fa.offsetHeight + 20 : 60;
-            const mh = c.clientHeight - tr - br - (this.controlsBar ? this.controlsBar.offsetHeight : 40);
-            const mw = Math.max(80, c.clientWidth * 0.92);
+            const composed = composeFlyinLineDOM(al, this.activeLineIndex >= 0 ? this.activeLineIndex : 0);
+            const rowCount = composed ? composed.rowCount : 1;
+            const tr = 24, br = fa ? fa.offsetHeight + 28 : 68;
+            const mh = c.clientHeight - tr - br - (this.controlsBar ? this.controlsBar.offsetHeight : 44);
+            const mw = Math.max(80, c.clientWidth * 0.80);
             if (mh < 40) {
                 le.style.maxHeight = '';
                 this._flyinNeedsScale = true;
@@ -1138,18 +1398,25 @@ function resolveFontFamilyInner(fontKey) {
             }
             this._flyinNeedsScale = false;
             const v = this.modeVars.flyin;
-            /* 1.0x 基准放大到旧版(24px)的 >=5 倍并按容器宽高自适应收缩，避免小窗裁切 */
-            const baseFontPx = Math.max(120, Math.round(c.clientWidth * 0.24));
-            const bs = (parseFloat(v.fontSize) || 1.0) * baseFontPx;
-            le.style.fontSize = bs + 'px';
+            const rowDamp = rowCount >= 4 ? 0.74 : (rowCount === 3 ? 0.84 : (rowCount === 2 ? 0.90 : 1.0));
+            const baseFontPx = Math.max(30, Math.min(58, Math.round(c.clientWidth * 0.085 * rowDamp)));
+            let curSize = Math.max(16, Math.round((parseFloat(v.fontSize) || 1.0) * baseFontPx));
+            const flyinRows = Array.from(le.querySelectorAll('.flyin-row'));
             le.style.maxHeight = 'none';
-            const nh = le.scrollHeight;
-            const nw = le.scrollWidth;
-            if (nh > mh || nw > mw) {
-                const s = Math.min(nh > mh ? mh / nh : 1, nw > mw ? mw / nw : 1);
-                le.style.fontSize = Math.max(24, Math.floor(bs * s)) + 'px';
-                if (nh * s > mh) le.style.maxHeight = mh + 'px';
+            for (let pass = 0; pass < 3; pass++) {
+                le.style.fontSize = curSize + 'px';
+                const nh = le.scrollHeight;
+                const nw = flyinRows.length > 0
+                    ? Math.max(...flyinRows.map((r) => r.scrollWidth)) + 40
+                    : le.scrollWidth;
+                if (nh <= mh && nw <= mw) break;
+                const s = Math.min(nh > mh ? Math.sqrt(mh / nh) * 0.93 : 1, nw > mw ? (mw / nw) * 0.93 : 1);
+                const next = Math.max(16, Math.floor(curSize * s));
+                if (next >= curSize) break;
+                curSize = next;
             }
+            le.style.fontSize = curSize + 'px';
+            le.style.maxHeight = mh + 'px';
         }
 
         start() {
@@ -1215,6 +1482,7 @@ function resolveFontFamilyInner(fontKey) {
                 this.update(t);
                 this.updateControls(t);
             }
+            if (this._isWaveScrollMode()) this._stepWave(now);
             this.rafId = requestAnimationFrame(() => this.loop());
         }
 
@@ -1231,19 +1499,50 @@ function resolveFontFamilyInner(fontKey) {
                 const oi = this.activeLineIndex;
                 this.activeLineIndex = ni;
                 if (oi >= 0 && this.lineElements[oi]) {
-                    this.lineElements[oi].classList.remove('active');
-                    const ow = this.wordElementsByLine[oi] || [], oh = this.wordHighlightElementsByLine[oi] || [];
-                    for (let i = 0; i < ow.length; i++) {
-                        if (ow[i] && ow[i].classList.contains('active')) ow[i].classList.remove('active');
-                        /* ★ P1 性能：高亮归零改为重置裁切前沿（恒定盒，无重排） */
-                        if (oh[i]) {
-                            if (oh[i].classList.contains('rtl-highlight')) oh[i].style.clipPath = 'inset(-0.4em 0 -0.4em 100%)';
-                            else oh[i].style.setProperty('--reveal', '0%');
-                            oh[i].dataset.lw = '';
+                    const leavingEl = this.lineElements[oi];
+                    if (this.currentMode === 'flyin') {
+                        leavingEl.classList.remove('active');
+                        leavingEl.classList.add('line-leaving');
+                        const prevTimer = leavingEl._flyinLeaveTimer;
+                        if (prevTimer) clearTimeout(prevTimer);
+                        const leaveIdx = oi;
+                        leavingEl._flyinLeaveTimer = setTimeout(() => {
+                            leavingEl._flyinLeaveTimer = 0;
+                            leavingEl.classList.remove('line-leaving');
+                            if (leaveIdx !== this.activeLineIndex) {
+                                const ow = this.wordElementsByLine[leaveIdx] || [], oh = this.wordHighlightElementsByLine[leaveIdx] || [];
+                                for (let i = 0; i < ow.length; i++) {
+                                    if (ow[i]) ow[i].classList.remove('active', 'word-done');
+                                    if (oh[i]) {
+                                        if (oh[i].classList.contains('rtl-highlight')) oh[i].style.clipPath = 'inset(-0.7em 0 -0.5em 100%)';
+                                        else oh[i].style.setProperty('--reveal', '0%');
+                                        oh[i].classList.remove('done');
+                                        oh[i].dataset.lw = '';
+                                    }
+                                }
+                            }
+                        }, 460);
+                    } else {
+                        leavingEl.classList.remove('active', 'line-leaving');
+                        const ow = this.wordElementsByLine[oi] || [], oh = this.wordHighlightElementsByLine[oi] || [];
+                        for (let i = 0; i < ow.length; i++) {
+                            if (ow[i]) ow[i].classList.remove('active', 'word-done');
+                            /* ★ P1 性能：高亮归零改为重置裁切前沿（恒定盒，无重排） */
+                            if (oh[i]) {
+                                if (oh[i].classList.contains('rtl-highlight')) oh[i].style.clipPath = 'inset(-0.4em 0 -0.4em 100%)';
+                                else oh[i].style.setProperty('--reveal', '0%');
+                                oh[i].classList.remove('done');
+                                oh[i].dataset.lw = '';
+                            }
                         }
                     }
                 }
                 const activeLineEl = this.lineElements[this.activeLineIndex];
+                if (activeLineEl && activeLineEl._flyinLeaveTimer) {
+                    clearTimeout(activeLineEl._flyinLeaveTimer);
+                    activeLineEl._flyinLeaveTimer = 0;
+                    activeLineEl.classList.remove('line-leaving');
+                }
                 /* ★ 飞入模式首屏/切模式落地修复：若先加 line.active 再在 flyinAutoScaleFont() 里读
                    scrollHeight 触发强制布局、之后才加 word.active，会让已唱过的字全被锁进 0→1 的
                    CSSTransition（主线程忙碌时甚至停在 opacity:0，直到下一句切换才显字）。
@@ -1278,6 +1577,9 @@ function resolveFontFamilyInner(fontKey) {
                     }
                 } else if (this.currentMode === 'wordcloud') {
                     this.updateFlyinTranslation(this.activeLineIndex, oi < 0);
+                } else if (this._isWaveScrollMode()) {
+                    const bigJump = oi < 0 || Math.abs(this.activeLineIndex - oi) > 2;
+                    this._setWaveActive(this.activeLineIndex, oi, bigJump);
                 } else {
                     if (this.lineElements[this.activeLineIndex]) {
                         const ae = this.lineElements[this.activeLineIndex];
@@ -1312,12 +1614,16 @@ function resolveFontFamilyInner(fontKey) {
                     /* ★ 上下 -0.4em 外扩（2026-09-20 裁剪彻底修复，见 base.css .word-highlight） */
                     hl.style.clipPath = `inset(-0.4em 0 -0.4em ${100 - pct}%)`;
                 } else {
-                    /* ★ 2026-09-27 与主画面同步（57 同一机制）：done 不切 mask，
-                       pct>=100 写 120% 让前沿出界，避免每词唱完整层重栅格 */
-                    hl.style.setProperty('--reveal', (pct >= 100 ? 120 : pct) + '%');
+                    /* 唱完推至 500%，确保 0.9em 羽化前沿彻底出界不留暗带 */
+                    hl.style.setProperty('--reveal', (pct >= 100 ? 500 : pct) + '%');
                 }
-                if (pct >= 100) hl.classList.add('done');
-                else hl.classList.remove('done');
+                if (pct >= 100) {
+                    hl.classList.add('done');
+                    we.classList.add('word-done');
+                } else {
+                    hl.classList.remove('done');
+                    we.classList.remove('word-done');
+                }
             }
             
             /* 词云模式相机推进 */
@@ -1443,7 +1749,7 @@ function resolveFontFamilyInner(fontKey) {
         _syncPreviewRootVisibility() {
             const root = this.container;
             if (!root) return;
-            const ov = root.closest ? root.closest('.settings-overlay') : null;
+            const ov = root.closest ? root.closest('#ariaStudioOverlay, .settings-overlay') : null;
             const shown = !ov || ov.classList.contains('visible');
             this._previewRootHidden = !shown;
             const want = shown ? '' : 'none';
@@ -1463,6 +1769,7 @@ function resolveFontFamilyInner(fontKey) {
             this._clearReRenderTimers();
             this._clearFlyinTimers();
             if (this.rafId) { cancelAnimationFrame(this.rafId); this.rafId = null; }
+            if (this._waveSettleRaf) { cancelAnimationFrame(this._waveSettleRaf); this._waveSettleRaf = null; }
             try { this.updatePlayIcon(); } catch (e) { logCatch('previewEngine', e); }
             this._hideAllPvPreviewContainers();
             /* ★ 2026-10-03：藏起来还不够——必须把这批引擎连 WebGL 上下文一起释放，
@@ -1487,7 +1794,7 @@ function resolveFontFamilyInner(fontKey) {
                （浮层没打开时它还是会保持 none，见 _syncPreviewRootVisibility。） */
             this._syncPreviewRootVisibility();
             this._wcLastTransform = '';   /* 切模式后 scrollEl 的 transform 可能被其他模式改写，强制相机重写 */
-            this.playerEl.classList.remove('view-cover', 'view-lyrics', 'view-flyin', 'view-wordcloud', 'view-pv', 'view-tempera', 'view-tunnel', 'view-dimension', 'view-letterpress', 'view-neon', 'view-jizura', 'view-prism', 'view-astrolabe', 'view-vitrail', 'view-focalcut', 'view-sumi', 'view-automaton', 'view-hakoniwa');
+            this.playerEl.classList.remove('view-cover', 'view-lyrics', 'view-flyin', 'view-wordcloud', 'view-pv', 'view-tempera', 'view-tunnel', 'view-dimension', 'view-letterpress', 'view-neon', 'view-jizura', 'view-prism', 'view-astrolabe', 'view-vitrail', 'view-focalcut', 'view-sumi', 'view-automaton', 'view-hakoniwa', 'view-voxelium', 'view-weave', 'view-echomap', 'view-mist', 'view-shadowplay', 'view-linebreak');
 
             const ca = this.playerEl.querySelector('.preview-cover-area');
             if (ca) ca.style.display = (mode === 'cover') ? '' : 'none';
@@ -1720,13 +2027,25 @@ function resolveFontFamilyInner(fontKey) {
             }
 
             /* ★ 确保播放器控件栏始终处于 DOM 最顶层，防止被全屏/3D视觉舞台遮挡 */
-            if (this.controlsBar && this.playerEl) {
+            if (this.controlsBar && this.playerEl && this.playerEl.lastElementChild !== this.controlsBar) {
                 this.playerEl.appendChild(this.controlsBar);
             }
 
-            this.render();
+            /* ★ 性能关键：全屏自绘视觉模式（pv/tempera/tunnel/16 视觉器）不展示 DOM 歌词，
+               跳过重建数百个歌词 span；DOM 歌词模式仅在首次或切入/切离 flyin/wordcloud 时重渲 */
+            const domKind = mode === 'flyin' ? 'flyin' : mode === 'wordcloud' ? 'wordcloud' : 'normal';
+            const needDomRender = !visualizerLike && (
+                !this.lineElements || this.lineElements.length === 0 || this._renderedDomKind !== domKind
+            );
+            if (needDomRender) {
+                this.render();
+                this._renderedDomKind = domKind;
+            }
             /* ★ 先应用 CSS 变量（含 --preview-font-family/--preview-font-size），再测距/激活，避免先按默认字体算完又跳变 */
             this.applyAllVars();
+            if (visualizerLike) {
+                return;
+            }
             if (mode === 'flyin') {
                 this.scrollEl.style.transform = 'none';
                 /* ★ 保持 activeLineIndex = -1 让 update(curT) 同步走通 ni !== activeLineIndex：
@@ -1997,17 +2316,29 @@ function resolveFontFamilyInner(fontKey) {
             this.applyBlurCSS();
         }
 
-        /* ★ 动态模糊CSS — 根据 blurLevel 生成逐级模糊样式 */
+        /* ★ 动态模糊CSS — 单调递增景深阶梯，已唱行仅比对称距离退后一档且绝不倒挂 */
         applyBlurCSS() {
             const v = this.modeVars[this.currentMode] || this.modeVars.cover;
-            const level = v.blurLevel != null ? v.blurLevel : 5;
-            const blurSteps = [0, 1.5, 3, 4.5, 6, 7.5, 9, 10.5, 12];
-            const opacitySteps = [1, 0.55, 0.45, 0.38, 0.32, 0.28, 0.24, 0.22, 0.20];
+            const lvl = Math.max(0, Math.min(8, Number.isFinite(Number(v.blurLevel)) ? parseInt(v.blurLevel, 10) : 5));
+            const blurSteps = [0, 1.4, 2.6, 3.8, 4.8, 5.6, 6.2, 6.6, 7.0];
+            const opacitySteps = [1, 0.52, 0.40, 0.30, 0.22, 0.17, 0.14, 0.12, 0.10];
+            const pastBlurSteps = [0, 2.6, 3.8, 4.8, 5.6];
+            const pastOpacitySteps = [1, 0.40, 0.30, 0.22, 0.17];
             let css = '';
             for (let d = 0; d <= 8; d++) {
-                const bl = (d <= level) ? blurSteps[d] : blurSteps[Math.min(level, 8)];
-                const op = (d <= level) ? opacitySteps[d] : opacitySteps[Math.min(level, 8)];
-                css += `.preview-line.blur-d${d} { opacity: ${op}; filter: blur(${bl}px); }\n`;
+                const effD = d >= 5 ? Math.min(lvl, 5) : Math.min(d, lvl);
+                const bl = blurSteps[Math.max(0, Math.min(effD, 8))];
+                const op = (d <= lvl) ? opacitySteps[d] : opacitySteps[Math.min(lvl, 8)];
+                const fDecl = bl > 0 ? `blur(${bl}px)` : 'none';
+                css += d === 0
+                    ? `.preview-line.blur-d0 { opacity: ${op}; filter: none; }\n`
+                    : `.preview-line.blur-d${d}:not(:hover) { opacity: ${op}; filter: ${fDecl}; }\n`;
+            }
+            for (let d = 1; d <= 4; d++) {
+                const eff = Math.min(d, lvl);
+                const bl = lvl === 0 ? 'none' : `blur(${pastBlurSteps[eff]}px)`;
+                const op = lvl === 0 ? 0.55 : pastOpacitySteps[eff];
+                css += `.preview-player:is(.view-cover, .view-lyrics) .preview-line.blur-past:not(:hover).blur-d${d} { opacity: ${op}; filter: ${bl}; }\n`;
             }
             /* 活动行始终无模糊 */
             css += `.preview-line.active { opacity: 1 !important; filter: none !important; }\n`;
@@ -2034,8 +2365,16 @@ function resolveFontFamilyInner(fontKey) {
                 if (this.onSettingChange) this.onSettingChange(name, value, this.currentMode);
                 return;
             }
+            /* 默认/歌词模式滚动物理 4 滑块：实时重排预览弹簧并触发轻量保存 */
+            if (this._isWaveScrollMode() && (name === 'lyricLineGap' || name === 'lyricStaggerMs' || name === 'lyricSpringSpeed' || name === 'lyricFocusPos')) {
+                this._waveDirty = true;
+                this._updateWaveTargets();
+                if (!this.isPlaying) this._ensureWaveSettleLoop();
+                if (this.onSettingChange) this.onSettingChange(name, value, this.currentMode);
+                return;
+            }
             /* ★ 性能优化：仅更新值显示和 CSS 变量，不做重渲染（高频滑块） */
-            const highFreqKeys = ['blurLevel', 'bgBlur', 'bgBrightness', 'swayAmp', 'swayDuration', 'emotionGlow', 'flyinGlow', 'flyinTranslateY', 'flyinScale', 'flyinTransSize', 'flyinTransBottom', 'wcDensity', 'wcDimBlur', 'wcDimOpacity', 'fontSize', 'wcFontMin', 'wcFontMax'];
+            const highFreqKeys = ['blurLevel', 'lyricLineGap', 'lyricStaggerMs', 'lyricSpringSpeed', 'lyricFocusPos', 'bgBlur', 'bgBrightness', 'swayAmp', 'swayDuration', 'emotionGlow', 'flyinGlow', 'flyinTranslateY', 'flyinScale', 'flyinTransSize', 'flyinTransBottom', 'wcDensity', 'wcDimBlur', 'wcDimOpacity', 'fontSize', 'wcFontMin', 'wcFontMax'];
             if (highFreqKeys.includes(name)) {
                 /* ★ 词云字体/密度滑块：拖动时仅更新值 + 防抖重布局，跳过每次 applyModeVars
                    重建 emotion 样式与大量 CSS 变量导致的卡顿（200ms 后一次性重排并同步样式） */
@@ -2050,6 +2389,9 @@ function resolveFontFamilyInner(fontKey) {
                     return;
                 }
                 this.applyModeVars();
+                if (this.visManager && this.visManager.has(this.currentMode)) {
+                    this.visManager.applySettings(this.modeVars[this.currentMode] || {});
+                }
                 if (name === 'blurLevel') this.applyBlurCSS();
                 if ((name === 'fontSize') && this.currentMode === 'flyin') this.flyinAutoScaleFont();
                 if (this.onSettingChange) this.onSettingChange(name, value, this.currentMode);
@@ -2144,6 +2486,7 @@ function resolveFontFamilyInner(fontKey) {
             this._clearReRenderTimers();
             this._clearFlyinTimers();
             if (this.rafId) cancelAnimationFrame(this.rafId);
+            if (this._waveSettleRaf) { cancelAnimationFrame(this._waveSettleRaf); this._waveSettleRaf = null; }
             if (this._resizeObserver) { try { this._resizeObserver.disconnect(); } catch (e) { logCatch('previewEngine', e); } }
             if (this.container) this.container.innerHTML = '';
         }

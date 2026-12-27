@@ -8,8 +8,8 @@ if not exist "%VCVARS%" (
     echo Install VS 2022+ with the "Desktop development with C++" workload.
     exit /b 1
 )
-call "%VCVARS%"
+call "%VCVARS%" || exit /b 1
 set "PATH=%USERPROFILE%\.cargo\bin;%PATH%"
-cd /d "%~dp0"
+cd /d "%~dp0" || exit /b 1
 cargo build
-echo CARGO_EXIT=%ERRORLEVEL%
+exit /b %ERRORLEVEL%

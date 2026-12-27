@@ -53,7 +53,7 @@ export function scan(override = {}) {
     }
 
     const rs = override.libRs ?? readFileSync(path.join(ROOT, LIB_RS), 'utf8');
-    for (const m of rs.matchAll(/(?:tauri::)?Url::parse\(\s*"([^"]+)"\s*\)/g)) {
+    for (const m of rs.matchAll(/(?:tauri::)?Url::parse\(\s*(?:&\s*format!\(\s*)?"([^"]+)"/g)) {
         if (LOOPBACK_RE.test(m[1])) {
             violations.push(`${LIB_RS} Url::parse("${m[1]}") 用了 127.0.0.1`);
         }

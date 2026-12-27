@@ -19,6 +19,9 @@
  *   8. createConvexMirrorPostAsset()    — 独立橙杆山道拐角凸面反光镜 + 底部小辅牌
  * ============================================================ */
 import { THREE } from '../threeRef.js';
+import { pressedBox } from '../props/nightstopSubwayCraft.js';
+import { mountRainGlaze } from '../props/nightstopRain.js';
+import { buildShelterKeepsakes, foldedUmbrellaGeometry } from '../props/miniatureDetails.js';
 import {
     createAsphaltTextures,
     createStoneWallTextures,
@@ -57,7 +60,6 @@ import {
     buildContactShadow,
 } from '../textures/materialLibrary.js';
 import { buildRecessedWindow, buildACUnit } from '../props/streetProps.js';
-import { buildPampasGrassClump } from '../props/foliageProps.js';
 
 export function mountainRoadCenterX(z) {
     return 2.05 + Math.sin(z * 0.24) * 0.72;
@@ -181,6 +183,9 @@ function createCorrugatedRoofSheetGeometry(widthX, lengthZ, waves = 22, ampY = 0
 function createKawaraTileSlopeGeometry(slopeX, lengthZ, colsZ = 22, rowsX = 10, waveAmp = 0.024, stepAmp = 0.015, thick = 0.068) {
     const segsZ = colsZ * 4;
     const segsX = rowsX * 2;
+    // Sample the lip itself rather than the midpoint: the last 9% is the
+    // overlapped return of each course, while the broad face sheds water.
+    const rowU = ix => (Math.floor(ix / 2) + (ix % 2) * 0.91) / rowsX;
     const positions = [];
     const uvs = [];
     const indices = [];
@@ -188,21 +193,21 @@ function createKawaraTileSlopeGeometry(slopeX, lengthZ, colsZ = 22, rowsX = 10, 
     const topY = (u, v) => {
         const wave = Math.pow(0.5 + 0.5 * Math.cos(v * colsZ * Math.PI * 2), 1.35) * (waveAmp * 2) - waveAmp * 0.4;
         const coursePos = u * rowsX;
-        const frac = coursePos - Math.floor(coursePos - 1e-6);
-        const step = (frac < 0.88 ? (frac / 0.88) : (1 - (frac - 0.88) / 0.12)) * stepAmp;
+        const step = (coursePos % 1 > 0.5 ? 1 : 0) * stepAmp;
         return thick * 0.5 + wave + step;
     };
 
     // 1) 顶面 3D 瓦片网格
     const topBase = 0;
     for (let ix = 0; ix <= segsX; ix++) {
-        const u = ix / segsX;
+        const u = rowU(ix);
         const x = -slopeX * 0.5 + slopeX * u;
         for (let iz = 0; iz <= segsZ; iz++) {
             const v = iz / segsZ;
             const z = -lengthZ * 0.5 + lengthZ * v;
             positions.push(x, topY(u, v), z);
-            uvs.push(v * 3.0, u * 2.4);
+            // The atlas has twelve rolled tiles across and fourteen rows.
+            uvs.push((v * colsZ + 0.5) / 12, 1 - u * rowsX / 14);
         }
     }
     const stride = segsZ + 1;
@@ -240,7 +245,7 @@ function createKawaraTileSlopeGeometry(slopeX, lengthZ, colsZ = 22, rowsX = 10, 
             if (iz < segsZ) {
                 const r0 = base + iz * 2;
                 const r1 = r0 + 2;
-                if (endX === 1) indices.push(r0, r0 + 1, r1, r1, r0 + 1, r1 + 1);
+                if (endX === 0) indices.push(r0, r0 + 1, r1, r1, r0 + 1, r1 + 1);
                 else indices.push(r0, r1, r0 + 1, r1, r1 + 1, r0 + 1);
             }
         }
@@ -251,14 +256,14 @@ function createKawaraTileSlopeGeometry(slopeX, lengthZ, colsZ = 22, rowsX = 10, 
         const v = endZ;
         const base = positions.length / 3;
         for (let ix = 0; ix <= segsX; ix++) {
-            const u = ix / segsX;
+            const u = rowU(ix);
             const x = -slopeX * 0.5 + slopeX * u;
             positions.push(x, topY(u, v), z, x, by, z);
             uvs.push(u * 2.4, 1, u * 2.4, 0);
             if (ix < segsX) {
                 const r0 = base + ix * 2;
                 const r1 = r0 + 2;
-                if (endZ === 0) indices.push(r0, r0 + 1, r1, r1, r0 + 1, r1 + 1);
+                if (endZ === 1) indices.push(r0, r0 + 1, r1, r1, r0 + 1, r1 + 1);
                 else indices.push(r0, r1, r0 + 1, r1, r1 + 1, r0 + 1);
             }
         }
@@ -277,90 +282,90 @@ function createKawaraTileSlopeGeometry(slopeX, lengthZ, colsZ = 22, rowsX = 10, 
  * z=0 严密贴靠 2F 主屋背墙，z=-depthZ 为后檐坡，±widthX/2 为左右坡，
  * 自动形成 45° 斜脊交线与 3D 瓦垅凹凸，且底部全封闭零空缝！
  */
-function createHippedKawaraRoofGeometry(widthX, depthZ, peakH, ridgeLenZ, segsX = 48, segsZ = 48) {
+function createHippedKawaraRoofGeometry(widthX, depthZ, peakH, ridgeLenZ) {
     const halfW = widthX * 0.5;
-    const hipLen = Math.max(0.4, depthZ - ridgeLenZ);
+    const hipLen = depthZ - ridgeLenZ;
     const positions = [];
     const uvs = [];
     const indices = [];
-
-    const heightAt = (x, z) => {
-        const hx = Math.abs(x) / halfW;
-        const hz = z < -ridgeLenZ ? (-ridgeLenZ - z) / hipLen : 0;
-        const t = Math.min(1, Math.max(hx, hz));
-        const baseH = peakH * (1 - t);
-        // 沿坡面法向叠加真实和瓦凹凸瓦垅（在斜脊附近平滑过渡避免棱刺）
-        const blend = Math.min(1, Math.abs(hx - hz) * 14);
-        const wave = hx >= hz
-            ? Math.pow(0.5 + 0.5 * Math.cos(z * 32.0), 1.35) * 0.032
-            : Math.pow(0.5 + 0.5 * Math.cos(x * 32.0), 1.35) * 0.032;
-        const course = (t * 8) % 1;
-        const step = (course < 0.85 ? course / 0.85 : (1 - course) / 0.15) * 0.012;
-        return baseH + (wave + step) * blend * (t < 0.98 ? 1 : 0.35);
+    const bottom = -0.09;
+    const vertex = (x, y, z, u, v) => {
+        uvs.push(u, v);
+        return positions.push(x, y, z) / 3 - 1;
     };
-
-    // 1) 顶面三坡寄栋瓦面
-    for (let ix = 0; ix <= segsX; ix++) {
-        const u = ix / segsX;
-        const x = -halfW + widthX * u;
-        for (let iz = 0; iz <= segsZ; iz++) {
-            const v = iz / segsZ;
-            const z = -depthZ * v;
-            positions.push(x, heightAt(x, z), z);
-            uvs.push(u * 2.8, v * 2.8);
-        }
-    }
-    const stride = segsZ + 1;
-    for (let ix = 0; ix < segsX; ix++) {
-        for (let iz = 0; iz < segsZ; iz++) {
-            const a = ix * stride + iz;
-            const b = a + stride;
-            const c = a + 1;
-            const d = b + 1;
-            indices.push(a, b, c, b, d, c);
-        }
-    }
-
-    // 2) 底部全封闭厚实檐板 + 垂直檐口厚裙边（彻底杜绝任何仰视/平视透空缝隙！）
-    const botY = -0.09;
-    const botBase = positions.length / 3;
-    positions.push(-halfW, botY, 0, halfW, botY, 0, -halfW, botY, -depthZ, halfW, botY, -depthZ);
-    uvs.push(0, 0, 1, 0, 0, 1, 1, 1);
-    indices.push(botBase, botBase + 2, botBase + 1, botBase + 1, botBase + 2, botBase + 3);
-
-    const addEdgeSkirt = (pts, flip) => {
-        const base = positions.length / 3;
-        for (let i = 0; i < pts.length; i++) {
-            const [px, pz] = pts[i];
-            positions.push(px, heightAt(px, pz), pz, px, botY, pz);
-            uvs.push(i / pts.length, 1, i / pts.length, 0);
-            if (i < pts.length - 1) {
-                const r0 = base + i * 2;
-                const r1 = r0 + 2;
-                if (flip) indices.push(r0, r1, r0 + 1, r1, r1 + 1, r0 + 1);
-                else indices.push(r0, r0 + 1, r1, r1, r0 + 1, r1 + 1);
+    const panel = (a, b, c, d) => indices.push(a, b, c, b, d, c);
+    // Each pitch is unwrapped along the eaves. Clip each physical roll at its
+    // hip instead of stretching a rectangular grid and projecting through it.
+    // Keep a common height on both sides of a hip so no light gets through.
+    const slope = (axis, courses, rolls) => {
+        const rear = axis === 0;
+        const span = rear ? widthX : depthZ;
+        const rows = courses * 2;
+        let last;
+        const start = rear ? -1 : vertex(0, bottom, 0, 0, 0);
+        for (let i = 0; i <= rows; i++) {
+            const t = (Math.floor(i / 2) + (i % 2) * 0.91) / courses;
+            const len = rear ? t * halfW : ridgeLenZ + t * hipLen;
+            const left = rear ? halfW - len : 0;
+            const right = rear ? halfW + len : len;
+            const row = [];
+            const add = along => {
+                const roll = rolls * along / span;
+                const amp = Math.min(1, (right - along) * 12, rear ? (along - left) * 12 : 1);
+                const wave = Math.pow(0.5 + Math.cos(roll * 2 * Math.PI) * 0.5, 1.35);
+                const y = peakH * (1 - t) + (wave * 0.044 + (i % 2) * 0.024) * amp;
+                const x = rear ? along - halfW : axis * halfW * t;
+                const z = rear ? -ridgeLenZ - hipLen * t : -along;
+                const idx = vertex(x, y, z, (roll + 0.5) / 12, 1 - t * courses / 14);
+                row.push({ along, idx });
+            };
+            add(left);
+            for (let j = 1; j < 4 * rolls; j++) {
+                const a = j * span / (4 * rolls);
+                if (a > left + 0.0001 && a < right - 0.0001) add(a);
             }
+            if (right > left) add(right);
+            if (last) {
+                // Zip unequal rows in roll order; the rear starts with a
+                // single apex vertex rather than a strip of zero-area faces.
+                let a = 0, b = 0;
+                while (a < last.length - 1 || b < row.length - 1) {
+                    const i0 = last[a].idx, i1 = row[b].idx;
+                    const up = b === row.length - 1 ||
+                        (a < last.length - 1 && last[a + 1].along < row[b + 1].along);
+                    const next = up ? last[++a].idx : row[++b].idx;
+                    if (axis > 0) indices.push(i0, i1, next);
+                    else indices.push(i0, next, i1);
+                }
+                if (!rear) {
+                    if (axis > 0) indices.push(last[0].idx, start, row[0].idx);
+                    else indices.push(last[0].idx, row[0].idx, start);
+                    if (i === rows) {
+                        const end = vertex(axis * halfW, bottom, 0, 1, 0);
+                        if (axis > 0) indices.push(row[0].idx, start, end);
+                        else indices.push(row[0].idx, end, start);
+                    }
+                }
+            }
+            last = row;
+        }
+        let prev;
+        for (const { idx, along } of last) {
+            const [x, y, z] = positions.slice(3 * idx, 3 * idx + 3);
+            const top = vertex(x, y, z, along / span, 1);
+            const low = vertex(x, bottom, z, along / span, 0);
+            if (prev) {
+                if (axis > 0) panel(prev.top, prev.low, top, low);
+                else panel(prev.top, top, prev.low, low);
+            }
+            prev = { top, low };
         }
     };
-    const rightPts = [];
-    const leftPts = [];
-    for (let iz = 0; iz <= segsZ; iz++) {
-        const z = -depthZ * (iz / segsZ);
-        rightPts.push([halfW, z]);
-        leftPts.push([-halfW, z]);
-    }
-    const rearPts = [];
-    const frontPts = [];
-    for (let ix = 0; ix <= segsX; ix++) {
-        const x = -halfW + widthX * (ix / segsX);
-        rearPts.push([x, -depthZ]);
-        frontPts.push([x, 0]);
-    }
-    addEdgeSkirt(rightPts, true);
-    addEdgeSkirt(leftPts, false);
-    addEdgeSkirt(rearPts, true);
-    addEdgeSkirt(frontPts, false);
-
+    slope(-1, 8, 18);
+    slope(1, 8, 18);
+    slope(0, 7, 17);
+    panel(vertex(-halfW, bottom, 0, 0, 0), vertex(-halfW, bottom, -depthZ, 0, 1),
+        vertex(halfW, bottom, 0, 1, 0), vertex(halfW, bottom, -depthZ, 1, 1));
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
@@ -462,6 +467,9 @@ export function createCurvedMountainRoadAsset() {
         envMapIntensity: 1.45,
     });
     const mesh = new THREE.Mesh(geo, roadMat);
+    mesh.userData.noMerge = true;
+    g.userData.vanPose = new THREE.Vector4(0, 0, 0, 0);
+    g.userData.rainTime = mountRainGlaze(mesh, g.userData.vanPose);
     mesh.receiveShadow = true;
     mesh.userData.noOutline = true;
     g.add(mesh);
@@ -520,7 +528,7 @@ export function createCurvedMountainRoadAsset() {
     g.add(curbRibbon, gutterRibbon);
 
     const grateMat = new THREE.MeshStandardMaterial({ color: 0x262a30, roughness: 0.52, metalness: 0.56 });
-    const grateGeo = new THREE.BoxGeometry(0.18, 0.018, 0.44);
+    const grateGeo = pressedBox(0.18, 0.018, 0.44, 0.004);
     const grates = new THREE.InstancedMesh(grateGeo, grateMat, 6);
     const dummy = new THREE.Object3D();
     for (let i = 0; i < 6; i++) {
@@ -601,10 +609,10 @@ export function createCurvedMountainRoadAsset() {
 
     // 护栏下小橙锥（复刻 frame_013/014 左下路锥！）
     const coneMat = new THREE.MeshStandardMaterial({ color: 0xc94226, roughness: 0.48 });
-    const cone = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.46, 10), coneMat);
-    cone.position.set(mountainRoadCenterX(3.35) - halfW - 0.34, 0.37, 3.35);
+    const cone = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.11, 0.414, 15), coneMat);
+    cone.position.set(mountainRoadCenterX(3.35) - halfW - 0.34, 0.38, 3.35);
     cone.castShadow = true;
-    const coneBase = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.035, 0.28), new THREE.MeshStandardMaterial({ color: 0x26282e, roughness: 0.85 }));
+    const coneBase = new THREE.Mesh(pressedBox(0.28, 0.035, 0.28, 0.012), new THREE.MeshStandardMaterial({ color: 0x26282e, roughness: 0.85 }));
     coneBase.position.set(mountainRoadCenterX(3.35) - halfW - 0.34, 0.158, 3.35);
     g.add(cone, coneBase);
 
@@ -652,7 +660,9 @@ export function createStoneEmbankmentAsset() {
     const wPos = wallGeo.attributes.position;
     const wUv = wallGeo.attributes.uv;
     for (let i = 0; i < wPos.count; i++) {
-        wUv.setXY(i, (wPos.getZ(i) + 5.73) / 11.46, wPos.getY(i) / 1.34);
+        const cap = Math.abs(wallGeo.attributes.normal.getZ(i)) > 0.95;
+        const u = cap ? (wPos.getX(i) - 4.78) / 11.46 : (wPos.getZ(i) + 5.73) / 11.46;
+        wUv.setXY(i, u, wPos.getY(i) / 1.34);
     }
     wallGeo.computeVertexNormals();
     const stoneWall = new THREE.Mesh(wallGeo, stoneMat);
@@ -660,7 +670,7 @@ export function createStoneEmbankmentAsset() {
     stoneWall.castShadow = true;
 
     // 顶部混凝土笠木压顶条 + 苔藓林地表层
-    const coping = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.10, 11.48), copingMat);
+    const coping = new THREE.Mesh(pressedBox(0.24, 0.10, 11.48, 0.015), copingMat);
     coping.position.set(5.14, 1.39, 0);
     coping.receiveShadow = true;
     coping.castShadow = true;
@@ -772,20 +782,13 @@ export function createStoneEmbankmentAsset() {
     g.add(warnPole, warnBack, warnFace);
 
     // 石垣脚野生摇曳银芒草丛
-    const pampas1 = buildPampasGrassClump(16);
-    pampas1.position.set(4.92, 0.08, 3.90);
-    const pampas2 = buildPampasGrassClump(14);
-    pampas2.position.set(4.86, 0.08, -0.65);
-    const pampas3 = buildPampasGrassClump(12);
-    pampas3.position.set(4.94, 0.08, 1.55);
-    g.add(pampas1, pampas2, pampas3);
-
+    // The sloped verge and clumps share the scene vegetation draw.
     g.userData.assetMeta = { id: 'stone_embankment', category: 'terrain' };
     return g;
 }
 
 /** 3. 「旧道入口」做旧锈蚀浅绿钢架公车候车亭（真 3D 22峰波浪镀锌铁皮顶 + 屋顶红叶 + 雨痕玻璃 + 工业荧光灯罩 + 全套故事道具！） */
-export function createShowaBusShelterAsset() {
+export function createShowaBusShelterAsset(isUltra = false) {
     const g = new THREE.Group();
     g.name = 'asset_showa_bus_shelter';
 
@@ -808,7 +811,7 @@ export function createShowaBusShelterAsset() {
 
     // 湿润积水带落红叶的混凝土站亭地台
     const pad = new THREE.Mesh(
-        new THREE.BoxGeometry(1.80, 0.08, 3.36),
+        pressedBox(1.80, 0.08, 3.36, 0.014),
         new THREE.MeshStandardMaterial({
             map: padTex.map,
             roughnessMap: padTex.roughnessMap,
@@ -960,6 +963,11 @@ export function createShowaBusShelterAsset() {
 
     // 活体联动纤薄做旧顶牌：「山間町営バス · 旧道入口 · のりば →」（高度 0.28m 更利落修长，复刻 frame_013！）
     const fasciaTex = createBusShelterFasciaTexture('旧道入口');
+    // Keep strokes near square at 3.46 m × 0.28 m instead of stretching
+    // a 6.4:1 source over a 12.36:1 panel. Redraw live titles at the same size.
+    fasciaTex.image.width = 1740;
+    drawBusShelterFasciaCanvas(fasciaTex.image, '旧道入口');
+    fasciaTex.anisotropy = 4;
     const fasciaMat = new THREE.MeshStandardMaterial({
         map: fasciaTex,
         emissiveMap: fasciaTex,
@@ -970,8 +978,11 @@ export function createShowaBusShelterAsset() {
     });
     const fascia = new THREE.Mesh(
         new THREE.BoxGeometry(0.056, 0.28, 3.46),
-        [fasciaMat, mossGreenSteel, mossGreenSteel, mossGreenSteel, mossGreenSteel, mossGreenSteel]
+        [fasciaMat, mossGreenSteel]
     );
+    fascia.geometry.clearGroups();
+    fascia.geometry.addGroup(0, 6, 0);
+    fascia.geometry.addGroup(6, 30, 1);
     fascia.position.set(1.06, 2.30, 0);
     fascia.castShadow = true;
     fascia.userData.noMerge = true;
@@ -979,14 +990,14 @@ export function createShowaBusShelterAsset() {
 
     // 真实木纹长椅（4 条独立倒角坐板 + 2 条靠背板 + 锈铁支架脚）
     for (let s = 0; s < 3; s++) {
-        const seatSlat = new THREE.Mesh(new THREE.BoxGeometry(0.125, 0.042, 2.28), woodBenchMat);
+        const seatSlat = new THREE.Mesh(pressedBox(0.125, 0.042, 2.28, 0.008), woodBenchMat);
         seatSlat.position.set(-0.36 + s * 0.142, 0.455, 0);
         seatSlat.castShadow = true;
         seatSlat.receiveShadow = true;
         g.add(seatSlat);
     }
     for (const sy of [0.74, 0.91]) {
-        const backSlat = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.115, 2.28), woodBenchMat);
+        const backSlat = new THREE.Mesh(pressedBox(0.036, 0.115, 2.28, 0.007), woodBenchMat);
         backSlat.position.set(-0.44, sy, 0);
         backSlat.rotation.z = 0.08;
         backSlat.castShadow = true;
@@ -1001,7 +1012,7 @@ export function createShowaBusShelterAsset() {
         cross.position.set(-0.24, 0.42, sz);
         g.add(legF, legB, cross);
     }
-    const benchShadow = buildContactShadow(0.68, 2.38, 0.54);
+    const benchShadow = buildContactShadow(0.92, 2.59, 0.71);
     benchShadow.position.set(-0.22, 0.086, 0);
     g.add(benchShadow);
 
@@ -1023,16 +1034,31 @@ export function createShowaBusShelterAsset() {
     cushion.rotation.y = 0.12;
     cushion.castShadow = true;
     g.add(cushion);
+    if (isUltra) g.add(buildShelterKeepsakes());
 
-    // 清晰可见的斜靠透明白塑料雨伞（ビニール傘 + 弯钩白伞柄，复刻 frame_013 坐凳左端！）
+    // 伞尖落在地台顶面，折膜倚着坐板前沿。沿椅长略倾，让特写看得出支点。
     const umbGroup = new THREE.Group();
-    umbGroup.position.set(-0.24, 0.08, 1.04);
-    umbGroup.rotation.set(-0.20, 0.28, 0.16);
+    umbGroup.position.set(0.079, 0.08, -0.46);
+    umbGroup.rotation.set(0.18, 0.28, 0.16);
+    const tipShadow = buildContactShadow(0.15, 0.12, 0.7);
+    tipShadow.position.copy(umbGroup.position);
+    tipShadow.position.y += 0.002;
+    g.add(tipShadow);
     const umbBody = new THREE.Mesh(
-        new THREE.ConeGeometry(0.050, 0.78, 10),
+        isUltra ? foldedUmbrellaGeometry() : new THREE.CylinderGeometry(0.052, 0.009, 0.74, 10),
         new THREE.MeshPhysicalMaterial({ color: 0xf2f8fc, transparent: true, opacity: 0.66, roughness: 0.14, clearcoat: 0.9 })
     );
-    umbBody.position.y = 0.39;
+    if (isUltra) {
+        umbBody.userData.noOutline = true;
+        const tie = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.034, 0.034, 0.032, 12),
+            new THREE.MeshStandardMaterial({ color: 0x99bfc6, roughness: 0.38 })
+        );
+        tie.position.y = 0.639;
+        umbGroup.add(tie);
+    } else {
+        umbBody.position.y = 0.41;
+    }
     const umbTip = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.90, 6), new THREE.MeshStandardMaterial({ color: 0xc2c8d0, metalness: 0.6 }));
     umbTip.position.y = 0.45;
     const umbHandle = new THREE.Mesh(new THREE.TorusGeometry(0.048, 0.013, 6, 12, Math.PI), new THREE.MeshStandardMaterial({ color: 0xebeae6, roughness: 0.32 }));
@@ -1094,8 +1120,8 @@ export function createShowaBusShelterAsset() {
     fluoTube.userData.noOutline = true;
     fluoTube.userData.noMerge = true;
 
-    const shelterLight = new THREE.PointLight(0xffefc8, 7.6, 8.2, 1.9);
-    shelterLight.position.set(0.24, 2.08, 0);
+    const shelterLight = new THREE.PointLight(0xffefc8, 5.1, 8.2, 1.85);
+    shelterLight.position.set(0.46, 2.143, 0.074);
     g.add(fixtureHood, fluoTube, shelterLight);
 
     g.userData.fasciaTex = fasciaTex;
@@ -1118,7 +1144,7 @@ export function createBusStopSignAsset() {
     const rustSteel = new THREE.MeshStandardMaterial({ color: 0x3b4440, roughness: 0.62, metalness: 0.48 });
 
     // 阶梯混凝土底座块 + 铁杆（精确止于圆盘下沿 y=1.93，绝不竖穿遮挡字面！）
-    const baseLow = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.10, 0.36), concMat);
+    const baseLow = new THREE.Mesh(pressedBox(0.36, 0.10, 0.36, 0.019), concMat);
     baseLow.position.y = 0.05;
     baseLow.castShadow = true;
     baseLow.receiveShadow = true;
@@ -1133,7 +1159,7 @@ export function createBusStopSignAsset() {
 
     // 有厚度的双面 3D 搪瓷圆盘 + 暗绿钢外箍（稳坐于杆顶 y=2.18，两面字迹 100% 完整无遮！）
     const stopSignTex = createBusStopSignTexture('旧道入口', '#234f36');
-    const discRim = new THREE.Mesh(new THREE.CylinderGeometry(0.255, 0.255, 0.028, 24), rustSteel);
+    const discRim = new THREE.Mesh(new THREE.CylinderGeometry(0.255, 0.255, 0.028, 40), rustSteel);
     discRim.rotation.z = Math.PI / 2;
     discRim.position.set(0, 2.18, 0);
     discRim.castShadow = true;
@@ -1146,11 +1172,11 @@ export function createBusStopSignAsset() {
         roughness: 0.38,
         metalness: 0.12,
     });
-    const faceF = new THREE.Mesh(new THREE.CircleGeometry(0.248, 24), faceMat);
+    const faceF = new THREE.Mesh(new THREE.CircleGeometry(0.248, 40), faceMat);
     faceF.rotation.y = Math.PI / 2;
     faceF.position.set(0.016, 2.18, 0);
     faceF.userData.noOutline = true;
-    const faceB = new THREE.Mesh(new THREE.CircleGeometry(0.248, 24), faceMat);
+    const faceB = new THREE.Mesh(new THREE.CircleGeometry(0.248, 40), faceMat);
     faceB.rotation.y = -Math.PI / 2;
     faceB.position.set(-0.016, 2.18, 0);
     faceB.userData.noOutline = true;
@@ -1166,8 +1192,13 @@ export function createBusStopSignAsset() {
     });
     const subPlate = new THREE.Mesh(
         new THREE.BoxGeometry(0.022, 0.145, 0.44),
-        [subFaceMat, subFaceMat, rustSteel, rustSteel, rustSteel, rustSteel]
+        [subFaceMat, rustSteel]
     );
+    // A metal shell with a single printed material on both broad faces.
+    // BoxGeometry's six default groups used to submit the rim four times.
+    subPlate.geometry.clearGroups();
+    subPlate.geometry.addGroup(0, 12, 0);
+    subPlate.geometry.addGroup(12, 24, 1);
     subPlate.position.set(0.038, 1.78, 0);
     subPlate.castShadow = true;
     const subClamp = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.04, 10), rustSteel);
@@ -1182,9 +1213,13 @@ export function createBusStopSignAsset() {
         roughness: 0.34,
     });
     const scheduleCase = new THREE.Mesh(
-        new THREE.BoxGeometry(0.058, 0.40, 0.28),
-        [ttMat, rustSteel, rustSteel, rustSteel, rustSteel, rustSteel]
+        pressedBox(0.058, 0.40, 0.28, 0.009),
+        [ttMat, rustSteel]
     );
+    const idx = scheduleCase.geometry.groups[0].count;
+    scheduleCase.geometry.clearGroups();
+    scheduleCase.geometry.addGroup(0, idx, 0);
+    scheduleCase.geometry.addGroup(idx, scheduleCase.geometry.index.count - idx, 1);
     scheduleCase.position.set(0.052, 1.24, 0);
     scheduleCase.castShadow = true;
     const schedClamp = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.04, 10), rustSteel);
@@ -1210,14 +1245,14 @@ export function createMountainShopHouseAsset() {
     const clapMat = new THREE.MeshStandardMaterial({ map: woodTex.map, bumpMap: woodTex.bumpMap, bumpScale: 0.036, roughness: 0.88 });
     const stuccoTex = createJapaneseStuccoTextures({ base: '#9e9788', seed: 619 });
     const plasterMat = new THREE.MeshStandardMaterial({ map: stuccoTex.map, bumpMap: stuccoTex.bumpMap, bumpScale: 0.018, roughness: 0.90 });
-    const kawara = createKawaraRoofTextures({ base: '#21262f', repeat: [3, 2], seed: 617 });
+    const kawara = createKawaraRoofTextures({ base: '#33414d', repeat: [1, 1], seed: 617 });
     const roofMat = new THREE.MeshStandardMaterial({
         map: kawara.map,
         bumpMap: kawara.bumpMap,
-        bumpScale: 0.024,
-        roughness: 0.44,
-        metalness: 0.24,
-        envMapIntensity: 1.55,
+        bumpScale: 0.014,
+        roughness: 0.35,
+        metalness: 0.16,
+        envMapIntensity: 1.58,
     });
     const ridgeTileMat = new THREE.MeshStandardMaterial({
         color: 0x262c36,
@@ -1229,7 +1264,7 @@ export function createMountainShopHouseAsset() {
     const pipeMat = new THREE.MeshStandardMaterial({ color: 0x454b52, roughness: 0.52, metalness: 0.48 });
 
     // 主屋主体 (3.50m × 4.95m × 3.80m) + 上下分色漆喰中腰带（复刻 frame_013/014 山田商店招牌后的米灰墙带！）
-    const body = new THREE.Mesh(new THREE.BoxGeometry(3.50, 4.95, 3.80), clapMat);
+    const body = new THREE.Mesh(pressedBox(3.50, 4.95, 3.80, 0.017), clapMat);
     body.position.y = 2.475;
     body.castShadow = true;
     body.receiveShadow = true;
@@ -1306,10 +1341,10 @@ export function createMountainShopHouseAsset() {
     // HDR 暖心内片驱动光学 Bloom（不遮挡外层窗格）
     const hdrWinCore = new THREE.Mesh(
         new THREE.PlaneGeometry(1.22, 0.86),
-        new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 1.62, 0.76), toneMapped: false })
+        new THREE.MeshBasicMaterial({ color: new THREE.Color(1.68, 0.86, 0.32), toneMapped: false })
     );
     hdrWinCore.rotation.y = Math.PI / 2;
-    hdrWinCore.position.set(1.74, 3.84, 0.78);
+    hdrWinCore.position.set(1.759, 3.84, 0.78);
     hdrWinCore.userData.noOutline = true;
     const winSpillLight = new THREE.PointLight(0xffb85c, 5.2, 7.2, 1.95);
     winSpillLight.position.set(2.35, 3.68, 0.78);
@@ -1435,7 +1470,7 @@ export function createMountainShopHouseAsset() {
     // ★ 相连一层木造偏屋（3D 竖向实木压条押縁 + 全封闭 3 坡日式寄栋真 3D 陶瓦屋顶 + 斜脊大栋/下り棟 + 1F 后窗小庇，彻底告别悬浮平板与空缝！复刻 frame_015！）
     const annexWoodTex = createWoodPlankTextures({ base: '#3d3127', battens: true, repeat: [2.2, 1.8], seed: 622 });
     const annexMat = new THREE.MeshStandardMaterial({ map: annexWoodTex.map, bumpMap: annexWoodTex.bumpMap, bumpScale: 0.042, roughness: 0.88 });
-    const annex = new THREE.Mesh(new THREE.BoxGeometry(2.74, 3.06, 3.20), annexMat);
+    const annex = new THREE.Mesh(pressedBox(2.74, 3.06, 3.20, 0.015), annexMat);
     annex.position.set(0.38, 1.53, -3.48);
     annex.castShadow = true;
     annex.receiveShadow = true;
@@ -1452,7 +1487,7 @@ export function createMountainShopHouseAsset() {
     const annexD = 3.58;
     const annexPeakH = 0.88;
     const annexRidgeLen = 2.16;
-    const annexRoofGeo = createHippedKawaraRoofGeometry(annexW, annexD, annexPeakH, annexRidgeLen, 44, 44);
+    const annexRoofGeo = createHippedKawaraRoofGeometry(annexW, annexD, annexPeakH, annexRidgeLen);
     const annexRoof = new THREE.Mesh(annexRoofGeo, roofMat);
     annexRoof.position.set(0.38, 3.06, -1.88);
     annexRoof.castShadow = true;
@@ -1533,10 +1568,10 @@ export function createMountainShopHouseAsset() {
     backWarmWin.position.set(0.35, 1.34, -5.09);
     const backHdrCore = new THREE.Mesh(
         new THREE.PlaneGeometry(1.08, 0.90),
-        new THREE.MeshBasicMaterial({ color: new THREE.Color(2.45, 1.85, 0.90), toneMapped: false })
+        new THREE.MeshBasicMaterial({ color: new THREE.Color(1.88, 0.97, 0.42), toneMapped: false })
     );
     backHdrCore.rotation.y = Math.PI;
-    backHdrCore.position.set(0.35, 1.34, -5.06);
+    backHdrCore.position.set(0.35, 1.34, -5.085);
     backHdrCore.userData.noOutline = true;
     const backGlow = new THREE.Sprite(new THREE.SpriteMaterial({
         map: createSoftGlowTexture('rgba(255,212,132,0.58)', 'rgba(255,172,88,0)'),
@@ -1551,7 +1586,7 @@ export function createMountainShopHouseAsset() {
 
     // 后院低矮空心砖围墙 + 多级分叉纤细枯枝秋树（剪影优雅覆于 1F 暖窗前！复刻 frame_015！）
     const blockWall = new THREE.Mesh(
-        new THREE.BoxGeometry(2.65, 0.72, 0.14),
+        pressedBox(2.65, 0.72, 0.14, 0.011),
         new THREE.MeshStandardMaterial({ color: 0x5c6066, roughness: 0.92 })
     );
     blockWall.position.set(0.45, 0.36, -5.68);
@@ -1604,16 +1639,16 @@ export function createMountainShopHouseAsset() {
     const tireMat = new THREE.MeshStandardMaterial({ color: 0x1c1e22, roughness: 0.85 });
     const chromeMat = new THREE.MeshStandardMaterial({ color: 0xadb4bc, roughness: 0.28, metalness: 0.78 });
     for (const wx of [-0.38, 0.38]) {
-        const tire = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.022, 6, 16), tireMat);
+        const tire = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.022, 6, 28), tireMat);
         tire.position.set(wx, 0.25, 0);
-        const rim = new THREE.Mesh(new THREE.TorusGeometry(0.215, 0.010, 5, 16), chromeMat);
+        const rim = new THREE.Mesh(new THREE.TorusGeometry(0.215, 0.010, 5, 28), chromeMat);
         rim.position.set(wx, 0.25, 0);
         rim.userData.noOutline = true;
         bike.add(tire, rim);
     }
-    const downTube = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.58, 6), bikeFrameMat);
-    downTube.position.set(0.04, 0.42, 0);
-    downTube.rotation.z = 0.92;
+    const downTube = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.534, 8), bikeFrameMat);
+    downTube.position.set(0.099, 0.43, 0);
+    downTube.rotation.z = -0.753;
     const seatPost = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.50, 6), bikeFrameMat);
     seatPost.position.set(-0.14, 0.48, 0);
     seatPost.rotation.z = 0.22;
@@ -1623,7 +1658,7 @@ export function createMountainShopHouseAsset() {
     const handleBar = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.38, 6), chromeMat);
     handleBar.rotation.x = Math.PI / 2;
     handleBar.position.set(0.26, 0.76, 0);
-    const saddle = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.045, 0.11), tireMat);
+    const saddle = new THREE.Mesh(pressedBox(0.16, 0.045, 0.11, 0.021), tireMat);
     saddle.position.set(-0.20, 0.73, 0);
     bike.add(downTube, seatPost, fork, handleBar, saddle);
     house.add(bike);
@@ -1651,7 +1686,7 @@ export function createRoadsideShrineAsset() {
     const stoneMat = new THREE.MeshStandardMaterial({ color: 0x5c6066, roughness: 0.92 });
 
     // 石砌台基 + 暗木祠堂本体 + 正面木格推门（隐约透出极微暖香火光！）
-    const plinth = new THREE.Mesh(new THREE.BoxGeometry(1.82, 0.16, 1.66), stoneMat);
+    const plinth = new THREE.Mesh(pressedBox(1.82, 0.16, 1.66, 0.021), stoneMat);
     plinth.position.y = 0.08;
     plinth.receiveShadow = true;
     const body = new THREE.Mesh(new THREE.BoxGeometry(1.62, 1.38, 1.46), darkWood);
@@ -1766,10 +1801,7 @@ export function createRoadsideShrineAsset() {
     lantern.add(lBase, lBox, lCap, lGlow);
     g.add(lantern);
 
-    const pampas = buildPampasGrassClump(18);
-    pampas.position.set(1.62, 0, 0.22);
-    g.add(pampas);
-
+    // The planter at the shrine entrance shares the scene vegetation draw.
     g.userData.lanternGlow = lGlow;
     g.userData.assetMeta = { id: 'roadside_shrine', category: 'architecture' };
     return g;
@@ -1800,11 +1832,11 @@ export function createGreenPhoneBoothAsset() {
     });
 
     // 底部防潮底座 + 写实昭和低矮微斜平顶雨帽（告别生硬尖金字塔，100% 复刻 frame_014 电话亭湿润平顶！）
-    const base = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.14, 0.98), frameMat);
+    const base = new THREE.Mesh(pressedBox(0.98, 0.14, 0.98, 0.015), frameMat);
     base.position.y = 0.07;
     base.castShadow = true;
     base.receiveShadow = true;
-    const roofRim = new THREE.Mesh(new THREE.BoxGeometry(1.08, 0.065, 1.08), frameMat);
+    const roofRim = new THREE.Mesh(pressedBox(1.08, 0.065, 1.08, 0.012), frameMat);
     roofRim.position.y = 2.345;
     roofRim.castShadow = true;
     const roofCap = new THREE.Mesh(new THREE.CylinderGeometry(0.64, 0.75, 0.068, 4), frameMat);
@@ -1826,8 +1858,12 @@ export function createGreenPhoneBoothAsset() {
     });
     const headerSign = new THREE.Mesh(
         new THREE.BoxGeometry(1.02, 0.20, 1.02),
-        [headerMat, headerMat, frameMat, frameMat, headerMat, headerMat]
+        [headerMat, frameMat]
     );
+    headerSign.geometry.clearGroups();
+    headerSign.geometry.addGroup(0, 12, 0);
+    headerSign.geometry.addGroup(12, 12, 1);
+    headerSign.geometry.addGroup(24, 12, 0);
     headerSign.position.y = 2.21;
     g.add(headerSign);
 
@@ -1898,7 +1934,7 @@ export function createGreenPhoneBoothAsset() {
         metalness: 0.18,
     });
     const phoneBody = new THREE.Mesh(
-        new THREE.BoxGeometry(0.22, 0.36, 0.24),
+        pressedBox(0.22, 0.36, 0.24, 0.019),
         [phoneFaceMat, phoneGreen, phoneGreen, phoneGreen, phoneGreen, phoneGreen]
     );
     // 稳坐于不锈钢书写台 y=1.018 之上，背部紧贴 backMount，彻底零悬浮！
@@ -1952,7 +1988,7 @@ export function createConvexMirrorPostAsset() {
     pole.position.y = 1.24;
     pole.castShadow = true;
 
-    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.30, 0.032, 8, 22), orangeMat);
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.30, 0.032, 8, 36), orangeMat);
     rim.position.set(0, 2.52, 0.06);
     const hood = new THREE.Mesh(
         new THREE.CylinderGeometry(0.32, 0.32, 0.12, 20, 1, true, Math.PI * 0.05, Math.PI * 0.90),
@@ -1962,11 +1998,11 @@ export function createConvexMirrorPostAsset() {
     hood.rotation.y = Math.PI / 2;
     hood.position.set(0, 2.53, 0.08);
     const mirror = new THREE.Mesh(
-        new THREE.SphereGeometry(0.29, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.34),
+        new THREE.SphereGeometry(0.58, 32, 9, 0, Math.PI * 2, 0, Math.PI * 0.167),
         new THREE.MeshStandardMaterial({ color: 0xbcd0e4, roughness: 0.04, metalness: 0.94, envMapIntensity: 2.2 })
     );
     mirror.rotation.x = Math.PI / 2;
-    mirror.position.set(0, 2.52, -0.02);
+    mirror.position.set(0, 2.52, -0.437);
     mirror.userData.noOutline = true;
 
     // 镜盘正下方经典白底小横牌（「注意」，复刻 frame_013/014！）
@@ -2002,12 +2038,12 @@ export function createNightVendingMachineAsset() {
     const innerLinerMat = new THREE.MeshBasicMaterial({ color: 0xc2ceda });
 
     // 主机身：后半实心 + 下半机身 + 顶部红眉框，留出真正 0.14m 深的内凹立体橱窗！
-    const rearShell = new THREE.Mesh(new THREE.BoxGeometry(w, h, d - 0.14), bodyMat);
+    const rearShell = new THREE.Mesh(pressedBox(w, h, d - 0.14, 0.027), bodyMat);
     rearShell.position.set(0, h * 0.5, -0.07);
     rearShell.castShadow = true;
     rearShell.receiveShadow = true;
 
-    const lowerFront = new THREE.Mesh(new THREE.BoxGeometry(w, 0.80, 0.12), bodyMat);
+    const lowerFront = new THREE.Mesh(pressedBox(w, 0.80, 0.12, 0.015), bodyMat);
     lowerFront.position.set(0, 0.40, d * 0.5 - 0.08);
     lowerFront.castShadow = true;
     lowerFront.receiveShadow = true;
@@ -2023,7 +2059,7 @@ export function createNightVendingMachineAsset() {
     );
     lowerPanelFace.position.set(0, 0.40, d * 0.5 - 0.018);
 
-    const topHeader = new THREE.Mesh(new THREE.BoxGeometry(w, 0.16, 0.14), bodyMat);
+    const topHeader = new THREE.Mesh(pressedBox(w, 0.16, 0.14, 0.013), bodyMat);
     topHeader.position.set(0, h - 0.08, d * 0.5 - 0.07);
     topHeader.castShadow = true;
     // 左右橱窗立柱框 + 内凹白漆侧壁反光衬板 + 底部不锈钢托沿
@@ -2312,7 +2348,7 @@ export function createNightVendingMachineAsset() {
     glass.userData.noOutline = true;
 
     // 下部真实 3D 凸出投币操作台（高清贴图呈现 1000円 纸币口/硬币口/清晰红字「130」/返却/おつり + 3D 立体投币盘与纸币檐！）
-    const coinFrame = new THREE.Mesh(new THREE.BoxGeometry(0.29, 0.27, 0.022), darkMetal);
+    const coinFrame = new THREE.Mesh(pressedBox(0.29, 0.27, 0.022, 0.006), darkMetal);
     coinFrame.position.set(0.315, 0.625, d * 0.5 - 0.010);
     const coinTex = createVendingCoinPanelTexture();
     const coinFace = new THREE.Mesh(

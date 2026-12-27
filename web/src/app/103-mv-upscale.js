@@ -28,6 +28,7 @@ const SLOW_MS_BY_TIER = { S: 12, M: 20, L: 28 };
 const slowBudget = (tier) => SLOW_MS_BY_TIER[tier] || SLOW_MS_BY_TIER.S;
 const SLOW_STREAK = 90;      /* 连续这么多帧都慢才降级（偶发卡顿不误杀） */
 const PAUSED_MS = 250;       /* 暂停态的兜底重绘间隔 —— 见 tick() 的说明 */
+const RVFC_WATCHDOG_MS = 800; /* RVFC 挂起看门狗：换源或解码器卡住时不让渲染循环永久死锁 */
 
 let _upscaler = null;
 let _video = null;
@@ -39,6 +40,7 @@ let _fail = 0;
 let _rvfcId = 0;
 let _rafId = 0;
 let _timerId = 0;
+let _rvfcWatchdog = 0;
 let _lastSize = { w: 0, h: 0 };
 
 function videoEl() {
@@ -96,10 +98,35 @@ function degrade(why) {
     } catch (e) { logCatch('mvUpscale', e); }
 }
 
+function clearTimers(v) {
+    if (_rvfcId && v && typeof v.cancelVideoFrameCallback === 'function') {
+        try { v.cancelVideoFrameCallback(_rvfcId); } catch (e) { logCatch('mvUpscale', e); }
+    }
+    _rvfcId = 0;
+    if (_rafId) { cancelAnimationFrame(_rafId); _rafId = 0; }
+    if (_timerId) { clearTimeout(_timerId); _timerId = 0; }
+    if (_rvfcWatchdog) { clearTimeout(_rvfcWatchdog); _rvfcWatchdog = 0; }
+}
+
 function scheduleNext(v) {
     if (!_running) return;
+    if (_rvfcWatchdog) { clearTimeout(_rvfcWatchdog); _rvfcWatchdog = 0; }
     if (typeof v.requestVideoFrameCallback === 'function') {
-        _rvfcId = v.requestVideoFrameCallback(tick);
+        _rvfcId = v.requestVideoFrameCallback(() => {
+            if (_rvfcWatchdog) { clearTimeout(_rvfcWatchdog); _rvfcWatchdog = 0; }
+            _rvfcId = 0;
+            tick();
+        });
+        /* Chromium/WebView2 在换源或流卡顿时 RVFC 可能不再回调：超时兜底回 tick() */
+        _rvfcWatchdog = setTimeout(() => {
+            _rvfcWatchdog = 0;
+            if (!_running) return;
+            if (_rvfcId && typeof v.cancelVideoFrameCallback === 'function') {
+                try { v.cancelVideoFrameCallback(_rvfcId); } catch (e) { logCatch('mvUpscale', e); }
+                _rvfcId = 0;
+            }
+            tick();
+        }, RVFC_WATCHDOG_MS);
     } else {
         _rafId = requestAnimationFrame(tick);
     }
@@ -187,21 +214,27 @@ export function startMvUpscale() {
 }
 
 export function stopMvUpscale() {
+    const v = videoEl();
     if (!_running) {
+        clearTimers(v);
         const cv = canvasEl();
         if (cv) cv.classList.remove('visible');
         return;
     }
     _running = false;
-    const v = videoEl();
-    if (_rvfcId && v && typeof v.cancelVideoFrameCallback === 'function') {
-        try { v.cancelVideoFrameCallback(_rvfcId); } catch (e) { logCatch('mvUpscale', e); }
-    }
-    _rvfcId = 0;
-    if (_rafId) { cancelAnimationFrame(_rafId); _rafId = 0; }
-    if (_timerId) { clearTimeout(_timerId); _timerId = 0; }
+    clearTimers(v);
     const cv = canvasEl();
     if (cv) cv.classList.remove('visible');
+}
+
+/** 换源或重载视频后重置 RVFC 调度，避免上一支视频挂起的回调阻塞新视频出帧 */
+export function notifyMvUpscaleSourceChanged() {
+    if (!_running) return;
+    const v = videoEl();
+    clearTimers(v);
+    _slow = 0;
+    _fail = 0;
+    if (v) schedulePaused();
 }
 
 /** 彻底释放（切到「不用 MV 背景」时调用，避免留着 WebGL 上下文） */

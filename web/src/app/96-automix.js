@@ -117,31 +117,59 @@ function automixEnabled() {
     } catch { return false; }
 }
 
-/* 交叉进度 → 封面/背景过渡（Apple Music 式「随进度淡入淡出」）。
+/* 交叉进度 → 封面过渡（Apple Music 式「随进度淡入淡出」）。
    用 sin(p·π) 做「先沉后升」的下沉量：p=0 不动、p=0.5（交接点）最深、p=1 复原。
-   它正好与 setCoverImage 的 0.4s 交叉淡入接力——交接点封面最暗时新封面开始淡入，
-   观感是渐变过去，而不是「啪一下换掉」。
-   交叉结束（p=1）后再留 300ms 才摘 class，让最后一帧的下沉有余量落回 0。 */
+   直接更新缓存的 .cover-area 自身 opacity/transform（绝不在 <html> 上每帧写继承变量，
+   否则会触发整站数千节点 60fps RecalcStyle 暴卡），并节流至 ~30fps。 */
 let _vizClearTimer = null;
 let _lastDip = -1;
+let _lastDipAt = 0;
+let _cachedDipEl = null;
+function _getDipTarget() {
+    if (_cachedDipEl && _cachedDipEl.isConnected) return _cachedDipEl;
+    _cachedDipEl = document.querySelector('.cover-area');
+    return _cachedDipEl;
+}
+function _shouldSkipDipScale() {
+    const body = document.body;
+    const root = document.documentElement;
+    if (body && (body.classList.contains('perf-low') || body.classList.contains('perf-minimal'))) return true;
+    if (root && root.classList.contains('is-software-renderer')) return true;
+    try {
+        if (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches) return true;
+    } catch { /* ignore */ }
+    return false;
+}
 function applyCrossfadeVisual(p) {
     try {
         if (typeof document === 'undefined' || !document.body) return;
         const clamped = Math.max(0, Math.min(1, p));
         if (_vizClearTimer) { clearTimeout(_vizClearTimer); _vizClearTimer = null; }
-        document.body.classList.add('automix-crossing');
+        if (!document.body.classList.contains('automix-crossing')) {
+            document.body.classList.add('automix-crossing');
+        }
+        const now = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
         const dip = Math.sin(clamped * Math.PI);
-        /* 只在真正变化时写 CSS 变量：每帧 setProperty 会让样式重算空转 */
-        if (Math.abs(dip - _lastDip) > 0.004) {
+        if ((now - _lastDipAt >= 32 && Math.abs(dip - _lastDip) > 0.008) || clamped <= 0 || clamped >= 1) {
             _lastDip = dip;
-            document.documentElement.style.setProperty('--automix-dip', dip.toFixed(4));
+            _lastDipAt = now;
+            const el = _getDipTarget();
+            if (el) {
+                el.style.opacity = (1 - 0.28 * dip).toFixed(3);
+                el.style.transform = _shouldSkipDipScale() ? '' : `scale(${(1 - 0.02 * dip).toFixed(4)})`;
+            }
         }
         if (clamped >= 1) {
             _vizClearTimer = setTimeout(() => {
                 _vizClearTimer = null;
                 _lastDip = -1;
+                _lastDipAt = 0;
+                const el = _getDipTarget();
+                if (el) {
+                    el.style.opacity = '';
+                    el.style.transform = '';
+                }
                 if (document.body) document.body.classList.remove('automix-crossing');
-                document.documentElement.style.removeProperty('--automix-dip');
             }, 300);
         }
     } catch (e) { logCatch('automix', e); }
@@ -181,13 +209,16 @@ initScheduler({
        为空会让酷狗→网易→酷我整条退路失效（真机日志：解析链返回空 → 放弃本轮 ARM）。 */
     resolveOnlinePlayUrl: async (track) => {
         try {
-            let raw = getPreloadedOnlineUrl(track);
-            if (!raw) {
-                raw = await fetchPlayUrlForPreload(String(track.id), track.mid || '',
+            let resolved = getPreloadedOnlineUrl(track, true);
+            if (!resolved) {
+                resolved = await fetchPlayUrlForPreload(String(track.id), track.mid || '',
                     platformKeyOf(track.source) || (track.mid ? 'tencent' : 'netease'),
-                    track.title, intervalToSec(track.interval) || track.duration || 0, track.artist || '', track.mediaMid || '');
+                    track.title, intervalToSec(track.interval) || track.duration || 0, track.artist || '', track.mediaMid || '', true);
             }
+            const raw = resolved?.url;
             if (!raw) return '';
+            // scheduler 传入的是独立的归一化副本，随 B deck 一起交换，不改用户队列。
+            track._resolvedLyricTrack = resolved.lyricTrack || null;
             return getStreamCachedAudioUrl(raw, track.id || track.title) || '';
         } catch { return ''; }
     },

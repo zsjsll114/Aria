@@ -70,7 +70,7 @@ def _search(source, keyword, count=6, page=1):
     for it in data:
         try:
             artist = it.get('artist')
-            artist = ' '.join(artist) if isinstance(artist, list) else str(artist or '')
+            artist = '/'.join(artist) if isinstance(artist, list) else str(artist or '')
             sid = str(it.get('id') or '')
             name = str(it.get('name') or '')
             if sid and name:
@@ -87,10 +87,11 @@ _JUNK_TITLE_RE = re.compile(
     re.IGNORECASE,
 )
 _VERSION_TITLE_RE = re.compile(
-    r'(?:dj版?|remix|翻唱|\bcover\b|加速版?|减速版?|0\.\d+x|1\.\d+x|sped\s*up|slowed|nightcore|剪辑版|短版|\bshort\b|片段|戏腔)',
+    r'(?:dj版?|remix|翻唱|\bcover\b|加速版?|减速版?|0\.\d+x|1\.\d+x|sped\s*up|slowed|nightcore|剪辑版|短版|\bshort\b|片段|戏腔|'
+    r'\bacoustic\b|\bdemo\b|\bunplugged\b|\bremaster(?:ed)?\b|不插电|重录版|重制版|小样|混音版|粤语版|国语版|英语版|日语版)',
     re.IGNORECASE,
 )
-_LIVE_RE = re.compile(r'live|现场|演唱会', re.IGNORECASE)
+_LIVE_RE = re.compile(r'(?<![a-z])live(?![a-z])|现场|演唱会|音乐会', re.IGNORECASE)
 _BRACKET_RE = re.compile(r'[（(【\[][^）)】\]]*[）)】\]]')
 _PUNCT_RE = re.compile(r'[^\w\u4e00-\u9fff]+')
 _UNKNOWN_ARTIST = {'未知歌手', '未知', 'unknown', 'variousartists', '群星'}
@@ -112,7 +113,7 @@ def _agg_artist_tokens(s):
     if not txt or _PUNCT_RE.sub('', txt.lower()) in _UNKNOWN_ARTIST:
         return set()
     toks = set()
-    for part in re.split(r'[/、,&;+×·\s]+', txt):
+    for part in re.split(r'[/、,&;+×]+', txt):
         p = part.strip()
         if not p:
             continue
@@ -122,9 +123,19 @@ def _agg_artist_tokens(s):
         no_br = _PUNCT_RE.sub('', _BRACKET_RE.sub('', p).lower())
         if no_br and no_br not in _UNKNOWN_ARTIST:
             toks.add(no_br)
-        for run in re.findall(r'[\u4e00-\u9fff]{2,}|[a-z0-9]{2,}', p.lower()):
-            toks.add(run)
     return toks
+
+
+def _edition(title):
+    # 去括号不能抹掉版本：不同的现场场次、混音版本也不能互换。
+    name = unicodedata.normalize('NFKC', title).lower()
+
+    def tags(value):
+        return bool(_VERSION_TITLE_RE.search(value) or _LIVE_RE.search(value) or _JUNK_TITLE_RE.search(value))
+
+    return (bool(_LIVE_RE.search(name)), tuple(_VERSION_TITLE_RE.findall(name)),
+            tuple(_PUNCT_RE.sub('', _LIVE_RE.sub('live', group))
+                  for group in _BRACKET_RE.findall(name) if tags(group)))
 
 
 def _pick_best(items, title, artist, keep=2):
@@ -136,8 +147,7 @@ def _pick_best(items, title, artist, keep=2):
         return []
     want_tokens = _agg_artist_tokens(artist)
     orig_junk = bool(_JUNK_TITLE_RE.search(t_raw))
-    orig_ver = bool(_VERSION_TITLE_RE.search(t_raw))
-    orig_live = bool(_LIVE_RE.search(t_raw))
+    version = _edition(t_raw)
 
     scored = []
     for idx, it in enumerate(items or []):
@@ -145,27 +155,22 @@ def _pick_best(items, title, artist, keep=2):
         cartist = str(it.get('artist') or '').strip()
         if not orig_junk and (_JUNK_TITLE_RE.search(cname) or _JUNK_TITLE_RE.search(cartist)):
             continue
-        if not orig_ver and _VERSION_TITLE_RE.search(cname):
+        if version != _edition(cname):
             continue
         n_core = _norm_agg_core(cname)
         n_main = _norm_agg_core(re.split(r'\s[-—]\s|[：:]', _strip_agg_brackets(cname))[0])
         if n_core == t_core:
             score = 100
-        elif (n_main and n_main == t_core) or (t_main and t_main == n_core) or (t_main and n_main and t_main == n_main):
+        elif (n_main and n_main == t_core) or (t_main and t_main == n_core):
             score = 72
         else:
             continue
         if want_tokens:
             cand_tokens = _agg_artist_tokens(cartist)
-            overlap = sum(
-                1 for wt in want_tokens
-                if any(ct == wt or (min(len(ct), len(wt)) >= 4 and (ct in wt or wt in ct)) for ct in cand_tokens)
-            )
+            overlap = len(want_tokens & cand_tokens)
             if overlap <= 0:
                 continue
             score += overlap * 20
-        if orig_live == bool(_LIVE_RE.search(cname)):
-            score += 15
         scored.append((score, -idx, it))
 
     scored.sort(key=lambda x: (x[0], x[1]), reverse=True)
@@ -227,6 +232,8 @@ def _fetch_bugpk_kuwo(song_id):
             data = json.loads(r.read().decode('utf-8', 'replace'))
             if data and data.get('code') == 200 and isinstance(data.get('data'), dict):
                 res_data = data['data']
+                if sid_str.isdigit() and res_data.get('song_id') and str(res_data['song_id']) != sid_str:
+                    return None
                 with _BUGPK_LOCK:
                     _BUGPK_CACHE[sid_str] = (now + _BUGPK_TTL, dict(res_data))
                     while len(_BUGPK_CACHE) > 256:
@@ -434,9 +441,16 @@ def resolve_same_song(title, artist='', exp_dur=None):
                     if not (isinstance(v, dict) and v.get('ok')):
                         tried.append({'provider': label, 'step': 'validate', 'ok': False, 'br': br})
                         continue
-                    duration = v.get('duration') or v.get('dur')
+                    # MP3 首帧码率只是试听片段筛查的估算，VBR 不能据此断言错版。
+                    duration = v.get('duration') or (v.get('dur') if v.get('ext') != 'mp3' else None)
+                    if dur_val and duration and abs(float(duration) - dur_val) > min(7, max(2, dur_val * 0.025)):
+                        tried.append({'provider': label, 'step': 'duration', 'ok': False, 'br': br})
+                        continue
+                if not _agg_artist_tokens(artist) and (not dur_val or not duration or abs(float(duration) - dur_val) > 2):
+                    continue
                 _health_record(label, True)
                 result = {'ok': True, 'url': url, 'provider': label, 'quality': br,
+                          'source': source, 'song_id': it['id'], 'title': it['name'], 'artist': it['artist'],
                           'song': f"{it['name']} - {it['artist']}", 'duration': duration,
                           'artist_mismatch': bool(it.get('artist_mismatch')),
                           'elapsed_ms': int((time.time() - t0) * 1000), 'tried': tried}

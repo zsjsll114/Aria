@@ -15,6 +15,7 @@
  * ============================================================ */
 import { THREE } from '../threeRef.js';
 import { optimizeStaticDrawCalls } from '../engine.js';
+import { addSubwayStationFinish } from '../props/subwayStation.js';
 import {
     createSubwaySignTexture,
     createSubwayEnamelSignTextures,
@@ -41,11 +42,11 @@ export function buildSubwayScene(opts = {}) {
     const boxD = 10.4;
 
     /* ==================== 1. Cycles 级剧场暗调真投影布光（主投影光主导明暗雕塑，绝不被无影泛光冲平！） ==================== */
-    const hemi = new THREE.HemisphereLight(0x96a8c0, 0x161b24, 0.22);
+    const hemi = new THREE.HemisphereLight(0x98cfff, 0x182437, 0.48);
     root.add(hemi);
 
     // 强力真阴影建筑主光（令折返钢楼梯在白瓷砖墙、工字梁柱在站台面、列车在轨道沟均投下清晰柔和的立体阴影！）
-    const key = new THREE.DirectionalLight(0xf0f6ff, 2.25);
+    const key = new THREE.DirectionalLight(0xd1e2ff, 2.05);
     key.position.set(6.8, 11.8, 9.2);
     key.castShadow = true;
     key.shadow.camera.left = -8.2;
@@ -77,7 +78,7 @@ export function buildSubwayScene(opts = {}) {
     const tubeMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.45, 2.42, 2.34), toneMapped: false });
     const lightBars = [];
     const lightPositions = [
-        [-2.0, 3.88, -2.35], [2.2, 3.88, -2.35],
+        [-2.0, 3.88, -1.98], [2.2, 3.88, -1.98],
         [-2.0, 3.88, 0.42], [2.2, 3.88, 0.42],
     ];
     for (const [lx, ly, lz] of lightPositions) {
@@ -99,7 +100,7 @@ export function buildSubwayScene(opts = {}) {
     }
     // 4 根实体 HDR 荧光灯管保留全部几何体，实时点光合并为东西双宽域光源（大幅削减 PBR 灯光循环编译耗时，照度完全等价！）
     for (const lx of [-2.0, 2.2]) {
-        const pt = new THREE.PointLight(0xf6f3ec, 4.35, 8.8, 1.92);
+        const pt = new THREE.PointLight(0xd9f6ff, 4.35, 8.8, 1.92);
         pt.position.set(lx, 3.66, -0.96);
         root.add(pt);
         lightBars.push(pt);
@@ -112,7 +113,7 @@ export function buildSubwayScene(opts = {}) {
 
     /* ==================== 4. 精工双跑折返钢楼梯 + 闸机售票机集群 + 零穿模三显示色灯信号机 ==================== */
     const stairs = createSwitchbackStairsAsset();
-    stairs.position.set(-0.95, SUBWAY_PLATFORM_TOP_Y, -3.52);
+    stairs.position.set(-1.145, SUBWAY_PLATFORM_TOP_Y, -3.52);
     root.add(stairs);
 
     const turnstiles = createTurnstileAndTicketBankAsset();
@@ -137,7 +138,9 @@ export function buildSubwayScene(opts = {}) {
         depthWrite: false,
     });
 
+    const signs = [];
     const addHangingRods = (sg, w, h, y, depth = 0.048) => {
+        signs.push({ sg, w, h });
         const topTrim = new THREE.Mesh(new THREE.BoxGeometry(w + 0.018, 0.016, depth + 0.008), signBoxMat);
         topTrim.position.y = h * 0.5 + 0.008;
         sg.add(topTrim);
@@ -204,7 +207,7 @@ export function buildSubwayScene(opts = {}) {
     );
     makeEnamelHangingSign(
         { text: '14 St · Union Sq', subText: 'Broadway / East Side', arrow: true, exitRed: true, bullets: [], fontSize: 38 },
-        2.16, 0.39, 4.34, 3.24, -1.78
+        2.16, 0.39, 4.48, 3.24, -1.78
     );
 
     // 活体联动双面 LED 到站曲名屏（纤薄散热箱 + 内凹 LED 矩阵 + 独立烟熏玻璃罩）
@@ -246,6 +249,9 @@ export function buildSubwayScene(opts = {}) {
     ledSignGroup.add(ledHousing);
     addHangingRods(ledSignGroup, lw, lh, ly, 0.12);
     root.add(ledSignGroup);
+    addSubwayStationFinish(root, {
+        beamXs, lightPositions, signs, stairs, turnstiles, signal: sigGroup, ultra: isUltra,
+    });
 
     /* ==================== 6. 真壁厚多节编组不锈钢地铁列车资产（剖面精准裁剪！） ==================== */
     const clipPlanes = [
@@ -259,6 +265,10 @@ export function buildSubwayScene(opts = {}) {
     const { carFront, carRear, headLightPt, hlGlows, setWheelAngle, setDoorOpen } = trainGroup.userData;
 
     optimizeStaticDrawCalls(trainGroup);
+    // A car already outside the cutaway must not leave a floating shadow.
+    trainGroup.traverse(o => {
+        if (o.material?.clippingPlanes?.length) o.material.clipShadows = true;
+    });
     trainGroup.userData.noMerge = true;
     sigGroup.userData.noMerge = true;
     ledSignGroup.userData.noMerge = true;
@@ -271,8 +281,8 @@ export function buildSubwayScene(opts = {}) {
         id: 'subway',
         root,
         isLight: false,
-        bgColor: 0x050507,
-        fog: new THREE.Fog(0x050507, 36, 76),
+        bgColor: 0x070d18,
+        fog: new THREE.Fog(0x070d18, 36, 76),
         envMood: 'subway',
         exposure: 1.06,
         defaultOutline: false,
@@ -284,7 +294,7 @@ export function buildSubwayScene(opts = {}) {
             bloomThreshold: 1.38,
             bloomStrength: 0.34,
             vignette: 0.52,
-            warmth: 0.75,
+            warmth: 0.34,
         },
         fov: 24,
         orbitDist: 26.8,
@@ -292,10 +302,11 @@ export function buildSubwayScene(opts = {}) {
         initialOrbitAngle: 0.74,
         shots: [
             // 0: 悬浮于深邃丝绒黑影棚中的完整建筑微缩盒长焦全景（四边留白，忠实复刻 frame_018/019 惊艳宝石盒构图！）
-            { pos: [18.4, 16.2, 20.4], target: [-0.25, 1.40, 0.20] },
-            { pos: [10.4, 5.0, 5.2], target: [-0.4, 2.2, -1.8] },
-            { pos: [2.25, 2.32, -1.25], target: [-1.85, 2.05, 2.15], macro: true },
-            { pos: [-10.8, 9.2, 13.8], target: [0.2, 1.7, 0.2] },
+            { pos: [19.95, 17.50, 22.2], target: [-0.25, 1.04, 0.20] },
+            { pos: [12.64, 4.32, 6.61], target: [2.85, 1.80, 1.39] },
+            { pos: [6.47, 2.94, -0.46], target: [0.49, 2.478, 0.68], macro: true },
+            // 留出闸机与地面的接触面，也让票机、站柱和站台同框。
+            { pos: [11.32, 4.61, 1.88], target: [3.78, 1.882, -2.235] },
         ],
         updateDiegetic(meta) {
             const title = meta && meta.diegeticEnabled && meta.title ? meta.title : 'MIDNIGHT EXPRESS';
@@ -342,7 +353,7 @@ export function buildSubwayScene(opts = {}) {
 
             const headWorldX = trainX + 5.78;
             const headVisible = headWorldX > -6.1 && headWorldX < 6.2;
-            headLightPt.intensity = headVisible ? (5.2 + bass * 1.1) : 0;
+            headLightPt.intensity = headVisible ? (2.6 + bass * 0.48) : 0;
             for (const sp of hlGlows) sp.visible = headVisible;
 
             const blink = docked && isPlaying ? (0.55 + 0.45 * Math.sin(t * 6.0)) : 0.25;

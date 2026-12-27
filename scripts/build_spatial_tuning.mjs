@@ -57,7 +57,7 @@ function fmtNum(x, digits = 7) {
     if (!/[.e]/.test(s)) s += '.0';
     return s;
 }
-function fmtArray(arr, digits = 7) {
+function _fmtArray(arr, digits = 7) {
     return arr.map((v) => fmtNum(v, digits)).join(', ');
 }
 function wrapRows(arr, perRow, indent, digits = 7) {

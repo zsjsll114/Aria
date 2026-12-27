@@ -951,24 +951,24 @@ const ChorusDetector = {
 
             log('正在解码音频...');
             var AudioCtx = window.AudioContext || window.webkitAudioContext;
-            var audioCtx = new AudioCtx();
-            var audioBuffer = null;
+            // decodeAudioData 不连接输出节点。借用播放器现有的采样率和上下文，
+            // 避免每次切歌重新打开设备，独立运行时仍由本模块管理生命周期。
+            var shared = window.audioCtx;
+            var borrowed = shared && shared.state !== 'closed' && typeof shared.decodeAudioData === 'function';
+            var audioCtx = borrowed ? shared : new AudioCtx();
+            var audioBuffer;
             try {
                 audioBuffer = await audioCtx.decodeAudioData(arrayBuffer);
             } finally {
-                arrayBuffer = null;
-                try { audioCtx.close(); } catch (_c) { /* ignore close error */ }
+                if (!borrowed) {
+                    try { await audioCtx.close(); } catch (e) { logCatch('chorusDetector', e); }
+                }
             }
 
-            /* 立即降采样复制为轻量 Float32Array 并释放整首立体声 AudioBuffer（单首 ~45MB） */
-            /** @type {Float32Array|null} */
-            var rawSamples = audioBuffer.getChannelData(0);
+            // Worker 入口已复制并转移数据。保留原声道视图供失败回退，避免再复制整首 PCM。
+            var samples = audioBuffer.getChannelData(0);
             var sampleRate = audioBuffer.sampleRate;
             var duration = audioBuffer.duration;
-            var samples = new Float32Array(rawSamples.length);
-            samples.set(rawSamples);
-            rawSamples = null;
-            audioBuffer = null;
 
             log('  采样数: ' + samples.length + ', 采样率: ' + sampleRate + 'Hz, 时长: ' + (duration ? duration.toFixed(1) + 's' : '异常'));
 

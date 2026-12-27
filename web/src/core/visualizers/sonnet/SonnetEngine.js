@@ -28,7 +28,7 @@ import { buildSonnetShotMg } from './sonnetShotMgFull.js';
 import { resolveSonnetPostProcessProfile, applySonnetScenePostProcess, createSonnetHaloLayer } from './sonnetPostProcess.js';
 import {
     resolveSonnetShotTransitionFrame, resolveSonnetEnterTransitionFrame,
-    resolveSonnetExitTransitionFrame, resolveSonnetTransitionEffectFrame,
+    resolveSonnetExitTransitionFrame,
     IDLE_SONNET_TRANSITION_FRAME,
 } from './sonnetTransitions.js';
 import { unloadPixiDisplayTree } from '../pixiDisplayResources.js';
@@ -52,7 +52,7 @@ import { sanitizeCssFontFamily } from '../../../utils/fontStacks.js';
 
 const FALLBACK_FONT = '"Noto Sans SC", "Microsoft YaHei", sans-serif';
 /* CJK 判定（汉字/假名/谚文）——中文歌词的 hero 归一处理用 */
-const CJK_TEXT_RE = /[\u3400-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]/;
+const _CJK_TEXT_RE = /[\u3400-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]/;
 
 /** 封面主色 → 背景色派生：主色混入 75% 黑（保 hue、压亮度，背景不被正文压住）。
     sonnetMode 与 Engine 共用 */
@@ -161,7 +161,7 @@ export class SonnetEngine {
         await this.app.init({
             backgroundAlpha: 0,
             antialias: !isSw,
-            resolution: isSw ? 0.65 : Math.min(window.devicePixelRatio || 1, 2),
+            resolution: isSw ? 0.65 : Math.min(window.devicePixelRatio || 1, 1.5),
             autoDensity: true,
             resizeTo: this.container,
             powerPreference: isSw ? 'low-power' : 'high-performance',

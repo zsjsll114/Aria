@@ -58,6 +58,7 @@ const T2S_MAP = {
 
 function t2s(text) {
             if (!text) return text;
+            // eslint-disable-next-line no-control-regex -- intentionally match non-ASCII chars
             return String(text).replace(/[^\x00-\x7F]/g, ch => T2S_MAP[ch] || ch);
         }
 

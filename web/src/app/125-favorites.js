@@ -6,6 +6,7 @@
 import { escapeHtml } from '../utils/formatters.js';
 import { songSourceIconHtml } from '../utils/platformIcons.js';
 import { audio } from './20-lyrics-render.js';
+import { beginTrackPlayback } from './40-playback-state.js';
 import { favoriteBtn, favoritesCloseBtn, favoritesHintEl, favoritesListEl, favoritesOverlay, openFavoritesBtn, songArtistEl, songTitleEl } from './30-dom-refs.js';
 import { setBlurBackground, setCoverImage } from './100-cover-background.js';
 import { getFavorites, saveFavorites, setHint, toggleFavorite, updateFavoriteBtn } from './120-search-results.js';
@@ -392,6 +393,7 @@ async function playFromFavorite(fav, opts) {
                     playlist = [{ url: fav.url, title: fav.title, artist: fav.artist, isLocal: true, source: 'local' }];
                     currentTrackIndex = 0;
                 }
+                const gen = beginTrackPlayback(fav);
                 audio.pause();
                 audio.removeAttribute('src');
                 audio.src = getStreamCachedAudioUrl(fav.url, fav.mid || fav.id || fav.title);
@@ -402,7 +404,7 @@ async function playFromFavorite(fav, opts) {
                 favoritesHintEl.textContent = '';
                 if (fav.cover) { setCoverImage(fav.cover); setBlurBackground(fav.cover); }
                 /* 等待音频就绪后再播放（统一走 _playLocalTrackOnReady，失败/超时提示收藏侧文案） */
-                _playLocalTrackOnReady(playbackGeneration, {
+                _playLocalTrackOnReady(gen, {
                     refill: false, stagger: false,
                     onPlayFail: () => { favoritesHintEl.textContent = '播放失败（本地文件链接可能已失效）'; },
                     onTimeout: () => { favoritesHintEl.textContent = '音频加载超时'; }

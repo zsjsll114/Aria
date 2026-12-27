@@ -78,6 +78,14 @@ export class JizuraVisualizer extends VisualizerBase {
               异步到达后置脏重建。见 bridge 的 currentTrackAnalysis。 ── */
         this._analysis = null;
         this._analysisKey = '';
+        /* ── 离屏 Worker 渲染（避免 15–45ms/帧阻塞主线程）── */
+        this._worker = null;
+        this._workerReady = false;
+        this._workerFailed = false;
+        this._workerPlanKey = '';
+        this._workerPlanMeta = null;
+        this._workerSeq = 0;
+        this._workerPending = false;
         /* 模式专有参数（由 applySettings 从 modeSettings.jizura 下发） */
         this.modeOptions = {
             style: '',            /* 空 = 用上游默认 noir；'auto' = 走 J.omakase 抽签 */
@@ -125,6 +133,8 @@ export class JizuraVisualizer extends VisualizerBase {
         this._watchFonts();   /* 字体可能比字形缓存晚到（见 _watchFonts） */
         /* 立刻定一次尺寸：别让画布停在 canvas 默认的 300×150（见 _layout 头注释） */
         this._layout(true);
+        /* 启动离屏 Worker（支持 OffscreenCanvas 时零阻塞渲染；不支持则回退主线程） */
+        this._initWorker();
         /* 引擎加载与首帧渲染都是异步的：这里只发起，不阻塞 init */
         void this._ensureEngine();
     }
@@ -239,6 +249,20 @@ export class JizuraVisualizer extends VisualizerBase {
     onUpdate(timeMs, timeSec) {
         this._lastTime = Number(timeSec) || 0;
         if (this._destroyed || this._failed) return;
+        /* Worker 路径优先：即使主线程引擎尚未 ready 也可发起 plan 构建与渲染 */
+        if (this._worker && this._workerReady && !this._workerFailed) {
+            if (this._planDirty || !this._planKey) {
+                const key = jizuraPlanKey(this.lines, this.modeOptions);
+                if (key !== this._planKey) {
+                    if (!this._syncWorkerPlan(key)) return;
+                }
+                this._planDirty = false;
+            }
+            if (this._workerPlanKey === this._planKey && this._workerPlanMeta && this._shouldRender(timeSec)) {
+                this._render(timeSec);
+            }
+            return;
+        }
         if (!this.J) { void this._ensureEngine(); return; }
         if (this._planDirty || !this._planKey) {
             const key = jizuraPlanKey(this.lines, this.modeOptions);
@@ -280,9 +304,11 @@ export class JizuraVisualizer extends VisualizerBase {
      */
     _stepHz() {
         const fx = (this.plan && this.plan.fx) || {};
-        const koma = fx.koma != null ? Number(fx.koma) : (fx.onTwos === false ? 0 : 12);
+        const koma = (this._workerPlanMeta && !this.plan)
+            ? Number(this._workerPlanMeta.koma)
+            : (fx.koma != null ? Number(fx.koma) : (fx.onTwos === false ? 0 : 12));
         if (Number.isFinite(koma) && koma > 0) return koma;
-        return Math.max(1, Number(this.plan && this.plan.fps) || Number(this.modeOptions.fps) || 24);
+        return Math.max(1, Number((this.plan && this.plan.fps) || (this._workerPlanMeta && this._workerPlanMeta.fps)) || Number(this.modeOptions.fps) || 24);
     }
 
     /* ------------------------------------------------------------ 内部 */
@@ -295,6 +321,7 @@ export class JizuraVisualizer extends VisualizerBase {
                 if (!J) { this._failed = true; return null; }
                 this.J = J;
                 this.renderer = new J.Renderer();
+                this._installPaperInvertCache(this.renderer);
                 /* 引擎晚于设置到达：这里补一次字体覆写，否则"先开设置再进模式"会丢字体 */
                 this._applyFont();
                 this._layout(true);      /* 引擎到了 → 画幅可按 J.designSize 精确定尺寸 */
@@ -422,6 +449,9 @@ export class JizuraVisualizer extends VisualizerBase {
         }
         const applied = applyJizuraFontOverride(this.J, stack);
         this._fontStack = applied ? stack : '';
+        if (this._worker && this._workerReady) {
+            this._worker.postMessage({ type: 'fonts', fontStack: this._fontStack });
+        }
         this._forceFrame = true;
         logInfo(TAG, `字体${applied ? '' : '（还原上游）'}：${applied ? stack : '引擎自带角色字体'}`);
         /* ★ 自定义字体是懒加载的（@font-face 只在用到时才去取），而引擎会把字形**烘进缓存**
@@ -486,7 +516,7 @@ export class JizuraVisualizer extends VisualizerBase {
         /* ★ 补帧时刻取**定格相位的中点**，不是"行尾前一格"：
            退场动画会在这行结束前把它冲淡/移走 —— 在行尾抓帧会得到一张"正在消失"的图。
            定格相位 = [cut.start + inDur, cut.end - outDur]，取中点最稳（进完场、未开始退场）。 */
-        const now = Number(this._lastTime) || 0;
+        const _now = Number(this._lastTime) || 0;
         const cuts = (this.plan.cuts || []).filter(
             (c) => c && planLine && Number(c.line) === Number(planLine.index));
         let t = Math.max(startSec, visEnd - step);
@@ -660,6 +690,59 @@ export class JizuraVisualizer extends VisualizerBase {
     }
 
     /**
+     * 外层代理缓存暗色背景下的反色纸纹（`ctx.filter = 'invert(1)'`），
+     * 不改动 `web/src/vendor/jizura/engine/` 逐字节移植源码。
+     */
+    _installPaperInvertCache(renderer) {
+        if (!renderer || renderer._ariaInvPaperWrapped) return;
+        const origPaper = typeof renderer.paper === 'function' ? renderer.paper.bind(renderer) : null;
+        const origFrame = typeof renderer.frame === 'function' ? renderer.frame.bind(renderer) : null;
+        if (!origPaper || !origFrame) return;
+        const paperSet = new WeakSet();
+        const invCache = new WeakMap();
+        renderer.paper = function ariaCachedPaper(W, H) {
+            const p = origPaper(W, H);
+            if (p && typeof p === 'object') paperSet.add(p);
+            return p;
+        };
+        renderer.frame = function ariaCachedFrame(ctx, plan, t, opt) {
+            if (!ctx || typeof ctx.drawImage !== 'function' || !renderer.filterOK || (opt && opt.fast)) {
+                return origFrame(ctx, plan, t, opt);
+            }
+            const origDrawImage = ctx.drawImage;
+            ctx.drawImage = function ariaInvDraw(src, ...rest) {
+                if (src && paperSet.has(src) && ctx.filter === 'invert(1)') {
+                    let inv = invCache.get(src);
+                    if (!inv) {
+                        inv = document.createElement('canvas');
+                        inv.width = src.width;
+                        inv.height = src.height;
+                        const ix = inv.getContext('2d');
+                        ix.filter = 'invert(1)';
+                        ix.drawImage(src, 0, 0);
+                        ix.filter = 'none';
+                        invCache.set(src, inv);
+                    }
+                    ctx.filter = 'none';
+                    try {
+                        return origDrawImage.call(this, inv, ...rest);
+                    } finally {
+                        ctx.filter = 'invert(1)';
+                    }
+                }
+                return origDrawImage.call(this, src, ...rest);
+            };
+            try {
+                return origFrame(ctx, plan, t, opt);
+            } finally {
+                ctx.drawImage = origDrawImage;
+            }
+        };
+        renderer._ariaInvPaperWrapped = true;
+        renderer._ariaInvPaperCache = invCache;
+    }
+
+    /**
      * 当前的**设计画幅**（W, H）。
      * 有 plan 就用它的（plan.W/H 是引擎按 aspect 定的设计尺寸）；
      * 没有 plan 时问引擎要（`J.designSize(aspect)` 是唯一事实源）；
@@ -667,6 +750,9 @@ export class JizuraVisualizer extends VisualizerBase {
      */
     _designSize() {
         if (this.plan && this.plan.W && this.plan.H) return [this.plan.W, this.plan.H];
+        if (this._workerPlanMeta && this._workerPlanMeta.W && this._workerPlanMeta.H) {
+            return [this._workerPlanMeta.W, this._workerPlanMeta.H];
+        }
         const aspect = String(this.modeOptions.aspect || '16:9');
         if (this.J && typeof this.J.designSize === 'function') {
             try {
@@ -699,8 +785,124 @@ export class JizuraVisualizer extends VisualizerBase {
         return auto;
     }
 
+    _initWorker() {
+        if (this._worker || this._workerFailed || typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined') return;
+        try {
+            const url = new URL('./jizuraWorker.js', import.meta.url);
+            const w = new Worker(url, { type: 'module' });
+            w.onmessage = (ev) => {
+                if (this._destroyed) return;
+                const msg = ev.data || {};
+                if (msg.type === 'ready') {
+                    this._workerReady = true;
+                    this._workerPlanKey = '';
+                    this._forceFrame = true;
+                } else if (msg.type === 'planReady') {
+                    this._workerPlanKey = msg.key || '';
+                    this._workerPlanMeta = { W: msg.W, H: msg.H, fps: msg.fps, koma: msg.koma };
+                    this._forceFrame = true;
+                    this._layout(true);
+                } else if (msg.type === 'frame') {
+                    this._workerPending = false;
+                    const bmp = msg.bitmap;
+                    if (!bmp) return;
+                    if (this.canvas && this.ctx && this.canvas.width === msg.pxW && this.canvas.height === msg.pxH) {
+                        this.ctx.setTransform(1, 0, 0, 1, 0, 0);
+                        this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+                        this.ctx.drawImage(bmp, 0, 0);
+                    }
+                    try { bmp.close(); } catch (_e) { /* bitmap 已释放 */ }
+                    if (this._governor && msg.ms >= 0) {
+                        if (this._warmup > 0) this._warmup--;
+                        else {
+                            const before = this._governor.index();
+                            this._level = this._governor.sample(msg.ms);
+                            if (this._governor.index() !== before) this._forceFrame = true;
+                        }
+                    }
+                } else if (msg.type === 'error') {
+                    logCatch(TAG, new Error(msg.err || 'jizura worker error'));
+                    this._workerFailed = true;
+                    try { w.terminate(); } catch (_e) { /* 终止忽略 */ }
+                    this._worker = null;
+                    this._workerReady = false;
+                }
+            };
+            w.onerror = (err) => {
+                logCatch(TAG, err);
+                this._workerFailed = true;
+                try { w.terminate(); } catch (_e) { /* 终止忽略 */ }
+                this._worker = null;
+                this._workerReady = false;
+            };
+            this._worker = w;
+            const lang = (typeof document !== 'undefined' && document.documentElement && document.documentElement.lang) || 'zh';
+            w.postMessage({ type: 'init', lang, fontStack: this._fontStack || '' });
+        } catch (e) {
+            logCatch(TAG, e);
+            this._workerFailed = true;
+            this._worker = null;
+        }
+    }
+
+    _syncWorkerPlan(key) {
+        if (!this._worker || !this._workerReady) return false;
+        const ai = this.aiData || {};
+        const onTwos = this.modeOptions.beat === 'onTwos';
+        const fx = Object.assign({}, this.modeOptions.fx || {},
+            onTwos ? { koma: 12, onTwos: true } : { koma: 0, onTwos: false });
+        const fps = onTwos ? 24 : (Number(this.modeOptions.fps) || 24);
+        let style = this.modeOptions.style;
+        let mood = this.modeOptions.mood || null;
+        if (style === 'ai') {
+            const preset = this._resolvePreset();
+            if (preset) { style = preset.style; if (!mood) mood = preset.mood; }
+            else style = 'auto';
+        }
+        const analysis = this._analysis;
+        const opts = {
+            ...this.modeOptions,
+            style, mood,
+            title: ai.title || '',
+            artist: ai.artist || '',
+            bpm: analysis ? analysis.bpm : 0,
+            fps, fx,
+            analyses: analysis && analysis.energy
+                ? { energy: analysis.energy, energyRate: analysis.energyRate }
+                : undefined,
+        };
+        const lang = (typeof document !== 'undefined' && document.documentElement && document.documentElement.lang) || 'zh';
+        const cleanLines = (this.lines || []).map((l) => l ? {
+            original: l.original, text: l.text, start: l.start, end: l.end, time: l.time,
+            words: Array.isArray(l.words) ? l.words.map((w) => ({ text: w.text, start: w.start, end: w.end })) : undefined,
+        } : null);
+        this._worker.postMessage({ type: 'plan', key, lang, lines: cleanLines, opts, wordSync: this.modeOptions.wordSync });
+        this._planKey = key;
+        this._warmup = WARMUP_FRAMES;
+        if (this._governor) this._governor.reset();
+        void this._kickAnalysisLookup();
+        return true;
+    }
+
     _render(t) {
-        if (!this.renderer || !this.plan || !this.ctx || !this.canvas) return;
+        if (!this.canvas || !this.ctx) return;
+        /* Worker 可用且未锁海报时走异步 OffscreenCanvas，主线程每帧仅 0.08ms drawImage */
+        if (this._worker && this._workerReady && !this._workerFailed && this._workerPlanKey === this._planKey && this._workerPlanMeta && !this._syncPosterMode) {
+            this._layout(false);
+            const opts = this._renderOptions();
+            opts.scale = this._renderScale;
+            this._workerPending = true;
+            this._worker.postMessage({
+                type: 'frame',
+                seq: ++this._workerSeq,
+                pxW: this.canvas.width,
+                pxH: this.canvas.height,
+                t,
+                opts,
+            });
+            return;
+        }
+        if (!this.renderer || !this.plan) return;
         this._layout(false);
         const opts = this._renderOptions();
         opts.scale = this._renderScale;
@@ -755,6 +957,14 @@ export class JizuraVisualizer extends VisualizerBase {
                 r.scratch = null; r.small = null; r.tiny = null; r.scan = null;
             }
         } catch (e) { logCatch(TAG, e); }
+        try {
+            if (this._worker) {
+                this._worker.postMessage({ type: 'destroy' });
+                this._worker.terminate();
+                this._worker = null;
+                this._workerReady = false;
+            }
+        } catch (_e) { /* 终止忽略 */ }
         if (this.canvas) { this.canvas.width = 0; this.canvas.height = 0; }
         this.renderer = null;
         this.canvas = null;

@@ -46,6 +46,7 @@ _DATA_DIR = (
 BUNDLED_MODS_DIR = os.path.join(PROJECT_DIR, 'mods')
 INSTALLED_MODS_DIR = os.path.join(_DATA_DIR, 'mods_installed')
 STATE_PATH = os.path.join(_DATA_DIR, 'mods_state.json')
+CATALOG_CACHE_PATH = os.path.join(_DATA_DIR, 'mods_catalog_cache.json')
 
 _LOCK = threading.Lock()
 _CATALOG_CACHE = {'at': 0.0, 'data': None}
@@ -71,6 +72,16 @@ DEFAULT_REGISTRIES = [
         'name': 'Aria 内置精选目录（离线可用）',
         'url': 'local://mods/_registry/registry.json',
         'mirrors': [],
+        'enabled': True,
+        'builtin': True,
+    },
+    {
+        'id': 'aria-compound-official',
+        'name': 'Aria Compound 官方线上源',
+        'url': 'https://zsjsll114.github.io/aria-compound/catalog.json',
+        'mirrors': [
+            'https://raw.githubusercontent.com/zsjsll114/aria-compound/main/index.json',
+        ],
         'enabled': True,
         'builtin': True,
     },
@@ -270,6 +281,7 @@ def _slugify_id(raw, fallback='custom-mod'):
 def _default_state():
     return {
         'enabled': [],            # 按启用顺序排列的 mod id 列表
+        'disabledDefaults': [],   # 用户显式停用的 defaultEnabled 内置社区模组
         'modSettings': {},        # { mod_id: { key: val } }
         'registries': [dict(r) for r in DEFAULT_REGISTRIES],
         'safeMode': False,
@@ -284,13 +296,22 @@ def _load_state():
         if isinstance(raw, dict):
             if isinstance(raw.get('enabled'), list):
                 st['enabled'] = [str(x) for x in raw['enabled'] if isinstance(x, str)]
+            if isinstance(raw.get('disabledDefaults'), list):
+                st['disabledDefaults'] = [str(x) for x in raw['disabledDefaults'] if isinstance(x, str)]
             if isinstance(raw.get('modSettings'), dict):
                 st['modSettings'] = raw['modSettings']
             if isinstance(raw.get('registries'), list) and raw['registries']:
-                # 确保内置目录始终在列
+                # 确保内置目录与官方线上源始终在列（已存在则保留用户的启停状态）
                 regs = [r for r in raw['registries'] if isinstance(r, dict) and r.get('url')]
-                if not any(r.get('id') == 'builtin-starter' for r in regs):
-                    regs.insert(0, dict(DEFAULT_REGISTRIES[0]))
+                existing_ids = {r.get('id') for r in regs}
+                missing = [dict(dr) for dr in DEFAULT_REGISTRIES if dr['id'] not in existing_ids]
+                if missing:
+                    # builtin-starter 置前，其余官方线上源追加
+                    for dr in reversed(missing):
+                        if dr['id'] == 'builtin-starter':
+                            regs.insert(0, dr)
+                        else:
+                            regs.append(dr)
                 st['registries'] = regs
             st['safeMode'] = bool(raw.get('safeMode', False))
     except Exception:
@@ -367,7 +388,19 @@ def _read_mod_from_dir(mod_dir, source_scope='installed'):
 
     visualizer = None
     vis_raw = raw.get('visualizer')
-    if isinstance(vis_raw, dict) and vis_raw.get('entry'):
+    if isinstance(vis_raw, dict) and vis_raw.get('builtinMode') and source_scope == 'bundled':
+        bmode = str(vis_raw.get('builtinMode') or '').strip()
+        if re.match(r'^[a-z0-9_-]{2,32}$', bmode):
+            visualizer = {
+                'modeId': str(vis_raw.get('modeId') or bmode).strip(),
+                'builtinMode': bmode,
+                'title': str(vis_raw.get('title') or raw.get('name') or mod_id)[:40],
+                'desc': str(vis_raw.get('desc') or raw.get('description') or '')[:160],
+                'entry': '',
+                'entryPath': '',
+                'settingsSchema': _sanitize_schema(vis_raw.get('settingsSchema')),
+            }
+    elif isinstance(vis_raw, dict) and vis_raw.get('entry'):
         entry_rel = str(vis_raw['entry']).lstrip('./').replace('\\', '/')
         entry_full = os.path.abspath(os.path.join(mod_dir, entry_rel))
         if os.path.commonpath([os.path.abspath(mod_dir), entry_full]) == os.path.abspath(mod_dir) and os.path.isfile(entry_full):
@@ -385,7 +418,9 @@ def _read_mod_from_dir(mod_dir, source_scope='installed'):
 
     tier = str(raw.get('tier') or '').strip()
     if not tier:
-        if visualizer and (styles or tokens or window_cfg or layout_cfg or script_info):
+        if visualizer and visualizer.get('builtinMode'):
+            tier = 'L3-N'
+        elif visualizer and (styles or tokens or window_cfg or layout_cfg or script_info):
             tier = 'L2+L3-A'
         elif visualizer:
             tier = 'L3-A'
@@ -397,6 +432,7 @@ def _read_mod_from_dir(mod_dir, source_scope='installed'):
             tier = 'L2'
 
     native_baseline = bool(raw.get('nativeBaseline'))
+    default_enabled = bool(raw.get('defaultEnabled')) and source_scope == 'bundled'
     perms = []
     if native_baseline:
         perms.append('恢复 Aria 原生默认外观与窗口样式（保留歌词视觉器）')
@@ -411,7 +447,10 @@ def _read_mod_from_dir(mod_dir, source_scope='installed'):
     if script_info:
         perms.append('运行模组交互增强脚本（水波纹/动态取色/滤镜，停用自动卸载）')
     if visualizer:
-        perms.append('iframe 隔离沙箱歌词视觉器（无网络与同源权限）')
+        if visualizer.get('builtinMode'):
+            perms.append('托管社区移植内置歌词引擎（默认开启，可随时在市场中启停）')
+        else:
+            perms.append('iframe 隔离沙箱歌词视觉器（无网络与同源权限）')
     if isinstance(raw.get('recipe'), dict):
         perms.append('应用 L1 视觉配方参数')
 
@@ -438,6 +477,7 @@ def _read_mod_from_dir(mod_dir, source_scope='installed'):
         'sourceScope': source_scope,  # 'bundled' | 'installed'
         'removable': source_scope == 'installed',
         'nativeBaseline': native_baseline,
+        'defaultEnabled': default_enabled,
         'dir': mod_dir,
         'tokens': tokens,
         'window': window_cfg,
@@ -514,8 +554,13 @@ def scan_all_mods():
     return found
 
 
-def _effective_enabled_set(mods, enabled_ids, safe_mode):
+def _effective_enabled_set(mods, enabled_ids, safe_mode, disabled_defaults=None):
+    disabled_def = set(disabled_defaults or ())
     en = set() if safe_mode else {mid for mid in enabled_ids if mid in mods}
+    if not safe_mode:
+        for mid, m in mods.items():
+            if m.get('defaultEnabled') and mid not in disabled_def:
+                en.add(mid)
     has_custom_appearance = any(
         (mods.get(mid) or {}).get('kind') == 'appearance' and not (mods.get(mid) or {}).get('nativeBaseline')
         for mid in en
@@ -552,6 +597,7 @@ def _public_mod_summary(mod, enabled_set, mod_settings):
         'sourceScope': mod['sourceScope'],
         'removable': mod['removable'],
         'nativeBaseline': bool(mod.get('nativeBaseline')),
+        'defaultEnabled': bool(mod.get('defaultEnabled')),
         'enabled': mod['id'] in enabled_set,
         'hasTokens': bool(mod.get('tokens')),
         'hasStyles': bool(mod.get('styles')),
@@ -574,7 +620,7 @@ def list_mods():
     with _LOCK:
         st = _load_state()
         mods = scan_all_mods()
-        en_set = _effective_enabled_set(mods, st['enabled'], st.get('safeMode'))
+        en_set = _effective_enabled_set(mods, st['enabled'], st.get('safeMode'), st.get('disabledDefaults'))
         # 过滤已不存在的旧启用记录
         items = [_public_mod_summary(m, en_set, st['modSettings']) for m in mods.values()]
         return {
@@ -590,11 +636,26 @@ def get_active_bundle():
     with _LOCK:
         st = _load_state()
         if st.get('safeMode'):
-            return {'ok': True, 'safeMode': True, 'appearanceMods': [], 'visualizers': [], 'recipes': []}
+            return {'ok': True, 'safeMode': True, 'appearanceMods': [], 'visualizers': [], 'builtinVisualizers': [], 'recipes': []}
         mods = scan_all_mods()
+        en_set = _effective_enabled_set(mods, st['enabled'], False, st.get('disabledDefaults'))
         appearance_mods = []
         visualizers = []
+        builtin_visualizers = []
         recipes = []
+        for mid, m in mods.items():
+            v = m.get('visualizer')
+            if v and v.get('builtinMode'):
+                builtin_visualizers.append({
+                    'id': m['id'],
+                    'name': m['name'],
+                    'author': m['author'],
+                    'modeId': v['modeId'],
+                    'builtinMode': v['builtinMode'],
+                    'title': v['title'],
+                    'desc': v['desc'],
+                    'enabled': mid in en_set,
+                })
         for mid in st['enabled']:
             mod = mods.get(mid)
             if not mod or mod.get('cssErrors'):
@@ -623,7 +684,7 @@ def get_active_bundle():
                     'css': '\n\n'.join(s['css'] for s in (mod.get('styles') or [])),
                     'script': script_src,
                 })
-            if mod.get('visualizer'):
+            if mod.get('visualizer') and mod['visualizer'].get('entryPath'):
                 v = mod['visualizer']
                 html = ''
                 try:
@@ -666,6 +727,7 @@ def get_active_bundle():
             'safeMode': False,
             'appearanceMods': appearance_mods,
             'visualizers': visualizers,
+            'builtinVisualizers': builtin_visualizers,
             'recipes': recipes,
         }
 
@@ -682,15 +744,20 @@ def toggle_mod(mod_id, enabled):
         st = _load_state()
         st['safeMode'] = False
         cur = [x for x in st['enabled'] if x != mid]
+        dis_def = [x for x in st.get('disabledDefaults', []) if x != mid]
         if enabled:
             # 同为纯外观/窗口主题皮肤时，默认与其它 L2 外观模组互斥，避免两套整页 CSS 互相打架；
-            # L3-A 歌词视觉器允许多个同时启用并在「切换样式」里自由切换！
+            # L3-A / L3-N 歌词视觉器允许多个同时启用并在「切换样式」里自由切换！
             if mod['kind'] == 'appearance':
                 cur = [x for x in cur if (mods.get(x) or {}).get('kind') != 'appearance']
             # 原生默认外观基线模组本身不写入自定义覆盖列表，清空其余外观模组即自动生效
-            if not mod.get('nativeBaseline'):
+            if not mod.get('nativeBaseline') and not mod.get('defaultEnabled'):
                 cur.append(mid)
+        else:
+            if mod.get('defaultEnabled'):
+                dis_def.append(mid)
         st['enabled'] = cur
+        st['disabledDefaults'] = dis_def
         _save_state(st)
     return {'ok': True, 'id': mid, 'enabled': bool(enabled), 'bundle': get_active_bundle()}
 
@@ -717,6 +784,7 @@ def safe_reset_all():
     with _LOCK:
         st = _load_state()
         st['enabled'] = []
+        st['disabledDefaults'] = []
         st['safeMode'] = False
         _save_state(st)
     return {'ok': True, 'bundle': get_active_bundle()}
@@ -957,6 +1025,26 @@ def install_remote_mod(url, mirrors=None, sha256=''):
     return _install_zip_bytes(raw, expected_sha256=sha256)
 
 
+def _load_catalog_disk_cache():
+    try:
+        with open(CATALOG_CACHE_PATH, 'r', encoding='utf-8') as f:
+            raw = json.load(f)
+        return raw if isinstance(raw, dict) else {}
+    except Exception:
+        return {}
+
+
+def _save_catalog_disk_cache(cache_map):
+    try:
+        os.makedirs(os.path.dirname(CATALOG_CACHE_PATH), exist_ok=True)
+        tmp = CATALOG_CACHE_PATH + f'.tmp_{os.getpid()}'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(cache_map, f, ensure_ascii=False)
+        os.replace(tmp, CATALOG_CACHE_PATH)
+    except Exception:
+        pass
+
+
 # ==================== 零服务器多源注册表（Catalog） ====================
 def _load_single_registry(reg):
     url = str(reg.get('url') or '').strip()
@@ -980,7 +1068,7 @@ def _load_single_registry(reg):
             continue
         req = urllib.request.Request(u, headers={'User-Agent': 'Aria-ModMarket/1.0', 'Accept': 'application/json'})
         try:
-            with urllib.request.urlopen(req, timeout=10) as resp:
+            with urllib.request.urlopen(req, timeout=5) as resp:
                 return json.loads(resp.read(2 * 1024 * 1024).decode('utf-8')), ''
         except Exception as e:
             last_err = str(e)[:100]
@@ -994,15 +1082,28 @@ def fetch_catalog(force=False):
 
     st = _load_state()
     installed = scan_all_mods()
-    en_set = _effective_enabled_set(installed, st['enabled'], st.get('safeMode'))
+    en_set = _effective_enabled_set(installed, st['enabled'], st.get('safeMode'), st.get('disabledDefaults'))
+    disk_cache = _load_catalog_disk_cache()
+    disk_dirty = False
     entries_by_id = {}
+    awesome_by_id = {}
     reg_statuses = []
 
     for reg in st.get('registries') or []:
         if not reg.get('enabled', True):
             reg_statuses.append({**reg, 'ok': True, 'count': 0, 'skipped': True})
             continue
+        reg_id = str(reg.get('id') or reg.get('url') or '')
+        is_local = str(reg.get('url') or '').startswith('local://')
         data, err = _load_single_registry(reg)
+        from_cache = False
+        if isinstance(data, dict) and isinstance(data.get('mods'), list):
+            if not is_local and reg_id:
+                disk_cache[reg_id] = data
+                disk_dirty = True
+        elif not is_local and reg_id and isinstance(disk_cache.get(reg_id), dict):
+            data = disk_cache[reg_id]
+            from_cache = True
         if not isinstance(data, dict) or not isinstance(data.get('mods'), list):
             reg_statuses.append({**reg, 'ok': False, 'count': 0, 'err': err or '注册表格式无效'})
             continue
@@ -1045,11 +1146,39 @@ def fetch_catalog(force=False):
                 }) if local_mod else None,
             }
             cnt += 1
-        reg_statuses.append({**reg, 'ok': True, 'count': cnt, 'err': ''})
+        awesome_cnt = 0
+        if isinstance(data.get('awesome'), list):
+            for ext in data['awesome']:
+                if not isinstance(ext, dict):
+                    continue
+                eid = str(ext.get('id') or '').strip().lower()
+                ext_url = str(ext.get('url') or '').strip()
+                if not MOD_ID_RE.match(eid) or not ext_url.startswith(('http://', 'https://')):
+                    continue
+                awesome_by_id[eid] = {
+                    'id': eid,
+                    'name': str(ext.get('name') or eid)[:60],
+                    'kind': str(ext.get('kind') or 'tool')[:24],
+                    'category': str(ext.get('category') or 'external')[:24],
+                    'author': str(ext.get('author') or 'Community')[:48],
+                    'description': str(ext.get('description') or '')[:260],
+                    'tags': [str(t)[:24] for t in (ext.get('tags') or [])[:8]],
+                    'license': str(ext.get('license') or '')[:24],
+                    'url': ext_url,
+                    'release': bool(ext.get('release')),
+                    'addedAt': str(ext.get('addedAt') or '')[:24],
+                    'registryName': str(reg.get('name') or ''),
+                }
+                awesome_cnt += 1
+        reg_statuses.append({**reg, 'ok': True, 'count': cnt, 'awesomeCount': awesome_cnt, 'err': err if from_cache else '', 'cached': from_cache})
+
+    if disk_dirty:
+        _save_catalog_disk_cache(disk_cache)
 
     res = {
         'ok': True,
         'mods': list(entries_by_id.values()),
+        'awesome': list(awesome_by_id.values()),
         'registries': reg_statuses,
         'updatedAt': int(now * 1000),
     }
@@ -1067,7 +1196,7 @@ def update_registries(action, payload):
             name = str(payload.get('name') or '').strip() or urllib.parse.urlsplit(url).netloc or '自定义社区源'
             mirrors = [str(m).strip() for m in (payload.get('mirrors') or []) if str(m).strip().startswith(('http://', 'https://'))]
             if not url.startswith(('http://', 'https://')):
-                return {'ok': False, 'err': '注册表地址必须是 http:// 或 https:// 指向 registry.json'}
+                return {'ok': False, 'err': '订阅源地址必须是 http:// 或 https:// 指向 catalog.json（兼容 registry.json）'}
             rid = _slugify_id(name + '-' + hashlib.md5(url.encode('utf-8')).hexdigest()[:6], 'reg')
             regs = [r for r in regs if r.get('url') != url]
             regs.append({'id': rid, 'name': name[:50], 'url': url, 'mirrors': mirrors, 'enabled': True, 'builtin': False})

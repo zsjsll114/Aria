@@ -846,7 +846,7 @@ export class AstrolabeVisualizer extends VisualizerBase {
         }
         const lines = rawLines || [{ time: 0, text: songTitle || 'ARIA ASTROLABE' }];
         const firstText = String(lines[0]?.original || lines[0]?.text || '');
-        const key = `${lines.length}:${firstText}:${lines[lines.length - 1]?.time || 0}:${this.opts.astrolabeCutRate}`;
+        const key = `${lines.length}:${firstText}:${lines[lines.length - 1]?.time || 0}:${this.opts.astrolabeCutRate}:${this.direction ? (this.direction.hasChorusSignal ? 'c1' : 'c0') : 'n'}`;
         this._programDirty = false;
         this._lastLinesRef = rawLines;
         this._lastSongRef = songTitle;
@@ -855,9 +855,15 @@ export class AstrolabeVisualizer extends VisualizerBase {
         this._program = compileAstrolabeProgram(lines, {
             cutRate: this.opts.astrolabeCutRate || 'phrase',
             seed: `${songTitle}:${firstText}`,
+            direction: this.direction,
         });
         this._geoCache.clear();
         this._layoutCache.clear();
+    }
+
+    onMusicalDirectionUpdated() {
+        this._programDirty = true;
+        this._programKey = '';
     }
 
     _getGeometry(shot, aspect) {
@@ -1608,12 +1614,17 @@ export class AstrolabeVisualizer extends VisualizerBase {
 
         const elapsedMs = Math.max(0, timeMs - shot.startTimeMs);
         const creep = astrolabeCreep(elapsedMs);
-        const camInt = this.opts.astrolabeCamera * (shot.isChorus ? 1.1 : 1.0);
+        const mf = this.musicalFrame;
+        const restDamp = mf ? (1 - clamp01(mf.restDepth || 0) * 0.62) : 1;
+        const beatKick = mf ? clamp01(mf.beatKick || 0) : 0;
+        const vocalSustain = mf ? clamp01(mf.vocalSustain || 0) : 0;
+        const camInt = this.opts.astrolabeCamera * (shot.isChorus ? 1.18 : 0.96) * restDamp;
         const pClamped = clamp01(shotProgress);
         const overshoot = Math.max(0, shotProgress - 1) * ASTROLABE_MOTION_TUNING.cameraOvershootMul;
         const ep = pClamped * 0.72 + (0.5 - 0.5 * Math.cos(pClamped * Math.PI)) * 0.28 + overshoot;
 
-        const zoom = 1 + ((shot.cameraZoomStart + (shot.cameraZoomEnd - shot.cameraZoomStart) * ep) - 1) * camInt;
+        const baseZoom = 1 + ((shot.cameraZoomStart + (shot.cameraZoomEnd - shot.cameraZoomStart) * ep) - 1) * camInt;
+        const zoom = baseZoom + (beatKick * 0.062 + vocalSustain * 0.044) * Math.max(0.45, camInt);
         const dx = shot.cameraDriftX * (ep - 0.5 + relayOffset * 0.35) * w * camInt;
         const dy = shot.cameraDriftY * (ep - 0.5 + relayOffset * 0.35) * h * camInt;
         const rollRad = ((shot.cameraRollStartDeg + (shot.cameraRollEndDeg - shot.cameraRollStartDeg) * ep) * Math.PI / 180) * camInt * 0.55;

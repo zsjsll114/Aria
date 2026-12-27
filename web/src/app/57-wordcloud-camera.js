@@ -4,8 +4,10 @@
  * 参照源 web/src/app.js 已删除（拆分完成，勿按旧行号定位）；仅改分片
  * ============================================================ */
 import { LYRICS_VIRTUAL_SCROLL } from '../config/constants.js';
-import { updateLineBlur, updateVirtualLyricsRender } from './20-lyrics-render.js';
-import { getWordcloudTargetFontRem, playerContainer } from './40-playback-state.js';
+import { ensureLineWords, updateLineBlur, updateVirtualLyricsRender } from './20-lyrics-render.js';
+import { detachLineSprite, releaseAllSprites, stepLeavingLineSprite, updateActiveLineSprite } from '../core/activeLineSprite.js';
+import { playerContainer } from './40-playback-state.js';
+import { cloudLens, frameCloudAxis } from '../core/wordCloudLayout.js';
 import { wcLerpToDuration } from './55-wc-tuning.js';
 import { flyinAutoScaleFont, updateFlyinTranslation } from './56-playback-misc.js';
 import { updateMobileLyricPreview } from './60-mobile-dual-page.js';
@@ -137,6 +139,7 @@ function snapLyricsWaveOnResume() {
 
 let wcSettleAt = 0;
 let wcLastFocusLine = -1;
+let wcFlight = null;
 let wcLastDepthLine = -1;
 let _wcLastCullX = -99999;
 let _wcLastCullY = -99999;
@@ -203,27 +206,76 @@ const LYRICS_GAP_HEIGHT = 28;     /* 三点占据的额外行距（px） */
 const LYRICS_GAP_DOT_SIZE = 13;   /* 点直径（px，比原来 10px 大） */
 const LYRICS_GAP_DOT_GAP = 11;    /* 点间距（px） */
 
-/* ============ 耦合弹簧纵波（Coupled Spring-Mass Lattice） ============
-   默认/歌词模式专用：行距是动态可伸缩的「弹性介质链（Slinky 纵波弹簧质点模型）」。
-   - 静止态：激活行附近行距舒展（呼吸空间），远处致密（非均匀间距场）；
-   - 切行：锚点换位 + 激波冲量注入 + 相邻耦合力沿链传播（纵波）→ 行距被逐层推挤展开、
-     手风琴挤压与弹散，最后在苹果标志性阻尼下平滑收敛回弹；
-   - 动态形态：激活行微放大 1.05，非激活行平滑收缩至 0.92；透明度平滑连续插值；
-   - 对齐基点：默认模式左对齐基点 left center，歌词模式居中对齐基点 center center。 */
+/* ============ Apple Music（AMLL）耦合缓动阶梯弹簧 ============
+   默认/歌词模式专用：
+   - 锚点：视口偏上约 28%（竖屏/高视口约 22%），上方留 1 行模糊已唱句、下方展开 4~5 行即将演唱句；
+   - 切行：顶部激活行与已唱行 0ms 立即启动，下方各行按 ~48ms/行 自上而下阶梯滞后，
+     自然拉大行间呼吸缝隙后再柔和合拢（临界阻尼解析解，零果冻回弹、60~300Hz 恒定顺滑）；
+   - 形态：激活行 1.0，非激活行几乎不缩（最低 0.97），层级由景深模糊 + 透明度阶梯呈现。 */
 const WAVE_CONFIG = {
-    padBase: 2,       /* 远离激活行的紧凑空白（px，结合 .line 自身 10px padding，行距非常紧凑自然） */
-    padActive: 10,    /* 激活行扩展的适度呼吸空白（px） */
-    padDecay: 0.80,   /* 间距场沿距离衰减系数 */
-    kAnchor: 0.09,    /* 锚点回归刚度：响应迅速干脆 */
-    kCouple: 0.05,    /* 相邻耦合刚度：柔和轻微牵引，不乱晃 */
-    damping: 0.68,    /* 速度保留系数：快速平稳收敛，克制微超调 */
-    impulse: 1.5,     /* 切行激波冲量强度：轻柔微颤，避免剧烈弹跳 */
-    browseK: 0.08,    /* 滚轮浏览偏移回中弹性 */
+    padBase: 12,      /* 行块间基础呼吸空白（px，配合紧凑 .line 内边距 1:1 贴合 AM ~1.25H 行距） */
+    padActive: 16,    /* 激活行上下扩展空白（px，~1.38H 呼吸感） */
+    padDecay: 0.72,   /* 间距场沿距离衰减系数 */
+    staggerDown: 0.048, /* 向下顺延切行每行滞后（s）—— AM 标志性 45~55ms 瀑布延迟 */
+    staggerDownMax: 0.36,
+    staggerUp: 0.042,   /* 向上回跳每行滞后（s） */
+    staggerUpMax: 0.30,
+    omegaActive: 9.2,   /* 激活行临界阻尼角频率（~330ms 收敛 96%，零过冲） */
+    omegaStep: 0.32,    /* 远端行略柔，尾部收敛在 ~650-700ms */
+    omegaMin: 7.0,
+    omegaBrowse: 16.0,  /* 滚轮跟手响应 */
+    omegaReturn: 8.5,   /* 松手后回中 */
     visWindow: 60     /* 可见渲染窗口（中心 ± 行数，足够覆盖整个大屏视口） */
 };
-const LYRICS_LINE_TRANS_PROP = 'filter,border-radius,background-color'; /* 行级禁 transform 和 opacity 过渡（物理写入直通） */
+
+function _getWaveModeKey() {
+    if (typeof currentViewMode === 'string' && (currentViewMode === 'lyrics' || currentViewMode === 'cover')) {
+        return currentViewMode;
+    }
+    return (playerContainer && playerContainer.classList && playerContainer.classList.contains('view-lyrics')) ? 'lyrics' : 'cover';
+}
+
+function _clampWaveNum(v, lo, hi, fallback) {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.max(lo, Math.min(hi, n));
+}
+
+function readWaveParams() {
+    const modeKey = _getWaveModeKey();
+    const ms = (typeof appSettings !== 'undefined' && appSettings && appSettings.modeSettings && appSettings.modeSettings[modeKey]) || null;
+    const padBase = _clampWaveNum(ms && ms.lyricLineGap, 0, 36, WAVE_CONFIG.padBase);
+    const padActive = padBase + 4;
+    const staggerMs = _clampWaveNum(ms && ms.lyricStaggerMs, 0, 120, Math.round(WAVE_CONFIG.staggerDown * 1000));
+    const staggerDown = staggerMs * 0.001;
+    const staggerDownMax = staggerDown === 0 ? 0 : Math.max(0.18, staggerDown * 7.5);
+    const staggerUp = staggerDown * 0.875;
+    const staggerUpMax = staggerUp === 0 ? 0 : Math.max(0.15, staggerUp * 7.14);
+    const omegaActive = _clampWaveNum(ms && ms.lyricSpringSpeed, 4, 16, WAVE_CONFIG.omegaActive);
+    const omegaMin = Math.max(3.2, omegaActive - 2.2);
+    const omegaReturn = Math.max(4.0, omegaActive - 0.7);
+    const focusPos = _clampWaveNum(ms && ms.lyricFocusPos, 15, 60, 28);
+    return {
+        modeKey,
+        padBase,
+        padActive,
+        padDecay: WAVE_CONFIG.padDecay,
+        staggerDown,
+        staggerDownMax,
+        staggerUp,
+        staggerUpMax,
+        omegaActive,
+        omegaStep: WAVE_CONFIG.omegaStep,
+        omegaMin,
+        omegaBrowse: WAVE_CONFIG.omegaBrowse,
+        omegaReturn,
+        focusRatio: focusPos * 0.01
+    };
+}
+const _LYRICS_LINE_TRANS_PROP = 'border-radius,background-color'; /* 已由 CSS 接管，仅留清理兼容 */
+let _spriteSuspendedForScroll = false;
 let wave = null;      /* WaveLyricSystem 单例 */
-let waveInited = false;
+let _waveInited = false;
 let waveCleaned = true;
 
 /* ============ 距离阶梯弹性波（CSS Stagger + 弹性贝塞尔回弹，备用） ============
@@ -239,7 +291,7 @@ const LYRICS_RIPPLE = {
 let rippleLines = [];                       /* 已注入 inline 过渡/偏移的行元素 */
 let rippleCleanTimer = null;
 
-function pulseLyricsRipple(centerIdx) {
+function _pulseLyricsRipple(centerIdx) {
     if (!amNormalLyricsMode() || !lineElements.length) return;
     cleanupLyricsRipple();   /* 上一波先清干净，避免过渡叠加 */
     const { delayPerLine, delayMax, dragDist, drag, dur, bezier } = LYRICS_RIPPLE;
@@ -301,7 +353,11 @@ class WaveLyricSystem {
         this._layoutDirty = true;
         this._lastGapPushY = 0;
         this._lastViewH = 0;
+        this._lastModeKey = '';
+        this._lastPadBase = -1;
+        this._lastFocusRatio = -1;
         this._settledFrames = 0;
+        this._switchAtMs = 0;
     }
 
     /* ★ 行高重测：绝对定位物理模式下，若行因窗口变窄/字号变化/翻译开关等
@@ -310,8 +366,10 @@ class WaveLyricSystem {
     remeasureVisible() {
         if (!this.inited) return;
         const nodes = this.nodes;
+        const lo = Math.max(0, this._from || 0);
+        const hi = Math.min(nodes.length - 1, this._to >= lo ? this._to : nodes.length - 1);
         let changed = false;
-        for (let i = 0; i < nodes.length; i++) {
+        for (let i = lo; i <= hi; i++) {
             const nd = nodes[i];
             if (!nd || !nd.el) continue;
             if (nd.el.dataset.virtual === 'true' || nd.el.style.visibility === 'hidden') continue;
@@ -337,66 +395,83 @@ class WaveLyricSystem {
            冲突 —— 右对齐拿到左原点、歌词模式拿到居中原点。现由 tokens 层的
            --aria-lyric-origin 单点决定（见 190-settings-fontsize.js 的 applyHighlightColor），
            相机不再触碰 transform-origin。 */
-        /* ★ 读写分趟（2026-09-26）：原实现把「读 el.clientHeight」与「写 position/left/top/
-           width/transformOrigin/transitionProperty/visibility」交错在同一个循环里 ——
-           每行的读都发生在上一行的写之后，于是 n 行 = n 次强制同步布局（Layout Thrashing）。
-           整首歌 150~400 行时，这一次 reset 就是几百毫秒的主线程冻结，表现为「刚进歌/
-           刚切歌那一下滚不动」。拆成「先一口气读完所有行高（一趟布局）+ 再统一写样式
-           （一趟失效）」后，值与写入顺序与原来完全一致，只是把 n 次回流压成 1 次。 */
-        const heights = new Array(n);
-        for (let i = 0; i < n; i++) {
-            heights[i] = els[i].clientHeight || 40;
-        }
+        // 先按最终定位挂占位类，首帧仅物化视口内行（center-5..center+8），其余随滚入按需建词，切歌建树开销减半。
+        const center = Math.max(0, Math.min(n - 1, activeLineIndex));
+        const first = Math.max(0, center - 5);
+        const last = Math.min(n - 1, center + 8);
+        const eagerFirst = Math.max(first, center - 1);
+        const eagerLast = Math.min(last, center + 2);
         for (let i = 0; i < n; i++) {
             const el = els[i];
-            const h = heights[i];
             nodes[i] = {
                 el,
                 y: 0,
                 vy: 0,
                 targetY: 0,
-                h,
-                scale: 0.95,
+                h: 0,
+                scale: 0.98,
                 opacity: 0.35,
+                delaySec: 0,
+                omega: WAVE_CONFIG.omegaActive,
                 lastY: -99999,
                 lastScale: -1,
                 lastOpacity: -1
             };
-            sumH += h;
-            /* 物理矩阵接管定位：absolute + 顶部对齐 + 禁行级 transform/opacity 过渡 */
-            el.style.position = 'absolute';
-            el.style.left = '0';
-            el.style.top = '0';
-            el.style.width = '100%';
-            /* transform-origin 不在这里写：由 CSS 消费 --aria-lyric-origin（见文件上方注释） */
-            el.style.transitionProperty = LYRICS_LINE_TRANS_PROP;
-            el.style.visibility = '';
-            delete el.dataset.virtual;
+            /* 物理矩阵定位由 base.css 预置；不再覆盖 transitionProperty，确保 CSS 悬停/滚动去模糊非线性动画正常生效 */
+            if (el.style.transitionProperty) {
+                el.style.transitionProperty = '';
+            }
+            if (i < first || i > last) {
+                if (el.dataset.virtual !== 'true') {
+                    el.classList.add('line-placeholder');
+                    el.dataset.virtual = 'true';
+                    el.style.visibility = 'hidden';
+                }
+            } else if (i >= eagerFirst && i <= eagerLast) {
+                ensureLineWords(el);
+            }
         }
+        for (let i = first; i <= last; i++) {
+            nodes[i].h = els[i].clientHeight || 40;
+            sumH += nodes[i].h;
+        }
+        this.avgH = sumH / (last - first + 1);
+        for (const node of nodes) if (!node.h) node.h = this.avgH;
+        this._from = first;
+        this._to = last;
+        this._measurePending = false;
         this.nodes = nodes;
-        this.avgH = sumH / n;
         this.inited = true;
         this.activeIndex = -1;
         this.browse = 0;
         this._layoutDirty = true;
         this._lastGapPushY = 0;
         this._lastViewH = 0;
+        this._lastModeKey = '';
+        this._lastPadBase = -1;
+        this._lastFocusRatio = -1;
         this._settledFrames = 0;
+        this._switchAtMs = 0;
     }
 
     viewCenterY() {
-        return getLyricsViewHeight() * 0.5;
+        return getLyricsViewHeight() * readWaveParams().focusRatio;
     }
 
-    /* 非均匀间距场：激活行钉中心，间距 = 行高半和 + 随距离衰减的空白（呼吸空间） */
+    /* 非均匀间距场：激活行钉于视口纵向锚点，间距 = 行高半和 + 随距离柔和衰减的呼吸空白 */
     updateTargetLayout() {
         const n = this.nodes.length;
         const ctr = this.activeIndex;
         if (n === 0 || ctr < 0) return;
-        const { padBase, padActive, padDecay } = WAVE_CONFIG;
+        const { modeKey, padBase, padActive, padDecay, focusRatio } = readWaveParams();
         const vh = getLyricsViewHeight();
-        const center = vh * 0.5;
+        const rawCenter = vh * focusRatio;
+        const minTopPad = Math.min(48, vh * 0.08);
+        const center = Math.max(rawCenter, (this.nodes[ctr].h || 0) * 0.5 + minTopPad);
         this._lastViewH = vh;
+        this._lastModeKey = modeKey;
+        this._lastPadBase = padBase;
+        this._lastFocusRatio = focusRatio;
         const gapAdd = (lyricsGapState.active && ctr === lyricsGapState.lineKey) ? lyricsGapPush.y : 0;
         this._lastGapPushY = gapAdd;
         this._layoutDirty = false;
@@ -425,29 +500,71 @@ class WaveLyricSystem {
     setActive(index, snap) {
         if (!this.inited || index < 0 || index >= this.nodes.length) return;
         const prevIdx = this.activeIndex;
+        if (prevIdx >= 0 && Math.abs(index - prevIdx) > 11) snap = true;
         this.activeIndex = index;
+        // 远距离定位前先恢复目标窗口，保证跨段跳转时换行、译文的实际高度参与吸附。
+        if (index < this._from || index > this._to) {
+            snap = true;
+            const first = Math.max(0, index - 11);
+            const last = Math.min(this.nodes.length - 1, index + 11);
+            for (let i = first; i <= last; i++) {
+                const el = this.nodes[i].el;
+                ensureLineWords(el);
+                el.classList.remove('line-placeholder');
+                delete el.dataset.virtual;
+                el.style.visibility = '';
+            }
+            this._from = Math.min(this._from, first);
+            this._to = Math.max(this._to, last);
+            this.remeasureVisible();
+        }
         this._layoutDirty = true;
         this._settledFrames = 0;
         this.updateTargetLayout();
+        const wp = readWaveParams();
         if (!snap && prevIdx >= 0 && prevIdx !== index) {
-            /* 激波注入（Impulse Injection）：切行方向的反向冲量，临近 5 行非对称发射点燃纵波 */
-            const dir = index > prevIdx ? 1 : -1;
-            const imp = WAVE_CONFIG.impulse;
-            const lo = Math.max(0, index - 4);
-            const hi = Math.min(this.nodes.length - 1, index + 4);
-            for (let i = lo; i <= hi; i++) {
-                const d = Math.abs(i - index);
-                this.nodes[i].vy += (5 - d) * imp * (-dir);
+            /* AM 标志性自上而下阶梯延迟（Active-first cascade）：
+               向前播放时已唱行与激活行 0ms 启动，下方各行按设定延迟顺序跟进，自然拉宽缝隙再收拢 */
+            const forward = index > prevIdx;
+            this._switchAtMs = (typeof performance !== 'undefined' ? performance.now() : Date.now());
+            for (let i = 0; i < this.nodes.length; i++) {
+                const nd = this.nodes[i];
+                const d = i - index;
+                if (forward) {
+                    if (d <= 0) {
+                        nd.delaySec = 0;
+                        nd.omega = wp.omegaActive;
+                    } else {
+                        nd.delaySec = Math.min(d * wp.staggerDown, wp.staggerDownMax);
+                        nd.omega = Math.max(wp.omegaMin, wp.omegaActive - d * wp.omegaStep);
+                    }
+                } else {
+                    const ad = -d;
+                    if (d >= 0) {
+                        nd.delaySec = 0;
+                        nd.omega = wp.omegaActive;
+                    } else {
+                        nd.delaySec = Math.min(ad * wp.staggerUp, wp.staggerUpMax);
+                        nd.omega = Math.max(wp.omegaMin, wp.omegaActive - ad * wp.omegaStep);
+                    }
+                }
             }
         }
         if (snap) {
+            const upLadder = [0.52, 0.40, 0.30, 0.22, 0.17, 0.14, 0.12, 0.10];
+            const pastLadder = [0.40, 0.30, 0.22, 0.17, 0.14, 0.12, 0.10, 0.08];
+            this._switchAtMs = 0;
             for (let i = 0; i < this.nodes.length; i++) {
                 const nd = this.nodes[i];
                 nd.y = nd.targetY;
                 nd.vy = 0;
+                nd.delaySec = 0;
+                nd.omega = wp.omegaActive;
                 const d = Math.abs(i - index);
-                nd.scale = (i === index) ? 1.05 : Math.max(0.92, 1 - d * 0.02);
-                nd.opacity = (i === index) ? 1.0 : Math.max(0.20, 0.45 - d * 0.08);
+                nd.scale = (i === index) ? 1.0 : Math.max(0.97, 1 - d * 0.01);
+                if (i === index) nd.opacity = 1.0;
+                else if (i < index) nd.opacity = pastLadder[Math.min(d - 1, pastLadder.length - 1)];
+                else nd.opacity = upLadder[Math.min(d - 1, upLadder.length - 1)];
             }
             this.browse = 0;
         } else {
@@ -469,7 +586,10 @@ class WaveLyricSystem {
         if (!n) return;
         this._layoutDirty = false;
         this._lastViewH = getLyricsViewHeight();
-        const { padBase } = WAVE_CONFIG;
+        const { modeKey, padBase, focusRatio } = readWaveParams();
+        this._lastModeKey = modeKey;
+        this._lastPadBase = padBase;
+        this._lastFocusRatio = focusRatio;
         let yy = this.nodes[0].h / 2 + 24;
         for (let i = 0; i < n; i++) {
             const nd = this.nodes[i];
@@ -479,7 +599,7 @@ class WaveLyricSystem {
     }
 
     /* 每帧物理积分 + DOM 写入；返回 true 表示所有可见质点已静止收敛（供 rAF 按需休眠） */
-    step(dt) {
+    step(dt, nowMs) {
         if (!this.inited) return true;
         /* 容器整体平移归零：物理模式的位姿全在行级 transform，禁止残留容器位移 */
         const sc = lyricsScrollEl();
@@ -487,15 +607,32 @@ class WaveLyricSystem {
             sc.style.transition = 'none';
             sc.style.transform = 'translateY(0px)';
         }
-        const { kAnchor, kCouple, damping, browseK } = WAVE_CONFIG;
         const userScrolling = isUserScrolling;
         const n = this.nodes.length;
         if (this.activeIndex < 0 && activeLineIndex >= 0) { this.setActive(activeLineIndex, true); }
 
         const vh = getLyricsViewHeight();
+        if (this._measurePending) {
+            this._measurePending = false;
+            this.remeasureVisible();
+        }
         const curGapAdd = (lyricsGapState.active && this.activeIndex === lyricsGapState.lineKey) ? lyricsGapPush.y : 0;
+        let wp = this._cachedWp;
+        if (!wp || !this._wpCachedAt || (nowMs - this._wpCachedAt) >= 250) {
+            wp = readWaveParams();
+            this._cachedWp = wp;
+            this._wpCachedAt = nowMs;
+            this._cachedIsLightMod = typeof document !== 'undefined' && document.documentElement &&
+                document.documentElement.getAttribute('data-aria-mod-mode') === 'light';
+            this._cachedIsLowPerf = typeof document !== 'undefined' && document.body &&
+                (document.body.classList.contains('perf-low') || document.body.classList.contains('perf-minimal') ||
+                 (typeof window !== 'undefined' && Boolean(window.__isSoftwareRenderer)));
+        }
         const needRelayout = this._layoutDirty
             || vh !== this._lastViewH
+            || wp.modeKey !== this._lastModeKey
+            || wp.padBase !== this._lastPadBase
+            || Math.abs(wp.focusRatio - this._lastFocusRatio) > 0.0005
             || Math.abs(curGapAdd - this._lastGapPushY) > 0.05;
         if (needRelayout) {
             this._settledFrames = 0;
@@ -507,91 +644,90 @@ class WaveLyricSystem {
         if (userScrolling !== this._lastUserScrolling) {
             this._lastUserScrolling = userScrolling;
             this._settledFrames = 0;
-            if (!userScrolling) {
-                for (let i = 0; i < n; i++) nodes[i].lastOpacity = -1;
+            for (let i = 0; i < n; i++) {
+                /* 滚动时让位给 CSS .user-scrolling .line 的模糊/透明度平滑过渡；结束后恢复物理插值 */
+                if (userScrolling && nodes[i].el.style.opacity) nodes[i].el.style.opacity = '';
+                nodes[i].lastOpacity = -1;
             }
         }
 
-        /* 已经连续多帧静止且无外部扰动 → 直接跳过 O(N) 弹簧积分与 DOM 写入（0 CPU / 0 样式失效） */
+        /* 已经连续多帧静止且无外部扰动 → 直接跳过积分与 DOM 写入（0 CPU / 0 样式失效） */
         if (this._settledFrames >= 4 && !userScrolling && Math.abs(this.browse) < 0.05) {
             return true;
         }
 
-        const steps = Math.max(1, Math.ceil(dt * 60));
-        const sdt = dt / steps;
-        const scale = sdt * 60;              /* ≈1.0 @60fps */
-        const damp = Math.pow(damping, scale);
-        const kA = kAnchor * scale;
-        const kC = kCouple * scale;
+        const tNow = typeof nowMs === 'number' ? nowMs : (typeof performance !== 'undefined' ? performance.now() : Date.now());
+        const elapsedSec = this._switchAtMs ? Math.max(0, (tNow - this._switchAtMs) * 0.001) : 99;
+        const safeDt = Math.min(Math.max(dt, 0.001), 0.05);
 
-        /* 滚轮浏览回中：仅在用户停止滚轮操作（!isUserScrolling）后柔和弹回 */
-        if (!userScrolling) {
-            this.browse += (0 - this.browse) * browseK * scale;
+        /* 滚轮浏览回中：停止滚轮后柔和临界阻尼回弹至 0 */
+        if (!userScrolling && Math.abs(this.browse) > 0) {
+            this.browse *= Math.exp(-wp.omegaReturn * safeDt);
             if (Math.abs(this.browse) < 0.04) this.browse = 0;
         }
 
         const off = this.browse;
         let maxEnergy = Math.abs(off);
-        for (let s = 0; s < steps; s++) {
-            for (let i = 0; i < n; i++) {
-                const nd = nodes[i];
-                const target = nd.targetY + off;
-                let force = (target - nd.y) * kA;         /* 锚点回复力 */
-                if (i > 0) {                              /* 与上方耦合力（纵波源泉） */
-                    const idealDist = nd.targetY - nodes[i - 1].targetY;
-                    const currentDist = nd.y - nodes[i - 1].y;
-                    force += (currentDist - idealDist) * -kC;
-                }
-                if (i < n - 1) {                          /* 与下方耦合力 */
-                    const idealDist = nodes[i + 1].targetY - nd.targetY;
-                    const currentDist = nodes[i + 1].y - nd.y;
-                    force += (currentDist - idealDist) * kC;
-                }
-                nd.vy = (nd.vy + force) * damp;
-                nd.y += nd.vy * scale;
-                if (s === steps - 1) {
-                    const ePos = Math.abs(target - nd.y);
-                    const eVel = Math.abs(nd.vy);
-                    if (ePos > maxEnergy) maxEnergy = ePos;
-                    if (eVel * 6 > maxEnergy) maxEnergy = eVel * 6;
-                }
+        let delayWaiting = false;
+        for (let i = 0; i < n; i++) {
+            const nd = nodes[i];
+            const target = nd.targetY + off;
+            if (!userScrolling && nd.delaySec > 0 && elapsedSec < nd.delaySec) {
+                delayWaiting = true;
+                maxEnergy = Math.max(maxEnergy, Math.abs(target - nd.y));
+                continue;
             }
+            const omega = userScrolling
+                ? wp.omegaBrowse
+                : (nd.omega || wp.omegaActive);
+            const [ny, nvy] = _wcStepSpringAxis(nd.y, target, nd.vy, omega, safeDt);
+            nd.y = ny;
+            nd.vy = nvy;
+            const ePos = Math.abs(target - ny);
+            const eVel = Math.abs(nvy) * 0.06;
+            if (ePos > maxEnergy) maxEnergy = ePos;
+            if (eVel > maxEnergy) maxEnergy = eVel;
         }
 
-        const centerPos = vh * 0.5;
-        /* ★ 视口可见范围动态裁剪（紧缩至 ±11 行上限）：只让真实可见的 ~10~18 行保持合成层，
-           同步给视口外行挂 .line-placeholder（content-visibility: hidden）大幅降低每帧样式/合成开销。 */
-        const visibleMargin = Math.max(220, vh * 0.52 + 80);
+        const anchorY = this.viewCenterY();
+        const visibleMarginTop = Math.max(180, anchorY + 120);
+        const visibleMarginBot = Math.max(280, (vh - anchorY) + 140);
 
         let from = 0, to = n - 1;
         if (n > 14) {
             let ci = (this.activeIndex >= 0 && this.activeIndex < n) ? this.activeIndex : 0;
-            let ciDist = Math.abs(nodes[ci].y - centerPos);
-            if (ci > 0 && Math.abs(nodes[ci - 1].y - centerPos) < ciDist) {
-                while (ci > 0 && Math.abs(nodes[ci - 1].y - centerPos) < ciDist) {
-                    ciDist = Math.abs(nodes[--ci].y - centerPos);
+            let ciDist = Math.abs(nodes[ci].y - anchorY);
+            if (ci > 0 && Math.abs(nodes[ci - 1].y - anchorY) < ciDist) {
+                while (ci > 0 && Math.abs(nodes[ci - 1].y - anchorY) < ciDist) {
+                    ciDist = Math.abs(nodes[--ci].y - anchorY);
                 }
-            } else if (ci < n - 1 && Math.abs(nodes[ci + 1].y - centerPos) < ciDist) {
-                while (ci < n - 1 && Math.abs(nodes[ci + 1].y - centerPos) < ciDist) {
-                    ciDist = Math.abs(nodes[++ci].y - centerPos);
+            } else if (ci < n - 1 && Math.abs(nodes[ci + 1].y - anchorY) < ciDist) {
+                while (ci < n - 1 && Math.abs(nodes[ci + 1].y - anchorY) < ciDist) {
+                    ciDist = Math.abs(nodes[++ci].y - anchorY);
                 }
             }
             let f = ci;
-            while (f > 0 && (centerPos - nodes[f].y < visibleMargin || (ci - f) < 5) && (ci - f) < 11) f--;
+            while (f > 0 && (anchorY - nodes[f].y < visibleMarginTop || (ci - f) < 3) && (ci - f) < 8) f--;
             let t = ci;
-            while (t < n - 1 && (nodes[t].y - centerPos < visibleMargin || (t - ci) < 5) && (t - ci) < 11) t++;
+            while (t < n - 1 && (nodes[t].y - anchorY < visibleMarginBot || (t - ci) < 7) && (t - ci) < 12) t++;
             from = f;
             to = t;
         }
-        const lerpFactor = Math.min(1, 0.15 * scale);
+        const scaleLerp = 1 - Math.exp(-7.0 * safeDt);
+        const opLerp = 1 - Math.exp(-6.8 * safeDt);
+        const isLightMod = Boolean(this._cachedIsLightMod);
+        const upLadder = [0.52, 0.40, 0.30, 0.22, 0.17, 0.14, 0.12, 0.10];
+        const pastLadder = [0.40, 0.30, 0.22, 0.17, 0.14, 0.12, 0.10, 0.08];
 
-        const isLowPerf = typeof document !== 'undefined' && document.body &&
-            (document.body.classList.contains('perf-low') || document.body.classList.contains('perf-minimal') ||
-             (typeof window !== 'undefined' && Boolean(window.__isSoftwareRenderer)));
-        /* 仅在有运动时才按节流重测行高（静止后不再反复读 clientHeight 触发回流） */
+        const isLowPerf = Boolean(this._cachedIsLowPerf);
+        /* 仅在有运动时按时间节流重测行高（2s/次，避免 300Hz 下按 60 帧 = 每 200ms 强制同步回流） */
         if (maxEnergy > 0.2) {
-            const remeasureInterval = isLowPerf ? 180 : 60;
-            if (++this._remeasureTick >= remeasureInterval) { this._remeasureTick = 0; this.remeasureVisible(); }
+            const remeasureMs = isLowPerf ? 4000 : 2000;
+            if (!this._lastRemeasureAt) this._lastRemeasureAt = tNow;
+            if (tNow - this._lastRemeasureAt >= remeasureMs) {
+                this._lastRemeasureAt = tNow;
+                this.remeasureVisible();
+            }
         }
 
         let visMorphMoving = false;
@@ -599,6 +735,8 @@ class WaveLyricSystem {
         for (let i = from; i <= to; i++) {
             const nd = nodes[i];
             if (nd.el.dataset.virtual === 'true' || nd.el.style.visibility === 'hidden') {
+                this._measurePending = true;
+                ensureLineWords(nd.el);
                 nd.el.style.visibility = '';
                 delete nd.el.dataset.virtual;
                 nd.el.classList.remove('line-placeholder');
@@ -608,6 +746,8 @@ class WaveLyricSystem {
                 if (tr && tr.style.visibility) tr.style.visibility = '';
                 const rm = nd.el.querySelector('.lrc-romaji');
                 if (rm && rm.style.visibility) rm.style.visibility = '';
+            } else if (i === this.activeIndex) {
+                ensureLineWords(nd.el);
             }
 
             const distToActive = Math.abs(i - this.activeIndex);
@@ -616,20 +756,22 @@ class WaveLyricSystem {
                 targetScale = 1.0;
                 targetOpacity = (i === this.activeIndex) ? 1.0 : 0.85;
             } else {
-                targetScale = (i === this.activeIndex) ? 1.05 : Math.max(0.92, 1 - distToActive * 0.02);
-                targetOpacity = (i === this.activeIndex) ? 1.0 : Math.max(0.20, 0.45 - distToActive * 0.08);
+                targetScale = (i === this.activeIndex) ? 1.03 : Math.max(0.97, 1 - distToActive * 0.01);
+                if (i === this.activeIndex) targetOpacity = 1.0;
+                else if (i < this.activeIndex) targetOpacity = pastLadder[Math.min(distToActive - 1, pastLadder.length - 1)];
+                else targetOpacity = upLadder[Math.min(distToActive - 1, upLadder.length - 1)];
             }
 
-            nd.scale += (targetScale - nd.scale) * lerpFactor;
-            nd.opacity += (targetOpacity - nd.opacity) * lerpFactor;
-            if (Math.abs(targetScale - nd.scale) > 0.002 || (!userScrolling && Math.abs(targetOpacity - nd.opacity) > 0.006)) {
+            nd.scale += (targetScale - nd.scale) * scaleLerp;
+            nd.opacity += (targetOpacity - nd.opacity) * opLerp;
+            if (Math.abs(targetScale - nd.scale) > 0.002 || (!userScrolling && !isLightMod && Math.abs(targetOpacity - nd.opacity) > 0.006)) {
                 visMorphMoving = true;
             }
 
             const diffY = Math.abs(nd.y - nd.lastY);
             const diffScale = Math.abs(nd.scale - nd.lastScale);
-            const thY = isLowPerf ? 0.25 : 0.08;
-            const thScale = isLowPerf ? 0.005 : 0.002;
+            const thY = isLowPerf ? 0.35 : 0.25;
+            const thScale = isLowPerf ? 0.006 : 0.004;
             if (diffY >= thY || diffScale >= thScale) {
                 nd.lastY = nd.y;
                 nd.lastScale = nd.scale;
@@ -637,7 +779,12 @@ class WaveLyricSystem {
                 waveMovedDom = true;
             }
 
-            if (!userScrolling) {
+            if (isLightMod) {
+                if (nd.el.style.opacity) {
+                    nd.el.style.opacity = '';
+                    nd.lastOpacity = -1;
+                }
+            } else if (!userScrolling) {
                 const diffOpacity = Math.abs(nd.opacity - nd.lastOpacity);
                 const thOp = isLowPerf ? 0.02 : 0.008;
                 if (diffOpacity >= thOp) {
@@ -646,7 +793,8 @@ class WaveLyricSystem {
                 }
             }
         }
-        for (let i = 0; i < from; i++) {
+        // 只处理从上帧可见区退出的行。常规播放无需逐帧读取整首的 dataset。
+        for (let i = this._from; i < from && i <= this._to; i++) {
             const nd = nodes[i];
             if (nd.el.dataset.virtual !== 'true') {
                 nd.el.style.visibility = 'hidden';
@@ -654,7 +802,7 @@ class WaveLyricSystem {
                 nd.el.classList.add('line-placeholder');
             }
         }
-        for (let i = to + 1; i < n; i++) {
+        for (let i = Math.max(this._from, to + 1); i <= this._to; i++) {
             const nd = nodes[i];
             if (nd.el.dataset.virtual !== 'true') {
                 nd.el.style.visibility = 'hidden';
@@ -663,8 +811,10 @@ class WaveLyricSystem {
             }
         }
 
+        this._from = from;
+        this._to = to;
         if (waveMovedDom) _recordLyricsPaintCommit();
-        if (!userScrolling && !visMorphMoving && maxEnergy < 0.14) {
+        if (!userScrolling && !delayWaiting && !visMorphMoving && maxEnergy < 0.14) {
             this._settledFrames++;
         } else {
             this._settledFrames = 0;
@@ -694,7 +844,7 @@ function cleanupLyricsTouchesFromLines(els) {
         if (el.style.transform) el.style.transform = '';
         if (el.style.opacity) el.style.opacity = '';
         if (el.style.transformOrigin) el.style.transformOrigin = '';
-        if (el.style.transitionProperty === LYRICS_LINE_TRANS_PROP) el.style.transitionProperty = '';
+        if (el.style.transitionProperty === _LYRICS_LINE_TRANS_PROP) el.style.transitionProperty = '';
         if (el.style.visibility) el.style.visibility = '';
         el.classList.remove('line-placeholder');
         const originalEl = el.querySelector('.lrc-original');
@@ -765,7 +915,7 @@ function getLyricsViewHeight() {
 /* 确保物理引擎就绪（懒初始化单例） */
 function waveEnsure() {
     if (!wave) wave = new WaveLyricSystem();
-    if (!wave.inited) { wave.reset(); waveInited = wave.inited; }
+    if (!wave.inited) { wave.reset(); _waveInited = wave.inited; }
     if (wave.inited) waveCleaned = false;
 }
 
@@ -774,7 +924,7 @@ function waveCleanup() {
     if (waveCleaned) return;
     if (wave) wave.cleanup();
     cleanupLyricsRipple();
-    waveInited = false;
+    _waveInited = false;
     waveCleaned = true;
 }
 
@@ -807,7 +957,7 @@ function waveSetActiveFromPlayback(index, snap) {
 const NON_NORMAL_VIEW_CLASSES = [
     'view-wordcloud', 'view-flyin', 'view-pv', 'view-tunnel', 'view-dimension',
     'view-letterpress', 'view-neon', 'view-poster', 'view-prism', 'view-astrolabe',
-    'view-vitrail', 'view-focalcut', 'view-sumi', 'view-automaton', 'view-hakoniwa'
+    'view-vitrail', 'view-focalcut', 'view-sumi', 'view-automaton', 'view-hakoniwa', 'view-voxelium', 'view-weave', 'view-echomap', 'view-mist', 'view-shadowplay', 'view-linebreak'
 ];
 
 function amNormalLyricsMode() {
@@ -828,7 +978,7 @@ function amNormalLyricsMode() {
 function computeCenterLineIndex(scrollY) {
     const n = lineElements.length;
     if (!n) return 0;
-    const container = document.querySelector('.lyrics-container');
+    const container = lyricsContainerEl();
     const viewCenter = scrollY + (container ? container.clientHeight / 2 : 0);
     const topOf = (i) => {
         const el = lineElements[i];
@@ -898,8 +1048,8 @@ function stepGapPush(dt) {
 
 /* 每帧推进弹簧并写入 scrollEl.transform（常驻 rAF，暂停/滚轮均可用，见 ensureLyricsFxLoop）。
    ★ 弹簧模型对齐 Scratch 参考实现：v = v * 阻尼 + (target - y) * 弹性；y += v。 */
-function stepLyricsScroll(dt) {
-    const sc = typeof document !== 'undefined' ? document.getElementById('lyricsScroll') : null;
+function _stepLyricsScroll(dt) {
+    const sc = lyricsScrollEl();
     if (!sc || lyricsSpring.target == null) { prevUserScrolling = isUserScrolling; return; }
     /* 用户滚动刚结束：保持用户停留位置，不被旧的弹簧目标拉回去（下次切行再跟随） */
     if (!isUserScrolling && prevUserScrolling) {
@@ -1151,7 +1301,7 @@ function updateLyricsGapDots(t) {
     const align = (appSettings.lyrics && appSettings.lyrics.align)
         || (playerContainer && playerContainer.classList.contains('view-lyrics') ? 'center' : 'left');
 
-    let dotCenterY = 0;
+    let dotCenterY;
     if (wave && wave.inited && wave.nodes && wave.nodes[activeLineIndex]) {
         const curNd = wave.nodes[activeLineIndex];
         const nxNd = wave.nodes[activeLineIndex + 1];
@@ -1295,6 +1445,7 @@ function ensureLyricsFxLoop() {
     if (!lineElements.length) return;
     lyricsFxLoopOn = true;
     let last = performance.now();
+    let lastGapCheckAt = 0;
     (function tick(ts) {
         if (!lyricsFxLoopOn) return;
         if (typeof document !== 'undefined' && (document.hidden || (document.body && document.body.classList.contains('aria-hub-open')))) {
@@ -1302,8 +1453,8 @@ function ensureLyricsFxLoop() {
             return;
         }
         if (!amNormalLyricsMode()) {
-            /* ★ 2026-11-19：离开默认/歌词模式后直接停掉本 rAF 循环（而非空转 60fps），
-               消除词云/飞入/全屏视觉模式下的冗余主线程回调；切回默认/歌词模式时自动再启。 */
+            /* ★ 2026-11-19：离开默认/歌词模式后停掉本 rAF 循环，消除冗余主线程回调 */
+            if (!playerContainer.classList.contains('view-wordcloud')) releaseAllSprites();
             waveCleanup();
             stopLyricsFxLoop();
             return;
@@ -1317,9 +1468,13 @@ function ensureLyricsFxLoop() {
         const dt = Math.min(0.04, Math.max(0.001, (now - last) / 1000));
         last = now;
         stepGapPush(dt);
+        stepLeavingLineSprite(now);
         waveEnsure();
-        const waveSettled = (wave && wave.inited) ? wave.step(dt) : true;
-        updateLyricsGapDots((typeof currentTime === 'number' ? currentTime : 0) + (lyricOffset || 0));
+        const waveSettled = (wave && wave.inited) ? wave.step(dt, now) : true;
+        if (lyricsGapState.active || (now - lastGapCheckAt >= 33)) {
+            lastGapCheckAt = now;
+            updateLyricsGapDots((typeof currentTime === 'number' ? currentTime : 0) + (lyricOffset || 0));
+        }
 
         /* ★ 2026-11-29 智能按需休眠：弹簧已收敛、间奏三点无活动、用户未滚轮且未在播放时彻底停止 rAF，
            彻底消除高刷屏静止/暂停/浏览页时的 240Hz 空转；切行/滚轮/缩放/返回舞台自动秒醒。 */
@@ -1351,7 +1506,7 @@ if (typeof document !== 'undefined' && typeof MutationObserver === 'function' &&
 /* 默认/歌词模式弹簧参数随行间隔动态调整（AMLL getPosYSpringPolicy 思路）。
    间隔小（快歌）→ 弹性大、快速到位；间隔大（慢歌/间奏前）→ 弹性小、缓慢跟进。
    阻尼固定 0.4（速度保留系数）→ 约 1% 过冲的自然顺滑感。 */
-function applyLineSpringPolicy(activeIdx) {
+function _applyLineSpringPolicy(activeIdx) {
     const cur = lyrics[activeIdx];
     const nextLine = lyrics[activeIdx + 1];
     const prevLine = lyrics[activeIdx - 1];
@@ -1368,60 +1523,14 @@ function applyLineSpringPolicy(activeIdx) {
 /* 模块即启动：默认/歌词模式常驻 rAF（播放/暂停/滚轮浏览都可用） */
 ensureLyricsFxLoop();
 
-/* ★ 增量景深与星轨高亮：仅更新旧/新邻域，避免切行时扫描整张 DOM/SVG 引发卡顿 */
-function _wcSyncDepthAndConstellation(scrollEl, prevLine, curLine) {
-    const n = lineElements.length;
-    if (prevLine < 0 || prevLine >= n) {
-        for (let i = 0; i < n; i++) {
-            const dist = Math.abs(i - curLine);
-            const depth = dist === 0 ? '0' : (dist === 1 ? '1' : (dist <= 3 ? '2' : '3'));
-            if (lineElements[i].dataset.wcDepth !== depth) {
-                lineElements[i].dataset.wcDepth = depth;
-            }
-        }
-    } else {
-        const updateRange = (center) => {
-            const lo = Math.max(0, center - 4);
-            const hi = Math.min(n - 1, center + 4);
-            for (let i = lo; i <= hi; i++) {
-                const dist = Math.abs(i - curLine);
-                const depth = dist === 0 ? '0' : (dist === 1 ? '1' : (dist <= 3 ? '2' : '3'));
-                if (lineElements[i].dataset.wcDepth !== depth) {
-                    lineElements[i].dataset.wcDepth = depth;
-                }
-            }
-        };
-        updateRange(prevLine);
-        updateRange(curLine);
-    }
-
-    const zl = _wcZoomRef && _wcZoomRef.isConnected ? _wcZoomRef : scrollEl.querySelector('#wcZoom');
-    const threadMap = zl && zl._wcThreadByLine;
-    const starMap = zl && zl._wcStarByLine;
-    if (threadMap && starMap) {
-        const oldThreads = prevLine >= 0 ? threadMap.get(prevLine) : null;
-        if (oldThreads) {
-            for (let k = 0; k < oldThreads.length; k++) oldThreads[k].classList.remove('is-active');
-        }
-        const newThreads = threadMap.get(curLine);
-        if (newThreads) {
-            for (let k = 0; k < newThreads.length; k++) newThreads[k].classList.add('is-active');
-        }
-        const oldStar = prevLine >= 0 ? starMap.get(prevLine) : null;
-        if (oldStar) oldStar.classList.remove('is-active');
-        const newStar = starMap.get(curLine);
-        if (newStar) newStar.classList.add('is-active');
-    } else {
-        const svg = scrollEl.querySelector('#wcConstellation');
-        if (svg) {
-            svg.querySelectorAll('.wc-thread').forEach(p => {
-                const f = Number(p.dataset.from);
-                const to = Number(p.dataset.to);
-                p.classList.toggle('is-active', to === curLine || f === curLine);
-            });
-            svg.querySelectorAll('.wc-star-node').forEach(d => {
-                d.classList.toggle('is-active', Number(d.dataset.line) === curLine);
-            });
+// Only the two neighborhoods change when scrubbing across the song.
+function _wcSyncDepth(prev, current) {
+    for (const center of [prev, current]) {
+        if (center < 0) continue;
+        for (let i = Math.max(0, center - 3); i <= Math.min(lineElements.length - 1, center + 3); i++) {
+            const distance = Math.abs(i - current);
+            const depth = distance <= 1 ? String(distance) : distance < 4 ? '2' : '3';
+            if (lineElements[i].dataset.wcDepth !== depth) lineElements[i].dataset.wcDepth = depth;
         }
     }
 }
@@ -1432,13 +1541,8 @@ function _wcComputeTarget(t, scrollEl, viewW, viewH) {
     if (!activeLineEl) return null;
     const activeWords = wordElementsByLine[activeLineIndex] || [];
 
-    const rawFont = parseFloat(activeLineEl.dataset.wcFontSize || '2.5');
-    const targetRaw = getWordcloudTargetFontRem();
-    const fWidth = (globalThis.wordcloudZoomFov) || 1;
-    /* ★ 温和克制的焦距缩放区间（0.76x~2.25x）：既突出当前句主体，又不把短句放大成糊屏巨幅 */
-    const endScale = Math.max(0.76, Math.min(2.25, (targetRaw * 0.88 * fWidth) / (rawFont || 2.4)));
-
     const lineBox = activeLineEl._wcBox;
+    const endScale = lineBox ? cloudLens(viewW, viewH, lineBox, lineBox.glyphHeight, globalThis.wordcloudZoomFov || 1) : 1;
     let wordX, wordY;
 
     if (lineBox) {
@@ -1456,10 +1560,11 @@ function _wcComputeTarget(t, scrollEl, viewW, viewH) {
                     relY += parent.offsetTop;
                     parent = parent.offsetParent;
                 }
-                const ww = wEl.offsetWidth || 0;
-                const wh = wEl.offsetHeight || 0;
-                const ox = relX + ww * 0.5;
-                const oy = relY + wh * 0.5;
+                const scale = lineBox.scale || 1;
+                const ww = (wEl.offsetWidth || 0) * scale;
+                const wh = (wEl.offsetHeight || 0) * scale;
+                const ox = relX * scale + ww * 0.5;
+                const oy = relY * scale + wh * 0.5;
                 wEl._wcPos = {
                     wx: lineBox.x + (ox > 0 ? ox : lineBox.w * 0.5),
                     wy: lineBox.y + (oy > 0 ? oy : lineBox.h * 0.5),
@@ -1537,38 +1642,11 @@ function _wcComputeTarget(t, scrollEl, viewW, viewH) {
             wordCx = lineBox.x + lineBox.w * prog;
         }
 
-        /* ★ 长句自适应镜头追踪：
-           短句（缩放后宽 ≤ 视口安全宽）保持 58% 句心 + 42% 字心的居中诗意构图；
-           长句（缩放后宽超出视口安全宽）随高亮进度平滑平移追踪当前词，并将焦点钳制在
-           [句左+安全半宽, 句右-安全半宽] 内，确保首尾与当前演唱字始终留在屏内不溢出。 */
-        const scaledW = lineBox.w * endScale;
-        const scaledH = lineBox.h * endScale;
-        const safeW = Math.max(200, viewW * 0.80);
-        const safeH = Math.max(120, viewH * 0.72);
-
-        if (scaledW > safeW) {
-            const halfSafeCanvasW = (safeW * 0.5) / endScale;
-            const minFx = lineBox.x + halfSafeCanvasW;
-            const maxFx = lineBox.x + lineBox.w - halfSafeCanvasW;
-            const clampedWordX = Math.max(minFx, Math.min(maxFx, wordCx));
-            const gentleX = lineBox.cx * 0.58 + wordCx * 0.42;
-            const overflowRatio = Math.min(1, (scaledW - safeW) / Math.max(80, safeW * 0.25));
-            wordX = gentleX * (1 - overflowRatio) + clampedWordX * overflowRatio;
-        } else {
-            wordX = lineBox.cx * 0.58 + wordCx * 0.42;
-        }
-
-        if (scaledH > safeH) {
-            const halfSafeCanvasH = (safeH * 0.5) / endScale;
-            const minFy = lineBox.y + halfSafeCanvasH;
-            const maxFy = lineBox.y + lineBox.h - halfSafeCanvasH;
-            const clampedWordY = Math.max(minFy, Math.min(maxFy, wordCy));
-            const gentleY = lineBox.cy * 0.65 + wordCy * 0.35;
-            const overflowRatioY = Math.min(1, (scaledH - safeH) / Math.max(60, safeH * 0.25));
-            wordY = gentleY * (1 - overflowRatioY) + clampedWordY * overflowRatioY;
-        } else {
-            wordY = lineBox.cy * 0.65 + wordCy * 0.35;
-        }
+        // Follow the sweep inside the block while keeping both ends readable.
+        wordX = frameCloudAxis(lineBox.cx + (wordCx - lineBox.cx) * .36,
+            wordcloudCanvasW / 2, lineBox.fieldW, viewW / endScale, lineBox.cx, lineBox.w, false);
+        wordY = frameCloudAxis(lineBox.cy + (wordCy - lineBox.cy) * .22,
+            wordcloudCanvasH / 2, lineBox.fieldH, viewH / endScale, lineBox.cy, lineBox.h, true);
     } else {
         /* 极罕见兜底：若布局缓存尚未就绪才读取一次包围盒 */
         const focusEl = activeWords[0] || activeLineEl;
@@ -1586,7 +1664,7 @@ function _wcComputeTarget(t, scrollEl, viewW, viewH) {
 
     const endX = viewW / 2 - wordX * endScale;
     /* 视觉重心略微上移 4%，为底部译文舱与控制栏留出优雅呼吸区 */
-    const endY = viewH * 0.46 - wordY * endScale;
+    const endY = viewH * 0.445 - wordY * endScale;
     return { endX, endY, endScale };
 }
 
@@ -1646,6 +1724,7 @@ function _wcEnsureSmoothRaf() {
 
 /* ★ 交互钩子：滚轮平滑变焦 / 拖拽按帧合批 / 初始瞬时对焦 */
 globalThis.Aria.__wcSetManualTarget = function (tx, ty, ts, omega = 15) {
+    wcFlight = null;
     wcTween = null;
     wcSpring.manualMode = true;
     wcSpring.targetX = tx;
@@ -1657,6 +1736,7 @@ globalThis.Aria.__wcSetManualTarget = function (tx, ty, ts, omega = 15) {
 };
 
 globalThis.Aria.__wcDragTo = function (x, y, vx = 0, vy = 0) {
+    wcFlight = null;
     wcTween = null;
     wcSpring.manualMode = false;
     wcSpring.vx = vx;
@@ -1681,7 +1761,7 @@ globalThis.Aria.__wcSnapCamera = function () {
     if (wcLastDepthLine !== activeLineIndex) {
         const prev = wcLastDepthLine;
         wcLastDepthLine = activeLineIndex;
-        _wcSyncDepthAndConstellation(wcScrollRef, prev, activeLineIndex);
+        _wcSyncDepth(prev, activeLineIndex);
     }
     const tgt = _wcComputeTarget(undefined, wcScrollRef, viewW, viewH);
     if (!tgt) return;
@@ -1692,6 +1772,7 @@ globalThis.Aria.__wcSnapCamera = function () {
     wordcloudCurrentX = tgt.endX;
     wordcloudCurrentY = tgt.endY;
     wordcloudCurrentScale = tgt.endScale;
+    wcFlight = null;
     wcLastFocusLine = activeLineIndex;
     __wcSetCam(wordcloudCurrentX, wordcloudCurrentY, wordcloudCurrentScale, true);
     cullWordcloudLines(wordcloudCurrentX, wordcloudCurrentY, wordcloudCurrentScale, viewW, viewH, true);
@@ -1719,11 +1800,11 @@ function updateWordcloudCamera(t) {
             /* ★ 最小化/隐藏时视口为 0×0，跳过相机更新以免污染坐标缓存 */
             if (viewW < 40 || viewH < 40) return;
 
-            /* ★ 按距离为词云邻域行分级景深并 O(1) 点亮当前星轨连线 */
+            /* ★ 只更新近邻歌词景深 */
             if (wcLastDepthLine !== activeLineIndex) {
                 const prevLine = wcLastDepthLine;
                 wcLastDepthLine = activeLineIndex;
-                _wcSyncDepthAndConstellation(scrollEl, prevLine, activeLineIndex);
+                _wcSyncDepth(prevLine, activeLineIndex);
             }
 
             const tgt = _wcComputeTarget(t, scrollEl, viewW, viewH);
@@ -1734,14 +1815,33 @@ function updateWordcloudCamera(t) {
             /* 将原有平滑时长映射为临界阻尼弹簧自然频率 ω（高响应≈16，默认≈9.2，慢柔≈3.2） */
             const baseOmega = Math.max(2.6, Math.min(18, 2.4 / Math.max(0.12, Math.min(1.6, tweenDur))));
             const lineChanged = (wcLastFocusLine !== activeLineIndex);
-            if (lineChanged) wcLastFocusLine = activeLineIndex;
+            const now = performance.now();
+            if (lineChanged) {
+                const from = wordcloudCurrentScale || 1;
+                const dx = (viewW * .5 - wordcloudCurrentX) / from - (viewW * .5 - tgt.endX) / tgt.endScale;
+                const dy = (viewH * .445 - wordcloudCurrentY) / from - (viewH * .445 - tgt.endY) / tgt.endScale;
+                const distance = Math.hypot(dx / viewW, dy / viewH) * Math.min(from, tgt.endScale);
+                wcFlight = isPlaying && distance > .28 && !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+                    ? { start: now, duration: Math.min(500, 3200 / baseOmega), depth: Math.min(.43, distance * .38) }
+                    : null;
+                wcLastFocusLine = activeLineIndex;
+            }
+            // Pull back around the destination during the pan. The shared
+            // spring smooths the change, including interrupted transitions.
+            if (!isPlaying || (wcFlight && now - wcFlight.start >= wcFlight.duration)) wcFlight = null;
+            if (wcFlight) {
+                const phase = (now - wcFlight.start) / wcFlight.duration;
+                const ratio = 1 - wcFlight.depth * Math.cos(phase * Math.PI / 2) ** 2;
+                tgt.endScale *= ratio;
+                tgt.endX = viewW * .5 + (tgt.endX - viewW * .5) * ratio;
+                tgt.endY = viewH * .445 + (tgt.endY - viewH * .445) * ratio;
+            }
 
             wcSpring.manualMode = false;
             wcSpring.targetX = tgt.endX;
             wcSpring.targetY = tgt.endY;
             wcSpring.targetS = tgt.endScale;
 
-            const now = performance.now();
             const dt = wcSpring.lastTs > 0 ? Math.min(0.05, Math.max(0.001, (now - wcSpring.lastTs) / 1000)) : 1 / 60;
             wcSpring.lastTs = now;
 
@@ -1754,7 +1854,9 @@ function updateWordcloudCamera(t) {
 
             if (!settled) {
                 const omegaPos = baseOmega;
-                const omegaScale = baseOmega * 0.82;
+                // Both axes include the scaled canvas origin. A lagging scale
+                // turns even a small zoom into a large sideways displacement.
+                const omegaScale = omegaPos;
                 [wordcloudCurrentX, wcSpring.vx] = _wcStepSpringAxis(wordcloudCurrentX, tgt.endX, wcSpring.vx, omegaPos, dt);
                 [wordcloudCurrentY, wcSpring.vy] = _wcStepSpringAxis(wordcloudCurrentY, tgt.endY, wcSpring.vy, omegaPos, dt);
                 [wordcloudCurrentScale, wcSpring.vs] = _wcStepSpringAxis(wordcloudCurrentScale, tgt.endScale, wcSpring.vs, omegaScale, dt);
@@ -1793,13 +1895,10 @@ function cleanupWordCloud() {
                 /* 把行移回 scrollEl 直接挂载并移除焦距层，还原普通模式布局 */
                 const zl = scrollEl.querySelector('#wcZoom');
                 if (zl) {
-                    const svg = zl.querySelector('#wcConstellation');
-                    if (svg) svg.remove();
+                    zl._wcSizes?.disconnect();
                     zl.style.transform = '';
                     zl.style.willChange = '';
                     zl.style.zoom = '';
-                    delete zl._wcThreadByLine;
-                    delete zl._wcStarByLine;
                     while (zl.firstChild) scrollEl.appendChild(zl.firstChild);
                     zl.remove();
                 }
@@ -1818,12 +1917,18 @@ function cleanupWordCloud() {
                 el.style.fontSize = '';
                 el.style.zIndex = '';
                 el.style.visibility = '';
-                el.style.removeProperty('--wc-tilt');
+                el.style.removeProperty('--wc-measure');
+                el.style.removeProperty('--wc-pad');
+                el.style.scale = '';
                 delete el.dataset.wcTier;
                 delete el.dataset.wcDepth;
+                delete el.dataset.wcLong;
+                delete el.dataset.wcFontSize;
                 delete el._wcBox;
             });
             wcLastDepthLine = -1;
+            wcFlight = null;
+            wcLastFocusLine = -1;
             _wcLastCullX = -99999; _wcLastCullY = -99999; _wcLastCullS = -1; _wcLastCullLine = -1;
             wordcloudLayoutDone = false;
             wordcloudLayoutVer++;      /* 使相机焦点缓存失效 */
@@ -1875,20 +1980,59 @@ function resetLineWordsHighlight(idx) {
         }
         if (words[i]) lastWordProgress.delete(words[i]);
     }
+    detachLineSprite(idx);
 }
 
-/* ★ 2026-11-19：彻底清除所有残留的旧 .line.active（除 keepIdx 外）。
+/* ★ 焦点行向上滚出退场计时器表（防止切行首帧直接卸掉高亮发光，460ms 平滑褪去后再清零回归零层开销） */
+const _leavingTimers = new Map();
+
+function _cancelLeavingLine(idx) {
+    const tid = _leavingTimers.get(idx);
+    if (tid) {
+        clearTimeout(tid);
+        _leavingTimers.delete(idx);
+    }
+    const el = lineElements[idx];
+    if (el) el.classList.remove('line-leaving');
+}
+
+function _beginLeavingLine(idx) {
+    const el = lineElements[idx];
+    if (!el) return;
+    _cancelLeavingLine(idx);
+    el.classList.remove('active');
+    el.classList.add('line-leaving');
+    const tid = setTimeout(() => {
+        _leavingTimers.delete(idx);
+        const curEl = lineElements[idx];
+        if (curEl) curEl.classList.remove('line-leaving');
+        if (idx !== activeLineIndex) resetLineWordsHighlight(idx);
+    }, 460);
+    _leavingTimers.set(idx, tid);
+}
+
+/* ★ 2026-11-19：彻底清除所有残留的旧 .line.active / .line-leaving（除 keepIdx 外）。
    后台桌面歌词同步修改过 activeLineIndex 或切回前台重置 activeLineIndex=-1 时，
    若不清理旧 .line.active，飞入模式会出现两句重叠且 querySelector 永远卡在旧句导致后续行全部变小。 */
-function clearStaleActiveLines(keepIdx = -1) {
+function clearStaleActiveLines(keepIdx = -1, keepLeavingIdx = -1) {
     const sc = typeof document !== 'undefined' ? document.getElementById('lyricsScroll') : null;
     if (!sc) return;
-    const stale = sc.querySelectorAll('.line.active');
+    const stale = sc.querySelectorAll('.line.active, .line.line-leaving, .line.flyin-next');
     for (let k = 0; k < stale.length; k++) {
         const el = stale[k];
         const idx = parseInt(el.dataset.index, 10);
-        if (idx === keepIdx) continue;
-        el.classList.remove('active');
+        el.classList.remove('flyin-next');
+        if (idx === keepIdx) {
+            if (!Number.isNaN(idx) && idx >= 0) _cancelLeavingLine(idx);
+            continue;
+        }
+        /* 允许刚切换出的唯一退场行（.line-leaving）平滑完成 460ms 飞出，不与新行 .active 冲突 */
+        if (idx === keepLeavingIdx && el.classList.contains('line-leaving')) {
+            el.classList.remove('active');
+            continue;
+        }
+        if (!Number.isNaN(idx) && idx >= 0) _cancelLeavingLine(idx);
+        el.classList.remove('active', 'line-leaving');
         if (!Number.isNaN(idx) && idx >= 0) resetLineWordsHighlight(idx);
     }
 }
@@ -1929,18 +2073,25 @@ function updateLyricsHighlight() {
                 hideLyricsGapDots();
 
                 if (oldIndex >= 0 && lineElements[oldIndex]) {
-                    lineElements[oldIndex].classList.remove('active');
-                    resetLineWordsHighlight(oldIndex);
+                    if ((amNormalLyricsMode() || isFlyinMode) && !isWordcloudMode && !isDedicatedVisMode) {
+                        /* ★ 默认/歌词/飞白模式：旧焦点行以 .line-leaving 平滑上浮失焦褪去，告别 0ms 硬撤 */
+                        _beginLeavingLine(oldIndex);
+                    } else {
+                        _cancelLeavingLine(oldIndex);
+                        lineElements[oldIndex].classList.remove('active');
+                        resetLineWordsHighlight(oldIndex);
+                    }
                 } else {
                     /* oldIndex < 0（前台恢复或重渲染首帧）：强清 DOM 中可能残留的旧 .line.active */
                     clearStaleActiveLines(activeLineIndex);
                 }
-                /* 飞入模式严禁任意两行同时 .active（防止后台切回两句叠字 + 后续行失焦变小） */
+                /* 飞入模式严禁任意两行同时 .active，但保留刚退场的唯一 oldIndex 完成柔和淡出 */
                 if (isFlyinMode) {
-                    clearStaleActiveLines(activeLineIndex);
+                    clearStaleActiveLines(activeLineIndex, oldIndex);
                 }
 
                 if (lineElements[activeLineIndex]) {
+                    _cancelLeavingLine(activeLineIndex);
                     lineElements[activeLineIndex].classList.add('active');
                 }
 
@@ -1961,7 +2112,7 @@ function updateLyricsHighlight() {
                 /* ★ 切行同步降尖峰：整页 blur 重排是切行瞬间"突然卡一下"的大头。
                    改为「可视窗口 ±14 行 + 顺延到下一帧」，当前帧只做高亮与行类切换，
                    模糊/虚拟滚动分摊到下一帧；远处行保持上次状态（屏幕外不可见）。 */
-                if (!isUserScrolling && !isWordcloudMode && !isDedicatedVisMode) {
+                if (!isUserScrolling && !isWordcloudMode && !isFlyinMode && !isDedicatedVisMode) {
                     scheduleLineVisualSync(activeLineIndex);
                 }
 
@@ -1974,7 +2125,8 @@ function updateLyricsHighlight() {
                 if (isFlyinMode) {
                     flyinAutoScaleFont(lineElements[activeLineIndex]);
                 } else if (isWordcloudMode) {
-                    /* 词云模式：不使用传统滚动，镜头跟焦由 updateWordcloudCamera 在每帧驱动 */
+                    /* 词云模式：切行时立即通知镜头跟焦（含暂停/跳转态） */
+                    updateWordcloudCamera(currentTime + lyricOffset);
                 } else if (!isUserScrolling && appSettings.lyrics.autoScroll && lineElements[activeLineIndex]) {
                     /* ★ 耦合弹簧纵波：活动行切换由物理引擎接管——
                        大跳（seek>2.5s）瞬时吸附，正常切行走弹簧波（锚点+耦合力+冲量） */
@@ -1995,20 +2147,52 @@ function updateLyricsHighlight() {
             /* 只更新当前活动行内的单词高亮，使用缓存的 .word-highlight 元素
                ★ 用户滚动时仍然更新逐字高亮，让用户看到当前播放进度 */
             let _highlightMutated = false;
-            {
-                const activeWords = wordElementsByLine[activeLineIndex] || [];
-                const activeHighlights = wordHighlightElementsByLine[activeLineIndex] || [];
+            const _activeWords = wordElementsByLine[activeLineIndex] || [];
+            const _activeHighlights = wordHighlightElementsByLine[activeLineIndex] || [];
+            const _getWordTiming = (wordEl) => {
+                let timing = _wordTimingCache.get(wordEl);
+                if (timing === undefined) {
+                    timing = { s: parseInt(wordEl.dataset.start) || 0, e: parseInt(wordEl.dataset.end) || 0 };
+                    _wordTimingCache.set(wordEl, timing);
+                }
+                return timing;
+            };
+            /* 手动滚动浏览时立即卸下缓存精灵并清空当前行进度缓存，让真实 DOM 逐字高亮无缝接管，杜绝滚动期高亮冻结 */
+            if (isUserScrolling) {
+                if (!_spriteSuspendedForScroll) {
+                    _spriteSuspendedForScroll = true;
+                    releaseAllSprites();
+                    for (let j = 0; j < _activeWords.length; j++) {
+                        if (_activeWords[j]) lastWordProgress.delete(_activeWords[j]);
+                    }
+                }
+            } else if (_spriteSuspendedForScroll) {
+                _spriteSuspendedForScroll = false;
+            }
+            const _useSprite = (amNormalLyricsMode() || isWordcloudMode || isFlyinMode)
+                && !isDedicatedVisMode
+                && !isUserScrolling
+                && updateActiveLineSprite(
+                    activeLineIndex,
+                    lineElements[activeLineIndex],
+                    _activeWords,
+                    _activeHighlights,
+                    _getWordTiming,
+                    t,
+                    isFlyinMode ? { mode: 'flyin' } : null
+                );
+            if (_useSprite) {
+                _recordLyricsPaintCommit();
+            } else {
+                const activeWords = _activeWords;
+                const activeHighlights = _activeHighlights;
                 for (let j = 0; j < activeWords.length; j++) {
                     const wordEl = activeWords[j];
                     const highlightEl = activeHighlights[j];
                     if (!highlightEl) continue;
                     /* ★ 性能（2026-09-20）：dataset 每帧读+parseInt 是字符串解析开销——
                        逐字时间轴解析一次后用 WeakMap 缓存（歌词重渲染时元素重建自动失效） */
-                    let timing = _wordTimingCache.get(wordEl);
-                    if (timing === undefined) {
-                        timing = { s: parseInt(wordEl.dataset.start) || 0, e: parseInt(wordEl.dataset.end) || 0 };
-                        _wordTimingCache.set(wordEl, timing);
-                    }
+                    const timing = _getWordTiming(wordEl);
                     const start = timing.s;
                     const end = timing.e;
                     /* ★ P1 性能：数值百分比 + 恒定盒。写入 --reveal（LTR mask 前沿）
@@ -2027,13 +2211,16 @@ function updateLyricsHighlight() {
                            lastWordProgress 以 NaN 作键永不命中 → 每帧重写 mask → 英文歌整行卡顿 */
                         pct = 100;
                     }
+                    const previousPct = lastWordProgress.get(wordEl);
+                    /* 不变且已点亮的词无需再跨 DOM 查 class；0% 可能刚跨过开唱点，仍允许上浮。 */
+                    if (pct > 0 && previousPct === pct) continue;
                     /* 一旦开始演唱就上浮并保持（Apple Music 风格，不再回落） */
                     if (t >= start && !wordEl.classList.contains('active')) {
                         wordEl.classList.add('active');
                         /* 情感词也逐字符上浮，不整组同时激活 */
                     }
                     /* 跳过未变化的目标值，避免无谓的样式写入与重绘 */
-                    if (lastWordProgress.get(wordEl) === pct) continue;
+                    if (previousPct === pct) continue;
                     if (highlightEl.classList.contains('rtl-highlight')) {
                         /* ★ 上下负 inset 外扩（2026-09-20 首修 0.4em；2026-09-26 按实测墨迹
                            改为上 0.7em / 下 0.5em，与 base.css .word-highlight 同步）：
@@ -2050,7 +2237,7 @@ function updateLyricsHighlight() {
                            的字符（20-60px 宽）右侧会残留 14px 暗渐变带（用户实测反馈
                            「每个字符右边都发暗」）。改写 300%：宽 > 7px 即出界，覆盖全部
                            歌词字符，保持零重栅格化。 */
-                        highlightEl.style.setProperty('--reveal', (pct >= 100 ? 300 : pct) + '%');
+                        highlightEl.style.setProperty('--reveal', (pct >= 100 ? 500 : pct) + '%');
                     }
                     /* 完全高亮后添加 done 移除前沿渐变，并同步父词 .word-done（替代高成本 :has(.word-highlight.done)） */
                     if (pct >= 100) {
@@ -2066,7 +2253,10 @@ function updateLyricsHighlight() {
             }
             if (_highlightMutated) _recordLyricsPaintCommit();
 
-            /* 词云模式：每帧以原生显示器刷新率驱动临界阻尼弹簧运镜
+            const _useWc = playerContainer.classList.contains('view-wordcloud');
+            const _useFl = playerContainer.classList.contains('view-flyin');
+            if (!_useWc && !_useFl && !amNormalLyricsMode()) releaseAllSprites();
+            /* 词云模式：逐帧跟随当前词/句更新镜头，确保丝滑平移与居中缩放。
                ★ 移除原 >=16ms/33ms 时间门槛：旧门槛在 60Hz（16.6ms 抖动）与 120Hz+ 屏幕上会
                  稳定隔帧丢帧（30fps/1-2-1-2 节拍顿挫）；当前相机更新已零回流、纯合成器写入，
                  仅在极简软件渲染（intervalMs >= 80）保留轻节流即可。 */
@@ -2105,4 +2295,13 @@ function wordcloudApplyPerf(profile = {}) {
     _wcLastWrite = 0;
 }
 
-export { cleanupWordCloud, clearStaleActiveLines, ensureLyricsFxLoop as startLyricsFxLoop, isLyricsFxLoopRunning, snapLyricsWaveOnResume, stopLyricsFxLoop, updateLyricsHighlight, updateWordcloudCamera, wordcloudApplyPerf };
+function notifyLyricWaveConfigChanged() {
+    if (wave && wave.inited) {
+        wave._layoutDirty = true;
+        wave._wpCachedAt = 0;
+        wave._settledFrames = 0;
+    }
+    if (!_isBgHiddenDoc()) ensureLyricsFxLoop();
+}
+
+export { cleanupWordCloud, clearStaleActiveLines, ensureLyricsFxLoop as startLyricsFxLoop, isLyricsFxLoopRunning, notifyLyricWaveConfigChanged, snapLyricsWaveOnResume, stopLyricsFxLoop, updateLyricsHighlight, updateWordcloudCamera, wordcloudApplyPerf };

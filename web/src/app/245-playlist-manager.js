@@ -319,7 +319,14 @@ import { logCatch } from '../services/log.js';
   }
 
   /* ---- 开关 ---- */
-  toggle.addEventListener('click', (e) => { e.stopPropagation(); isOpen() ? close() : open(); });
+  // 工作台和舞台共用队列。高级整理保留原有筛选、去重和撤销。
+  panel.addEventListener('aria:manage-queue', open);
+  toggle.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (isOpen()) return close();
+    if (typeof Aria !== 'undefined' && Aria.stagePanel) return Aria.stagePanel.toggle();
+    open();
+  });
   closeBtn.addEventListener('click', close);
   mask.addEventListener('click', close);
 

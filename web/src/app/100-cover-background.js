@@ -5,7 +5,7 @@
  * ============================================================ */
 import { playerConfig } from '../config/defaults.js';
 import { getBlurBgLayers, getCoverLayers } from '../infrastructure/dom.js';
-import { extractCoverPalette } from '../utils/colorUtils.js';
+import { extractCoverPalette, deriveSubtleLyricTint } from '../utils/colorUtils.js';
 import { audio, updateLineBlur } from './20-lyrics-render.js';
 import { songCover, songCover2 } from './30-dom-refs.js';
 import { playerContainer } from './40-playback-state.js';
@@ -252,6 +252,15 @@ function extractDominantColor(imgElement) {
                     root.style.setProperty('--cover-primary', toCss(palette.primary));
                     root.style.setProperty('--cover-secondary', toCss(palette.secondary));
                     root.style.setProperty('--cover-accent', toCss(palette.accent));
+                    /* 若当前歌曲尚未返回 AI 专属微染色，则先由封面色派生极淡歌词主体微染色，保持开播即和谐 */
+                    const aiTheme = typeof globalThis !== 'undefined' ? globalThis.currentAiTheme : null;
+                    const tintAnchor = (aiTheme && (aiTheme.lyric_tint || aiTheme.lyricTint || aiTheme.primary_color))
+                        || toCss(palette.accent)
+                        || toCss(palette.primary);
+                    if (tintAnchor) {
+                        root.style.setProperty('--aria-lyric-tint-dark', deriveSubtleLyricTint(tintAnchor, false));
+                        root.style.setProperty('--aria-lyric-tint-light', deriveSubtleLyricTint(tintAnchor, true));
+                    }
                 } catch { /* 静默 */ }
             } catch (error) {
                 logError('coverBackground', '提取颜色失败:', error);
@@ -270,7 +279,7 @@ getBlurBgLayers().forEach(l => l.classList.add('paused'));
  * 全屏 cover 时浏览器利用双线性抗锯齿自动呈现出柔和均匀的虚化背景，
  * 视觉效果与 60px 高斯模糊几乎无异，但后续旋转/平移每帧滤镜计算量直接归零！ */
 const prebakedBlurCache = new Map();
-const MAX_PREBAKE_CACHE = 12;
+const MAX_PREBAKE_CACHE = 48;
 
 function shouldUsePrebakedBlur() {
     if (typeof document === 'undefined') return false;
@@ -298,12 +307,16 @@ function generatePrebakedBlurBackground(imageUrl, blurPx = 60, brightness = 0.35
         const rawBright = Number.isFinite(Number(brightness)) ? Number(brightness) : 0.35;
         /* 浅色模式以通透明亮亮度烘焙专辑底图（避免把 0.35 暗底再叠白雾变成灰墙与 8-bit 环带） */
         const effBrightness = lightMode
-            ? Number(Math.max(0.92, Math.min(1.18, rawBright + 0.58)).toFixed(2))
+            ? Number(Math.max(0.98, Math.min(1.20, (rawBright + 0.58) * 1.06)).toFixed(2))
             : rawBright;
-        const effSat = lightMode ? 1.42 : 1.28;
+        const effSat = lightMode ? 1.50 : 1.28;
         const cacheKey = `${imageUrl}_${effBlur}_${effBrightness}_${BAKE_SIZE}_${lightMode ? 'L' : 'D'}`;
         if (prebakedBlurCache.has(cacheKey)) {
-            return resolve(prebakedBlurCache.get(cacheKey));
+            const cachedUrl = prebakedBlurCache.get(cacheKey);
+            /* LRU 刷新：常用歌曲常驻缓存，减少往返切歌重复烘焙 */
+            prebakedBlurCache.delete(cacheKey);
+            prebakedBlurCache.set(cacheKey, cachedUrl);
+            return resolve(cachedUrl);
         }
 
         const isExternalHttp = /^https?:\/\//i.test(imageUrl)
@@ -320,40 +333,26 @@ function generatePrebakedBlurBackground(imageUrl, blurPx = 60, brightness = 0.35
                     const ctx = canvas.getContext('2d', { willReadFrequently: true });
                     if (!ctx) return resolve(imageUrl);
 
-                    /* 1. 略微过扫描绘制到离屏画布（外扩 12% 防止高斯模糊在画布四边产生暗边） */
-                    const bleed = Math.round(BAKE_SIZE * 0.12);
+                    /* 1. 单趟柔和离屏高斯模糊 + 饱和度/亮度增益（直接从原图绘制到单画布，零 tmp 画布分配与二次全图卷积） */
+                    const baseBleed = Math.round(BAKE_SIZE * 0.12);
                     ctx.imageSmoothingEnabled = true;
                     ctx.imageSmoothingQuality = 'high';
-                    ctx.drawImage(img, -bleed, -bleed, BAKE_SIZE + bleed * 2, BAKE_SIZE + bleed * 2);
-
-                    /* 2. 双趟柔和离屏高斯模糊 + 轻度饱和度增益（与极致档 60px 实时模糊观感一致，零逐帧 GPU 卷积） */
                     let filterApplied = false;
                     try {
                         if (typeof ctx.filter === 'string') {
-                            const tmp = document.createElement('canvas');
-                            tmp.width = BAKE_SIZE;
-                            tmp.height = BAKE_SIZE;
-                            const tctx = tmp.getContext('2d', { willReadFrequently: true });
                             const scaleRatio = BAKE_SIZE / 160;
-                            const r = Math.max(6, Math.min(24, Math.round(effBlur * 0.16 * scaleRatio)));
-                            if (tctx) {
-                                tctx.filter = `blur(${r}px) saturate(${effSat})`;
-                                tctx.drawImage(canvas, 0, 0);
-                                ctx.clearRect(0, 0, BAKE_SIZE, BAKE_SIZE);
-                                ctx.filter = `blur(${Math.max(4, Math.round(r * 0.65))}px) brightness(${effBrightness})`;
-                                ctx.drawImage(tmp, 0, 0);
-                                ctx.filter = 'none';
-                            } else {
-                                ctx.filter = `blur(${r}px) saturate(${effSat}) brightness(${effBrightness})`;
-                                ctx.drawImage(canvas, 0, 0);
-                                ctx.filter = 'none';
-                            }
+                            const r = Math.max(7, Math.min(28, Math.round(effBlur * 0.20 * scaleRatio)));
+                            const bleed = Math.max(baseBleed, Math.round(r * 1.25));
+                            ctx.filter = `blur(${r}px) saturate(${effSat}) brightness(${effBrightness})`;
+                            ctx.drawImage(img, -bleed, -bleed, BAKE_SIZE + bleed * 2, BAKE_SIZE + bleed * 2);
+                            ctx.filter = 'none';
                             filterApplied = true;
                         }
                     } catch (_) { logCatch('coverBackground', _); }
 
-                    /* 3. 若 ctx.filter 不可用，使用双重平滑下采样柔化 + 压暗 */
+                    /* 2. 若 ctx.filter 不可用，使用双重平滑下采样柔化 + 压暗 */
                     if (!filterApplied) {
+                        ctx.drawImage(img, -baseBleed, -baseBleed, BAKE_SIZE + baseBleed * 2, BAKE_SIZE + baseBleed * 2);
                         const smallCanvas = document.createElement('canvas');
                         smallCanvas.width = 24;
                         smallCanvas.height = 24;
@@ -485,19 +484,21 @@ function setBlurBackground(imageUrl) {
                 return m ? m[1] : bgVal;
             };
 
-            /* 如果当前可见层已经显示同一张图，直接跳过 */
+            /* 如果当前可见层已呈现完全一致的原图与烘焙参数（含 blob:/data: 预烘焙图），直接跳过重复淡入 */
             const activeLayer = getActiveBgLayer();
-            if (extractUrl(activeLayer.style.backgroundImage) === imageUrl &&
-                activeLayer.classList.contains('visible')) {
-                return;
-            }
-
-            const inactiveLayer = getInactiveBgLayer();
-
             const usePrebaked = shouldUsePrebakedBlur();
             const bgSettings = appSettings.background || {};
             const blurPx = bgSettings.blur != null ? bgSettings.blur : 60;
             const brightness = bgSettings.brightness != null ? bgSettings.brightness : 0.35;
+            const bgSig = `${imageUrl}|${blurPx}|${brightness}|${usePrebaked ? 1 : 0}|${isLightBackdropMode() ? 'L' : 'D'}|${playerConfig.enableBlurBackground ? 1 : 0}`;
+            if (activeLayer.classList.contains('visible') && (
+                activeLayer.dataset.bgSig === bgSig
+                || (!activeLayer.dataset.bgSig && extractUrl(activeLayer.style.backgroundImage) === imageUrl)
+            )) {
+                return;
+            }
+
+            const inactiveLayer = getInactiveBgLayer();
 
             /* 代际计数器递增——本次调用的所有回调都携带此代际 */
             bgGen++;
@@ -532,11 +533,12 @@ function setBlurBackground(imageUrl) {
 
             const wantBake = (usePrebaked || blurPx >= 18) && playerConfig.enableBlurBackground;
             if (wantBake) {
-                /* ★ 全档位预烘焙优化：blur >= 18px 时离屏一次性烘焙为 256×256（低配 160×160）
-                   平滑 WebP 位图并设 filter: none，彻底消除 150%×150% 旋转层每帧实时 60px 高斯卷积；
+                /* ★ 全档位预烘焙优化：blur >= 18px 时离屏一次性烘焙为 128×128（低配 96×96）
+                   平滑 WebP 位图并设 filter: none，较 256×256 减少 4 倍切歌 CPU 模糊耗时且观感无差异；
                    若跨域图无法导出 dataURL 则自动回落到实时 CSS filter，绝不丢模糊效果。 */
-                const bakeSize = usePrebaked ? 160 : 256;
+                const bakeSize = usePrebaked ? 96 : 128;
                 inactiveLayer.dataset.rawBgUrl = imageUrl;
+                inactiveLayer.dataset.bgSig = bgSig;
                 generatePrebakedBlurBackground(imageUrl, blurPx, brightness, bakeSize).then(bakedUrl => {
                     if (myGen !== bgGen) return;
                     /* 兼容 canvas.toBlob 生成的 blob: URL 与 toDataURL 生成的 data: URL，杜绝被误判为未烘焙而叠二次模糊与二次压暗 */
@@ -550,6 +552,7 @@ function setBlurBackground(imageUrl) {
                 });
             } else {
                 inactiveLayer.dataset.rawBgUrl = imageUrl;
+                inactiveLayer.dataset.bgSig = bgSig;
                 applyBgImage(imageUrl, false);
                 /* 预加载图片，加载完成后淡入 */
                 const img = new Image();
@@ -588,7 +591,12 @@ function initLyricsInteractions() {
                         currentTime = lyrics[lineIndex].start - lyricOffset;  /* 补偿偏移，使点击行正确高亮 */
                         isUserScrolling = false;
                         if (scrollTimeout) { clearTimeout(scrollTimeout); }
-document.querySelector('.lyrics-container')?.classList.remove('user-scrolling');
+                        const lc = document.querySelector('.lyrics-container');
+                        if (lc && lc.classList.contains('user-scrolling')) {
+                            lc.classList.add('is-scroll-ease');
+                            lc.classList.remove('user-scrolling');
+                            setTimeout(() => lc.classList.remove('is-scroll-ease'), 480);
+                        }
                         /* ★ 点击跳转：走 AM 风格弹簧滚动到目标行（由 57 的常驻 rAF 驱动，
                            带过冲回弹；不再直接 transition 直写，避免与弹簧层打架导致"无动效"） */
                         const scrollEl = typeof document !== 'undefined' ? document.getElementById('lyricsScroll') : null;
@@ -616,11 +624,44 @@ document.querySelector('.lyrics-container')?.classList.remove('user-scrolling');
             const lyricsContainer = typeof document !== 'undefined' ? document.querySelector('.lyrics-container') : null;
             const scrollTimeoutDelay = 3500;
             let wcZoomTarget = null;
+            let scrollEaseTimer = 0;
+            const hoverEaseTimers = new WeakMap();
+            const pulseScrollEase = () => {
+                if (!lyricsContainer) return;
+                lyricsContainer.classList.add('is-scroll-ease');
+                if (scrollEaseTimer) clearTimeout(scrollEaseTimer);
+                scrollEaseTimer = setTimeout(() => {
+                    scrollEaseTimer = 0;
+                    lyricsContainer.classList.remove('is-scroll-ease');
+                }, 480);
+            };
+            /* 鼠标进出歌词行时挂短时过渡类，确保去模糊与恢复模糊都呈非线性缓动 */
+            lyricsContainer?.addEventListener('pointerover', (ev) => {
+                const line = ev.target && ev.target.closest ? ev.target.closest('.line') : null;
+                if (!line || !lyricsContainer.contains(line)) return;
+                const prevTimer = hoverEaseTimers.get(line);
+                if (prevTimer) { clearTimeout(prevTimer); hoverEaseTimers.delete(line); }
+                line.classList.add('is-hover-ease');
+            });
+            lyricsContainer?.addEventListener('pointerout', (ev) => {
+                const line = ev.target && ev.target.closest ? ev.target.closest('.line') : null;
+                if (!line || !lyricsContainer.contains(line)) return;
+                if (ev.relatedTarget && line.contains(ev.relatedTarget)) return;
+                const prevTimer = hoverEaseTimers.get(line);
+                if (prevTimer) clearTimeout(prevTimer);
+                hoverEaseTimers.set(line, setTimeout(() => {
+                    hoverEaseTimers.delete(line);
+                    line.classList.remove('is-hover-ease');
+                }, 480));
+            });
             /* 「回到当前句」悬浮胶囊：手动滚动浏览歌词时显现，一键立即平滑回正 */
             const exitManualLyricScroll = () => {
                 if (scrollTimeout) { clearTimeout(scrollTimeout); scrollTimeout = null; }
                 isUserScrolling = false;
-                lyricsContainer?.classList.remove('user-scrolling');
+                if (lyricsContainer?.classList.contains('user-scrolling')) {
+                    pulseScrollEase();
+                    lyricsContainer.classList.remove('user-scrolling');
+                }
                 for (let i = 0; i < lineElements.length; i++) {
                     updateLineBlur(i);
                 }
@@ -686,7 +727,10 @@ document.querySelector('.lyrics-container')?.classList.remove('user-scrolling');
                 isUserScrolling = true;
                 if (scrollTimeout) { clearTimeout(scrollTimeout); }
                 /* ★ 用容器级 CSS 类替代逐行操作 className，大幅减少 DOM 操作 */
-                lyricsContainer.classList.add('user-scrolling');
+                if (!lyricsContainer.classList.contains('user-scrolling')) {
+                    pulseScrollEase();
+                    lyricsContainer.classList.add('user-scrolling');
+                }
                 const scrollEl = typeof document !== 'undefined' ? document.getElementById('lyricsScroll') : null;
 
                 /* ★ AM 风格逐行牵动：真实 delta 直接进弹簧目标位（近 1:1 跟手），

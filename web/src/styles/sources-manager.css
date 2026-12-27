@@ -359,3 +359,45 @@
 #searchOverlay .source-toggle .source-btn[hidden] {
     display: none;
 }
+
+/* Stage 6: 扩展音源折叠配置教程 */
+.sm-guide {
+    border-radius: 10px;
+    background: var(--md-sys-color-surface-container, rgba(255, 255, 255, 0.04));
+    border: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.09));
+    padding: 8px 11px;
+    font-size: 12px;
+    color: var(--md-sys-color-on-surface, rgba(255, 255, 255, 0.8));
+}
+.sm-guide summary {
+    cursor: pointer;
+    font-weight: 600;
+    color: var(--md-sys-color-primary, var(--aria-accent, #68c79f));
+    user-select: none;
+}
+.sm-guide-body {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    margin-top: 8px;
+    line-height: 1.55;
+}
+.sm-guide-step {
+    font-size: 11.5px;
+    color: var(--md-sys-color-on-surface-variant, rgba(255, 255, 255, 0.72));
+}
+.sm-guide-copy-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 4px;
+    flex-wrap: wrap;
+}
+.sm-guide-code {
+    padding: 4px 8px;
+    border-radius: 6px;
+    background: var(--md-sys-color-surface-container-highest, rgba(0, 0, 0, 0.28));
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-size: 11px;
+    color: var(--md-sys-color-on-surface, rgba(255, 255, 255, 0.88));
+}

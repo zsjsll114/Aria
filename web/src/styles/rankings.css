@@ -448,29 +448,31 @@ body.aria-ws-ready #favoritesOverlay .fav-filter-bar {
 }
 
 /* ================= 骨架屏（统一规范） =================
-   用法：window.__skeleton('cards', n) → 宫格卡骨架；__skeleton('list', n) → 列表行骨架；
-        __skeleton('lyrics', n) → 歌词区骨架（居中多行），函数定义在 005-skeleton.js。
+   用法：Aria.__skeleton(kind, n, opts) —— 定义在 005-skeleton.js。
+   每种骨架的列宽 / 圆角 / 内边距 / 宽高比均严格对齐真实元素，消除加载到就绪的布局跳变。
 
    ★ 推荐用带时序的封装（同一文件 005-skeleton.js）：
-       Aria.skeleton.load(el, 'list', 8);   // 150ms 后才显示（快响应不闪）
-       Aria.skeleton.settle(el, html);      // 若骨架已显示，补足 280ms 最短展示再换内容
-     load() 挂了 MutationObserver：任何外部 innerHTML 写入都会让骨架自动让位，
-     所以接入只需把 `el.innerHTML = Aria.__skeleton(...)` 换成 `Aria.skeleton.load(...)`，
-     成功/失败/空态那些渲染路径一个字都不用改。
+       Aria.skeleton.load(el, 'list', 8, opts); // 150ms 后才显示（快响应不闪）
+       Aria.skeleton.settle(el, html);          // 若骨架已显示，补足 280ms 最短展示再换内容
+     load() 挂了 MutationObserver：任何外部 innerHTML 写入都会让骨架自动让位。
 
-   基座 .sk：低对比底块 + 自右向左 shimmer 微光；禁用动画统一走 perf-minimal / reduced-motion。 */
+   基座 .sk：低对比底块 + 自左向左 shimmer 微光；降级规则锚定 html#ariaRoot。 */
 .sk {
     position: relative;
     overflow: hidden;
     background: var(--aria-sk-bg, rgba(255, 255, 255, 0.07));
     border-radius: 8px;
 }
+html#ariaRoot[data-aria-mod-mode="light"] .sk {
+    --aria-sk-bg: rgba(15, 23, 42, 0.08);
+    --aria-sk-shimmer: rgba(255, 255, 255, 0.55);
+}
 .sk::after {
     content: '';
     position: absolute;
     inset: 0;
     transform: translateX(-100%);
-    background: linear-gradient(100deg, transparent 20%, var(--aria-sk-shimmer, rgba(255, 255, 255, 0.10)) 50%, transparent 80%);
+    background: linear-gradient(100deg, transparent 20%, var(--aria-sk-shimmer, rgba(255, 255, 255, 0.11)) 50%, transparent 80%);
     animation: sk-shimmer 1.4s ease-in-out infinite;
     pointer-events: none;
 }
@@ -478,44 +480,660 @@ body.aria-ws-ready #favoritesOverlay .fav-filter-bar {
     100% { transform: translateX(100%); }
 }
 .sk-line { height: 12px; border-radius: 6px; }
+.sk-line.sk-title { height: 14px; border-radius: 6px; }
+.sk-line.sk-sub { height: 11px; border-radius: 5px; opacity: 0.78; }
+.sk-line.sk-desc { height: 11px; border-radius: 5px; opacity: 0.68; }
 .sk-line.wide { width: 100%; }
 .sk-line.mid { width: 76%; }
 .sk-line.short { width: 56%; }
 .sk-line.half { width: 40%; }
 .sk-line.two { width: 88%; }
 .sk-banner { height: 110px; border-radius: 10px; }
-.sk-cover { width: 42px; height: 42px; border-radius: 8px; flex: 0 0 auto; }
+
+/* ---- 歌曲列表头栏骨架（对齐 .rank-list-head / .search-count / .play-all-btn） ---- */
+.sk-list-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0 2px 12px;
+    margin-bottom: 10px;
+    width: 100%;
+    min-height: 36px;
+    flex-shrink: 0;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    pointer-events: none;
+}
+.sk-head-btn { width: 118px; height: 34px; border-radius: 12px; flex: 0 0 auto; }
+.sk-head-meta { width: 64px; height: 13px; border-radius: 6px; flex: 0 0 auto; opacity: 0.75; }
+.sk-search-count { width: 84px; height: 13px; border-radius: 6px; margin: 9px 4px 10px; opacity: 0.75; }
+.sk-play-all { width: 100%; height: 40px; border-radius: 12px; margin-bottom: 8px; }
+
+/* ---- 歌曲列表行骨架（严格对齐 .result-item：10px 14px / 9px 12px、44px 封面、gap 12px） ---- */
+.sk-cover { width: 44px; height: 44px; border-radius: 10px; flex: 0 0 auto; }
 .sk-index { width: 22px; height: 14px; border-radius: 4px; flex: 0 0 auto; }
-.sk-ops { width: 64px; height: 28px; border-radius: 8px; flex: 0 0 auto; }
-.sk-col { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 9px; }
+.sk-meta { width: 72px; height: 12px; border-radius: 6px; flex: 0 0 auto; margin-left: auto; opacity: 0.7; }
+.sk-ops { width: 64px; height: 28px; border-radius: 8px; flex: 0 0 auto; opacity: 0.45; }
+.sk-col { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.sk-list { display: flex; flex-direction: column; gap: 2px; padding: 0; pointer-events: none; }
+.sk-list .sk-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 14px;
+    border-radius: 14px;
+    min-height: 64px;
+    box-sizing: border-box;
+}
+body.aria-ws-ready #favoritesOverlay .sk-list .sk-row,
+body.aria-ws-ready #playlistsOverlay .sk-list .sk-row,
+body.aria-ws-ready #recentOverlay .sk-list .sk-row,
+body.aria-ws-ready #searchOverlay .sk-list .sk-row,
+body.aria-ws-ready #rankingsOverlay .sk-list .sk-row,
+body.aria-ws-ready #hotPlaylistsOverlay .sk-list .sk-row,
+body.aria-ws-ready #artistOverlay .sk-list .sk-row {
+    padding: 9px 12px;
+    border-radius: 12px;
+    min-height: 62px;
+}
+
+/* ---- 唱片画廊宫格卡骨架（严格对齐 .is-sleeve-grid > .pl-sleeve-card 三档密度与经典视图） ---- */
 .sk-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(196px, 1fr));
+    gap: 18px;
+    padding: 12px 16px 32px;
+    margin: 0;
+    pointer-events: none;
+}
+.sk-sleeve-grid[data-density="compact"] {
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 13px;
+}
+.sk-sleeve-grid[data-density="poster"] {
+    grid-template-columns: repeat(auto-fill, minmax(248px, 1fr));
+    gap: 22px;
+}
+.sk-sleeve-grid[data-view-mode="classic"] {
+    grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
     gap: 14px;
-    padding: 4px 0;
+}
+.sk-sleeve-grid[data-view-mode="classic"][data-density="compact"] {
+    grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+    gap: 11px;
+}
+.sk-sleeve-grid[data-view-mode="classic"][data-density="poster"] {
+    grid-template-columns: repeat(auto-fill, minmax(218px, 1fr));
+    gap: 18px;
+}
+.sk-sleeve-card { display: block; min-width: 0; }
+.sk-sleeve-inner {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px 12px 13px;
+    border-radius: 18px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: rgba(255, 255, 255, 0.048);
+    box-sizing: border-box;
+}
+.sk-sleeve-grid[data-view-mode="classic"] .sk-sleeve-inner {
+    padding: 9px 9px 11px;
+    border-radius: 14px;
+}
+.sk-uni-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin: 2px 0 12px;
+    min-height: 34px;
+    pointer-events: none;
+}
+.sk-uni-count { width: 64px; height: 14px; border-radius: 6px; opacity: 0.72; }
+.sk-uni-controls { display: flex; align-items: center; gap: 8px; }
+.sk-seg-bar { height: 32px; border-radius: 999px; flex: 0 0 auto; }
+.sk-seg-bar.is-3 { width: 214px; }
+.sk-seg-bar.is-4 { width: 266px; }
+
+/* ---- 详情页 Hero + 筛选条 + 歌曲四视图骨架（严格对齐 enhanceDetailContainer） ---- */
+.sk-detail-hero-wrap { margin-bottom: 14px; pointer-events: none; }
+.sk-detail-hero {
+    display: flex;
+    align-items: center;
+    gap: 22px;
+    padding: 18px 22px;
+    border-radius: 20px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: rgba(255, 255, 255, 0.048);
+    box-sizing: border-box;
+}
+.sk-detail-hero-art { width: 136px; height: 136px; border-radius: 15px; flex: none; }
+.sk-detail-hero-info { display: flex; flex-direction: column; gap: 8px; min-width: 0; flex: 1; }
+.sk-detail-hero-kicker { display: flex; align-items: center; gap: 8px; }
+.sk-hero-badge { width: 58px; height: 21px; border-radius: 999px; }
+.sk-hero-count { width: 52px; height: 13px; border-radius: 6px; opacity: 0.72; }
+.sk-hero-title { width: min(260px, 68%); height: 27px; border-radius: 8px; }
+.sk-hero-artists { width: min(320px, 82%); height: 15px; border-radius: 6px; opacity: 0.76; }
+.sk-hero-actions { display: flex; align-items: center; gap: 10px; margin-top: 6px; min-height: 36px; }
+.sk-hero-playall { width: 112px; height: 34px; border-radius: 12px; }
+.sk-hero-icon-btn { width: 34px; height: 34px; border-radius: 10px; opacity: 0.8; }
+.sk-detail-filter-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin: 2px 0 14px;
+    min-height: 34px;
+    pointer-events: none;
+}
+.sk-filter-input { width: min(320px, 100%); height: 34px; border-radius: 999px; }
+.sk-detail-list .sk-index { width: 26px; }
+.sk-detail-list .sk-row {
+    padding: 9px 12px;
+    border-radius: 13px;
+    min-height: 62px;
+    border: 1px solid transparent;
+}
+.sk-album-tracks .sk-index { width: 24px; }
+.sk-song-lattice-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(186px, 1fr));
+    gap: 16px;
+    padding: 10px 16px 28px;
+    margin: 0;
+    pointer-events: none;
+}
+.sk-song-lattice-grid[data-density="compact"] {
+    grid-template-columns: repeat(auto-fill, minmax(146px, 1fr));
+    gap: 12px;
+}
+.sk-song-lattice-grid[data-density="poster"] {
+    grid-template-columns: repeat(auto-fill, minmax(236px, 1fr));
+    gap: 20px;
+}
+.sk-song-lattice-grid[data-view-mode="classic"] {
+    grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+    gap: 14px;
+}
+.sk-song-lattice-grid[data-view-mode="classic"][data-density="compact"] {
+    grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+    gap: 11px;
+}
+.sk-song-lattice-grid[data-view-mode="classic"][data-density="poster"] {
+    grid-template-columns: repeat(auto-fill, minmax(218px, 1fr));
+    gap: 18px;
+}
+.sk-song-lattice-grid[data-view-mode="classic"] .sk-sleeve-inner {
+    padding: 9px 9px 11px;
+    border-radius: 14px;
+}
+.sk-uni-stage,
+.sk-detail-stage { min-height: 296px; }
+@media (max-width: 620px) {
+    .sk-detail-hero { gap: 14px; padding: 14px; }
+    .sk-detail-hero-art { width: 96px; height: 96px; }
+    .sk-seg-bar.is-3 { width: 132px; }
+    .sk-seg-bar.is-4 { width: 164px; }
+}
+.sk-sleeve-art {
+    width: 100%;
+    aspect-ratio: 1 / 1;
+    border-radius: 13px;
+}
+.sk-sleeve-body {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 0 2px;
+    min-width: 0;
 }
 .sk-grid .sk-card { display: flex; flex-direction: column; gap: 9px; }
-.sk-list { display: flex; flex-direction: column; gap: 13px; padding: 4px 0; }
-.sk-list .sk-row { display: flex; align-items: center; gap: 12px; }
-/* 歌词区中心骨架（切歌/加载歌词用） */
+
+/* 热门歌单分类胶囊条骨架（对齐 .hp-chips / .hp-chip） */
+.sk-chips {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 2px 0 6px;
+    overflow: hidden;
+    flex-shrink: 0;
+    pointer-events: none;
+}
+.sk-chip {
+    flex: 0 0 auto;
+    height: 29px;
+    border-radius: 999px;
+}
+
+/* ---- 歌曲宫格卡骨架（严格对齐 .song-grid-view > .result-item：3/2/1 列 + 1:1 封面） ---- */
+.sk-song-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+    padding: 0;
+    margin: 0;
+    pointer-events: none;
+}
+@media (max-width: 980px) {
+    .sk-song-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 560px) {
+    .sk-song-grid { grid-template-columns: 1fr; }
+}
+.sk-song-card {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    padding: 10px;
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.05);
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.18);
+    min-width: 0;
+}
+.sk-song-cover { width: 100%; aspect-ratio: 1 / 1; border-radius: 9px; }
+.sk-song-info { display: flex; flex-direction: column; gap: 6px; width: 100%; }
+
+/* 歌词区骨架（切歌/加载歌词用，按 --aria-lyric-origin 对齐） */
 .skeleton-lyrics {
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 15px;
+    gap: 18px;
     width: 100%;
     height: 100%;
     min-height: 55vh;
     box-sizing: border-box;
-    padding: 0 14%;
+    padding: 0 8%;
     pointer-events: none;
 }
-.skeleton-lyrics .sk-line { width: 100%; height: 15px; }
-/* 性能/无障碍：关闭 shimmer */
-body.perf-minimal .sk::after { animation: none; }
+.skeleton-lyrics .sk-line { height: 20px; border-radius: 8px; max-width: 78%; opacity: 0.58; }
+.skeleton-lyrics .sk-line.is-focus { height: 26px; opacity: 0.9; }
+.player-container.view-cover .skeleton-lyrics,
+.player-container.view-standard .skeleton-lyrics {
+    align-items: flex-start;
+    padding-left: 4%;
+    padding-right: 12%;
+}
+
+/* ---- 模组市场骨架（严格对齐 .mm-grid > .mm-card 16:9 布局） ---- */
+.sk-mm-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(305px, 1fr));
+    gap: 16px;
+    pointer-events: none;
+}
+.sk-mm-card {
+    display: flex;
+    flex-direction: column;
+    border-radius: 16px;
+    overflow: hidden;
+    background: rgba(255, 255, 255, 0.045);
+    border: 1px solid rgba(255, 255, 255, 0.095);
+}
+.sk-mm-cover { width: 100%; aspect-ratio: 16 / 9; border-radius: 0; }
+.sk-mm-body { padding: 13px 14px 12px; display: flex; flex-direction: column; gap: 10px; }
+.sk-mm-id-row { display: flex; align-items: center; gap: 10px; }
+.sk-mm-mono { width: 36px; height: 36px; border-radius: 10px; flex-shrink: 0; }
+.sk-mm-id-lines { flex: 1; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.sk-mm-tags { display: flex; gap: 5px; }
+.sk-mm-tag { width: 46px; height: 18px; border-radius: 6px; }
+.sk-mm-tag.wide { width: 62px; }
+.sk-mm-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 10px; border-top: 1px solid rgba(255, 255, 255, 0.07); }
+.sk-mm-trust { width: 78px; height: 14px; border-radius: 6px; }
+.sk-mm-actions { display: flex; gap: 6px; }
+.sk-mm-btn { width: 44px; height: 28px; border-radius: 999px; }
+.sk-mm-btn.primary { width: 64px; height: 30px; }
+
+/* ---- Aria 4 本地音乐库 / 统一搜索骨架（对齐 .a4-lib-table / .a4-shelf / .a4-artist-wall） ---- */
+.sk-a4-table { display: flex; flex-direction: column; gap: 0; pointer-events: none; }
+.sk-a4-row {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    min-height: 60px;
+    box-sizing: border-box;
+}
+.sk-a4-idx { width: 24px; height: 14px; border-radius: 4px; flex: 0 0 auto; }
+.sk-a4-cover { width: 44px; height: 44px; border-radius: 6px; flex: 0 0 auto; }
+.sk-a4-dur { width: 40px; height: 12px; border-radius: 5px; flex: 0 0 auto; opacity: 0.65; }
+.sk-a4-shelf {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(144px, 1fr));
+    gap: 14px;
+    pointer-events: none;
+}
+.sk-a4-media { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.sk-a4-media-cover { width: 100%; aspect-ratio: 1 / 1; border-radius: 14px; margin-bottom: 4px; }
+.sk-a4-artists {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+    gap: 14px;
+    pointer-events: none;
+}
+.sk-a4-artist { display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 0; }
+.sk-a4-avatar { width: 74px; height: 74px; border-radius: 999px; margin-bottom: 4px; }
+
+/* ---- 诊断页骨架（严格对齐 .diag-section / .diag-rows） ---- */
+.sk-diag { display: flex; flex-direction: column; gap: 12px; pointer-events: none; }
+.sk-diag-section {
+    padding: 12px 14px;
+    border-radius: 16px;
+    background: rgba(14, 16, 22, 0.44);
+    border: 1px solid rgba(255, 255, 255, 0.10);
+}
+.sk-diag-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+.sk-diag-title { height: 15px; border-radius: 6px; }
+.sk-diag-scope { width: 64px; height: 20px; border-radius: 6px; flex: 0 0 auto; }
+.sk-diag-rows { display: grid; grid-template-columns: 148px minmax(0, 1fr); gap: 8px 10px; }
+.sk-diag-row { display: contents; }
+.sk-diag-k { height: 12px; opacity: 0.72; }
+.sk-diag-v { height: 12px; }
+@media (max-width: 620px) {
+    .sk-diag-rows { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* ---- AI 模型选择列表骨架（严格对齐 .ai-model-item） ---- */
+.sk-ai-models { display: flex; flex-direction: column; gap: 2px; pointer-events: none; }
+.sk-ai-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 14px;
+    border-radius: 10px;
+    min-height: 38px;
+    box-sizing: border-box;
+}
+.sk-ai-tag { width: 38px; height: 18px; border-radius: 8px; flex: 0 0 auto; }
+
+/* ---- 跨源匹配候选骨架（严格对齐 .a4-match-list > .a4-match-item） ---- */
+.sk-match-list { display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
+.sk-match-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 10px;
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+}
+.sk-match-pills { display: flex; gap: 6px; margin-top: 2px; flex-wrap: wrap; }
+.sk-match-pill { width: 64px; height: 24px; border-radius: 999px; }
+.sk-match-pill.primary { width: 72px; }
+
+/* ---- 首页唱片展台骨架（对齐 .a4-record-stage） ---- */
+.sk-record-stage {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    min-height: 220px;
+    pointer-events: none;
+}
+.sk-record-card {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: var(--size, 260px);
+    height: var(--size, 260px);
+    border-radius: 16px;
+    transform: translate(-50%, -50%);
+}
+.sk-record-card.is-side {
+    width: calc(var(--size, 260px) * 0.72);
+    height: calc(var(--size, 260px) * 0.72);
+    opacity: 0.45;
+}
+.sk-record-card.is-left { transform: translate(calc(-50% - var(--size, 260px) * 0.85), -50%) scale(0.92); }
+.sk-record-card.is-right { transform: translate(calc(-50% + var(--size, 260px) * 0.85), -50%) scale(0.92); }
+
+/* ---- 歌手页头部加载占位 ---- */
+#artistOverlay.is-artist-loading .artist-avatar {
+    position: relative;
+    overflow: hidden;
+}
+#artistOverlay.is-artist-loading .artist-avatar::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(100deg, transparent 20%, var(--aria-sk-shimmer, rgba(255, 255, 255, 0.16)) 50%, transparent 80%);
+    transform: translateX(-100%);
+    animation: sk-shimmer 1.4s ease-in-out infinite;
+    pointer-events: none;
+}
+
+/* 性能/无障碍：关闭 shimmer（选择器锚定 html#ariaRoot，AGENTS 约束 12） */
+html#ariaRoot body.perf-minimal .sk::after,
+html#ariaRoot.is-software-renderer .sk::after,
+html#ariaRoot.aria-reduced-motion .sk::after,
+html#ariaRoot body.perf-minimal #artistOverlay.is-artist-loading .artist-avatar::after,
+html#ariaRoot.is-software-renderer #artistOverlay.is-artist-loading .artist-avatar::after,
+html#ariaRoot.aria-reduced-motion #artistOverlay.is-artist-loading .artist-avatar::after {
+    animation: none;
+}
 @media (prefers-reduced-motion: reduce) {
-    .sk::after { animation: none; }
+    .sk::after,
+    #artistOverlay.is-artist-loading .artist-avatar::after { animation: none; }
+}
+
+/* ================= 全图就绪 + 100% GPU 合成水墨晕染入场（005b-ink-image.js） =================
+   旧版用 @property --ink-r/--ink-p 驱动 mask-image 渐变，在 Chromium/WebView2 中每帧都会
+   触发主线程样式重算 + Skia 软件遮罩光栅化（连续切源时 300 FPS 掉至 48 FPS / 1% Low 12）。
+   现改为纯合成器属性（transform + opacity）：静态水墨晕斑纹理只光栅化一次，缩放扩散与
+   新图浮现 100% 走 GPU 合成线程，连续切源零主线程重绘、满帧丝滑。
+   动画结束后切为 data-aria-ink="done"，立即卸载合成提示，零常驻开销。 */
+
+/* 等待整图下载与 decode() 期间：可见水墨底纹（杜绝空白空洞） */
+img[data-aria-ink="pending"] {
+    background-color: var(--aria-sk-bg, rgba(255, 255, 255, 0.08));
+    background-image: radial-gradient(circle at 50% 48%, rgba(16, 20, 30, 0.56) 0%, rgba(28, 34, 48, 0.24) 55%, transparent 100%);
+}
+html#ariaRoot[data-aria-mod-mode="light"] img[data-aria-ink="pending"] {
+    background-image: radial-gradient(circle at 50% 48%, rgba(22, 28, 42, 0.2) 0%, rgba(22, 28, 42, 0.08) 60%, transparent 100%);
+}
+/* 覆层图（下方已有渐变/首字 fallback 或旧封面底层）保持透明，让底层自然显露，待水墨落染盖上 */
+img[data-aria-ink="pending"][data-ink-overlay="1"] {
+    opacity: 0 !important;
+    background-color: transparent;
+    background-image: none;
+}
+
+/* 切源过渡时的「旧封面 + 静态水墨晕斑」底层：
+   ::after 的径向墨斑仅光栅化一次，通过 GPU transform: scale() + opacity 向外晕开，零逐帧重绘 */
+.aria-ink-underlay {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    border-radius: inherit;
+    overflow: hidden;
+    background-size: cover;
+    background-position: center;
+    background-repeat: no-repeat;
+    pointer-events: none;
+    contain: paint;
+}
+img.aria-ink-underlay {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    border-radius: 0;
+}
+.aria-ink-underlay::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    border-radius: 50%;
+    transform-origin: var(--ink-ox, 50%) var(--ink-oy, 48%);
+    background: var(--ink-ripple, radial-gradient(circle at 50% 50%, rgba(10, 14, 22, 0.56) 0%, rgba(14, 18, 28, 0.28) 46%, transparent 74%)) center / cover;
+    opacity: 0;
+    transform: scale(0.35);
+    animation: ink-drop-ripple var(--ink-dur, 300ms) var(--e-enter-soft) var(--ink-delay, 0ms) both;
+    pointer-events: none;
+}
+/* 密集单曲光影晶格（同屏 21+ 卡）省去 ::after 墨斑层，仅留旧图底层 + 6 变体 GPU 水墨落染，削减 1/3 合成层 */
+.pl-song-sleeve-card .aria-ink-underlay::after {
+    display: none;
+}
+@keyframes ink-drop-ripple {
+    0%   { opacity: 0;    transform: scale(0.32); }
+    28%  { opacity: 0.85; transform: scale(0.92); }
+    100% { opacity: 0;    transform: scale(1.42); }
+}
+.aria-ink-underlay.is-mosaic-underlay {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    grid-template-rows: repeat(2, 1fr);
+    gap: 1.5px;
+    background: rgba(255, 255, 255, 0.08);
+}
+.aria-ink-underlay.is-mosaic-underlay > img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+.aria-ink-underlay ~ img[data-aria-ink="reveal"],
+.aria-ink-underlay ~ .pl-art-mosaic {
+    position: relative;
+    z-index: 2;
+}
+.aria-ink-underlay ~ img.is-overlay[data-aria-ink="reveal"] {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+}
+.pl-art-mosaic[data-aria-ink-group="reveal"] {
+    position: relative;
+    z-index: 2;
+    transform-origin: var(--ink-ox, 50%) var(--ink-oy, 48%);
+    animation: ink-bloom-center var(--ink-dur, 290ms) var(--e-enter) var(--ink-delay, 0ms) both;
+}
+[data-aria-ink-text="reveal"] {
+    animation: ink-text-reveal 280ms var(--e-enter-soft) both;
+}
+@keyframes ink-text-reveal {
+    0%   { opacity: 0.12; transform: translate3d(0, 5px, 0); }
+    100% { opacity: 1;    transform: translate3d(0, 0, 0); }
+}
+
+/* 共通入场态（仅走 GPU 合成属性 transform / opacity，60~300 FPS 零掉帧） */
+img[data-aria-ink="reveal"] {
+    --ink-ox: 50%;
+    --ink-oy: 48%;
+    --ink-angle: 135deg;
+    --ink-soft: 28%;
+    --ink-dur: 300ms;
+    --ink-delay: 0ms;
+    transform-origin: var(--ink-ox) var(--ink-oy);
+}
+
+/* 0：墨心晕染（中心水滴向外柔和洇开） */
+img[data-aria-ink="reveal"][data-ink-variant="0"] {
+    animation: ink-bloom-center var(--ink-dur) var(--e-enter) var(--ink-delay) both;
+}
+/* 1：左上落墨（斜向右下浸润） */
+img[data-aria-ink="reveal"][data-ink-variant="1"] {
+    animation: ink-bloom-tl var(--ink-dur) var(--e-enter) var(--ink-delay) both;
+}
+/* 2：右上浸润（柔和漫向左下） */
+img[data-aria-ink="reveal"][data-ink-variant="2"] {
+    animation: ink-bloom-tr var(--ink-dur) var(--e-enter-soft) var(--ink-delay) both;
+}
+/* 3：砚底漫溯（由下而上浮现） */
+img[data-aria-ink="reveal"][data-ink-variant="3"] {
+    animation: ink-bloom-rise var(--ink-dur) var(--e-enter-soft) var(--ink-delay) both;
+}
+/* 4：侧幅展墨（自左侧舒展浮现） */
+img[data-aria-ink="reveal"][data-ink-variant="4"] {
+    animation: ink-bloom-dual var(--ink-dur) var(--e-enter) var(--ink-delay) both;
+}
+/* 5：斜笔泼墨（轻柔推进落墨） */
+img[data-aria-ink="reveal"][data-ink-variant="5"] {
+    animation: ink-bloom-wash var(--ink-dur) var(--e-enter-soft) var(--ink-delay) both;
+}
+
+@keyframes ink-bloom-center {
+    0%   { opacity: 0;    transform: scale(1.055); }
+    35%  { opacity: 0.82; transform: scale(1.018); }
+    100% { opacity: 1;    transform: scale(1); }
+}
+@keyframes ink-bloom-tl {
+    0%   { opacity: 0;    transform: translate3d(-4px, -4px, 0) scale(1.045); }
+    35%  { opacity: 0.84; transform: translate3d(-1px, -1px, 0) scale(1.014); }
+    100% { opacity: 1;    transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes ink-bloom-tr {
+    0%   { opacity: 0;    transform: translate3d(4px, -4px, 0) scale(1.045); }
+    35%  { opacity: 0.84; transform: translate3d(1px, -1px, 0) scale(1.014); }
+    100% { opacity: 1;    transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes ink-bloom-rise {
+    0%   { opacity: 0;    transform: translate3d(0, 6px, 0) scale(1.038); }
+    38%  { opacity: 0.86; transform: translate3d(0, 1px, 0) scale(1.01); }
+    100% { opacity: 1;    transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes ink-bloom-dual {
+    0%   { opacity: 0;    transform: translate3d(-6px, 0, 0) scale(1.042); }
+    38%  { opacity: 0.86; transform: translate3d(-1px, 0, 0) scale(1.012); }
+    100% { opacity: 1;    transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes ink-bloom-wash {
+    0%   { opacity: 0;    transform: translate3d(5px, 3px, 0) scale(1.045); }
+    38%  { opacity: 0.86; transform: translate3d(1px, 0, 0) scale(1.012); }
+    100% { opacity: 1;    transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes ink-fade-simple {
+    from { opacity: 0; }
+    to   { opacity: 1; }
+}
+
+/* 动画完成：彻底移除合成提示 */
+img[data-aria-ink="done"] {
+    will-change: auto;
+}
+
+/* 性能降级 / 软件渲染 / 无障碍减弱动效：仍等待整图 decode() 完毕，但仅作轻量淡入 */
+html#ariaRoot body.perf-low img[data-aria-ink="pending"],
+html#ariaRoot body.perf-minimal img[data-aria-ink="pending"],
+html#ariaRoot.is-software-renderer img[data-aria-ink="pending"],
+html#ariaRoot.aria-reduced-motion img[data-aria-ink="pending"] {
+    animation: none;
+    opacity: 0;
+}
+html#ariaRoot body.perf-low img[data-aria-ink="reveal"],
+html#ariaRoot body.perf-minimal img[data-aria-ink="reveal"],
+html#ariaRoot.is-software-renderer img[data-aria-ink="reveal"],
+html#ariaRoot.aria-reduced-motion img[data-aria-ink="reveal"],
+html#ariaRoot body.perf-low .pl-art-mosaic[data-aria-ink-group="reveal"],
+html#ariaRoot body.perf-minimal .pl-art-mosaic[data-aria-ink-group="reveal"],
+html#ariaRoot.is-software-renderer .pl-art-mosaic[data-aria-ink-group="reveal"],
+html#ariaRoot.aria-reduced-motion .pl-art-mosaic[data-aria-ink-group="reveal"],
+html#ariaRoot body.perf-low [data-aria-ink-text="reveal"],
+html#ariaRoot body.perf-minimal [data-aria-ink-text="reveal"],
+html#ariaRoot.is-software-renderer [data-aria-ink-text="reveal"],
+html#ariaRoot.aria-reduced-motion [data-aria-ink-text="reveal"] {
+    -webkit-mask-image: none !important;
+    mask-image: none !important;
+    filter: none !important;
+    transform: none !important;
+    animation: ink-fade-simple 180ms ease-out both !important;
+}
+@media (prefers-reduced-motion: reduce) {
+    img[data-aria-ink="pending"] {
+        animation: none;
+        opacity: 0;
+    }
+    img[data-aria-ink="reveal"] {
+        -webkit-mask-image: none !important;
+        mask-image: none !important;
+        filter: none !important;
+        transform: none !important;
+        animation: ink-fade-simple 120ms ease-out both !important;
+    }
 }
 .rank-error {
     padding: 40px 20px;
@@ -773,16 +1391,31 @@ body.perf-minimal .sk::after { animation: none; }
     margin-top: 14px;
 }
 .stats-kpi {
+    position: relative;
+    overflow: hidden;
     background: rgba(12, 14, 22, 0.36);
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    border-radius: 14px;
-    padding: 11px 12px;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 16px;
+    padding: 13px 14px 12px;
     text-align: left;
-    transition: border-color var(--d-fast) var(--e-enter-soft), background var(--d-fast) var(--e-enter-soft);
+    transition: border-color var(--d-fast) var(--e-enter-soft), background var(--d-fast) var(--e-enter-soft), transform var(--d-fast) var(--e-enter-soft);
 }
+.stats-kpi::before {
+    content: '';
+    position: absolute;
+    left: 14px;
+    right: 14px;
+    top: 0;
+    height: 2px;
+    border-radius: 0 0 999px 999px;
+    background: rgba(var(--stats-mood-a-rgb), 0.78);
+}
+.stats-kpi:nth-child(2)::before { background: rgba(var(--stats-mood-b-rgb), 0.78); }
+.stats-kpi:nth-child(3)::before { background: rgba(255, 255, 255, 0.42); }
 .stats-kpi:hover {
-    background: rgba(255, 255, 255, 0.08);
-    border-color: rgba(var(--stats-mood-a-rgb), 0.32);
+    background: rgba(255, 255, 255, 0.09);
+    border-color: rgba(var(--stats-mood-a-rgb), 0.36);
+    transform: translateY(-1px);
 }
 .stats-kpi .l {
     font-size: 11px;
@@ -935,13 +1568,11 @@ body.perf-minimal .sk::after { animation: none; }
     box-shadow: 0 6px 20px rgba(0, 0, 0, 0.42);
 }
 
-/* 通用卡片块 */
+/* 通用卡片块（底部已铺虚化底幕，免逐块实时 backdrop-filter 降耗） */
 .stats-block {
-    background: rgba(14, 16, 22, 0.44);
+    background: rgba(14, 16, 22, 0.56);
     border: 1px solid rgba(255, 255, 255, 0.10);
     box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.08);
-    backdrop-filter: blur(20px) saturate(150%);
-    -webkit-backdrop-filter: blur(20px) saturate(150%);
     border-radius: 16px;
     padding: 14px 16px;
     animation: statsCardRise var(--d-layer) var(--e-enter-soft) 70ms both;
@@ -1063,11 +1694,12 @@ body.perf-minimal .sk::after { animation: none; }
 }
 .stats-hour-chart,
 .stats-day-chart {
-    height: 112px;
+    height: 120px;
     display: grid;
     gap: 3px;
     align-items: end;
-    padding-top: 6px;
+    padding-top: 8px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
 .stats-hour-chart { grid-template-columns: repeat(24, minmax(0, 1fr)); }
 .stats-day-chart { grid-template-columns: repeat(14, minmax(0, 1fr)); gap: 5px; }
@@ -1184,18 +1816,32 @@ body.perf-minimal .sk::after { animation: none; }
     transform: translateY(-1px);
 }
 .stats-rank-no {
-    width: 20px;
+    width: 24px;
+    height: 24px;
+    line-height: 24px;
     flex-shrink: 0;
-    font-size: 12px;
+    border-radius: 999px;
+    font-size: 11px;
     font-weight: 800;
-    font-style: italic;
-    color: rgba(255, 255, 255, 0.36);
+    color: rgba(255, 255, 255, 0.52);
     text-align: center;
     font-variant-numeric: tabular-nums;
 }
-.stats-song-row.is-top1 .stats-rank-no { color: rgb(var(--stats-mood-a-rgb)); }
-.stats-song-row.is-top2 .stats-rank-no { color: rgba(255, 255, 255, 0.8); }
-.stats-song-row.is-top3 .stats-rank-no { color: rgba(255, 255, 255, 0.62); }
+.stats-song-row.is-top1 .stats-rank-no,
+.stats-artist-row:nth-child(1) .stats-rank-no {
+    background: rgba(var(--stats-mood-a-rgb), 0.9);
+    color: #11131a;
+}
+.stats-song-row.is-top2 .stats-rank-no,
+.stats-artist-row:nth-child(2) .stats-rank-no {
+    background: rgba(var(--stats-mood-b-rgb), 0.32);
+    color: #fff;
+}
+.stats-song-row.is-top3 .stats-rank-no,
+.stats-artist-row:nth-child(3) .stats-rank-no {
+    background: rgba(255, 255, 255, 0.16);
+    color: rgba(255, 255, 255, 0.9);
+}
 .stats-row-cover,
 .stats-artist-avatar {
     position: relative;
@@ -1468,6 +2114,13 @@ html#ariaRoot body.perf-minimal .stats-block {
     color: rgba(255, 255, 255, 0.35);
 }
 #rankList .result-item { cursor: pointer; }
+#rankList .rank-cover-placeholder {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(255,255,255,.1);
+}
+#rankList .rank-cover-placeholder svg { width: 20px; height: 20px; opacity: .4; }
 
 /* ---- 通用毛玻璃输入 / 列表选择弹窗 ----
    ★ 2026-10-05（P3-a）：整套 .gp-* 已退役。
@@ -1541,4 +2194,6 @@ html#ariaRoot body.perf-minimal .stats-block {
 
 /* ★ 宫格视图下，卡片骨架的 sk-grid 包装器溶解为直布网格项
    （否则骨架卡挤在 3 列网格的单格里，观感是"列表骨架"） */
-.song-grid-view .sk-grid { display: contents; }
+.song-grid-view .sk-grid,
+.song-grid-view .sk-song-grid { display: contents; }
+.song-grid-view > .sk-list-head { grid-column: 1 / -1; }

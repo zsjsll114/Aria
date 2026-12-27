@@ -11,7 +11,7 @@ import { createAiProviderIconEl } from '../config/aiProviderIcons.js';
 import { esc, formatTime } from '../utils/formatters.js';
 import { volumePercentToGain } from '../utils/volumeCurve.js';
 import { aiCacheCount } from '../services/aiCache.js';
-import { buildShapeFieldHTML } from '../core/shapeField.js';
+import { FlyinBackdropController } from '../core/flyinBackdropCanvas.js';
 import { DROPDOWN_OPTIONS, PERFORMANCE_PROFILES } from './10-config-state.js';
 import { audio, renderLyrics } from './20-lyrics-render.js';
 import { flyinAutoScaleFont, getDuration, layoutWordCloud, updateFlyinTranslation } from './56-playback-misc.js';
@@ -34,6 +34,7 @@ import { bindProgressHoverTip, calcProgressPercent, hideProgressTimeTip, showPro
 import { bindDropdownToggle, ensureDropdownDocClose, mountDropdown, syncDropdownSelection } from '../ui/settingsPrimitives.js';
 import { t } from '../core/i18n.js';
 import { syncBackgroundThrottle } from '../core/backgroundThrottle.js';
+import { runModeSwitchTransition } from '../ui/modeTransition.js';
 
 /* 快捷键录制 */
 globalThis.recordingShortcut = null;
@@ -345,6 +346,12 @@ function refreshSettingsUI() {
 
                 /* —— 输出声道（需求 20）—— */
                 backfillGroup('setChannelMode', appSettings.audio.channelMode || 'stereo');
+
+                /* —— 歌曲音量平衡 —— */
+                const lnOn = appSettings.audio.loudnessNorm !== false;
+                backfillToggle('setLoudnessNorm', lnOn);
+                backfillRow('rowLoudnessStrength', lnOn);
+                backfillGroup('setLoudnessStrength', appSettings.audio.loudnessStrength || 'normal');
             }
 
             // 5. 快捷键与跳转步长
@@ -894,10 +901,56 @@ if (typeof window !== "undefined") window.addEventListener('load', function() {
 
             const EMPTY_VIS_AI = Object.freeze({});
             let lastSavedViewMode = '';
+            let _viewSwitchGen = 0;
+            let _viewSwitchRaf = 0;
+            let _saveModeTimer = 0;
 
-            function switchView(mode) {
-                /* 已移除的旧模式（abyss）自动平滑回落到 cover */
-                if (mode === 'abyss') mode = 'cover';
+            function switchView(mode, opts = {}) {
+                /* 已移除的模式在切换和恢复偏好时统一回到默认视图。 */
+                if (mode === 'abyss' || mode === 'exposure') mode = 'cover';
+                const immediate = Boolean(opts && opts.immediate);
+                const prevMode = currentViewMode;
+                if (prevMode === mode && !immediate) return;
+
+                /* 0ms 即时同步卡片选中态，点击立刻反馈不卡手 */
+                const liveCards = viewModeOverlay ? viewModeOverlay.querySelectorAll('.view-mode-card') : viewModeCards;
+                if (liveCards && liveCards.forEach) {
+                    liveCards.forEach((card) => card.classList.toggle('active', card.dataset.mode === mode));
+                }
+
+                const gen = ++_viewSwitchGen;
+                if (typeof globalThis !== 'undefined' && globalThis.Aria) {
+                    globalThis.Aria.__viewSwitchGeneration = gen;
+                }
+                if (_viewSwitchRaf) {
+                    cancelAnimationFrame(_viewSwitchRaf);
+                    _viewSwitchRaf = 0;
+                }
+                const runNow = () => {
+                    if (gen !== _viewSwitchGen) return;
+                    runModeSwitchTransition({
+                        fromMode: prevMode,
+                        toMode: mode,
+                        stageEl: playerContainer,
+                        immediate,
+                        performSwitch: () => _performSwitchView(mode, gen),
+                    });
+                };
+                if (immediate || typeof requestAnimationFrame !== 'function') {
+                    runNow();
+                } else {
+                    /* 让点击反馈与弹窗收起先完成一帧绘制，再执行重型视觉器挂载，连续快切自动合并 */
+                    _viewSwitchRaf = requestAnimationFrame(() => {
+                        _viewSwitchRaf = 0;
+                        runNow();
+                    });
+                }
+            }
+
+            function _performSwitchView(mode, switchGen) {
+                /* Async visualizer work may finish after a rapid mode switch. Keep a cheap
+                   generation guard so a stale import cannot reattach a renderer or restart its loop. */
+                const isCurrentMode = () => _viewSwitchGen === switchGen && currentViewMode === mode;
                 /* ★ 轻量中性柔光切换提示：取消全屏主题色实底遮罩（避免切玻璃龛等延迟编译模式时全屏闪一下主题色空屏） */
                 const wasFlyin = playerContainer.classList.contains('view-flyin') || currentViewMode === 'flyin';
                 const wasWordcloud = playerContainer.classList.contains('view-wordcloud')
@@ -909,18 +962,38 @@ if (typeof window !== "undefined") window.addEventListener('load', function() {
 
                 const isManagedVis = !!(mainVisManager && mainVisManager.has(mode));
                 const keepViewLyrics = mode === 'lyrics' || mode === 'flyin' || mode === 'wordcloud';
-                /* ★ 精确差量更新 view-* 类：避免切歌词/飞入/词云时先删再加 view-lyrics 引发额外全树重排 */
-                const removable = ['view-flyin', 'view-wordcloud', 'view-pv', 'view-tunnel', 'view-dimension', 'view-letterpress', 'view-neon', 'view-tempera', 'view-jizura', 'view-prism', 'view-astrolabe', 'view-vitrail', 'view-focalcut', 'view-sumi', 'view-automaton', 'view-hakoniwa'];
+                /* ★ 精确差量更新 view-* 类：只移除实际存在的旧类，并提前同步 view-cover / vis-opaque-bg，
+                   让视觉器挂载前舞台与背景层一次定型，避免 3 次连续布局抖动 */
+                const removable = ['view-flyin', 'view-wordcloud', 'view-pv', 'view-tunnel', 'view-dimension', 'view-letterpress', 'view-neon', 'view-tempera', 'view-jizura', 'view-prism', 'view-astrolabe', 'view-vitrail', 'view-focalcut', 'view-sumi', 'view-automaton', 'view-hakoniwa', 'view-voxelium', 'view-weave', 'view-echomap', 'view-mist', 'view-shadowplay', 'view-linebreak'];
                 if (!keepViewLyrics) removable.push('view-lyrics');
-                playerContainer.classList.remove(...removable);
-                Array.from(playerContainer.classList).forEach(cls => {
-                    if (cls.startsWith('view-mod_') && cls !== `view-${mode}`) playerContainer.classList.remove(cls);
-                });
+                const targetViewCls = `view-${mode}`;
+                const toRemove = [];
+                for (let i = 0; i < removable.length; i++) {
+                    const cls = removable[i];
+                    if (cls !== targetViewCls && playerContainer.classList.contains(cls)) toRemove.push(cls);
+                }
+                for (const cls of playerContainer.classList) {
+                    if (cls.startsWith('view-mod_') && cls !== targetViewCls) toRemove.push(cls);
+                }
+                if (toRemove.length > 0) playerContainer.classList.remove(...toRemove);
+
+                /* ★ P4：默认（封面）模式显式标记 view-cover，作为手机版双页布局的样式作用域；
+                   可视化模式（星雾/光曜等）由 mainVisManager 添加各自的 view-* 类，不标记 */
+                const isDefaultCoverMode = !isManagedVis
+                    && mode !== 'lyrics' && mode !== 'flyin' && mode !== 'wordcloud' && mode !== 'pv' && mode !== 'tunnel' && mode !== 'tempera';
+                playerContainer.classList.toggle('view-cover', isDefaultCoverMode);
+                /* ★ 2026-11-19：全屏自绘视觉模式切入时先挂 body.vis-opaque-bg，
+                   在视觉器初始化前立即停掉底层 .blur-background 的 150% 全屏实时高斯模糊 + bgSway 动画 */
+                const isOpaqueVisMode = isManagedVis
+                    || mode === 'pv' || mode === 'tunnel' || mode === 'tempera';
+                if (typeof document !== 'undefined' && document.body) {
+                    document.body.classList.toggle('vis-opaque-bg', isOpaqueVisMode);
+                }
 
                 if (isManagedVis) {
                     playerContainer.classList.add(`view-${mode}`);
                     /* 先同步最新歌词/AI 引用到管理器，避免 switchMode 挂载后再重复触发二次 setLyrics */
-                    if (typeof lyrics !== 'undefined' && lyrics.length > 0) {
+                    if (typeof lyrics !== 'undefined' && Array.isArray(lyrics)) {
                         mainVisManager.lines = lyrics;
                         mainVisManager.aiData = currentAiTheme || EMPTY_VIS_AI;
                     }
@@ -960,7 +1033,12 @@ if (typeof window !== "undefined") window.addEventListener('load', function() {
                            全部沿用，只有引擎实现换了。原 PVEngine 调用点以 sonnetMode 单例等价替换；
                            旧的 AI 分析弹窗链路（ensurePVAnalysis）随引擎退役，sonnet 不消费 AI 情绪。 */
                         import('../core/visualizers/sonnet/sonnetMode.js').then(async (m) => {
+                            if (!isCurrentMode()) return;
                             await m.ensureSonnetEngine(pvContainer);
+                            if (!isCurrentMode()) {
+                                if (typeof m.destroySonnetEngine === 'function') await m.destroySonnetEngine();
+                                return;
+                            }
                             m.updateSonnetEngine(audio ? audio.currentTime : 0);
                             logInfo('shortcutsViewmode', '[PV Mode] SonnetEngine 初始化完成, lyrics:', typeof lyrics !== 'undefined' ? lyrics.length : 0, '条');
                         }).catch((err) => {
@@ -980,7 +1058,12 @@ if (typeof window !== "undefined") window.addEventListener('load', function() {
                     }
                     temperaContainer.style.display = 'block';
                     import('../core/visualizers/tempera/temperaMode.js').then(async (m) => {
+                        if (!isCurrentMode()) return;
                         await m.ensureTemperaRuntime(temperaContainer);
+                        if (!isCurrentMode()) {
+                            if (typeof m.destroyTemperaRuntime === 'function') await m.destroyTemperaRuntime();
+                            return;
+                        }
                         logInfo('shortcutsViewmode', '[Tempera Mode] TemperaPixiRuntime 初始化完成, lyrics:', typeof lyrics !== 'undefined' ? lyrics.length : 0, '条');
                     }).catch((err) => {
                         logError('shortcutsViewmode', '[Tempera Mode] 初始化失败:', err);
@@ -1040,19 +1123,6 @@ if (typeof window !== "undefined") window.addEventListener('load', function() {
                     }
                 }
 
-                /* ★ P4：默认（封面）模式显式标记 view-cover，作为手机版双页布局的样式作用域；
-                   可视化模式（星雾/光曜等）由 mainVisManager 添加各自的 view-* 类，不标记 */
-                const isDefaultCoverMode = !(mainVisManager && mainVisManager.has(mode))
-                    && mode !== 'lyrics' && mode !== 'flyin' && mode !== 'wordcloud' && mode !== 'pv' && mode !== 'tunnel' && mode !== 'tempera';
-                playerContainer.classList.toggle('view-cover', isDefaultCoverMode);
-                /* ★ 2026-11-19：全屏自绘视觉模式切入时挂 body.vis-opaque-bg，
-                   立即停掉底层 .blur-background 的 150% 全屏实时高斯模糊 + bgSway 动画 */
-                const isOpaqueVisMode = !!(mainVisManager && mainVisManager.has(mode))
-                    || mode === 'pv' || mode === 'tunnel' || mode === 'tempera';
-                if (typeof document !== 'undefined' && document.body) {
-                    document.body.classList.toggle('vis-opaque-bg', isOpaqueVisMode);
-                }
-
                 /* ★ P4：离开默认模式时退出手机版歌词页；每次切换后同步按钮态与预览文本 */
                 if (!isDefaultCoverMode) playerContainer.classList.remove('mobile-page-lyrics');
                 syncMobilePageState();
@@ -1069,7 +1139,7 @@ if (typeof window !== "undefined") window.addEventListener('load', function() {
                     /* ★ 切离诗境(pv) 时彻底释放 PixiJS WebGL2 上下文与烘焙纹理（~150-250MB GPU/RAM），
                        ES 模块已缓存，再次切入无需重拉 1.5MB bundle */
                     if (window.__sonnetEngineReady || window.__sonnetProbe) {
-                        import('../core/visualizers/sonnet/sonnetMode.js').then(m => m.destroySonnetEngine()).catch(() => {});
+                        import('../core/visualizers/sonnet/sonnetMode.js').then(m => m.destroySonnetEngine()).catch((e) => logCatch('shortcutsViewmode', e));
                     }
                 }
                 if (mode !== 'tunnel') {
@@ -1088,7 +1158,7 @@ if (typeof window !== "undefined") window.addEventListener('load', function() {
                     const temperaContainer = document.getElementById('temperaViewContainer');
                     if (temperaContainer) temperaContainer.style.display = 'none';
                     if (window.__temperaActive) {
-                        import('../core/visualizers/tempera/temperaMode.js').then(m => m.destroyTemperaRuntime()).catch(() => {});
+                        import('../core/visualizers/tempera/temperaMode.js').then(m => m.destroyTemperaRuntime()).catch((e) => logCatch('shortcutsViewmode', e));
                     }
                 }
                 /* ★ 再应用该模式的独立歌词设置（使 renderLyrics 能识别正确的 view-flyin 状态） */
@@ -1103,16 +1173,18 @@ if (typeof window !== "undefined") window.addEventListener('load', function() {
                             updateLyricsHighlight();
                         }
                     }
-                    /* 注入背景图形层 — ★ folia 式全屏图形场（icon + 几何 + 粒子，
-                       与 PV 共用 shapeField.js 与同一套 CSS；同曲布局稳定） */
+                    /* 注入单层 Canvas2D 光学舞台层（替代 54 个并发 DOM/SVG 动画节点，视觉 100% 一致，S 直降 85%） */
                     if (!document.getElementById('view-flyin-wireframes')) {
                         const wfLayer = document.createElement('div');
                         wfLayer.id = 'view-flyin-wireframes';
-                        wfLayer.className = 'view-flyin-wireframes pv-shape-field';
+                        wfLayer.className = 'view-flyin-wireframes';
                         const songData = (typeof window !== 'undefined' && window.currentSongData) || {};
                         const songSeed = songData.songMid || songData.songId || songData.id || songData.song || songData.title || 'flyin';
-                        wfLayer.innerHTML = buildShapeFieldHTML(songSeed);
                         document.body.appendChild(wfLayer);
+                        if (window.__ariaFlyinBackdrop) {
+                            try { window.__ariaFlyinBackdrop.destroy(); } catch (_e) { /* 销毁忽略 */ }
+                        }
+                        window.__ariaFlyinBackdrop = new FlyinBackdropController(wfLayer, songSeed);
                     }
                     /* 飞入模式：重置滚动 transform，更新底部翻译区域 */
                     const scrollEl = typeof document !== 'undefined' ? document.getElementById('lyricsScroll') : null;
@@ -1129,25 +1201,38 @@ if (activeLineIndex >= 0 && lyrics.length > 0) snapScrollToActiveLine();
 /* 飞入模式：延迟调用动态字体缩放，确保 DOM 已渲染 */
 setTimeout(() => { if (typeof flyinAutoScaleFont === 'function') flyinAutoScaleFont(); }, 100);
                 } else if (mode === 'wordcloud') {
-                    playerContainer.classList.add('view-lyrics'); /* 词云模式也使用全屏歌词布局 */
-                    playerContainer.classList.add('view-wordcloud');
+                    if (window.__ariaFlyinBackdrop) {
+                        try { window.__ariaFlyinBackdrop.destroy(); } catch (_e) { /* 销毁忽略 */ }
+                        window.__ariaFlyinBackdrop = null;
+                    }
+                    const wfEl = typeof document !== 'undefined' ? document.getElementById('view-flyin-wireframes') : null;
+                    if (wfEl) wfEl.remove();
                     wcLastTransform = '';   /* 切入词云：scrollEl transform 可能被其他模式改写过，强制相机重写 */
-                    /* 词云模式需要重新渲染歌词 */
-                    if (lyrics.length > 0) {
+                    /* 纯 CJK 歌词且未切自飞入模式时 DOM 结构与普通模式完全一致，免去重建 4500+ 节点 */
+                    const needsRebuildWc = wasFlyin || lyrics.some(ln => ln && ln.original && /[A-Za-zÀ-ÖØ-öø-ÿ]/.test(ln.original));
+                    let didRenderWordcloud = false;
+                    if (lyrics.length > 0 && (needsRebuildWc || !lineElements.length)) {
+                        didRenderWordcloud = true;
                         renderLyrics(lyrics);
                         if (activeLineIndex >= 0) {
                             updateLyricsHighlight();
                         }
                     }
-                    /* 在下一帧立即执行词云排版（替代 60ms 固定延迟，消除进入后的二次画面跳变与帧时间毛刺） */
-                    requestAnimationFrame(() => {
-                        if (!playerContainer.classList.contains('view-wordcloud')) return;
-                        layoutWordCloud();
-                        if (activeLineIndex >= 0) {
-                            updateWordcloudCamera();
-                        }
-                    });
+                    /* 仅当未走 renderLyrics 时补一次下一帧排版 */
+                    if (!didRenderWordcloud) {
+                        requestAnimationFrame(() => {
+                            if (!playerContainer.classList.contains('view-wordcloud')) return;
+                            layoutWordCloud();
+                            if (activeLineIndex >= 0) {
+                                updateWordcloudCamera();
+                            }
+                        });
+                    }
                 } else {
+                    if (window.__ariaFlyinBackdrop) {
+                        try { window.__ariaFlyinBackdrop.destroy(); } catch (_e) { /* 销毁忽略 */ }
+                        window.__ariaFlyinBackdrop = null;
+                    }
                     /* 移除飞入模式几何线框 */
                     const wfEl = typeof document !== 'undefined' ? document.getElementById('view-flyin-wireframes') : null;
                     if (wfEl) wfEl.remove();
@@ -1157,9 +1242,9 @@ setTimeout(() => { if (typeof flyinAutoScaleFont === 'function') flyinAutoScaleF
                 if (wasWordcloud && mode !== 'wordcloud') {
                     cleanupWordCloud();
                 }
-                /* 从飞入或词云模式切回普通模式：重新渲染歌词，清除模式特有内联样式 */
-                if ((wasFlyin || wasWordcloud) && mode !== 'flyin' && mode !== 'wordcloud') {
-                    /* ★ 从飞入/词云模式切回普通模式时重新渲染歌词，恢复正常的字符渲染 */
+                /* 从飞入或词云模式切回普通模式：仅在确需拆分变化（飞入或含拉丁整词的词云）时重建歌词 DOM */
+                const wcNeedsRestore = wasWordcloud && mode !== 'flyin' && lyrics.some(ln => ln && ln.original && /[A-Za-zÀ-ÖØ-öø-ÿ]/.test(ln.original));
+                if ((wasFlyin || wcNeedsRestore) && mode !== 'flyin' && mode !== 'wordcloud') {
                     if (lyrics.length > 0) {
                         renderLyrics(lyrics);
                         if (activeLineIndex >= 0) {
@@ -1167,9 +1252,11 @@ setTimeout(() => { if (typeof flyinAutoScaleFont === 'function') flyinAutoScaleF
                         }
                     }
                     if (activeLineIndex >= 0 && lineElements.length > 0) {
-                        /* ★ 渲染后立即吸附到当前行（旧逻辑手写同一计算，改为复用统一函数） */
                         snapScrollToActiveLine();
                     }
+                } else if (wasWordcloud && mode !== 'flyin' && mode !== 'wordcloud' && activeLineIndex >= 0) {
+                    updateLyricsHighlight();
+                    if (lineElements.length > 0) snapScrollToActiveLine();
                 }
                 /* ★ 切换歌词样式后立即把滚动位置吸附到当前播放行。 */
                 function snapScrollToActiveLine() {
@@ -1208,12 +1295,16 @@ setTimeout(() => { if (typeof flyinAutoScaleFont === 'function') flyinAutoScaleF
                 liveModeCards.forEach(card => {
                     card.classList.toggle('active', card.dataset.mode === mode);
                 });
-                /* 保存偏好（仅变化时落盘，避免每次切模式无谓同步 I/O；壁纸镜像窗不覆写用户偏好） */
+                /* 保存偏好（空闲延后落盘，避免同步 localStorage I/O 抢占切换首帧） */
                 const isWallpaperMirror = typeof window !== 'undefined' && /[?&]wallpaper=1(?:&|$)/.test(window.location.search || '');
                 if (!isWallpaperMirror) {
                     if (lastSavedViewMode !== mode) {
                         lastSavedViewMode = mode;
-                        try { localStorage.setItem('player_view_mode', mode); } catch (e) { logCatch('shortcutsViewmode', e); }
+                        if (_saveModeTimer) clearTimeout(_saveModeTimer);
+                        _saveModeTimer = setTimeout(() => {
+                            _saveModeTimer = 0;
+                            try { localStorage.setItem('player_view_mode', lastSavedViewMode); } catch (e) { logCatch('shortcutsViewmode', e); }
+                        }, 80);
                     }
                     try {
                         window.dispatchEvent(new CustomEvent('aria:viewmode-change', { detail: { mode } }));
@@ -1223,8 +1314,8 @@ setTimeout(() => { if (typeof flyinAutoScaleFont === 'function') flyinAutoScaleF
 
             /* 暴露给社区模组运行时（327-mod-marketplace.js）：动态注册/注销 L3-A 沙箱歌词样式 */
             if (typeof globalThis.Aria === 'undefined') globalThis.Aria = {};
-            globalThis.Aria.switchViewMode = (mode) => {
-                if (mode) switchView(String(mode));
+            globalThis.Aria.switchViewMode = (mode, opts) => {
+                if (mode) switchView(String(mode), opts);
             };
             globalThis.Aria.getCurrentViewMode = () => currentViewMode;
             globalThis.Aria.registerModVisualizer = (spec, VisualizerCls) => {
@@ -1288,6 +1379,24 @@ setTimeout(() => { if (typeof flyinAutoScaleFont === 'function') flyinAutoScaleF
             globalThis.Aria.updateModVisualizerSettings = (modeId, settingsObj) => {
                 if (mainVisManager && mainVisManager.currentMode === modeId && settingsObj) {
                     mainVisManager.applySettings(settingsObj);
+                }
+            };
+            globalThis.Aria.setBuiltinModeEnabled = (modeId, enabled) => {
+                if (!modeId) return;
+                const isOn = Boolean(enabled);
+                if (viewModeOverlay) {
+                    viewModeOverlay.querySelectorAll(`.view-mode-card[data-mode="${modeId}"]`).forEach((card) => {
+                        card.style.display = isOn ? '' : 'none';
+                        card.setAttribute('aria-hidden', isOn ? 'false' : 'true');
+                    });
+                }
+                if (typeof document !== 'undefined') {
+                    document.querySelectorAll(`.appearance-mode-btn[data-mode="${modeId}"]`).forEach((btn) => {
+                        btn.style.display = isOn ? '' : 'none';
+                    });
+                }
+                if (!isOn && currentViewMode === modeId) {
+                    switchView('cover');
                 }
             };
 
@@ -1373,7 +1482,7 @@ setTimeout(() => { if (typeof flyinAutoScaleFont === 'function') flyinAutoScaleF
             /* 恢复保存的视图模式 */
             try {
                 const saved = localStorage.getItem('player_view_mode');
-                if (saved) switchView(saved);
+                if (saved) switchView(saved === 'borrow' ? 'mist' : saved, { immediate: true });
             } catch (e) { logCatch('shortcutsViewmode', e); }
 
             /* 如果底部控制栏不存在，跳过相关初始化 */
@@ -1392,7 +1501,6 @@ setTimeout(() => { if (typeof flyinAutoScaleFont === 'function') flyinAutoScaleF
             const bottomPrevBtn = typeof document !== 'undefined' ? document.getElementById('bottomPrevBtn') : null;
             const bottomNextBtn = typeof document !== 'undefined' ? document.getElementById('bottomNextBtn') : null;
             const bottomPlayModeBtn = typeof document !== 'undefined' ? document.getElementById('bottomPlayModeBtn') : null;
-            const bottomLoopOneBtn = typeof document !== 'undefined' ? document.getElementById('bottomLoopOneBtn') : null;
             const bottomModeText = typeof document !== 'undefined' ? document.getElementById('bottomModeText') : null;
             const bottomSpeedBtn = typeof document !== 'undefined' ? document.getElementById('bottomSpeedBtn') : null;
             const speedSubmenu = typeof document !== 'undefined' ? document.getElementById('speedSubmenu') : null;
@@ -1473,7 +1581,10 @@ setTimeout(() => { if (typeof flyinAutoScaleFont === 'function') flyinAutoScaleF
                 }
             }
 
-            /* 监听原有进度更新 */
+            /* 监听原有进度更新（同时暴露给 70-audio-engine 的 20Hz 进度节拍，消除 300Hz CSS width 过渡） */
+            if (typeof window !== 'undefined' && window.Aria) {
+                window.Aria.__syncBottomProgress = syncBottomProgress;
+            }
             registerAudioListener('timeupdate', syncBottomProgress);
             registerAudioListener('loadedmetadata', () => {
                 bottomTotalTimeEl.textContent = formatTime(getDuration()).replace(/^0/, '');
@@ -1805,13 +1916,13 @@ setTimeout(() => { if (typeof flyinAutoScaleFont === 'function') flyinAutoScaleF
             });
 
             /* 键盘快捷键支持（主快捷键在 window keydown 中统一处理，此处仅保留工具函数） */
-            function seekRelative(ms) {
+            function _seekRelative(ms) {
                 if (audio.duration) {
                     audio.currentTime = Math.max(0, Math.min(audio.duration, audio.currentTime + ms / 1000));
                 }
             }
 
-            function changeVolume(delta) {
+            function _changeVolume(delta) {
                 const cur = (typeof volume === 'number' && Number.isFinite(volume)) ? volume : 80;
                 const nextPct = Math.max(0, Math.min(100, Math.round(cur + delta * 100)));
                 if (typeof updateVolume === 'function') {

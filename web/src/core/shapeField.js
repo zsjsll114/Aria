@@ -6,6 +6,9 @@
  * 纯 CSS 动画，DOM 歌曲级持久，不随 shot 重建。icon 图形数据来自 lucide-static (ISC)。
  */
 
+let _flyinGrainUrl = '';
+let _flyinGrainLoading = false;
+
 const ICON_PATHS = {
   'album': '<svg class="lucide lucide-album" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><rect width="18" height="18" x="3" y="3" rx="2" ry="2" /><polyline points="11 3 11 11 14 8 17 11 17 3" />',
   'audio-waveform': '<svg class="lucide lucide-audio-waveform" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><path d="M2 13a2 2 0 0 0 2-2V7a2 2 0 0 1 4 0v13a2 2 0 0 0 4 0V4a2 2 0 0 1 4 0v13a2 2 0 0 0 4 0v-4a2 2 0 0 1 2-2" />',
@@ -97,5 +100,189 @@ export function buildShapeFieldHTML(seed = 0) {
     const delay = (rnd() * 10).toFixed(1);
     parts.push(`<div class="pv-shape-particle" style="left:${left}%;top:${top}%;width:${size}px;height:${size}px;--op:${op};--dur:${dur}s;--delay:${delay}s;"></div>`);
   }
+  return parts.join('');
+}
+
+/**
+ * 飞白 · Fly-In 融合光学舞台构图（2026 重制 + 原版经典漂浮元素回归）：
+ * 保留升级后的封面双光晕、克制取景框与胶片微粒质感，同时完整回归并精修原版标志性的
+ * 漂浮音乐图标（音符/黑胶/声波/耳机/星芒，pathLength 描边生长入场）与几何线框元素，
+ * 优先分布在四周画幅外环，烘托氛围又不干扰中央歌词阅读。
+ * @param {string} key
+ * @returns {string|null}
+ */
+export function getFlyinIconSvg(key) {
+  return /** @type {Record<string, string>} */ (ICON_PATHS)[key] || null;
+}
+
+/** @param {number|string} [seed] 歌曲稳定种子 */
+export function buildFlyinStageSpec(seed = 0) {
+  const rnd = mulberry32(typeof seed === 'string'
+    ? Array.from(String(seed)).reduce((s, c) => (s * 31 + c.charCodeAt(0)) >>> 0, 19)
+    : seed);
+  const orbA = { x: 18 + rnd() * 22, y: 22 + rnd() * 20 };
+  const orbB = { x: 62 + rnd() * 22, y: 52 + rnd() * 22 };
+  const rotA = Math.round(rnd() * 360);
+  const shapes = [];
+  let iconCount = 0;
+  /** @type {Array<[number, number]>} */
+  const placedPts = [];
+  for (let i = 0; i < 15; i++) {
+    const wantIcon = (i % 3 === 0 || rnd() > 0.68) && iconCount < 6;
+    if (wantIcon) iconCount++;
+    let xNum = 4 + rnd() * 92;
+    let yNum = 6 + rnd() * 78;
+    for (let attempt = 0; attempt < 12; attempt++) {
+      let cx = 4 + rnd() * 92;
+      let cy = 6 + rnd() * 78;
+      if (cx > 22 && cx < 78 && cy > 22 && cy < 70) {
+        if (rnd() > 0.42) cx = cx < 50 ? 4 + rnd() * 17 : 79 + rnd() * 17;
+        else cy = cy < 46 ? 6 + rnd() * 14 : 71 + rnd() * 12;
+      }
+      const tooClose = placedPts.some((pt) => Math.hypot(pt[0] - cx, pt[1] - cy) < 16);
+      xNum = cx;
+      yNum = cy;
+      if (!tooClose) break;
+    }
+    placedPts.push([xNum, yNum]);
+    const size = Math.round(wantIcon ? (40 + rnd() * 48) : (32 + rnd() * 64));
+    const dur = wantIcon ? 22 + rnd() * 20 : 30 + rnd() * 28;
+    const delay = rnd() * 5;
+    const rot = Math.round(rnd() * 360);
+    const dx = Math.round(rnd() > 0.5 ? 16 : -16);
+    const dy = Math.round(rnd() > 0.5 ? 28 : -28);
+    const inkDelay = 0.12 + i * 0.18 + rnd() * 0.2;
+    const growDur = 1.1 + rnd() * 1.2;
+    if (wantIcon) {
+      const key = /** @type {string} */ (ICON_KEYS[Math.floor(rnd() * ICON_KEYS.length)]);
+      const op = 0.12 + rnd() * 0.08;
+      const breathe = 11 + rnd() * 9;
+      shapes.push({ kind: 'icon', key, x: xNum, y: yNum, size, dur, delay, rot, dx, dy, op, breathe, inkDelay, growDur });
+    } else {
+      const type = BASE_SHAPES[Math.floor(rnd() * BASE_SHAPES.length)];
+      const op = 0.10 + rnd() * 0.07;
+      const filled = rnd() < 0.18;
+      shapes.push({ kind: type, filled, x: xNum, y: yNum, size, dur, delay, rot, dx, dy, op, inkDelay, growDur });
+    }
+  }
+  const dust = [];
+  for (let p = 0; p < 18; p++) {
+    dust.push({
+      x: 6 + rnd() * 88,
+      y: 8 + rnd() * 72,
+      size: 1.4 + rnd() * 2.2,
+      op: 0.14 + rnd() * 0.24,
+      dur: 16 + rnd() * 20,
+      delay: rnd() * 10,
+    });
+  }
+  return { orbA, orbB, rotA, shapes, dust };
+}
+
+export function buildFlyinStageHTML(seed = 0) {
+  const rnd = mulberry32(typeof seed === 'string'
+    ? Array.from(String(seed)).reduce((s, c) => (s * 31 + c.charCodeAt(0)) >>> 0, 19)
+    : seed);
+  const parts = [];
+  /* 1. 双团专辑色调慢呼吸环境光斑（纯合成器 opacity/transform，零每帧模糊开销） */
+  const orbAx = (18 + rnd() * 22).toFixed(1);
+  const orbAy = (22 + rnd() * 20).toFixed(1);
+  const orbBx = (62 + rnd() * 22).toFixed(1);
+  const orbBy = (52 + rnd() * 22).toFixed(1);
+  parts.push(`<div class="flyin-atmo-orb flyin-atmo-a" style="left:${orbAx}%;top:${orbAy}%;"></div>`);
+  parts.push(`<div class="flyin-atmo-orb flyin-atmo-b" style="left:${orbBx}%;top:${orbBy}%;"></div>`);
+
+  /* 2. 极轻建筑取景框 + 单道精密天文细弧 SVG（与漂浮音乐/几何元素和谐共存） */
+  const rotA = Math.round(rnd() * 360);
+  parts.push(
+    `<svg class="flyin-aperture-svg" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true">`
+    + `<g class="flyin-frame-marks" fill="none" stroke="currentColor" stroke-width="1">`
+    + `<path d="M72 96 V72 H96 M1528 96 V72 H1504 M72 804 V828 H96 M1528 804 V828 H1504" opacity="0.22"/>`
+    + `<line x1="120" y1="72" x2="1480" y2="72" opacity="0.055"/>`
+    + `<line x1="120" y1="828" x2="1480" y2="828" opacity="0.055"/>`
+    + `</g>`
+    + `<g class="flyin-orbit flyin-orbit-a" style="--rot0:${rotA}deg" transform-origin="800 450" fill="none" stroke="currentColor">`
+    + `<circle cx="800" cy="450" r="365" stroke-width="0.7" stroke-dasharray="210 110 38 110" opacity="0.11"/>`
+    + `</g>`
+    + `</svg>`
+  );
+
+  /* 3. 原版经典漂浮音乐图标 + 几何图形场（15 枚，外环避让 + 最小间距排斥避免角落扎堆） */
+  let iconCount = 0;
+  /** @type {Array<[number, number]>} */
+  const placedPts = [];
+  for (let i = 0; i < 15; i++) {
+    const wantIcon = (i % 3 === 0 || rnd() > 0.68) && iconCount < 6;
+    if (wantIcon) iconCount++;
+    /* 避让中央 22%~78% × 22%~70% 核心心象歌词区与底栏区，并尝试避开已放置元素，四季均衡环绕 */
+    let xNum = 4 + rnd() * 92;
+    let yNum = 6 + rnd() * 78;
+    for (let attempt = 0; attempt < 12; attempt++) {
+      let cx = 4 + rnd() * 92;
+      let cy = 6 + rnd() * 78;
+      if (cx > 22 && cx < 78 && cy > 22 && cy < 70) {
+        if (rnd() > 0.42) cx = cx < 50 ? 4 + rnd() * 17 : 79 + rnd() * 17;
+        else cy = cy < 46 ? 6 + rnd() * 14 : 71 + rnd() * 12;
+      }
+      const tooClose = placedPts.some((pt) => Math.hypot(pt[0] - cx, pt[1] - cy) < 16);
+      xNum = cx;
+      yNum = cy;
+      if (!tooClose) break;
+    }
+    placedPts.push([xNum, yNum]);
+    const x = xNum.toFixed(2);
+    const y = yNum.toFixed(2);
+    const size = Math.round(wantIcon ? (40 + rnd() * 48) : (32 + rnd() * 64));
+    const dur = (wantIcon ? 22 + rnd() * 20 : 30 + rnd() * 28).toFixed(1);
+    const delay = (rnd() * 5).toFixed(2);
+    const rot = Math.round(rnd() * 360);
+    const dx = Math.round(rnd() > 0.5 ? 16 : -16);
+    const dy = Math.round(rnd() > 0.5 ? 28 : -28);
+    const inkDelay = (0.12 + i * 0.18 + rnd() * 0.2).toFixed(2);
+    const growDur = (1.1 + rnd() * 1.2).toFixed(2);
+    const ink = `--grow:${growDur}s;--grow-delay:${inkDelay}s;`;
+    if (wantIcon) {
+      const key = /** @type {string} */ (ICON_KEYS[Math.floor(rnd() * ICON_KEYS.length)]);
+      const op = (0.12 + rnd() * 0.08).toFixed(3);
+      const breathe = (11 + rnd() * 9).toFixed(1);
+      parts.push(`<div class="pv-shape pv-shape--icon flyin-shape-el" style="left:${x}%;top:${y}%;width:${size}px;height:${size}px;--dur:${dur}s;--delay:${delay}s;--rot0:${rot}deg;--dx:${dx}px;--dy:${dy}px;--op:${op};--breathe:${breathe}s;${ink}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linecap="round" stroke-linejoin="round">${ICON_PATHS_INKED[key]}</svg></div>`);
+    } else {
+      const type = BASE_SHAPES[Math.floor(rnd() * BASE_SHAPES.length)];
+      const op = (0.10 + rnd() * 0.07).toFixed(3);
+      const filled = rnd() < 0.18;
+      parts.push(`<div class="pv-shape pv-shape--${type}${filled ? ' is-filled' : ''} flyin-shape-el" style="left:${x}%;top:${y}%;width:${size}px;height:${size}px;--dur:${dur}s;--delay:${delay}s;--rot0:${rot}deg;--dx:${dx}px;--dy:${dy}px;--op:${op};${ink}"></div>`);
+    }
+  }
+
+  /* 4. 漂浮星尘微粒（18 枚，沿用原版轻盈漂浮感并避开底栏） */
+  for (let p = 0; p < 18; p++) {
+    const left = (6 + rnd() * 88).toFixed(2);
+    const top = (8 + rnd() * 72).toFixed(2);
+    const size = (1.4 + rnd() * 2.2).toFixed(1);
+    const op = (0.14 + rnd() * 0.24).toFixed(2);
+    const dur = (16 + rnd() * 20).toFixed(1);
+    const delay = (rnd() * 10).toFixed(1);
+    parts.push(`<div class="flyin-dust" style="left:${left}%;top:${top}%;width:${size}px;height:${size}px;--op:${op};--dur:${dur}s;--delay:${delay}s;"></div>`);
+  }
+
+  /* 5. 电影级细胶片噪点膜（消除暗部色带） */
+  if (typeof document !== 'undefined' && !_flyinGrainUrl && !_flyinGrainLoading) {
+    _flyinGrainLoading = true;
+    const svg = "<svg xmlns='http://www.w3.org/2000/svg' width='140' height='140'><filter id='g'><feTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='2' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23g)'/></svg>";
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const cv = document.createElement('canvas'); cv.width = 140; cv.height = 140;
+        const gctx = cv.getContext('2d');
+        if (!gctx) return;
+        gctx.drawImage(img, 0, 0);
+        _flyinGrainUrl = `url("${cv.toDataURL('image/png')}")`;
+        document.documentElement.style.setProperty('--flyin-grain-url', _flyinGrainUrl);
+      } catch (_e) { /* 降级保留默认 SVG */ }
+    };
+    img.onerror = () => { _flyinGrainLoading = false; };
+    img.src = `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+  }
+  parts.push('<div class="flyin-grain" aria-hidden="true"></div>');
   return parts.join('');
 }

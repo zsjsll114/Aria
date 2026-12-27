@@ -95,6 +95,93 @@ function ensureHostContainer() {
     return root;
 }
 
+const EXTRA_GUIDES = {
+    bodian: {
+        summary: '查看波点音乐登录与使用教程',
+        steps: [
+            '1. 先勾选右上角开关启用波点音乐，待状态显示「运行中」。',
+            '2. 点击「扫码登录」，打开手机端波点音乐 App 扫描二维码并确认。',
+            '3. 登录成功后即可在搜索页与歌单中直接获取逐字歌词与高音质音频。',
+        ],
+    },
+    qishui: {
+        summary: '查看汽水音乐登录与 Cookie 获取教程',
+        steps: [
+            '1. 优先点击「扫码登录」，使用手机抖音 App 扫描二维码确认登录。',
+            '2. 若遇到风控无法扫码：在浏览器登录汽水音乐网页版，按 F12 → Application → Cookies，复制 sessionid 的值。',
+            '3. 在下方手动 Cookie 栏填入 sessionid=你的值 并点击「保存配置」。',
+        ],
+    },
+    ytmusic: {
+        summary: '查看 YouTube Music 代理与 Cookie 配置教程',
+        steps: [
+            '1. 网络受限地区请在「HTTP 代理地址」填入本地代理（如 http://127.0.0.1:10808）；留空时将自动尝试跟随系统代理。',
+            '2. 不填 Cookie 也可直接搜索、听歌与查看歌词；如需同步个人歌单，登录 music.youtube.com 后按 F12 → Network，复制任意请求头中的 Cookie 填入即可。',
+        ],
+    },
+    spotify: {
+        summary: '查看 Spotify 登录教程（sp_dc / 开发者凭证与代理）',
+        steps: [
+            '方式 A（推荐，可拉取官方同步歌词）：浏览器登录 open.spotify.com → F12 → Application → Cookies → 复制 sp_dc 的值填入下方 sp_dc Cookie 栏。',
+            '方式 B（官方应用凭证）：打开 developer.spotify.com/dashboard 创建 App，将 Redirect URI 填为 http://127.0.0.1:8001/callback，再复制 Client ID 与 Client Secret 填入。',
+            '代理说明：国内网络请保持系统代理开启或在「HTTP 代理地址」中填写本地代理；留空时自动回退系统代理。',
+        ],
+        redirectUri: 'http://127.0.0.1:8001/callback',
+    },
+    apple: {
+        summary: '查看 Apple Music 配置与逐字歌词教程',
+        steps: [
+            '1. 无需任何 Token 即可直接按地区（cn / us / jp）搜索目录与官方试听。',
+            '2. 若需拉取逐字 TTML 歌词或个人资料库：浏览器登录 music.apple.com → F12 → Network，找到发往 amp-api.music.apple.com 的请求，复制请求头中的 Media-User-Token 填入即可。',
+        ],
+    },
+    feiniu: {
+        summary: '查看飞牛 NAS 音乐连接教程',
+        steps: [
+            '1. 确认飞牛 fnOS 已安装并启用「飞牛音乐」套件，且与本机处于同一局域网（或已开启 FN Connect）。',
+            '2. 填写 NAS 访问地址（如 http://192.168.1.10:5666）与管理员/用户账号密码，远程访问时补充远程访问码。',
+            '3. 点击「连接并登录」，成功后即零后台进程直连播放无损原流。',
+        ],
+    },
+    lx: {
+        summary: '查看洛雪自定义源导入教程',
+        steps: [
+            '1. 勾选启用「洛雪音源」，等待本地隔离沙箱宿主就绪。',
+            '2. 点击「导入洛雪音源脚本」选择你自备的第三方 .js 音源文件，在下方列表点击「启用」即可生效。',
+            '3. 出于合规与安全考虑，Aria 仅提供兼容协议宿主，不内置或分发任何第三方脚本。',
+        ],
+    },
+    navidrome: {
+        summary: '查看 Navidrome / OpenSubsonic 连接教程',
+        steps: [
+            '1. 填写自建 Navidrome 或任意兼容 OpenSubsonic / Subsonic API 的音乐服务器地址（如 http://192.168.1.10:4533）。',
+            '2. 填入你的服务器用户名与密码，点击「保存并测试连接」。',
+            '3. 该源采用纯 Python 零进程直连，不额外占用后台内存。',
+        ],
+    },
+};
+
+function renderPlatformGuideHtml(id) {
+    const g = /** @type {Record<string, any>} */ (EXTRA_GUIDES)[id];
+    if (!g) return '';
+    const stepsHtml = g.steps.map((s) => `<div class="sm-guide-step">${esc(tx(s))}</div>`).join('');
+    const copyRow = g.redirectUri ? `
+        <div class="sm-guide-copy-row">
+            <code class="sm-guide-code">${esc(g.redirectUri)}</code>
+            <button type="button" class="setting-btn" data-sm-copy="${esc(g.redirectUri)}">${esc(tx('复制回调地址'))}</button>
+        </div>
+    ` : '';
+    return `
+        <details class="sm-guide">
+            <summary>${esc(tx(g.summary))}</summary>
+            <div class="sm-guide-body">
+                ${stepsHtml}
+                ${copyRow}
+            </div>
+        </details>
+    `;
+}
+
 function renderDetailPanel(p) {
     if (!p) return '';
     const cfg = p.config || {};
@@ -170,6 +257,10 @@ function renderDetailPanel(p) {
                 <div class="sm-field">
                     <label>${esc(tx('地区代码'))}</label>
                     <input type="text" class="sm-input" data-sm-field="market" value="${esc(cfg.market || 'US')}" placeholder="US / JP / HK" />
+                </div>
+                <div class="sm-field is-full">
+                    <label>${esc(tx('HTTP 代理地址（可选，留空自动跟随系统代理）'))}</label>
+                    <input type="text" class="sm-input" data-sm-field="proxy" value="${esc(cfg.proxy || '')}" placeholder="http://127.0.0.1:10808" />
                 </div>
             </div>
             <div class="sm-actions">
@@ -281,6 +372,7 @@ function renderDetailPanel(p) {
                 <span class="sm-repo-tag">${esc(p.repo || '')}</span>
             </div>
             <div class="setting-desc" style="margin:0;">${esc(p.caps || '')}</div>
+            ${isExtraSource(p.id) ? renderPlatformGuideHtml(p.id) : ''}
             ${bodyHtml}
             ${smState.feedback ? `<div class="setting-desc" style="margin:0;color:var(--aria-accent);">${esc(smState.feedback)}</div>` : ''}
         </div>
@@ -413,6 +505,19 @@ function bindEvents(root) {
             smState.selectedId = id;
             smState.feedback = '';
             renderManager();
+        });
+    });
+
+    root.querySelectorAll('[data-sm-copy]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            const val = btn.getAttribute('data-sm-copy') || '';
+            if (!val) return;
+            if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+                navigator.clipboard.writeText(val).then(() => {
+                    smState.feedback = `${tx('已复制')}：${val}`;
+                    renderManager();
+                }).catch((e) => logCatch(TAG, e));
+            }
         });
     });
 

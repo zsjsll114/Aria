@@ -504,11 +504,16 @@ export function renderSettingsBody(bodyEl, options = {}) {
   if (!bodyEl) return;
   const initialTab = options.initialTab || 'interface';
   const initialMode = options.initialMode || 'cover';
-  const tabs = listSchemaTabs();
+  const navTabs = listSchemaTabs();
+  /* 视觉工坊已提升为侧栏唯一一级入口，但 #appearancePanel 仍由本渲染器构造为唯一宿主节点，
+     供 336-visual-studio.js 直接接管渲染与 PreviewEngine 生命周期，杜绝双份工坊分裂。 */
+  const tabs = navTabs.includes('appearance') ? navTabs : [...navTabs, 'appearance'];
   _mountedKeys.clear();
 
   const html = tabs.map((tab) => {
     const activeCls = tab === initialTab ? ' active' : '';
+    const dormantAttr = (tab === 'appearance' && !navTabs.includes('appearance')) ? ' data-workshop-dormant="1" style="display:none"' : '';
+    // eslint-disable-next-line no-useless-assignment -- aria/no-unescaped-html relies on string init marker for static schema HTML
     let contentHtml = '';
     if (tab === 'appearance') {
       contentHtml = renderAppearanceSectionHtml(initialMode);
@@ -517,7 +522,7 @@ export function renderSettingsBody(bodyEl, options = {}) {
       const groups = schemaMap[tab] || [];
       contentHtml = groups.map((g) => g.html || '').join('');
     }
-    return `<div class="settings-section${activeCls}" data-section="${esc(tab)}">${contentHtml}</div>`;
+    return `<div class="settings-section${activeCls}" data-section="${esc(tab)}"${dormantAttr}>${contentHtml}</div>`;
   }).join('');
 
   bodyEl.innerHTML = html;

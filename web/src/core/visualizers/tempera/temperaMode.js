@@ -225,7 +225,7 @@ function currentFontStack() {
 }
 
 function buildSongContext() {
-    const meta = (typeof globalThis !== 'undefined' && globalThis.currentSongData) || {};
+    const _meta = (typeof globalThis !== 'undefined' && globalThis.currentSongData) || {};
     /* ★ 2026-10-11 纯音乐：歌词为空且已确认纯音乐 ⇒ 用 60 条虚拟 ♪ 行
        （上游 VisualizerTempera.tsx:104 `committedLines.length > 0 ? committedLines : virtualLines`）。
        归一化（毫秒判定 / words 映射）由下面的 normalizeTemperaLines 照旧处理。 */

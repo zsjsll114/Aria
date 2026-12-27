@@ -11,7 +11,7 @@ import { cleanKugouSongMeta, escapeHtml as esc } from '../utils/formatters.js';
 import { audio } from './20-lyrics-render.js';
 import { loadOnlineSong, fetchPlayUrlForPreload } from './175-track-index-online.js';
 import { loadPlaylistTrack, openAddToPlaylist } from './135-crossfade.js';
-import { setHint, getFavorites, makeSongKey, toggleFavCore } from './120-search-results.js';
+import { setHint, getFavoriteKeySet, makeSongKey, toggleFavCore } from './120-search-results.js';
 import { getPlaylists, savePlaylists, renderPlaylistsView } from './130-playlists.js';
 import { dayRecommend, selfhostEnabled } from './selfhost-runtime.js';
 import { logWarn, logCatch } from '../services/log.js';
@@ -19,12 +19,14 @@ import { applyEqGains, buildEqBands, buildEqPresets } from './90-eq.js'; // EQ �
 import { platformKeyOf } from '../services/playSource.js'; // 平台规范名：历史去重与取链分支共用一份表
 import { titleOf, artistOf } from '../services/lyricIndex.js'; // title/song/name 与 artist/singer 字段归一
 import { buildCollectionQueue, enqueueTrack, insertNextAndPlay } from '../core/playlistQueue.js';
+import { rerankByFreshness } from '../utils/recencyWeight.js';
 import { applyPlayTick, createTickTracker, resetTickForTrack } from '../core/listenStatsReport.js';
 import { loadStoredStats, saveStoredStats, openListenStatsOverlay, closeListenStatsOverlay } from './256-listen-stats.js';
 import { collectCoverUrls, preloadImages, registerRoutePrewarmer } from '../services/hubPreloader.js';
 import { sourceTabInnerHtml } from '../utils/platformIcons.js';
-import { bindUniversalSleeveEffects, enhanceDetailContainer, mountUniversalGalleryControls } from '../ui/playlistDetailShell.js';
-import { pickDeterministicRgb, rgbTupleToCssVar } from '../core/playlistGallery.js';
+import { bindUniversalSleeveEffects, enhanceDetailContainer, mountUniversalGalleryControls, patchDetailContainerSongs } from '../ui/playlistDetailShell.js';
+import { collectItemCovers, galleryThumbnail, loadSongViewPrefs, rankGridCover, pickDeterministicRgb, rgbTupleToCssVar } from '../core/playlistGallery.js';
+import { buildZipBlob, sanitizeZipEntryName } from '../utils/zipStore.js';
 
 const $ = (id) => typeof document !== 'undefined' ? document.getElementById(id) : null;
 
@@ -173,9 +175,17 @@ async function openAggregatedDaily() {
             .catch(e => ({ src, r: { ok: false, err: (e && e.message) || '网络异常' } })))
     );
     const merged = [];
-    for (const { src, r } of results) {
+    const seenDaily = new Set();
+    for (const { r } of results) {
         if (r && r.ok && Array.isArray(r.list) && r.list.length) {
-            for (const s of r.list) merged.push(s);
+            for (const s of r.list) {
+                const t = String(s.name || s.title || s.song || '').toLowerCase().replace(/\(.*?\)|（.*?）|\[.*?\]|【.*?】/g, '').replace(/[\s\-_.,!?;:'"·，。！？、]+/g, '');
+                const a = String(s.singer || s.artist || '').split(/\s*(?:\/|、|,|&)\s*/)[0].toLowerCase().replace(/[\s\-_.,!?;:'"·，。！？、]+/g, '');
+                const sig = t ? `${t}|${a}` : '';
+                if (sig && seenDaily.has(sig)) continue;
+                if (sig) seenDaily.add(sig);
+                merged.push(s);
+            }
         }
     }
     if (merged.length) {
@@ -216,7 +226,20 @@ globalThis.Aria.__openDefaultPlaylistView = async function () {
         <div class="playlist-info"><div class="playlist-name">我的歌单</div><div class="playlist-meta">本地创建/收藏的歌单 · 点击进入</div></div>
     </div>`;
     Aria.__clearSongView?.(listEl, false);
-    listEl.innerHTML = mineEntry() + (Aria.__skeleton ? Aria.__skeleton('list', 6) : '<div class="empty-hint">加载中...</div>');
+    if (Aria.skeleton) {
+        Aria.skeleton.load(listEl, 'list', 6, {
+            prefix: mineEntry(),
+            showIndex: false,
+            showHead: true,
+            showMeta: true,
+            onShow: () => {
+                const r = listEl.querySelector('#dailyBackToMine');
+                if (r) r.onclick = () => renderPlaylistsView();
+            },
+        });
+    } else {
+        listEl.innerHTML = mineEntry() + (Aria.__skeleton ? Aria.__skeleton('list', 6, { showIndex: false, showHead: true, showMeta: true }) : '<div class="empty-hint">加载中...</div>');
+    }
     const mineRow = listEl.querySelector('#dailyBackToMine');
     if (mineRow) mineRow.onclick = () => renderPlaylistsView();
 
@@ -227,13 +250,22 @@ globalThis.Aria.__openDefaultPlaylistView = async function () {
             .catch(e => ({ src, r: { ok: false, err: (e && e.message) || '网络异常' } })))
     );
     const merged = [];
-    for (const { src, r } of results) {
+    const seenDaily2 = new Set();
+    for (const { r } of results) {
         if (r && r.ok && Array.isArray(r.list) && r.list.length) {
-            for (const s of r.list) merged.push(toPlayItem(s));
+            for (const s of r.list) {
+                const t = String(s.name || s.title || s.song || '').toLowerCase().replace(/\(.*?\)|（.*?）|\[.*?\]|【.*?】/g, '').replace(/[\s\-_.,!?;:'"·，。！？、]+/g, '');
+                const a = String(s.singer || s.artist || '').split(/\s*(?:\/|、|,|&)\s*/)[0].toLowerCase().replace(/[\s\-_.,!?;:'"·，。！？、]+/g, '');
+                const sig = t ? `${t}|${a}` : '';
+                if (sig && seenDaily2.has(sig)) continue;
+                if (sig) seenDaily2.add(sig);
+                merged.push(toPlayItem(s));
+            }
         }
     }
     if (merged.length) {
-        renderDailyRowsInto(listEl, mineEntry(), merged);
+        const freshMerged = rerankByFreshness(merged, { deterministic: true });
+        renderDailyRowsInto(listEl, mineEntry(), freshMerged);
         const okSrcs = results.filter(x => x.r && x.r.ok && Array.isArray(x.r.list) && x.r.list.length)
             .map(x => DAILY_SRC_LABEL[x.src] || x.src);
         if (typeof setHint === 'function') setHint(`每日推荐：${okSrcs.join(' + ')} 已合并`);
@@ -264,7 +296,7 @@ function formatTrackTimeSec(sec) {
 
 /* 在歌单面板渲染日推行列表（复用排行行样式；可播放全部/单曲/收藏） */
 function renderDailyRowsInto(listEl, mineEntryHtml, songs) {
-    const favs = new Set((getFavorites() || []).map(f => makeSongKey(f)));
+    const favs = getFavoriteKeySet();
     const playAllRow = `
         <div class="rank-list-head">
             <div class="rank-playall" id="dailyRowPlayAll">
@@ -399,7 +431,8 @@ globalThis.Aria.__fetchHotBoardQueue = async function (cap = 30) {
 const dailySrcOrder = ['qq', 'netease', 'kugou'];
 const DAILY_SRC_LABEL = { netease: '网易云音乐', qq: 'QQ音乐', kugou: '酷狗音乐' };
 const DAILY_CACHE_TTL_MS = 300000;
-let dailyState = { src: 'netease', loading: false, cache: {}, cacheAt: {}, inFlight: {} };
+const dailyState = { src: 'netease', cache: {}, cacheAt: {}, inFlight: {} };
+let dailyRequestSeq = 0;
 let lastDailyRenderSig = '';
 
 function dailyListSignature(src, list) {
@@ -426,17 +459,39 @@ function fetchDailySourceDedup(src) {
     return p;
 }
 
-function renderDailyTracks(list, srcOverride) {
+const dailyScrollBySrc = new Map();
+const rankScrollBySrc = new Map();
+let rankPendingSourceFx = false;
+let rankPrevCovers = [];
+
+function renderDailyTracks(list, srcOverride, opts = {}) {
     if (!Array.isArray(list) || !list.length) return;
     const src = srcOverride || dailyState.src;
     const listEl = $('rankList');
-    const sig = dailyListSignature(src, list);
-    if ($('rankNavCount')) $('rankNavCount').textContent = `${list.length} 首`;
-    if (listEl && sig && lastDailyRenderSig === sig && listEl.querySelector('.result-item')) {
+    const ranked = opts.preRanked ? list : rerankByFreshness(list, { deterministic: true });
+    const sig = dailyListSignature(src, ranked);
+    if ($('rankNavCount')) $('rankNavCount').textContent = `${ranked.length} 首`;
+    const isSourceFx = Boolean(opts.sourceSwitch);
+    const prevCovers = opts.prevCovers || [];
+    if (listEl && sig && lastDailyRenderSig === sig && listEl.querySelector('.result-item, .pl-song-sleeve-card')) {
+        if (isSourceFx) {
+            const hasSaved = dailyScrollBySrc.has(src);
+            Aria.inkImage?.scrollToMatch?.(listEl, { savedTop: dailyScrollBySrc.get(src) || 0, hasSaved, preferPlaying: !hasSaved, fromTop: opts.fromTop });
+        }
         return;
     }
-    renderSongs(list.map(toPlayItem));
+    // 推荐数据首次返回也可以复用旧音源的卡片，封面下载无需重建整张列表。
+    const cardUpdates = isSourceFx && Aria.inkImage?.replayContainer
+        ? new Map() : null;
+    renderSongs(ranked.map(toPlayItem), { skipScrollReset: isSourceFx, sourceSwitch: isSourceFx, cardUpdates });
     lastDailyRenderSig = sig;
+    if (!isSourceFx) Aria.inkImage?.warmRipple?.();
+    if (listEl && isSourceFx) {
+        const hasSaved = dailyScrollBySrc.has(src);
+        const savedTop = dailyScrollBySrc.get(src) || 0;
+        Aria.inkImage?.replayContainer?.(listEl, { max: 20, prevCovers, savedTop, preloadAll: true, cardUpdates });
+        Aria.inkImage?.scrollToMatch?.(listEl, { savedTop, hasSaved, preferPlaying: !hasSaved, fromTop: opts.fromTop });
+    }
 }
 
 async function openDailyRecommend(overSrc) {
@@ -472,10 +527,18 @@ async function openDailyRecommend(overSrc) {
             rt.querySelectorAll('.source-btn').forEach(btn => {
                 btn.addEventListener('click', () => {
                     const s = btn.dataset.daily;
-                    if (s === dailyState.src || dailyState.loading) return;
+                    if (s === dailyState.src) return;
+                    const listEl = $('rankList');
+                    const fromTop = listEl?.scrollTop || 0;
+                    let prevCovers = [];
+                    if (listEl && lastDailyRenderSig) {
+                        dailyScrollBySrc.set(dailyState.src, fromTop);
+                        const cap = dailyScrollBySrc.get(s) > 16 ? 120 : 20;
+                        prevCovers = Aria.inkImage?.capturePrevCovers?.(listEl, cap) || [];
+                    }
                     dailyState.src = s;
                     rt.querySelectorAll('.source-btn').forEach(b => b.classList.toggle('active', b.dataset.daily === s));
-                    loadDailyList($('rankList'));
+                    loadDailyList(listEl, { sourceSwitch: true, fromTop, prevCovers });
                 });
             });
         }
@@ -484,44 +547,71 @@ async function openDailyRecommend(overSrc) {
     loadDailyList($('rankList'));
 }
 
-/* ★ 歌曲列表骨架跟随宫格/列表视图（songView）：宫格时出卡片骨架并给容器
-   套 song-grid-view——否则开启宫格后骨架仍是列表、内容却是宫格（用户反馈） */
-function songSkeletonFor(el, n) {
-    const grid = Aria.__songView === 'grid';
-    Aria.skeleton.load(el, grid ? 'cards' : 'list', grid ? Math.max(6, Math.round(n / 2)) : n);
-    Aria.__applySongViewTo(el);
+/* ★ 日推 / 榜单详情 / 歌单曲目统一走 enhanceDetailContainer，骨架必须精准匹配
+   「Hero 大封面(136×136) + 筛选条 + aria_song_gallery_prefs_v1 当前视图（列表/晶格/展台/经典）」，
+   否则加载完成会整块下跳 ~190px 且卡片尺寸完全对不上（用户反馈）。 */
+function songSkeletonFor(el, n, opts = {}) {
+    if (el.classList.contains('song-grid-view')) el.classList.remove('song-grid-view');
+    Aria.skeleton.load(el, 'detail-songs', Math.max(6, Number(n) || 8), {
+        showIndex: true,
+        showMeta: true,
+        ...(opts.immediate ? { immediate: true } : {}),
+    });
 }
 
-async function loadDailyList(listEl) {
+async function loadDailyList(listEl, opts = {}) {
     if (!listEl) return;
+    // 同一音源的请求仍合并。只有最后一次选中的标签能提交结果，含 A → B → A。
+    const requestSeq = ++dailyRequestSeq;
+    Aria.skeleton.cancel(listEl);
     const src = dailyState.src;
+    const isSourceSwitch = Boolean(opts && opts.sourceSwitch);
     const lbl = DAILY_SRC_LABEL[src] || (typeof src === 'string' ? src : '') || '';
     const cached = dailyState.cache[src];
     const cachedAt = dailyState.cacheAt[src] || 0;
     const hasCached = Array.isArray(cached) && cached.length > 0;
     const isFresh = hasCached && (Date.now() - cachedAt) < DAILY_CACHE_TTL_MS;
 
+    // 标签先上屏。请求与这一帧并行，慢请求返回后无需再等一帧。
+    const tabFrame = isSourceSwitch && !document.hidden
+        ? new Promise(resolve => requestAnimationFrame(resolve)) : null;
     if (hasCached) {
-        const sig = dailyListSignature(src, cached);
-        const alreadyRendered = lastDailyRenderSig === sig && Boolean(listEl.querySelector('.result-item'));
+        if (tabFrame) {
+            await tabFrame;
+            if (requestSeq !== dailyRequestSeq || dailyState.src !== src || rankState.view !== 'daily') return;
+        }
+        /* ★ 必须先用与 renderDailyTracks 完全相同的 rerankByFreshness 计算签名，
+           否则 raw cached 与 ranked 顺序不同导致 alreadyRendered 恒 false、重复整表重绘闪烁 */
+        const rankedCached = rerankByFreshness(cached, { deterministic: true });
+        const sig = dailyListSignature(src, rankedCached);
+        const alreadyRendered = lastDailyRenderSig === sig && Boolean(listEl.querySelector('.result-item, .pl-song-sleeve-card'));
         if (!alreadyRendered) {
-            resetRankScroll();
-            renderDailyTracks(cached, src);
-        } else if ($('rankNavCount')) {
-            $('rankNavCount').textContent = `${cached.length} 首`;
+            if (!isSourceSwitch) resetRankScroll();
+            renderDailyTracks(rankedCached, src, { ...opts, preRanked: true });
+        } else {
+            if ($('rankNavCount')) $('rankNavCount').textContent = `${rankedCached.length} 首`;
+            if (isSourceSwitch) {
+                const hasSaved = dailyScrollBySrc.has(src);
+                Aria.inkImage?.scrollToMatch?.(listEl, { savedTop: dailyScrollBySrc.get(src) || 0, hasSaved, preferPlaying: !hasSaved, fromTop: opts.fromTop });
+            }
         }
         if (isFresh) return;
     } else {
-        resetRankScroll();
+        if (!isSourceSwitch || opts.fromTop !== 0) resetRankScroll();
+        else {
+            cancelRankResetRaf();
+            Aria.inkImage?.cancelScroll?.(listEl);
+        }
         lastDailyRenderSig = '';
         lastRankRenderSig = '';
-        songSkeletonFor(listEl, 6);
+        // 快响应保留旧网格与拼贴，超过骨架等待时间才显示加载占位。
+        songSkeletonFor(listEl, 8);
     }
 
-    dailyState.loading = true;
     const res = await fetchDailySourceDedup(src);
-    dailyState.loading = false;
-    if (dailyState.src !== src || rankState.view !== 'daily') return;
+    if (!hasCached && tabFrame) await tabFrame;
+    if (requestSeq !== dailyRequestSeq || dailyState.src !== src || rankState.view !== 'daily') return;
+    Aria.skeleton.cancel(listEl);
     if (!res || !res.ok) {
         if (!hasCached) {
             const how = `请到「设置 → 自建服务」启用「${lbl}」`;
@@ -541,7 +631,14 @@ async function loadDailyList(listEl) {
         }
         return;
     }
-    renderDailyTracks(res.list, src);
+    if (cached && Array.isArray(cached) && cached.length) {
+        const freshSig = dailyListSignature(src, rerankByFreshness(res.list, { deterministic: true }));
+        if (freshSig && freshSig === lastDailyRenderSig && listEl.querySelector('.result-item, .pl-song-sleeve-card')) return;
+    }
+    // 等待网络时用户可能滚动了旧网格，写入新内容前重新取一次当前位置。
+    renderDailyTracks(res.list, src, hasCached ? {} : {
+        sourceSwitch: isSourceSwitch, prevCovers: opts.prevCovers, fromTop: isSourceSwitch ? listEl.scrollTop : undefined,
+    });
 }
 
 function setRankNav(show, title, count) {
@@ -555,12 +652,27 @@ function setRankNav(show, title, count) {
 
 /* ★ 榜单宫格与榜内歌曲共用同一个 #rankList 滚动容器：
    切换视图时必须重置滚动，否则进入榜内滚动后返回宫格位置被联动。 */
+let _rankResetRaf = 0;
 function resetRankScroll() {
     const listEl = $('rankList');
     if (!listEl) return;
+    Aria.inkImage?.cancelScroll?.(listEl);
+    if (_rankResetRaf) {
+        try { cancelAnimationFrame(_rankResetRaf); } catch { /* ignore */ }
+        _rankResetRaf = 0;
+    }
     /* ★ 禁止在 DOM 写入后同步读取 scrollTop（会触发整页强制回流），直接写入并在 rAF 兜底归零 */
     listEl.scrollTop = 0;
-    requestAnimationFrame(() => { try { listEl.scrollTop = 0; } catch { /* ignore */ } });
+    _rankResetRaf = requestAnimationFrame(() => {
+        _rankResetRaf = 0;
+        try { listEl.scrollTop = 0; } catch { /* ignore */ }
+    });
+}
+function cancelRankResetRaf() {
+    if (_rankResetRaf) {
+        try { cancelAnimationFrame(_rankResetRaf); } catch { /* ignore */ }
+        _rankResetRaf = 0;
+    }
 }
 
 /* ★ 榜单不做持久缓存（用户反馈：命中缓存"先显示→滑一半变 skeleton→又出现"体验差）：
@@ -640,6 +752,7 @@ async function loadRankSource(src, force) {
     rankState.view = 'boards';
     setRankNav(false);
     $('rankChips').hidden = true;
+    clearCachedBoardsView();
     renderRankTabs(src);
     const listEl = $('rankList');
     if (!listEl) return;
@@ -648,19 +761,42 @@ async function loadRankSource(src, force) {
     const cachedAt = rankBoardCacheAt[src] || 0;
     if (!force && Array.isArray(cached) && cached.length && (Date.now() - cachedAt < RANK_CACHE_TTL_MS)) {
         rankState.boards = cached;
-        renderBoards(false);
+        const isFx = rankPendingSourceFx;
+        const prevCovers = rankPrevCovers;
+        renderBoards(false, { skipScrollReset: isFx });
+        if (isFx) {
+            rankPendingSourceFx = false;
+            rankPrevCovers = [];
+            cancelRankResetRaf();
+            const hasSaved = rankScrollBySrc.has(src);
+            const savedTop = rankScrollBySrc.get(src) || 0;
+            Aria.inkImage?.replayContainer?.(listEl, { max: 24, prevCovers, savedTop, preloadAll: true });
+            Aria.inkImage?.scrollToMatch?.(listEl, { savedTop, hasSaved, preferPlaying: false });
+        }
         return;
     }
 
     lastRankRenderSig = '';
     lastDailyRenderSig = '';
-    Aria.skeleton.load(listEl, 'cards', 12);
+    if (rankPendingSourceFx) resetRankScroll();
+    Aria.skeleton.load(listEl, 'sleeve-cards', 12, { showUniBar: true, immediate: rankPendingSourceFx });
 
     try {
         const boards = await fetchRankBoardsForSource(src, { priority: true });
         if (my !== rankSeq) return;
         rankState.boards = boards;
-        renderBoards(false);
+        const isFx = rankPendingSourceFx;
+        const prevCovers = rankPrevCovers;
+        renderBoards(false, { skipScrollReset: isFx });
+        if (isFx) {
+            rankPendingSourceFx = false;
+            rankPrevCovers = [];
+            cancelRankResetRaf();
+            const hasSaved = rankScrollBySrc.has(src);
+            const savedTop = rankScrollBySrc.get(src) || 0;
+            Aria.inkImage?.replayContainer?.(listEl, { max: 24, prevCovers, savedTop, preloadAll: true });
+            Aria.inkImage?.scrollToMatch?.(listEl, { savedTop, hasSaved, preferPlaying: false });
+        }
     } catch (err) {
         if (my !== rankSeq) return;
         Aria.__clearSongView?.(listEl, false);
@@ -670,7 +806,7 @@ async function loadRankSource(src, force) {
 }
 
 /* ① 榜宫格 */
-function renderBoards(preserveScroll) {
+function renderBoards(preserveScroll, opts = {}) {
     rankState.view = 'boards';
     setRankNav(false);
     $('rankChips').hidden = true;
@@ -680,14 +816,14 @@ function renderBoards(preserveScroll) {
     const lastB = rankState.boards[rankState.boards.length - 1] || {};
     const boardSig = `boards|${rankState.src}|${rankState.boards.length}|${firstB.key || ''}|${firstB.total || 0}|${lastB.key || ''}`;
     if (lastRankRenderSig === boardSig && listEl.querySelector('.rank-board-grid')) {
-        if (!preserveScroll) resetRankScroll();
+        if (!preserveScroll && !opts.skipScrollReset) resetRankScroll();
         return;
     }
     lastDailyRenderSig = '';
     /* ★ 静默刷新(preserveScroll)：保持用户当前滚动位置，后台换列表不打扰浏览；
        主动操作（切源/打开/返回）才回顶 */
     const savedTop = preserveScroll ? listEl.scrollTop : 0;
-    if (!preserveScroll) resetRankScroll();
+    if (!preserveScroll && !opts.skipScrollReset) resetRankScroll();
     Aria.__clearSongView?.(listEl, false);   /* 榜宫格视图不套用歌曲卡片布局 */
     const pal = ['#5b6b7f', '#7a6f8e', '#7d8a6a', '#8a6a6a', '#6a7f8e', '#8e7a6a', '#6a8e7f', '#8e6a7f', '#6f7f8e', '#7f8e6a'];
     const fmtBig = (n) => { n = Number(n) || 0; return n >= 100000000 ? (n / 100000000).toFixed(1).replace(/\.0$/, '') + '亿' : n >= 10000 ? (n / 10000).toFixed(1).replace(/\.0$/, '') + '万' : String(n); };
@@ -746,56 +882,95 @@ function renderBoards(preserveScroll) {
     }
     Aria.__bindCardsCarouselBar(listEl);
     listEl.querySelectorAll('.rank-board-card').forEach(card => {
-        card.onclick = () => openBoard(Number(card.dataset.i));
+        card.onclick = () => {
+            const idx = Number(card.dataset.i);
+            Aria.sharedTransition?.capture('pl-hero', card.querySelector('.pl-sleeve-art') || card);
+            openBoard(idx);
+        };
     });
     if (preserveScroll && savedTop > 0) listEl.scrollTop = savedTop;
 }
 
+let _boardOpenSeq = 0;
+/** 暂存当前音源的榜单宫格实时 DOM，返回时 0ms 原位挂载、零重解码白闪 */
+let _cachedBoardsView = null;
+
+function clearCachedBoardsView() {
+    _cachedBoardsView = null;
+}
+
 /* ② 点击榜 → 榜内歌单列表 */
-async function openBoard(idx) {
+async function openBoard(idx, opts = {}) {
     const b = rankState.boards[idx];
     if (!b) return;
-    rankState.boardIdx = idx;
-    rankState.view = 'songs';
-    $('rankChips').hidden = true;
-    resetRankScroll();
-    setRankNav(true, b.name, (b.songs && b.songs.length) || 0);
+    if (!opts.fromHistory) {
+        Aria.workspaceHub?.pushDetail?.('rankings', {
+            detailKey: `board:${rankState.src}:${b.key ?? idx}`,
+            detailData: { src: rankState.src, idx, boardKey: b.key },
+            subTitle: b.name || '',
+        });
+    }
+    const reqSeq = ++_boardOpenSeq;
     const listEl = $('rankList');
-    /* ★ 避免「先显示→变 skeleton→又出现」：已有本榜歌曲（本会话拉过/带预览）直接渲染，
-       只有真空时才先出骨架；后台刷新完成后由 renderSongs 静默替换一次，不再回 skeleton */
-    if (!Array.isArray(b.songs) || !b.songs.length) songSkeletonFor(listEl, 9);
-    if (rankState.src === 'qq' && !b._full) {
-        const j = await fetchJson(`/api/rank/qq?id=${encodeURIComponent(b.key)}`, 25000);
-        const data = (j && j.code === 0 && Array.isArray(j.data)) ? j.data : null;
-        b.songs = (data && data.length) ? data : b.songs;
-        b._full = true;
-    } else if (rankState.src === 'kugou' && !b._full) {
-        /* ★ 酷狗 mobilecdnbj 冷启动/限流时首请求可能返回空：同一次点击内自动重试 1 次，
-           避免"第一次进入只出 3 首预览、第二次才正常"的体验断层 */
-        let data = null, total = null;
-        for (let kt = 0; kt < 2 && !data; kt++) {
-            if (kt > 0) await new Promise(r => setTimeout(r, 450));
-            const j = await fetchJson(`/api/rank/kugou?id=${encodeURIComponent(b.key)}`, 45000);
-            data = (j && j.code === 0 && Array.isArray(j.data) && j.data.length) ? j.data : null;
-            if (!data && j && !Array.isArray(j.data)) data = null;
-            total = (j && j.total) ? Number(j.total) : null;
-        }
-        if (data) {
-            b.songs = data.map(s => normalizeRankSong(s, 'kugou'));
-            if (total > 0) b.total = total;   /* 详情接口带真实歌曲总数，裁片回填右上右下角 */
-        }
-        /* 失败不置 _full：允许用户再次点击进入自动重试 */
-        b._full = !!data;
-    } else if (rankState.src === 'netease') {
-        const j = await fetchJson(`/api/rank/ncm?id=${encodeURIComponent(b.key)}`, 25000);
-        const data = (j && j.code === 0 && Array.isArray(j.data)) ? j.data : null;
-        if (data && data.length) {
-            b.songs = data.map(t => ({
-                song: t.name || '', singer: (Array.isArray(t.ar) ? t.ar.map(a => a.name).join(' / ') : (t.artistName || '')),
-                cover: (t.al && (t.al.picUrl || t.al.url)) || b.meta.cover || '', id: t.id, source: 'netease'
-            }));
+    const prevScroll = listEl ? (listEl.scrollTop || 0) : 0;
+    const needFetch = (rankState.src === 'qq' && !b._full)
+        || (rankState.src === 'kugou' && !b._full)
+        || (rankState.src === 'netease');
+    /* 暂存活体榜单宫格节点（含 21 张已解码封面），返回时秒回零闪烁 */
+    if (listEl && rankState.view === 'boards' && listEl.querySelector('.rank-board-grid')) {
+        rankScrollBySrc.set(rankState.src, prevScroll);
+        const nodes = Array.from(listEl.childNodes);
+        _cachedBoardsView = {
+            src: rankState.src,
+            sig: lastRankRenderSig,
+            scrollTop: prevScroll,
+            nodes,
+        };
+    }
+    rankState.boardIdx = idx;
+    $('rankChips').hidden = true;
+    /* ★ 有预览歌曲时不要在 await 前提前显示 #rankNav，避免把 21 格宫格硬生生顶下去 58px 再切换 */
+    if (!Array.isArray(b.songs) || !b.songs.length) {
+        rankState.view = 'songs';
+        resetRankScroll();
+        setRankNav(true, b.name, 0);
+        songSkeletonFor(listEl, 9);
+    }
+    if (needFetch) {
+        if (rankState.src === 'qq' && !b._full) {
+            const j = await fetchJson(`/api/rank/qq?id=${encodeURIComponent(b.key)}`, 25000);
+            const data = (j && j.code === 0 && Array.isArray(j.data)) ? j.data : null;
+            b.songs = (data && data.length) ? data : b.songs;
+            b._full = true;
+        } else if (rankState.src === 'kugou' && !b._full) {
+            /* ★ 酷狗 mobilecdnbj 冷启动/限流时首请求可能返回空：同一次点击内自动重试 1 次 */
+            let data = null, total = null;
+            for (let kt = 0; kt < 2 && !data; kt++) {
+                if (kt > 0) await new Promise(r => setTimeout(r, 450));
+                const j = await fetchJson(`/api/rank/kugou?id=${encodeURIComponent(b.key)}`, 45000);
+                data = (j && j.code === 0 && Array.isArray(j.data) && j.data.length) ? j.data : null;
+                if (!data && j && !Array.isArray(j.data)) data = null;
+                total = (j && j.total) ? Number(j.total) : null;
+            }
+            if (data) {
+                b.songs = data.map(s => normalizeRankSong(s, 'kugou'));
+                if (total > 0) b.total = total;
+            }
+            b._full = !!data;
+        } else if (rankState.src === 'netease') {
+            const j = await fetchJson(`/api/rank/ncm?id=${encodeURIComponent(b.key)}`, 25000);
+            const data = (j && j.code === 0 && Array.isArray(j.data)) ? j.data : null;
+            if (data && data.length) {
+                b.songs = data.map(t => ({
+                    song: t.name || '', singer: (Array.isArray(t.ar) ? t.ar.map(a => a.name).join(' / ') : (t.artistName || '')),
+                    cover: (t.al && (t.al.picUrl || t.al.url)) || b.meta.cover || '', id: t.id, source: 'netease'
+                }));
+            }
         }
     }
+    if (reqSeq !== _boardOpenSeq) return;
+    rankState.view = 'songs';
+    resetRankScroll();
     setRankNav(true, b.name, (b.songs && b.songs.length) || 0);
     if (b.songs && b.songs.length) {
         renderSongs(b.songs);
@@ -805,34 +980,52 @@ async function openBoard(idx) {
     }
 }
 
-/* ③ 普通歌单样式的歌曲列表（result-item 行式，从上到下） */
-function renderSongs(songs) {
-    const listEl = $('rankList');
-    lastRankRenderSig = '';
-    lastDailyRenderSig = '';
-    resetRankScroll();
-    if (!Array.isArray(songs) || !songs.length) {
-        listEl.classList.remove('pl-detail-enhanced', 'pl-uni-aura-host');
-        Aria.__clearSongView?.(listEl, false);
-        listEl.innerHTML = '<div class="rank-empty">该榜单暂无歌曲</div>';
-        return;
-    }
-    let favKeys = new Set();
-    try { favKeys = new Set((getFavorites() || []).map(f => makeSongKey(f))); } catch { /* ignore */ }
-    listEl.innerHTML = `
-        <div class="rank-list-head">
-            <div class="rank-playall">
-                <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M8 6.82v10.36c0 .79.87 1.27 1.54.84l8.14-5.18a1 1 0 0 0 0-1.69L9.54 5.98A.998.998 0 0 0 8 6.82z"></path></svg>播放全部
-            </div>
-            <span class="rank-head-meta">${songs.length} 首歌曲</span>
-            <button class="setting-btn icon-btn" id="rankPlayAllDl" style="width:34px;height:34px;padding:0;display:inline-flex;align-items:center;justify-content:center;" title="批量下载整单歌曲" aria-label="批量下载">
-              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
-            </button>
-        </div>
-        ${songs.map((s, i) => {
+/* 统一单曲行事件委托（零 300 闭包重建，兼容原地切源卡片池） */
+function ensureRankListDelegation(listEl) {
+    if (!listEl || listEl.dataset.rankDelegated === '1') return;
+    listEl.dataset.rankDelegated = '1';
+    listEl.addEventListener('click', (e) => {
+        const target = /** @type {HTMLElement | null} */ (e.target instanceof Element ? e.target : null);
+        if (!target) return;
+        const songs = listEl._rankSongs;
+        if (!Array.isArray(songs) || !songs.length) return;
+        if (target.closest('.rank-playall')) {
+            playAllRankSongs(songs);
+            return;
+        }
+        if (target.closest('#rankPlayAllDl')) {
+            e.stopPropagation();
+            batchDownloadSongs(songs, '榜单');
+            return;
+        }
+        const actBtn = /** @type {HTMLElement | null} */ (target.closest('.result-action-btn[data-action]'));
+        if (actBtn) {
+            e.stopPropagation();
+            const song = songs[Number(actBtn.dataset.i)];
+            if (!song) return;
+            const act = actBtn.dataset.action;
+            if (act === 'playnext-rank') playNextRankSong(song);
+            else if (act === 'addnow-rank') addNowRankSong(song);
+            else if (act === 'addpl-rank') addRankSongToPlaylist(song);
+            else if (act === 'fav-rank') toggleRankFav(song, actBtn);
+            return;
+        }
+        const row = /** @type {HTMLElement | null} */ (target.closest('.result-item[data-i]'));
+        if (row) {
+            const song = songs[Number(row.dataset.i)];
+            if (song) playRankSong(song);
+        }
+    });
+}
+
+function buildRankRowsHtml(songs, favKeys) {
+    const { viewStyle, density } = loadSongViewPrefs();
+    return songs.map((s, i) => {
         const name = s.song || s.name || s.title || '';
         const singer = s.singer || s.author || '';
-        const cover = s.cover || '';
+        const original = s.cover || '';
+        const cover = viewStyle === 'lattice' ? rankGridCover(original, density, window.devicePixelRatio)
+            : galleryThumbnail(original, 68, window.devicePixelRatio);
         const srcBadge = esc(sourceBadgeText(s.source || rankState.src));
         const durText = esc(formatTrackTimeSec(s.interval || s.duration));
         const np = (window.currentSongData && window.currentSongData.id === String(s.id)) ? ' now-playing-active' : '';
@@ -863,38 +1056,85 @@ function renderSongs(songs) {
                 </button>
             </div>
         </div>`;
-    }).join('')}`;
-    /* ★ 榜内歌单恢复 行式⇄宫格 切换（用户要求；与歌单/收藏列表同一套 B1 规范）。
-       按钮必须在 innerHTML 注入之后挂载，否则 .rank-list-head 取到旧节点。 */
-    Aria.__mountSongView(listEl);
-    listEl.classList.remove('pl-uni-aura-host');
+    }).join('');
+}
+
+/* ③ 普通歌单样式的歌曲列表（result-item 行式，从上到下） */
+function renderSongs(songs, opts = {}) {
+    const listEl = $('rankList');
+    lastRankRenderSig = '';
+    lastDailyRenderSig = '';
+    if (!opts.skipScrollReset) resetRankScroll();
+    if (!Array.isArray(songs) || !songs.length) {
+        listEl._rankSongs = [];
+        listEl.classList.remove('pl-detail-enhanced', 'pl-uni-aura-host');
+        Aria.__clearSongView?.(listEl, false);
+        listEl.innerHTML = '<div class="rank-empty">该榜单暂无歌曲</div>';
+        return;
+    }
+    ensureRankListDelegation(listEl);
+    listEl._rankSongs = songs;
+    const favKeys = getFavoriteKeySet();
     const isDaily = rankState.view === 'daily';
     const curBoard = isDaily ? {} : (rankState.boards[rankState.boardIdx] || {});
-    enhanceDetailContainer(listEl, {
+    const detailOpts = {
         title: isDaily ? '每日推荐' : (curBoard.name || '榜单详情'),
         badge: isDaily ? (DAILY_SRC_LABEL[dailyState.src] || '今日精选') : (RANK_SRC_LABEL[rankState.src] || '排行榜'),
         songs,
         cover: isDaily ? ((songs.find(s => s && s.cover) || {}).cover || '') : (curBoard.cover || (songs[0] && songs[0].cover) || ''),
-    });
-    const playAllBar = listEl.querySelector('.rank-playall');
-    if (playAllBar) playAllBar.onclick = () => playAllRankSongs(songs);
-    const dlBtn = document.getElementById('rankPlayAllDl');
-    if (dlBtn) dlBtn.onclick = (e) => { e.stopPropagation(); batchDownloadSongs(songs, '榜单'); };
-    listEl.querySelectorAll('.result-item').forEach(el => {
-        el.onclick = (e) => { if (e.target.closest('.result-action-btn')) return; playRankSong(songs[Number(el.dataset.i)]); };
-    });
-    listEl.querySelectorAll('.result-action-btn[data-action="playnext-rank"]').forEach(btn => {
-        btn.onclick = (e) => { e.stopPropagation(); playNextRankSong(songs[Number(btn.dataset.i)]); };
-    });
-    listEl.querySelectorAll('.result-action-btn[data-action="addnow-rank"]').forEach(btn => {
-        btn.onclick = (e) => { e.stopPropagation(); addNowRankSong(songs[Number(btn.dataset.i)]); };
-    });
-    listEl.querySelectorAll('.result-action-btn[data-action="addpl-rank"]').forEach(btn => {
-        btn.onclick = (e) => { e.stopPropagation(); addRankSongToPlaylist(songs[Number(btn.dataset.i)]); };
-    });
-    listEl.querySelectorAll('.result-action-btn[data-action="fav-rank"]').forEach(btn => {
-        btn.onclick = (e) => { e.stopPropagation(); toggleRankFav(songs[Number(btn.dataset.i)], btn); };
-    });
+        preferSingleCover: !isDaily && Boolean(curBoard.cover),
+        favKeys,
+        favoriteKey: makeSongKey,
+        formatMeta: (s) => {
+            const b = sourceBadgeText(s?.source || rankState.src);
+            const d = formatTrackTimeSec(s?.interval || s?.duration);
+            return d ? `${b} · ${d}` : b;
+        },
+        onPlay: (idx) => {
+            const song = listEl._rankSongs?.[idx];
+            if (song) playRankSong(song);
+        },
+        onSubAction: (idx, kind) => {
+            const song = listEl._rankSongs?.[idx];
+            if (!song) return;
+            if (kind === 'next') playNextRankSong(song);
+            else if (kind === 'fav') toggleRankFav(song, null);
+        },
+        buildRowsHtml: (nextSongs) => buildRankRowsHtml(nextSongs, getFavoriteKeySet()),
+        ...(opts.sourceSwitch ? { animate: false, animateHero: false, cardUpdates: opts.cardUpdates } : {}),
+    };
+
+    if (isDaily) {
+        const covers = collectItemCovers(detailOpts.cover, songs);
+        const prefs = loadSongViewPrefs();
+        if (covers.length === 4 && (prefs.viewStyle === 'lattice' || prefs.viewStyle === 'list')) {
+            detailOpts.covers = covers.map(url => prefs.viewStyle === 'list'
+                ? galleryThumbnail(url, 68, window.devicePixelRatio)
+                : rankGridCover(url, prefs.density, window.devicePixelRatio));
+            detailOpts.cover = detailOpts.covers[0];
+        }
+    }
+    /* ★ 切源快路径：原地复用 Hero / 分段器 / 卡片池，零整页 innerHTML 重建与 scrollTop 归零 */
+    if (opts.sourceSwitch && patchDetailContainerSongs(listEl, detailOpts)) {
+        return;
+    }
+
+    listEl.innerHTML = `
+        <div class="rank-list-head">
+            <div class="rank-playall">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M8 6.82v10.36c0 .79.87 1.27 1.54.84l8.14-5.18a1 1 0 0 0 0-1.69L9.54 5.98A.998.998 0 0 0 8 6.82z"></path></svg>播放全部
+            </div>
+            <span class="rank-head-meta">${songs.length} 首歌曲</span>
+            <button class="setting-btn icon-btn" id="rankPlayAllDl" style="width:34px;height:34px;padding:0;display:inline-flex;align-items:center;justify-content:center;" title="批量下载整单歌曲" aria-label="批量下载">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+            </button>
+        </div>
+        ${buildRankRowsHtml(songs, favKeys)}`;
+    /* ★ 榜内歌单恢复 行式⇄宫格 切换（用户要求；与歌单/收藏列表同一套 B1 规范）。
+       按钮必须在 innerHTML 注入之后挂载，否则 .rank-list-head 取到旧节点。 */
+    Aria.__mountSongView(listEl);
+    listEl.classList.remove('pl-uni-aura-host');
+    enhanceDetailContainer(listEl, detailOpts);
 }
 
 /* 播放全部：整单设为播放队列并播第一首
@@ -1031,15 +1271,36 @@ function playRankSong(s) {
 }
 
 /* 返回：每日推荐视图 → 关闭弹窗；榜单内 → 回榜单宫格 */
-function backToBoards() {
+function backToBoards(opts = {}) {
+    if (!opts.fromHistory && !rankState.daily && Aria.workspaceHub?.popDetail?.('rankings')) return;
+    ++_boardOpenSeq;
     if (rankState.daily) {
         rankState.daily = false;
         closeRankings();
         return;
     }
+    const listEl = $('rankList');
+    const prevIdx = rankState.boardIdx;
+    const heroArt = listEl?.querySelector('.pl-detail-hero-art');
+    if (heroArt) Aria.sharedTransition?.capture('pl-hero-back', heroArt);
     rankState.view = 'boards';
     $('rankChips').hidden = true;
     setRankNav(false);
+    /* 优先原位挂载活体榜单宫格 DOM（21 张已解码封面零闪烁、0ms 重建） */
+    if (listEl && _cachedBoardsView && _cachedBoardsView.src === rankState.src && _cachedBoardsView.nodes.length) {
+        const snap = _cachedBoardsView;
+        _cachedBoardsView = null;
+        Aria.__clearSongView?.(listEl, false);
+        listEl.classList.remove('pl-detail-enhanced');
+        listEl.classList.add('pl-uni-aura-host');
+        listEl.replaceChildren(...snap.nodes);
+        lastRankRenderSig = snap.sig;
+        cancelRankResetRaf();
+        listEl.scrollTop = snap.scrollTop || 0;
+        const retCard = listEl.querySelector(`.rank-board-card[data-i="${prevIdx}"] .pl-sleeve-art`);
+        if (retCard instanceof HTMLElement) Aria.sharedTransition?.play('pl-hero-back', retCard);
+        return;
+    }
     renderBoards();
 }
 
@@ -1289,7 +1550,11 @@ registerRoutePrewarmer('daily', async (opts) => {
             }
         } catch (e) { logCatch('rankings', e); }
     }));
-    await preloadImages(urls, { limit: 24, priority });
+    const prefs = loadSongViewPrefs();
+    const previews = prefs.viewStyle === 'lattice'
+        ? urls.map(url => rankGridCover(url, prefs.density, window.devicePixelRatio))
+        : prefs.viewStyle === 'list' ? urls.map(url => galleryThumbnail(url, 68, window.devicePixelRatio)) : urls;
+    await preloadImages(previews, { limit: 24, priority });
 });
 
 registerRoutePrewarmer('rankings', async (opts) => {
@@ -1367,9 +1632,23 @@ window.importEqShareCode = function () {
 /* ============================================================
  * 六、歌单批量下载 / 合并
  * ============================================================ */
+function triggerSingleDownload(blob, fileName) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
 window.batchDownloadSongs = async function (songs, label) {
     if (!Array.isArray(songs) || !songs.length) return tip((label || '') + '没有可下载的歌曲');
     let ok = 0, fail = 0;
+    const files = [];
+    let singleBlob = null;
+    let singleName = '';
+    const useZip = songs.length > 1;
     tip(`开始批量下载 ${songs.length} 首...`);
     for (let i = 0; i < songs.length; i++) {
         const s = songs[i];
@@ -1392,17 +1671,36 @@ window.batchDownloadSongs = async function (songs, label) {
                 } catch (e) { logWarn('rankings', '批量下载代理兜底失败:', e); }
             }
             if (blob) {
-                const a = document.createElement('a');
-                a.href = URL.createObjectURL(blob);
-                a.download = `${(s.artist || s.singer || '') ? (s.artist || s.singer) + ' - ' : ''}${(s.title || s.song || i + 1)}.mp3`;
-                document.body.appendChild(a); a.click(); a.remove();
-                setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+                const artist = s.artist || s.singer || '';
+                const title = s.title || s.song || String(i + 1);
+                const fileName = sanitizeZipEntryName(`${artist ? artist + ' - ' : ''}${title}.mp3`);
+                if (useZip) {
+                    files.push({ name: fileName, data: new Uint8Array(await blob.arrayBuffer()) });
+                    if (files.length === 1) {
+                        singleBlob = blob;
+                        singleName = fileName;
+                    }
+                    tip(`正在打包 ${i + 1}/${songs.length}...`);
+                } else {
+                    triggerSingleDownload(blob, fileName);
+                }
                 ok++;
             } else { fail++; }
-        } catch { fail++; }
-        await new Promise(r => setTimeout(r, 400));
+        } catch (e) {
+            logCatch('rankings', e);
+            fail++;
+        }
     }
-    tip(`批量下载完成：成功 ${ok} 首，失败 ${fail} 首`);
+    if (useZip && files.length === 1 && singleBlob) {
+        triggerSingleDownload(singleBlob, singleName);
+    } else if (useZip && files.length > 1) {
+        const cleanLabel = sanitizeZipEntryName(String(label || 'Aria_Playlist').trim() || 'Aria_Playlist').replace(/\.mp3$/i, '');
+        const zipBlob = buildZipBlob(files);
+        triggerSingleDownload(zipBlob, `${cleanLabel}.zip`);
+    }
+    tip(useZip && files.length > 1
+        ? `已打包下载 ${ok} 首（失败 ${fail} 首）`
+        : `批量下载完成：成功 ${ok} 首，失败 ${fail} 首`);
 };
 
 window.mergePlaylistInto = function (srcPlId) {
@@ -1441,10 +1739,49 @@ window.mergePlaylistInto = function (srcPlId) {
         const btn = e.target.closest('.source-btn');
         /* ★ 仅处理榜单源按钮；残留的 data-daily 按钮（dataset.rsrc 为空）直接忽略，
            避免把 undefined 传入 loadRankSource 导致选中错乱/误落网易云分支 */
-        if (btn && btn.dataset.rsrc && btn.dataset.rsrc !== rankState.src) loadRankSource(btn.dataset.rsrc);
+        if (btn && btn.dataset.rsrc && btn.dataset.rsrc !== rankState.src) {
+            const listEl = $('rankList');
+            if (listEl && rankState.view === 'boards') {
+                rankScrollBySrc.set(rankState.src, listEl.scrollTop || 0);
+                rankPrevCovers = Aria.inkImage?.capturePrevCovers?.(listEl, 120) || [];
+            }
+            rankPendingSourceFx = true;
+            loadRankSource(btn.dataset.rsrc);
+        }
     });
-    $('rankBackBtn')?.addEventListener('click', backToBoards);
+    $('rankBackBtn')?.addEventListener('click', () => backToBoards());
     Aria.__rankRetry = () => loadRankSource(rankState.src);
+    (Aria.__wsDetailRestorers ||= new Map()).set('rankings', async ({ detailKey, detailData }) => {
+        const d = detailData || {};
+        rankState.daily = false;
+        setRankPageTitle('榜单');
+        if (!detailKey) {
+            renderRankTabs(rankState.src);
+            if (rankState.view === 'songs') backToBoards({ fromHistory: true });
+            else if (rankState.view !== 'boards' || !rankState.boards.length) loadRankSource(rankState.src);
+            return;
+        }
+        const targetSrc = d.src || rankState.src;
+        renderRankTabs(targetSrc);
+        if (rankState.src !== targetSrc || !rankState.boards.length) {
+            const cached = rankBoardCache[targetSrc];
+            if (Array.isArray(cached) && cached.length) {
+                rankState.src = targetSrc;
+                rankState.boards = cached;
+            } else {
+                await loadRankSource(targetSrc);
+            }
+        }
+        let idx = Number.isInteger(d.idx) ? d.idx : -1;
+        if (d.boardKey != null && (!rankState.boards[idx] || String(rankState.boards[idx].key) !== String(d.boardKey))) {
+            idx = rankState.boards.findIndex(b => String(b.key) === String(d.boardKey));
+        }
+        if (idx >= 0 && rankState.boards[idx]) {
+            await openBoard(idx, { fromHistory: true });
+        } else {
+            backToBoards({ fromHistory: true });
+        }
+    });
 
     $('openStatsBtn')?.addEventListener('click', openStats);
     $('statsCloseBtn')?.addEventListener('click', closeStats);

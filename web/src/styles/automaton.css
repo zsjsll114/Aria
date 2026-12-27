@@ -1,7 +1,4 @@
-/* ============================================================
- * automaton.css — 「机械诗 · Automaton v4」精密制表图纸 × 尼尔/高定工业画册样式
- * ============================================================ */
-
+/* 机械诗 · 刻度乐章 */
 .player-container.view-automaton,
 .preview-player.view-automaton {
     position: relative;
@@ -50,6 +47,11 @@ body:not(.mv-bg-on) .player-container.view-automaton .color-overlay {
     background: rgba(26, 25, 23, 0.78);
     color: #f4f0e6;
     border-color: rgba(26, 25, 23, 0.22);
+}
+
+.player-container.view-automaton.auto-light-dial .lyric-offset-control,
+.player-container.view-automaton.auto-light-dial ~ .plm-toggle {
+    background: rgba(26, 25, 23, 0.72);
 }
 
 .player-container.view-automaton .bottom-control-bar {
@@ -107,7 +109,8 @@ html#ariaRoot body.perf-minimal .player-container.view-automaton .bottom-control
     --auto-call-bg: #1a1917;
     --auto-call-ink: #f4f0e6;
     --auto-scale: 1;
-    --auto-enter-dur: 0.54s;
+    --auto-enter-dur: 0.32s;
+    container-type: size;
 }
 
 .auto-canvas {
@@ -121,10 +124,7 @@ html#ariaRoot body.perf-minimal .player-container.view-automaton .bottom-control
 /* 与 HorologyCanvasRenderer 制图边框 1:1 咬合的工程图版外框（右侧避让 0.0s 偏移胶囊） */
 .auto-plate-frame {
     position: absolute;
-    left: max(32px, 4.4vw);
-    right: max(66px, 5.2vw);
-    top: max(84px, 11.8vh);
-    bottom: max(108px, 15.5vh);
+    inset: var(--auto-frame-inset, 12px);
     z-index: 12;
     display: flex;
     flex-direction: column;
@@ -139,7 +139,7 @@ html#ariaRoot body.perf-minimal .player-container.view-automaton .bottom-control
     align-items: center;
     justify-content: space-between;
     gap: 16px;
-    padding: 0 clamp(296px, 24vw, 344px) 0 12px;
+    padding: 0 14px;
     font-family: "JetBrains Mono", "DIN Alternate", "Consolas", sans-serif;
     font-size: 11px;
     letter-spacing: 0.14em;
@@ -205,101 +205,80 @@ html#ariaRoot body.perf-minimal .player-container.view-automaton .bottom-control
     font-weight: 700;
 }
 
-/* 中央制图与巨幅排印舞台（5 套非对称画册构图） */
+/* 与 canvas 的版心共享一个内框。机芯侧保留 38%，双开时两侧各保留 18%。 */
 .auto-draft-field {
     position: relative;
     flex: 1;
     display: flex;
     align-items: center;
-    padding: clamp(18px, 3vh, 36px) clamp(28px, 4.2vw, 62px);
+    min-height: 0;
+    margin-top: var(--auto-watch-height, 0px);
 }
 
 .auto-monograph-block {
     position: relative;
     display: flex;
+    box-sizing: border-box;
     flex-direction: column;
-    gap: clamp(12px, 1.8vh, 20px);
-    max-width: min(56vw, 760px);
-    transition: transform 0.68s var(--e-enter-soft), opacity 0.46s ease;
-}
-
-.auto-draft-field.comp-west {
-    justify-content: flex-start;
-    align-items: center;
-}
-
-.auto-draft-field.comp-west .auto-monograph-block {
     align-items: flex-start;
-    text-align: left;
-    padding-left: clamp(18px, 2vw, 28px);
-    border-left: 2.5px solid var(--auto-ink);
+    gap: clamp(9px, 1.85cqh, 21px);
+    width: 58%;
+    margin-left: 4%;
+    padding-left: clamp(12px, 1.6cqw, 32px);
+    border-left: 2px solid var(--auto-ink);
 }
 
-.auto-draft-field.comp-east {
+.auto-draft-field:is(.comp-east, .comp-stair-east) {
     justify-content: flex-end;
-    align-items: center;
 }
 
-.auto-draft-field.comp-east .auto-monograph-block {
+.auto-draft-field:is(.comp-east, .comp-stair-east) .auto-monograph-block {
     align-items: flex-end;
     text-align: right;
-    padding-right: clamp(18px, 2vw, 28px);
-    border-right: 2.5px solid var(--auto-ink);
+    margin: 0 4% 0 0;
+    padding: 0 clamp(12px, 1.6cqw, 32px) 0 0;
+    border-left: 0;
+    border-right: 2px solid var(--auto-ink);
 }
 
-.auto-draft-field.comp-stair-west {
-    justify-content: flex-start;
-    align-items: flex-end;
-    padding-bottom: clamp(28px, 5.5vh, 64px);
-}
-
-.auto-draft-field.comp-stair-west .auto-monograph-block {
-    align-items: flex-start;
-    text-align: left;
-    padding-left: clamp(18px, 2vw, 28px);
-    border-left: 2.5px solid var(--auto-accent);
+.auto-draft-field:is(.comp-stair-west, .comp-stair-east) .auto-monograph-block {
+    border-color: var(--auto-accent);
 }
 
 .auto-draft-field.comp-stair-west .auto-row-b {
-    padding-left: clamp(28px, 4.4vw, 68px);
-}
-
-.auto-draft-field.comp-stair-east {
-    justify-content: flex-end;
-    align-items: flex-start;
-    padding-top: clamp(26px, 5vh, 58px);
-}
-
-.auto-draft-field.comp-stair-east .auto-monograph-block {
-    align-items: flex-end;
-    text-align: right;
-    padding-right: clamp(18px, 2vw, 28px);
-    border-right: 2.5px solid var(--auto-accent);
+    padding-left: 7%;
 }
 
 .auto-draft-field.comp-stair-east .auto-row-b {
-    padding-right: clamp(28px, 4.4vw, 68px);
+    padding-right: 7%;
 }
 
-.auto-draft-field.comp-monolith {
+.auto-draft-field.comp-monolith,
+.auto-stage.is-stacked .auto-draft-field {
     justify-content: center;
-    align-items: center;
-    padding-bottom: clamp(54px, 9vh, 110px);
 }
 
-.auto-draft-field.comp-monolith .auto-monograph-block {
+.auto-draft-field.comp-monolith .auto-monograph-block,
+.auto-stage.is-stacked .auto-draft-field .auto-monograph-block {
     align-items: center;
     text-align: center;
-    max-width: min(76vw, 960px);
+    width: 62%;
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+
+.auto-stage.is-stacked .auto-draft-field .auto-monograph-block {
+    width: 90%;
 }
 
 /* 巨幅低透明版号水印（优雅锚于标题上方留白，不干扰笔画） */
 .auto-ghost-plate {
     position: absolute;
-    top: -0.62em;
+    top: -0.26em;
     left: -0.06em;
     font-family: "DIN Alternate", Georgia, serif;
-    font-size: clamp(92px, 11.5vw, 168px);
+    font-size: clamp(64px, min(12cqw, 19cqh), 185px);
     font-weight: 700;
     line-height: 0.88;
     letter-spacing: -0.05em;
@@ -325,7 +304,7 @@ html#ariaRoot body.perf-minimal .player-container.view-automaton .bottom-control
     position: relative;
     z-index: 2;
     font-family: "JetBrains Mono", "PingFang SC", sans-serif;
-    font-size: clamp(12px, 1.05vw, 14px);
+    font-size: clamp(11px, 1.04cqw, 16px);
     letter-spacing: 0.08em;
     color: var(--auto-ink-muted);
     max-width: 100%;
@@ -335,59 +314,91 @@ html#ariaRoot body.perf-minimal .player-container.view-automaton .bottom-control
 }
 
 .auto-context-prev {
-    opacity: 0.62;
+    opacity: 0.78;
 }
 
 .auto-context-next {
-    opacity: 0.44;
+    opacity: 0.82;
     margin-top: 2px;
 }
 
-/* 巨幅高定排印主舞台 */
+/* 字号取自当前播放器，不取浏览器窗口（预览与主舞台可同时存在）。 */
 .auto-hero-stage {
     position: relative;
     z-index: 3;
-    max-width: 100%;
+    width: 100%;
+    padding-bottom: 3px;
 }
 
 .auto-hero-lines {
     display: flex;
     flex-direction: column;
-    gap: 0.12em;
-    font-size: calc(clamp(40px, 5.2vw, 80px) * var(--auto-scale, 1));
+    gap: max(9px, 0.14em);
+    font-size: calc(clamp(20px, min(5.5cqw, 10cqh), 112px) * var(--auto-scale));
     font-weight: 700;
-    line-height: 1.18;
-    letter-spacing: 0.03em;
+    line-height: 1.22;
+    letter-spacing: 0.012em;
     color: var(--auto-ink);
-    transition: transform var(--auto-enter-dur) var(--e-enter-soft), opacity calc(var(--auto-enter-dur) * 0.72) ease;
+    --auto-sweep: 90deg;
+    --auto-dry: color-mix(in srgb, var(--auto-ink) 60%, var(--auto-paper-a));
+}
+
+.auto-hero-lines:dir(rtl) {
+    --auto-sweep: 270deg;
+}
+
+.auto-hero-lines.is-held {
+    font-size: calc(clamp(34px, min(11cqw, 20cqh), 190px) * var(--auto-scale));
+    letter-spacing: 0.06em;
 }
 
 .auto-hero-lines.is-medium-line {
-    font-size: calc(clamp(34px, 4.3vw, 66px) * var(--auto-scale, 1));
+    font-size: calc(clamp(20px, min(4.4cqw, 9cqh), 92px) * var(--auto-scale));
 }
 
 .auto-hero-lines.is-long-line {
-    font-size: calc(clamp(28px, 3.4vw, 52px) * var(--auto-scale, 1));
-    line-height: 1.26;
+    font-size: calc(clamp(16px, min(3.6cqw, 7.6cqh), 75px) * var(--auto-scale));
 }
 
-.auto-hero-lines.is-entering {
-    opacity: 0;
-    transform: translateY(14px);
+/* 短行在字盘卡入刻槽时已可读，不整句淡出。 */
+.auto-line-row.is-entering {
+    animation: auto-register var(--auto-enter-dur) var(--e-enter-soft) both;
+}
+
+@keyframes auto-register {
+    from { opacity: 0.76; transform: translateY(0.11em); }
+    to { opacity: 1; transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .auto-line-row.is-entering { animation: none; }
+    .auto-stage .auto-vernier-pin { transition: none; }
 }
 
 .auto-line-row {
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     align-items: baseline;
+    min-width: 0;
+    box-sizing: border-box;
 }
 
-.auto-draft-field.comp-east .auto-line-row,
-.auto-draft-field.comp-stair-east .auto-line-row {
-    justify-content: flex-end;
+.auto-line-row .auto-unit.is-space:first-child,
+.auto-line-row .auto-unit.is-space:last-child {
+    width: 0;
+    overflow: hidden;
 }
 
-.auto-draft-field.comp-monolith .auto-line-row {
+.auto-draft-field:is(.comp-east, .comp-stair-east) .auto-line-row {
+    justify-content: right;
+}
+
+.auto-draft-field:is(.comp-west, .comp-stair-west) .auto-line-row {
+    justify-content: left;
+}
+
+.auto-draft-field.comp-monolith .auto-line-row,
+.auto-stage.is-stacked .auto-line-row {
     justify-content: center;
 }
 
@@ -395,9 +406,11 @@ html#ariaRoot body.perf-minimal .player-container.view-automaton .bottom-control
 .auto-unit {
     position: relative;
     display: inline-block;
-    white-space: pre;
     line-height: inherit;
-    transition: background-color 0.24s ease, color 0.24s ease;
+    flex: none;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
 }
 
 .auto-unit.is-space {
@@ -405,22 +418,25 @@ html#ariaRoot body.perf-minimal .player-container.view-automaton .bottom-control
 }
 
 .auto-unit.is-idle-glyph {
-    letter-spacing: 0.14em;
+    letter-spacing: 0.06em;
     color: var(--auto-ink);
+    white-space: normal;
+    overflow-wrap: anywhere;
+    max-width: 100%;
 }
 
 .auto-u-base {
     display: block;
     line-height: inherit;
-    color: var(--auto-ink-dim);
+    color: var(--auto-dry);
 }
 
 .auto-unit:not(.is-emotion) .auto-u-base {
     color: transparent;
     background-image: linear-gradient(
-        90deg,
+        var(--auto-sweep),
         var(--auto-ink) calc(var(--p, 0%) - var(--f, 0%)),
-        var(--auto-ink-dim) calc(var(--p, 0%) + var(--f, 0%))
+        var(--auto-dry) calc(var(--p, 0%) + var(--f, 0%))
     );
     -webkit-background-clip: text;
     background-clip: text;
@@ -439,36 +455,41 @@ html#ariaRoot body.perf-minimal .player-container.view-automaton .bottom-control
     clip-path: inset(0 calc(100% - var(--p, 0%)) 0 0);
 }
 
-.auto-stage.is-nixie .auto-u-base,
-.auto-stage.is-nixie .auto-u-lit {
-    text-shadow: 0 0 18px rgba(255, 128, 52, 0.32);
-}
-
-/* 尼尔 YoRHa 实色反白印章高亮 AI 情感词（高对比平面冲击力，零廉价光晕） */
 .auto-unit.is-emotion {
-    padding: 0.02em 0.14em;
-    margin: 0 0.05em;
-    border-bottom: 2px solid var(--auto-accent);
-}
-
-.auto-unit.is-emotion.is-active,
-.auto-unit.is-emotion.is-done {
-    background: var(--auto-emo-bg);
-    border-bottom-color: transparent;
-}
-
-.auto-unit.is-emotion.is-active .auto-u-base,
-.auto-unit.is-emotion.is-done .auto-u-base {
-    color: rgba(255, 255, 255, 0.28);
+    padding: 0 0.09em;
+    margin: 0 0.035em;
+    box-shadow: inset 0 -0.045em var(--auto-accent);
 }
 
 .auto-unit.is-emotion .auto-u-lit {
     padding: inherit;
+    background: var(--auto-emo-bg);
+    color: var(--auto-emo-ink);
 }
 
-.auto-unit.is-emotion.is-active .auto-u-lit,
-.auto-unit.is-emotion.is-done .auto-u-lit {
+.auto-hero-lines:dir(rtl) .auto-u-lit {
+    clip-path: inset(0 0 0 calc(100% - var(--p, 0%)));
+}
+
+.auto-unit.is-emotion.is-active {
+    box-shadow: inset 0 -0.045em var(--auto-accent), 0 0 var(--auto-glow, 10px) var(--auto-accent-soft);
+}
+
+.auto-hero-lines.is-poster .auto-unit .auto-u-base {
+    background: none;
+    color: var(--auto-ink);
+}
+
+.auto-hero-lines.is-poster .auto-unit.is-emotion {
+    background: var(--auto-emo-bg);
+}
+
+.auto-hero-lines.is-poster .auto-unit.is-emotion .auto-u-base {
     color: var(--auto-emo-ink);
+}
+
+.auto-hero-lines.is-poster .auto-u-lit {
+    display: none;
 }
 
 /* 基线下方精密游标卡尺三角指针（绝不切割文字笔画） */
@@ -485,7 +506,7 @@ html#ariaRoot body.perf-minimal .player-container.view-automaton .bottom-control
     opacity: 0;
     pointer-events: none;
     z-index: 6;
-    transition: transform 0.09s linear, opacity 0.22s ease;
+    transition: opacity var(--d-instant) var(--e-enter-soft);
 }
 
 .auto-vernier-pin::after {
@@ -497,6 +518,20 @@ html#ariaRoot body.perf-minimal .player-container.view-automaton .bottom-control
     height: 1.5px;
     background: var(--auto-accent);
     opacity: 0.72;
+}
+
+@container (max-height: 530px) or (max-width: 740px) {
+    .auto-vernier-pin {
+        margin-left: -3.5px;
+        border-width: 0 3.5px 5px;
+    }
+
+    .auto-vernier-pin::after { display: none; }
+}
+
+@container (max-height: 260px) {
+    .auto-stage.is-compact .auto-hero-lines { gap: 4px; }
+    .auto-vernier-pin { border-bottom-width: 2px; }
 }
 
 /* 译文与罗马音建筑标尺副栏 */
@@ -526,17 +561,19 @@ html#ariaRoot body.perf-minimal .player-container.view-automaton .bottom-control
     display: flex;
     flex-direction: column;
     gap: 3px;
+    min-width: 0;
+    overflow-wrap: anywhere;
 }
 
 .auto-romaji {
     font-family: "JetBrains Mono", "PingFang SC", sans-serif;
-    font-size: 11.5px;
+    font-size: clamp(10px, 1.04cqw, 15px);
     letter-spacing: 0.10em;
     color: var(--auto-ink-muted);
 }
 
 .auto-trans {
-    font-size: clamp(14px, 1.45vw, 19px);
+    font-size: clamp(13px, 1.45cqw, 22px);
     font-weight: 500;
     letter-spacing: 0.05em;
     color: var(--auto-ink);
@@ -550,7 +587,7 @@ html#ariaRoot body.perf-minimal .player-container.view-automaton .bottom-control
     display: flex;
     align-items: center;
     gap: 20px;
-    padding: 0 34% 0 12px;
+    padding: 0 25% 0 12px;
     font-family: "JetBrains Mono", "DIN Alternate", sans-serif;
     font-size: 9.5px;
     font-weight: 600;
@@ -565,20 +602,31 @@ html#ariaRoot body.perf-minimal .player-container.view-automaton .bottom-control
     color: var(--auto-ink);
 }
 
-/* 小窗口 / 预览模式紧凑适配 */
-.preview-player.view-automaton .auto-plate-frame {
-    left: 12px;
-    right: 12px;
-    top: 12px;
-    bottom: 12px;
+/* 优先留下歌词和译文，长句或预览空间不足时再收起旁注。 */
+.auto-stage.is-compact :is(.auto-plate-head, .auto-plate-foot, .auto-context-prev, .auto-context-next, .auto-ghost-plate),
+.auto-stage.is-stacked :is(.auto-ghost-plate, .auto-sub-accent-rule),
+.auto-monograph-block.is-tight :is(.auto-ghost-plate, .auto-context-prev, .auto-context-next) {
+    display: none;
 }
 
-.preview-player.view-automaton .auto-plate-head {
-    padding: 0 12px;
+.auto-stage.is-compact .auto-monograph-block,
+.auto-monograph-block.is-tight {
+    gap: 8px;
 }
 
-.preview-player.view-automaton .auto-hero-lines {
-    font-size: calc(22px * var(--auto-scale, 1));
+@container (max-width: 960px) {
+    .auto-plate-foot .auto-foot-caliber { display: none; }
+}
+
+@container (max-width: 700px) {
+    .auto-head-left :is(.auto-track-artist, .auto-track-sep),
+    .auto-head-telemetry :is(.auto-mono-sep, .auto-mono-idx),
+    .auto-sub-accent-rule { display: none; }
+    .auto-plate-head { letter-spacing: 0.06em; }
+    .auto-track-title { min-width: 0; }
+    .auto-foot-plate { text-overflow: ellipsis; overflow: hidden; }
+    .auto-draft-field .auto-line-row.auto-row-b { padding: 0; }
+    .auto-trans { font-size: clamp(10px, 2.5cqw, 14px); }
 }
 
 /* 视觉工坊卡片缩略预览（同步为尼尔/高定制表图纸羊皮纸风格） */

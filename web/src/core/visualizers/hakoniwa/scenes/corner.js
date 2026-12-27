@@ -6,6 +6,9 @@
  *   干净利落深靛紫钢笔描边（threshold=48 彻底消除管柱 CAD 竖线杂纹！）+ 轻盈 SSAO
  * ============================================================ */
 import { THREE } from '../threeRef.js';
+import { buildShopLanterns } from '../props/miniatureDetails.js';
+import { groupRigidFaces } from '../props/daylightCraft.js';
+import { finishCorner, pressedShutter, tensionedCanvas } from '../props/cornerCraft.js';
 import { attachOutlinesToGroup, optimizeStaticDrawCalls } from '../engine.js';
 import {
     createCornerRoadTexture,
@@ -55,7 +58,7 @@ export function buildCornerScene(opts = {}) {
     const isUltra = opts.density !== 'standard';
 
     /* ==================== 1. 晴日暖奶油日光 × 浓郁薰衣草淡紫斜影（1:1 复刻 frame_001/003 高级对比度与空气感！） ==================== */
-    const hemi = new THREE.HemisphereLight(0xfffaf0, 0x5c4ba4, 0.48);
+    const hemi = new THREE.HemisphereLight(0xfff4df, 0x644aa2, 0.56);
     root.add(hemi);
 
     // 饱满低角午后斜阳 + 紧致阴影视锥（5.6m 半径 = 更高阴影分辨率）：阳面暖奶油透亮、背光面与投射影浓郁薰衣草紫！
@@ -72,7 +75,7 @@ export function buildCornerScene(opts = {}) {
     sun.shadow.normalBias = 0.016;
     root.add(sun);
 
-    const rim = new THREE.DirectionalLight(0x8e7ec8, 0.24);
+    const rim = new THREE.DirectionalLight(0xa48bc8, 0.34);
     rim.position.set(10.0, 5.5, -8.0);
     root.add(rim);
 
@@ -280,16 +283,16 @@ export function buildCornerScene(opts = {}) {
     // 左侧面（-X）：2F 铝框推拉窗 + 遮雨小钢檐（庇）+ 1F 磨砂小窗与铁艺防盗栅（面格子）+ 壁挂燃气表（ガスメーター）！
     const leftWin = buildRecessedWindow({ width: 1.24, height: 0.92, lit: true, litColor: 0xfff0cc, litIntensity: 0.22 });
     leftWin.rotation.y = -Math.PI / 2;
-    leftWin.position.set(-shopW * 0.5 - 0.02, 3.24, 0.18);
+    leftWin.position.set(-shopW * 0.5 - 0.079, 3.24, 0.18);
     const leftWinVisor = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.04, 1.38), steelMat);
     leftWinVisor.position.set(-shopW * 0.5 - 0.12, 3.74, 0.18);
     leftWinVisor.rotation.z = 0.18;
     const leftLowWin = buildRecessedWindow({ width: 0.72, height: 0.50, lit: false });
     leftLowWin.rotation.y = -Math.PI / 2;
-    leftLowWin.position.set(-shopW * 0.5 - 0.02, 1.72, -0.78);
+    leftLowWin.position.set(-shopW * 0.5 - 0.079, 1.72, -0.78);
     for (let gx = -0.26; gx <= 0.27; gx += 0.13) {
         const bar = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.52, 0.018), steelMat);
-        bar.position.set(-shopW * 0.5 - 0.055, 1.72, -0.78 + gx);
+        bar.position.set(-shopW * 0.5 - 0.14, 1.72, -0.78 + gx);
         shop.add(bar);
     }
     // 左侧墙脚日式壁挂燃气表（ガスメーター）与双金属立管
@@ -328,7 +331,7 @@ export function buildCornerScene(opts = {}) {
     backDoorHandle.position.set(0.92, 0.98, -shopD * 0.5 - 0.065);
     const backWin = buildRecessedWindow({ width: 1.12, height: 0.86, lit: false });
     backWin.rotation.y = Math.PI;
-    backWin.position.set(-0.58, 3.24, -shopD * 0.5 - 0.02);
+    backWin.position.set(-0.58, 3.24, -shopD * 0.5 - 0.079);
     const backWinVisor = new THREE.Mesh(new THREE.BoxGeometry(1.26, 0.04, 0.22), steelMat);
     backWinVisor.position.set(-0.58, 3.70, -shopD * 0.5 - 0.11);
     backWinVisor.rotation.x = -0.18;
@@ -387,7 +390,7 @@ export function buildCornerScene(opts = {}) {
     const awningFlash = new THREE.Mesh(new THREE.BoxGeometry(3.46, 0.06, 0.08), steelMat);
     awningFlash.position.set(0, 3.44, shopD * 0.5 + 0.03);
     const awningSlope = new THREE.Mesh(
-        new THREE.BoxGeometry(3.42, 0.06, 1.32),
+        tensionedCanvas(),
         [awningRedSolid, awningRedSolid, awningTopMat, awningRedSolid, awningRedSolid, awningRedSolid]
     );
     awningSlope.position.set(0, 3.16, shopD * 0.5 + 0.60);
@@ -431,6 +434,7 @@ export function buildCornerScene(opts = {}) {
         shop.add(arm);
     }
     shop.add(awningFlash, awningSlope, awningValance);
+    if (isUltra) shop.add(buildShopLanterns());
 
     // 真 10cm 深内凹铁卷帘门门洞（加厚外挑混凝土门框 + 卷帘机箱滴水檐 + 3D 底部拉手锁鼻与不锈钢门栏！）
     const shutterBox = new THREE.Mesh(new THREE.BoxGeometry(2.90, 0.30, 0.28), concreteMat);
@@ -448,7 +452,7 @@ export function buildCornerScene(opts = {}) {
     }
     const shutterFaceMat = new THREE.MeshStandardMaterial({ map: createShutterTexture(), roughness: 0.62, metalness: 0.22 });
     const shutter = new THREE.Mesh(
-        new THREE.BoxGeometry(2.64, 2.64, 0.06),
+        pressedShutter(),
         [steelMat, steelMat, steelMat, steelMat, shutterFaceMat, steelMat]
     );
     shutter.position.set(0, 1.32, shopD * 0.5 - 0.012);
@@ -636,16 +640,22 @@ export function buildCornerScene(opts = {}) {
     ], { radius: 0.012, color: 0x201c2c });
     root.add(cornerWires);
 
-    const taxi = createShowaTaxiAsset();
+    const taxi = createShowaTaxiAsset(isUltra);
     taxi.position.set(2.84, 0.01, -0.18);
     root.add(taxi);
 
+    let rightBarrier;
     if (isUltra) {
-        const rightBarrier = createJapaneseGuardrailAsset(1.44, 0.68);
+        rightBarrier = createJapaneseGuardrailAsset(1.44, 0.68);
         rightBarrier.rotation.y = Math.PI / 2;
         rightBarrier.position.set(1.42, 0.14, -1.08);
         root.add(rightBarrier);
     }
+
+    finishCorner(root, {
+        shop, roofEq, wallAc, cornerVend, recycleBin, gachaBank, clutter, frontBarrier, rightBarrier,
+        coneBarSet, pedSignal, manhole, alleyPole, rolledBottle,
+    }, isUltra);
 
     const crow = roofEq.userData.crow;
     const crowHead = roofEq.userData.crowHead;
@@ -659,6 +669,7 @@ export function buildCornerScene(opts = {}) {
     // ★ 双层插画级描边体系：内折细钢笔线 (EdgesGeometry opacity 0.46) + 全屏深度斜率墨线 (PostFX inkStrength 0.80)！
     //    让黑猫、白兔、绿叶、橘子、交通锥、轮胎、水箱、天线与建筑棱角全部拥有均一丝绒日系手绘轮廓！
     attachOutlinesToGroup(root, { color: 0x221938, opacity: 0.46, threshold: 48 });
+    groupRigidFaces(root);
     optimizeStaticDrawCalls(root);
 
     const signalCtrl = pedSignal.userData.signal;
@@ -671,13 +682,13 @@ export function buildCornerScene(opts = {}) {
         id: 'corner',
         root,
         isLight: true,
-        bgColor: 0xe6e3ee,
-        fog: new THREE.Fog(0xe6e3ee, 28, 60),
+        bgColor: 0xeae3ea,
+        fog: new THREE.Fog(0xeae3ea, 28, 60),
         envMood: 'pastel',
-        exposure: 1.00,
+        exposure: 0.99,
         defaultOutline: true,
         fov: 25,
-        orbitDist: 15.2,
+        orbitDist: 17.6,
         orbitHeight: 10.2,
         initialOrbitAngle: 0.74,
         // 像素插画手办后处理：全分辨率深度墨线轮廓 + 薰衣草紫画意 SSAO 缝隙暗部 + 清透棚拍白纸影调！
@@ -697,13 +708,13 @@ export function buildCornerScene(opts = {}) {
         },
         shots: [
             // 0: 经典等距像素手办全景（天台水箱/八木天线/青葉町牌至底前「止まれ」与彩绘井盖四边充裕展柜留白！）
-            { pos: [11.8, 10.7, 12.8], target: [-0.08, 2.08, -0.08] },
-            // 1: 主歌街角店头中景
-            { pos: [-4.8, 4.4, 10.6], target: [-1.35, 1.78, -0.25] },
-            // 2: 副歌微距特写（侧巷贩卖机柑橘箱、扭蛋机微笑黑猫、2灯行人红绿灯与ことり出租车！）
-            { pos: [5.8, 3.1, 4.6], target: [0.48, 1.48, -0.62], macro: true },
+            { pos: [15.7, 13.45, 17.1], target: [-0.15, 1.26, -0.08] },
+            // 1: 略退半步，让店头招牌和停在红白护栏外的配达车同框。
+            { pos: [-4.85, 3.89, 13.18], target: [-1.49, 1.935, 0.14] },
+            // 2: 副歌微距特写（柑橘箱、贩卖机与扭蛋机上的一猫一兔，保留前景车顶）
+            { pos: [4.66, 3.35, 1.53], target: [0.37, 1.50, -1.57], macro: true },
             // 3: 间奏屋顶俯角（敦实高位水箱爬梯 + 双精密空调 + 检修口 + 绿洒水壶 + 折翼小乌鸦！）
-            { pos: [6.4, 8.6, 6.8], target: [-1.30, 3.80, -1.15] },
+            { pos: [5.68, 9.42, 5.51], target: [-1.52, 4.29, -1.21] },
         ],
         updateDiegetic(meta) {
             const isPlaying = meta ? meta.isPlaying !== false : true;

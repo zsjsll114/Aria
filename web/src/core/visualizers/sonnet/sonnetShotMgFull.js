@@ -758,7 +758,7 @@ export const buildSonnetShotMg = (
         // Continuous bezier curve animation (ease-out cubic), ignoring rhythm cues for jumping,
         // but spanning the progress across the actual duration of the lyrics in this shot.
 
-        let targetFinishTime = endTime;
+        let targetFinishTime;
         if (cues.length > 0) {
             // Previously this just used cues[cues.length - 1].at, but if the last word is a long held note,
             // the background finishes drawing way too early and sits frozen.

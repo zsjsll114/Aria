@@ -1228,7 +1228,7 @@ export class VitrailVisualizer extends VisualizerBase {
         const aspect = cssW / Math.max(1, cssH);
 
         const rawDpr = typeof window !== 'undefined' ? (window.devicePixelRatio || 1) : 1;
-        const maxDpr = qualityTier === 'high' ? Math.min(rawDpr, 2.0) : (qualityTier === 'balanced' ? Math.min(rawDpr, 1.5) : 1.0);
+        const maxDpr = qualityTier === 'high' ? Math.min(rawDpr, 1.5) : (qualityTier === 'balanced' ? Math.min(rawDpr, 1.25) : 1.0);
         const renderW = Math.max(120, Math.round(cssW * maxDpr * this._adaptiveScale));
         const renderH = Math.max(90, Math.round(cssH * maxDpr * this._adaptiveScale));
 
@@ -1410,10 +1410,12 @@ export class VitrailVisualizer extends VisualizerBase {
             ctx.font = `700 ${px}px ${fontStack}`;
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
+            const txt = String(s.text || '');
+            const maxW = w * 0.84;
+            ctx.fillStyle = isLightPal ? 'rgba(255,255,255,0.42)' : 'rgba(0,0,0,0.68)';
+            ctx.fillText(txt, cx, baseY + yOff + 2, maxW);
             ctx.fillStyle = isLightPal ? 'rgba(23,20,16,0.92)' : pal.ink;
-            ctx.shadowColor = isLightPal ? 'rgba(255,255,255,0.45)' : 'rgba(0,0,0,0.85)';
-            ctx.shadowBlur = 12;
-            ctx.fillText(String(s.text || ''), cx, baseY + yOff, w * 0.84);
+            ctx.fillText(txt, cx, baseY + yOff, maxW);
             ctx.restore();
         };
 

@@ -18,6 +18,42 @@
   --vis-font-family: inherit;
 }
 
+/* 切歌待词 / 无词时的题签。绘在舞台而不是歌词队列；来词时随 data 属性一同撤去。 */
+.visualizer-stage[data-vis-track-title]:not(.visualizer-stage-weave) > * {
+  visibility: hidden;
+}
+.visualizer-stage[data-vis-track-title] {
+  background-color: var(--fc-bg, transparent);
+}
+.visualizer-stage-weave[data-vis-track-title] {
+  --vis-heading-color: #493722;
+}
+.visualizer-stage[data-vis-track-title]::before,
+.visualizer-stage[data-vis-track-title]::after {
+  position: absolute;
+  z-index: 1;
+  inset-inline: 9%;
+  text-align: center;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--vis-heading-color, var(--fc-lit, #fff));
+  font-family: var(--vis-font-family);
+  line-height: 1.45;
+}
+.visualizer-stage[data-vis-track-title]::before {
+  content: attr(data-vis-track-title);
+  bottom: 50%;
+  font-size: clamp(20px, 3.2vw, 48px);
+  font-weight: 600;
+}
+.visualizer-stage[data-vis-track-title]::after {
+  content: attr(data-vis-track-artist);
+  top: 51%;
+  font-size: clamp(13px, 1.5vw, 22px);
+  opacity: .72;
+}
+
 
 /* ==========================================================================
    1. 浮空模式 (Dimension Visualizer - 3D 空间流体点阵矩阵模式)
@@ -40,8 +76,6 @@
   inset: 0;
   width: 100%;
   height: 100%;
-  filter: blur(36px) saturate(1.4) brightness(0.92);
-  transform: scale(1.12);
   pointer-events: none;
   z-index: 1;
 }
@@ -94,21 +128,22 @@
 .dim-line {
   contain: layout style;
   position: absolute;
-  width: 92%;
-  max-width: 1200px;
+  width: 74%;
+  max-width: 920px;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: center;
   text-align: center;
-  font-family: 'Consolas', 'SF Mono', 'Segoe UI Mono', monospace, sans-serif;
-  letter-spacing: 2px;
+  font-family: var(--dim-font-family, var(--vis-font-family, var(--app-font-family, "Noto Sans SC", "PingFang SC", system-ui, sans-serif)));
+  letter-spacing: 0.025em;
+  line-height: 1.26;
   transform-style: preserve-3d;
   will-change: transform, opacity, filter;
   pointer-events: none;
-  font-size: var(--dim-font-size, 76px);
-  font-weight: 900;
-  color: #ffffff;
+  font-size: clamp(32px, 4.2vw, var(--dim-font-size, 62px));
+  font-weight: 800;
+  color: rgba(244, 248, 255, 0.96);
 }
 
 /* 单词容器：强制单词内部禁止折行，确保完整英文单词作为一个整体排版与换行 */
@@ -128,10 +163,10 @@
   pointer-events: none;
 }
 
-/* 1. 当前活跃行 */
+/* 1. 当前活跃行：精致电影级阴影，告别生硬白色毛边 */
 .dim-line.dim-line-active {
   z-index: 20;
-  text-shadow: 0 6px 25px rgba(0, 0, 0, 0.95), 0 0 4px rgba(255, 255, 255, 0.9);
+  text-shadow: 0 10px 36px rgba(0, 0, 0, 0.68);
 }
 
 /* 2. 前面穿透行 */
@@ -160,61 +195,72 @@
   pointer-events: none;
 }
 
-/* 逐字符点亮样式（单个字符染色，默认纯白，零发光） */
+/* 逐字符点亮样式（未唱微透、唱响微抬发光、唱过沉静象牙白）
+   ★ 静态 text-shadow 烤在主字与 ::after 辉光层上，仅动画纯 GPU opacity/transform/color，
+     消除 3300+ 次 text-shadow 逐帧重光栅与 Layout 抖动。 */
 .dim-char,
 .dim-word {
+  position: relative;
   display: inline-block;
   padding: 0;
   white-space: pre;
-  color: #ffffff;
-  transition: color 0.72s cubic-bezier(0.25, 1, 0.5, 1) 0.18s;
-  transform: none !important;
-  text-shadow: 0 4px 12px rgba(0, 0, 0, 0.7); /* 仅深色打底增加可读性，零发光 */
+  color: rgba(236, 242, 255, 0.52);
+  contain: layout style;
+  transition: color 0.62s cubic-bezier(0.25, 1, 0.5, 1) 0.14s,
+              transform 0.36s cubic-bezier(0.22, 1, 0.36, 1);
+  transform: translateY(0);
+  text-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
 }
 
-/* 情感词默认正体纯白 */
+/* 情感词默认正体 */
 .dim-char.dim-char-emotion,
 .dim-word.dim-word-emotion {
-  color: #ffffff;
+  color: rgba(236, 242, 255, 0.52);
   font-style: normal !important;
   font-weight: 900;
 }
 
-/* 1. 当前唱到的单个字符（染色渐变：0.16s 快速平滑进入主题色/高亮色） */
+/* 1. 当前唱到的单个字符（平滑染亮 + 2px 轻盈上抬 + 克制光晕） */
 .dim-line-active .dim-char.active,
 .dim-line-active .dim-word.active {
   color: var(--dim-highlight-color, var(--vis-theme-color, #E8BE6A)) !important;
-  transform: none !important;
-  text-shadow: 0 4px 12px rgba(0, 0, 0, 0.7) !important;
-  transition: color 0.16s ease-out; /* 快速平滑染色 */
+  will-change: transform;
+  transform: translateY(-2px);
+  text-shadow:
+    0 6px 24px rgba(0, 0, 0, 0.62),
+    0 0 18px color-mix(in srgb, var(--dim-highlight-color, var(--vis-theme-color, #E8BE6A)) 34%, transparent) !important;
+  transition: color 0.16s ease-out, transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* 2. 当前唱到的单个情感字符（染色渐变：0.16s 快速进入情感色，柔和微光，字迹清晰） */
+/* 2. 当前唱到的单个情感字符 */
 .dim-line-active .dim-char.dim-char-emotion.active,
 .dim-line-active .dim-word.dim-word-emotion.active {
   color: var(--emotion-color, #ff2a6d) !important;
-  transform: none !important;
-  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.9), 0 0 var(--emotion-glow, 10px) color-mix(in srgb, var(--emotion-color, #ff2a6d) 40%, transparent) !important;
+  will-change: transform;
+  transform: translateY(-2px);
+  text-shadow: 0 4px 14px rgba(0, 0, 0, 0.82), 0 0 var(--emotion-glow, 12px) color-mix(in srgb, var(--emotion-color, #ff2a6d) 44%, transparent) !important;
   font-style: normal !important;
-  transition: color 0.16s ease-out;
+  transition: color 0.16s ease-out, transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* 3. 唱过后的字符（普通字恢复白色，情感字保留情感色与极微弱柔光） */
+/* 3. 唱过后的字符（恢复清晰纯白，落回基线） */
 .dim-line-active .dim-char.sung,
 .dim-line-active .dim-word.sung {
-  color: #ffffff !important;
-  transform: none !important;
-  text-shadow: 0 4px 12px rgba(0, 0, 0, 0.7) !important;
-  transition: color 0.72s cubic-bezier(0.25, 1, 0.5, 1) 0.18s;
+  color: rgba(250, 252, 255, 0.96) !important;
+  will-change: auto;
+  transform: translateY(0);
+  text-shadow: 0 6px 22px rgba(0, 0, 0, 0.58) !important;
+  transition: color 0.68s cubic-bezier(0.25, 1, 0.5, 1) 0.16s, transform 0.42s ease;
 }
 
 .dim-line-active .dim-char.dim-char-emotion.sung,
 .dim-line-active .dim-word.dim-word-emotion.sung {
   color: var(--emotion-color, #ff2a6d) !important;
-  transform: none !important;
-  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.8), 0 0 calc(var(--emotion-glow, 10px) * 0.5) color-mix(in srgb, var(--emotion-color, #ff2a6d) 25%, transparent) !important;
+  will-change: auto;
+  transform: translateY(0);
+  text-shadow: 0 4px 14px rgba(0, 0, 0, 0.72), 0 0 calc(var(--emotion-glow, 12px) * 0.5) color-mix(in srgb, var(--emotion-color, #ff2a6d) 24%, transparent) !important;
   font-style: normal !important;
-  transition: color 0.72s cubic-bezier(0.25, 1, 0.5, 1) 0.18s;
+  transition: color 0.68s cubic-bezier(0.25, 1, 0.5, 1) 0.16s, transform 0.42s ease;
 }
 
 /* ★★ RTL 歌词方向适配（阿拉伯/希伯来语等，用户反馈 PV 已部分适配但其余视图缺失）：
@@ -245,11 +291,11 @@
 
 .vis-dimension-trans {
   position: absolute;
-  bottom: 70px !important;
+  bottom: 132px !important;
   left: 50% !important;
   transform: translateX(-50%) !important;
-  width: 90% !important;
-  max-width: 600px;
+  width: 88% !important;
+  max-width: 640px;
   text-align: center;
   z-index: 100 !important;
   pointer-events: none;
@@ -257,16 +303,34 @@
 }
 
 .vis-dimension-trans-text {
-  font-size: 15px;
-  color: rgba(255, 255, 255, 0.92);
-  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.7);
-  line-height: 1.4;
+  display: inline-block;
+  padding: 5px 16px;
+  border-radius: 999px;
+  background: rgba(10, 14, 24, 0.44);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  backdrop-filter: blur(16px) saturate(150%);
+  -webkit-backdrop-filter: blur(16px) saturate(150%);
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: 0.05em;
+  color: rgba(242, 246, 255, 0.86);
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.6);
+  line-height: 1.45;
 }
 
 .vis-dimension-roma-text {
-  font-size: 13px;
-  color: rgba(255, 255, 255, 0.65);
-  margin-top: 4px;
-  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.7);
+  font-size: 12.5px;
+  letter-spacing: 0.06em;
+  color: rgba(226, 236, 255, 0.56);
+  margin-top: 6px;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.65);
   line-height: 1.3;
+}
+
+html#ariaRoot body.perf-low .vis-dimension-trans-text,
+html#ariaRoot body.perf-minimal .vis-dimension-trans-text,
+html#ariaRoot.is-software-renderer .vis-dimension-trans-text {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background: rgba(10, 14, 24, 0.78);
 }

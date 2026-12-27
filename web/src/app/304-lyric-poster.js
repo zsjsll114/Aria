@@ -53,7 +53,13 @@ const MODE_LABEL = {
 	focalcut: '镜幕',
 	sumi: '浮墨',
 	automaton: '机械诗',
+	shadowplay: '走马影',
+	linebreak: '折行',
+	echomap: '回声地图',
+	mist: '雾窗',
+	weave: '织声',
 	hakoniwa: '箱庭',
+	voxelium: '方庭',
 };
 
 /**
@@ -65,7 +71,7 @@ const HIDE_SELECTORS = [
 	'.top-action-buttons', '.controls-area', '.bottom-control-bar',
 	/* ★★ 歌词行右侧那串时间标记（`00:12` 小胶囊）在海报上是纯噪音 —— 用户点名要去掉。
 	   它是 `20-lyrics-render.js` 给每一行挂的 `.line-time`。 */
-	'.line-time',
+	'.line-time', '.echo-tools', '.echo-pins', '.echo-index',
 	/* 添加到歌单 / 收藏那颗小按钮也很出戏，一起摘掉（只摘海报克隆体，不动真 DOM） */
 	'#addToPlaylistBtn', '#favoriteBtn', '.favorite-btn',
 	'#mobilePageToggle', '.mobile-lyric-preview', '.mobile-page-toggle',
@@ -124,7 +130,7 @@ const VISUAL_LAYERS = [
 const DOM_MODES = new Set(['cover', 'lyrics', 'flyin', 'wordcloud']);
 const MANAGED_VIS_MODES = new Set([
 	'dimension', 'jizura', 'letterpress', 'prism', 'astrolabe',
-	'vitrail', 'focalcut', 'sumi', 'automaton', 'hakoniwa',
+	'vitrail', 'focalcut', 'sumi', 'automaton', 'echomap', 'shadowplay', 'linebreak', 'mist', 'weave', 'hakoniwa', 'voxelium',
 ]);
 /* 纯画布直出模式：跳过 SVG foreignObject 序列化，直接 drawImage（单帧 ~15ms） */
 const DIRECT_CANVAS_VIS_MODES = new Set(['jizura', 'prism', 'astrolabe', 'vitrail']);
@@ -972,7 +978,9 @@ function isLightStageMode(targetMode, hostPc) {
 			|| document.querySelector('.player-container');
 		if (m === 'sumi') return Boolean(pc && pc.classList.contains('sumi-light-paper'));
 		if (m === 'automaton') return Boolean(pc && pc.classList.contains('auto-light-dial'));
+		if (m === 'weave') return true;
 		if (m === 'hakoniwa') return Boolean(pc && pc.classList.contains('hako-light-scene'));
+		if (m === 'voxelium') return Boolean(pc && pc.classList.contains('vox-light-scene'));
 		/* 只有默认封面与纯歌词跟随浅色外观；其余视觉引擎自带独立暗色舞台 */
 		if (m !== 'cover' && m !== 'lyrics') return false;
 		const root = document.documentElement;
@@ -1401,11 +1409,14 @@ async function waitForOffscreenReady(targetMode, timeoutMs = 2400) {
 				}
 				return !inst.viewContainer.classList.contains('is-loading');
 			}
+			if (targetMode === 'voxelium') {
+				return Boolean(inst._sceneMounted);
+			}
 			return true;
 		}
 		return true;
 	};
-	const effectiveTimeout = targetMode === 'hakoniwa' ? Math.max(timeoutMs, 6000) : timeoutMs;
+	const effectiveTimeout = (targetMode === 'hakoniwa' || targetMode === 'voxelium') ? Math.max(timeoutMs, 6000) : timeoutMs;
 	while (!isReady() && Date.now() - t0 < effectiveTimeout) {
 		await nextFrame();
 	}
@@ -1500,6 +1511,11 @@ async function ensureOffscreenMode(targetMode, stageW, stageH, pinnedSession, ef
 				vm.activeInstance._posterSongOverride = songMeta;
 				if (typeof vm.activeInstance._ensureSceneLoaded === 'function') {
 					await vm.activeInstance._ensureSceneLoaded(false);
+				}
+			} else if (targetMode === 'voxelium' && vm.activeInstance) {
+				vm.activeInstance._posterSongOverride = songMeta;
+				if (typeof vm.activeInstance._requestSceneLoad === 'function') {
+					await vm.activeInstance._requestSceneLoad(false);
 				}
 			} else if (vm.activeInstance && pinnedSession && pinnedSession.accent) {
 				/* 锁定视觉器主题色为打开工坊时的歌曲色板，防止切歌染色泄漏 */
@@ -1961,7 +1977,7 @@ export async function captureView(scaleOverride, targetLineIndex, forcedViewMode
 		? [...HIDE_SELECTORS, '.player-controls-wrapper']
 		: HIDE_SELECTORS;
 	const unstage = useForcedDom ? null : stageCanvasForPoster(targetLineIndex);
-	let snap = null;
+	let snap;
 	try {
 		snap = await snapshotElement(body, {
 		width: cssW,
@@ -2484,7 +2500,7 @@ export async function openPosterStudio() {
 				<div class="lp-section">
 					<div class="lp-section-head">
 						<span class="lp-section-label">${esc(tx('歌词视觉模式'))}</span>
-						<span class="lp-section-hint">${esc(tx('全 17 种实景模式一键出图'))}</span>
+						<span class="lp-section-hint">${esc(tx('全 18 种实景模式一键出图'))}</span>
 					</div>
 					<div class="lp-style-grid">${modeButtons}</div>
 				</div>

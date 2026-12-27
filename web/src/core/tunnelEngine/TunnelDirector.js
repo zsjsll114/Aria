@@ -364,7 +364,7 @@ export class TunnelDirector {
     const rowH = fs * 1.28;      // 行距收紧（原 1.48）
 
     // ★★ 根据 alignment + edgeInfo 决定安全区边界
-    const edges = edgeInfo || { leftEdgePct: 8, rightEdgePct: 92, topEdgePct: 15, bottomEdgePct: 85 };
+    const _edges = edgeInfo || { leftEdgePct: 8, rightEdgePct: 92, topEdgePct: 15, bottomEdgePct: 85 };
     // ★ 默认（含居中）整体居中 + 抬高底部（原 safeB=0.85 现在 0.78，避开底部控制栏 22%）
     let safeL = 0.10, safeR = 0.90, safeT = 0.16, safeB = 0.78;
 
@@ -553,7 +553,7 @@ export class TunnelDirector {
 
     // 竖排词分量：★ 规范化——竖排词保留在流式队列中的中心位，不做边距散落
     const vWords = placements.filter(p => p.it.dir === 'v');
-    vWords.forEach((p, vi) => {
+    vWords.forEach((p, _vi) => {
       const it = p.it;
       const h = it.len * fs * fitScale;
       const w = fs * 1.35 * fitScale;
@@ -795,11 +795,11 @@ export class TunnelDirector {
         // 第 15.3 节：AI 逐行分析优先（emotion/energy/keywords），词典降级
         const aiLine = lineAnalyses ? lineAnalyses[globalLineIdx] : null;
         let emotion = 'neutral';
-        let aiEnergy = null;
+        let _aiEnergy = null;
         let keywords = [];
         if (aiLine && aiLine.emotion) {
           emotion = String(aiLine.emotion).split(' ')[0];
-          aiEnergy = typeof aiLine.energy === 'number' ? aiLine.energy : null;
+          _aiEnergy = typeof aiLine.energy === 'number' ? aiLine.energy : null;
           keywords = Array.isArray(aiLine.keywords) ? aiLine.keywords : [];
         } else if (aiEmotions.some(w => w && fullText.includes(w))) {
           emotion = 'love';

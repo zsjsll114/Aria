@@ -47,8 +47,8 @@ html#ariaRoot body.aria-ws-ready #ariaWsChromeGlass.aria-ws-chrome-glass::after 
     position: fixed;
     pointer-events: none;
     background: linear-gradient(180deg, rgba(16, 20, 30, 0.46) 0%, rgba(12, 15, 24, 0.58) 100%);
-    backdrop-filter: saturate(180%) blur(24px);
-    -webkit-backdrop-filter: saturate(180%) blur(24px);
+    backdrop-filter: saturate(170%) blur(16px);
+    -webkit-backdrop-filter: saturate(170%) blur(16px);
     transition: background var(--d-slow) var(--e-enter-soft);
 }
 
@@ -79,7 +79,7 @@ html#ariaRoot body.aria-ws-ready.aria-hub-open #ariaWsChromeGlass.aria-ws-chrome
 }
 
 html#ariaRoot body.aria-ws-ready.aria-hub-open #ariaWsChromeGlass.aria-ws-chrome-glass::after {
-    bottom: 76px;
+    bottom: 0;
 }
 
 html#ariaRoot.is-zen body.aria-ws-ready #ariaWsChromeGlass.aria-ws-chrome-glass {
@@ -102,7 +102,7 @@ html#ariaRoot body.aria-ws-ready #appTitlebar::before {
     display: none;
 }
 
-/* 顶栏底部分割线从侧栏右边缘起始，以 GPU clip-path 随抽屉边缘同步滑行 160px（零布局重排） */
+/* 顶栏底部分割线从侧栏右边缘起始，静态裁切免逐帧 clip-path 重绘 */
 html#ariaRoot body.aria-ws-ready #appTitlebar::after {
     content: '';
     position: absolute;
@@ -113,19 +113,13 @@ html#ariaRoot body.aria-ws-ready #appTitlebar::after {
     pointer-events: none;
     background: rgba(255, 255, 255, 0.055);
     clip-path: inset(0 0 0 0);
-    transition:
-        clip-path var(--d-slow) var(--e-enter-soft),
-        background var(--d-base) var(--e-enter-soft),
-        opacity var(--d-fast) var(--e-enter-soft);
+    transition: opacity var(--d-fast) var(--e-enter-soft);
 }
 
 html#ariaRoot body.aria-ws-ready.aria-hub-open #appTitlebar::after,
 html#ariaRoot body.aria-ws-ready:not(.aria-hub-open) #appTitlebar.aria-rail-peek::after {
     clip-path: inset(0 0 0 160px);
-    transition:
-        clip-path var(--d-layer) var(--e-enter),
-        background var(--d-base) var(--e-enter-soft),
-        opacity var(--d-fast) var(--e-enter-soft);
+    transition: opacity var(--d-fast) var(--e-enter-soft);
 }
 
 html#ariaRoot body.aria-ws-ready.aria-hub-open #appTitlebar::after {
@@ -231,14 +225,17 @@ html#ariaRoot body.aria-ws-ready:not(.aria-desktop) .top-action-buttons {
     border: none;
     outline: none;
     box-shadow: none;
-    backdrop-filter: blur(20px) saturate(150%);
-    -webkit-backdrop-filter: blur(20px) saturate(150%);
+    /* #ariaWsChromeGlass::before 已为顶栏整体铺底模糊，搜索胶囊不再嵌套二次 backdrop-filter 避免 300Hz 双重读回 */
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
     -webkit-app-region: no-drag;
-    transition: background var(--d-fast) var(--e-enter-soft), box-shadow var(--d-fast) var(--e-enter-soft);
+    transition: background var(--d-fast) var(--e-enter-soft);
 }
 
 body.aria-hub-open .aria-tb-search {
-    background: rgba(255, 255, 255, 0.075);
+    background: rgba(255, 255, 255, 0.085);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
     border: none;
 }
 
@@ -252,8 +249,8 @@ body.aria-hub-open .aria-tb-search {
 .aria-tb-search:focus-within,
 .aria-tb-search.is-open {
     background: linear-gradient(180deg, rgba(255, 255, 255, 0.18) 0%, rgba(255, 255, 255, 0.11) 100%);
-    backdrop-filter: blur(28px) saturate(190%);
-    -webkit-backdrop-filter: blur(28px) saturate(190%);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
     border: none;
     outline: none;
     box-shadow:
@@ -382,8 +379,8 @@ body.aria-dialog-open .aria-tb-search {
     box-sizing: border-box;
     border-radius: 18px;
     background: linear-gradient(180deg, rgba(255, 255, 255, 0.16) 0%, rgba(28, 34, 48, 0.42) 100%);
-    backdrop-filter: saturate(210%) blur(52px);
-    -webkit-backdrop-filter: saturate(210%) blur(52px);
+    backdrop-filter: saturate(185%) blur(24px);
+    -webkit-backdrop-filter: saturate(185%) blur(24px);
     border: 1px solid rgba(255, 255, 255, 0.22);
     box-shadow: 0 24px 60px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.28);
     z-index: 100025;
@@ -616,8 +613,8 @@ html#ariaRoot.is-zen body.aria-ws-slim-tb .top-action-buttons > #ariaStageMoreBt
     padding: 8px;
     border-radius: 16px;
     background: linear-gradient(180deg, rgba(255, 255, 255, 0.16) 0%, rgba(28, 34, 48, 0.48) 100%);
-    backdrop-filter: saturate(210%) blur(48px);
-    -webkit-backdrop-filter: saturate(210%) blur(48px);
+    backdrop-filter: saturate(185%) blur(24px);
+    -webkit-backdrop-filter: saturate(185%) blur(24px);
     border: 1px solid rgba(255, 255, 255, 0.22);
     box-shadow: 0 20px 52px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.26);
     z-index: 100020;
@@ -841,8 +838,8 @@ body.aria-ws-ready .top-action-buttons #ariaStageMoreBtn.has-active-fx {
     gap: 6px;
     border-radius: var(--aria-radius-xl, 20px);
     background: var(--aria-glass-bg, rgba(16, 20, 30, 0.72));
-    backdrop-filter: saturate(var(--aria-glass-saturate, 180%)) blur(var(--aria-glass-blur, 28px));
-    -webkit-backdrop-filter: saturate(var(--aria-glass-saturate, 180%)) blur(var(--aria-glass-blur, 28px));
+    backdrop-filter: saturate(var(--aria-glass-saturate, 180%)) blur(var(--aria-glass-blur, 16px));
+    -webkit-backdrop-filter: saturate(var(--aria-glass-saturate, 180%)) blur(var(--aria-glass-blur, 16px));
     border: 1px solid var(--aria-glass-border, rgba(255, 255, 255, 0.16));
     box-shadow: var(--aria-glass-shadow, 0 18px 48px rgba(0, 0, 0, 0.44));
     transform-origin: top right;
@@ -973,8 +970,8 @@ body.light-theme .aria-stage-menu-badge {
     padding: 10px;
     border-radius: var(--aria-radius-xl, 20px);
     background: var(--aria-glass-bg, rgba(16, 20, 30, 0.72));
-    backdrop-filter: saturate(var(--aria-glass-saturate, 180%)) blur(var(--aria-glass-blur, 28px));
-    -webkit-backdrop-filter: saturate(var(--aria-glass-saturate, 180%)) blur(var(--aria-glass-blur, 28px));
+    backdrop-filter: saturate(var(--aria-glass-saturate, 180%)) blur(var(--aria-glass-blur, 16px));
+    -webkit-backdrop-filter: saturate(var(--aria-glass-saturate, 180%)) blur(var(--aria-glass-blur, 16px));
     border: 1px solid var(--aria-glass-border, rgba(255, 255, 255, 0.16));
     box-shadow: var(--aria-glass-shadow, 0 18px 48px rgba(0, 0, 0, 0.44));
     z-index: 100025;
@@ -1068,23 +1065,36 @@ body.aria-ws-ready:not(.aria-hub-open) .player-container:not(.preview-player) {
     padding-left: max(68px, 5vw);
 }
 
-/* 浏览页打开时舞台隐藏（底层已 60px 预烘焙的 .blur-background 仍透过半透明底幕呈现柔和氛围），
-   彻底避免 #ariaWsBackdrop 对整屏 1.14MP 每滚动帧重跑 backdrop-filter 以及后台 50+ 行歌词 blur 参与合成。 */
+/* 浏览页打开时舞台彻底休眠（非变形期挂 content-visibility: hidden 跳过隐藏舞台 240+ 节点布局/重绘与盒阴影过渡） */
 body.aria-hub-open .player-container:not(.preview-player) {
-    transform: scale(0.974);
+    transform: none;
     opacity: 0;
     visibility: hidden;
     pointer-events: none;
-    transition: transform var(--d-layer) var(--e-enter), opacity var(--d-fast) var(--e-exit), visibility 0s linear var(--d-fast);
+    transition: opacity var(--d-fast) var(--e-exit), visibility 0s linear var(--d-fast);
+}
+
+html#ariaRoot body.aria-hub-open:not(.aria-bar-morphing):not(.aria-bar-morph-snap) .player-container:not(.preview-player) {
+    content-visibility: hidden;
 }
 
 body.aria-hub-open .top-action-buttons,
 body.aria-hub-open #lyricOffsetControl,
-body.aria-hub-open #bottomControlBar,
 body.aria-hub-open #playlistManagerToggle {
     opacity: 0;
     visibility: hidden;
     pointer-events: none;
+}
+
+body.aria-hub-open #bottomControlBar {
+    opacity: 0;
+    visibility: hidden;
+    transform: translate3d(0, 18px, 0) scale(0.975);
+    pointer-events: none;
+    transition:
+        opacity var(--d-fast) var(--e-exit),
+        transform var(--d-base) var(--e-exit),
+        visibility 0s linear var(--d-base);
 }
 
 /* 浏览页打开时彻底冻结后台 150% 背景摇摆、飞入线框动画与隐藏舞台内的毛玻璃通道 */
@@ -1190,8 +1200,8 @@ body.aria-hub-open #ariaWsBackdrop.aria-ws-backdrop {
     width: 160px;
     pointer-events: none;
     background: linear-gradient(180deg, rgba(16, 20, 30, 0.44) 0%, rgba(12, 15, 24, 0.56) 100%);
-    backdrop-filter: saturate(190%) blur(28px);
-    -webkit-backdrop-filter: saturate(190%) blur(28px);
+    backdrop-filter: saturate(175%) blur(18px);
+    -webkit-backdrop-filter: saturate(175%) blur(18px);
     box-shadow:
         inset -1px 0 0 rgba(255, 255, 255, 0.14),
         14px 0 38px rgba(0, 0, 0, 0.34);
@@ -1216,9 +1226,7 @@ html#ariaRoot.aria-bright-backdrop .aria-ws-rail-wing {
 /* 舞台下鼠标静置后保留收缩侧栏的完整毛玻璃底膜，仅柔化图标与文字透明度 */
 body.aria-ws-ready:not(.aria-hub-open) .aria-ws-rail-scroll,
 body.aria-ws-ready:not(.aria-hub-open) .aria-ws-rail-foot {
-    transition:
-        opacity var(--d-base) var(--e-enter-soft),
-        clip-path var(--d-slow) var(--e-enter-soft);
+    transition: opacity var(--d-base) var(--e-enter-soft);
 }
 
 body.aria-ws-ready:not(.aria-hub-open).aria-rail-idle #ariaWsRail:not(.aria-rail-peek) .aria-ws-rail-scroll,
@@ -1256,9 +1264,7 @@ body.aria-ws-ready:not(.aria-hub-open) #ariaWsRail.aria-ws-rail.aria-rail-peek .
 body.aria-ws-ready:not(.aria-hub-open) #ariaWsRail.aria-ws-rail.aria-rail-peek .aria-ws-rail-scroll,
 body.aria-ws-ready:not(.aria-hub-open) #ariaWsRail.aria-ws-rail.aria-rail-peek .aria-ws-rail-foot {
     clip-path: inset(0 0 0 0);
-    transition:
-        opacity var(--d-base) var(--e-enter-soft),
-        clip-path var(--d-layer) var(--e-enter);
+    transition: opacity var(--d-base) var(--e-enter-soft);
 }
 
 /* 收起过渡期（290ms）保宽 216px 让抽屉、阴影与裁切边界丝滑滑回 56px 后再归位；wing-clip 自带 pointer-events: none */
@@ -1282,10 +1288,10 @@ body.aria-ws-ready:not(.aria-hub-open) #ariaWsRail.aria-ws-rail.is-rail-closing 
         opacity 60ms var(--e-exit) 220ms;
 }
 
-/* 浏览页展开为 216px 完整一体毛玻璃导轨，与 #ariaWsBackdrop + #ariaWsChromeGlass 严丝合缝且可反向丝滑收起 */
+/* 浏览页展开为 216px 完整一体毛玻璃导轨，底部始终锚定 bottom:0 杜绝切页时侧栏高度跳变 */
 body.aria-hub-open #ariaWsRail.aria-ws-rail {
     width: 216px;
-    bottom: 76px;
+    bottom: 0;
     z-index: 1065;
     padding: 12px 8px;
     overflow: hidden;
@@ -1313,9 +1319,7 @@ body.aria-hub-open #ariaWsRail.aria-ws-rail .aria-ws-rail-wing {
 body.aria-hub-open #ariaWsRail.aria-ws-rail .aria-ws-rail-scroll,
 body.aria-hub-open #ariaWsRail.aria-ws-rail .aria-ws-rail-foot {
     clip-path: inset(0 0 0 0);
-    transition:
-        opacity var(--d-base) var(--e-enter-soft),
-        clip-path var(--d-layer) var(--e-enter);
+    transition: opacity var(--d-base) var(--e-enter-soft);
 }
 
 /* 专注模式 / 设置覆盖时隐去侧栏：保持父级 opacity:1 避免 Backdrop Root，仅淡化内容与 ::before */
@@ -1349,6 +1353,7 @@ body.aria-ws-nav-suppressed #ariaWsRail.aria-ws-rail .aria-ws-rail-foot {
     display: flex;
     flex-direction: column;
     gap: 10px;
+    padding-bottom: 14px;
     scrollbar-width: none;
 }
 
@@ -1369,8 +1374,6 @@ body.aria-ws-nav-suppressed #ariaWsRail.aria-ws-rail .aria-ws-rail-foot {
     clip-path: inset(0 calc(100% - 40px) 0 0 round 10px);
     transition:
         transform var(--d-slow) var(--e-enter),
-        height var(--d-slow) var(--e-enter),
-        clip-path var(--d-slow) var(--e-enter-soft),
         opacity var(--d-fast) var(--e-enter-soft);
 }
 
@@ -1379,8 +1382,6 @@ body.aria-hub-open .aria-ws-rail-indicator,
     clip-path: inset(0 0 0 0 round 10px);
     transition:
         transform var(--d-slow) var(--e-enter),
-        height var(--d-slow) var(--e-enter),
-        clip-path var(--d-layer) var(--e-enter),
         opacity var(--d-fast) var(--e-enter-soft);
 }
 
@@ -1414,6 +1415,17 @@ body.aria-hub-open .aria-ws-rail-indicator,
 
 .aria-ws-rail-scroll > .aria-ws-rail-item {
     z-index: 1;
+}
+
+/* 左侧栏隐藏滚动条（保留滚轮滚动，0px 占位，避免窄栏下图标与选中环被挤压偏移） */
+html#ariaRoot #ariaWsRail .aria-ws-rail-scroll {
+    scrollbar-width: none !important;
+    -ms-overflow-style: none;
+}
+html#ariaRoot #ariaWsRail .aria-ws-rail-scroll::-webkit-scrollbar {
+    width: 0 !important;
+    height: 0 !important;
+    display: none !important;
 }
 
 /* 分组标题固定 22px 占位：折叠态以居中发丝线过渡，展开态淡入文字，下方图标 0px 垂直跳动 */
@@ -1593,6 +1605,8 @@ body.aria-hub-open .aria-ws-rail-lbl,
 body.aria-ws-playing .aria-ws-eq span:nth-child(1) { animation: ariaWsEq 0.72s ease-in-out infinite; }
 body.aria-ws-playing .aria-ws-eq span:nth-child(2) { animation: ariaWsEq 0.56s ease-in-out 0.16s infinite; }
 body.aria-ws-playing .aria-ws-eq span:nth-child(3) { animation: ariaWsEq 0.84s ease-in-out 0.28s infinite; }
+/* 侧栏在播放舞台收起时完全不可见，暂停隐藏均衡器动画避免全模式空跑 3×300Hz Animation 失效 */
+body:not(.aria-hub-open) #ariaWsRail:not(.aria-rail-peek):not(:hover) .aria-ws-eq span { animation-play-state: paused; }
 
 @keyframes ariaWsEq {
     0%, 100% { transform: scaleY(0.32); }
@@ -1602,12 +1616,19 @@ body.aria-ws-playing .aria-ws-eq span:nth-child(3) { animation: ariaWsEq 0.84s e
 .aria-ws-rail-foot {
     position: relative;
     z-index: 1;
-    margin-top: auto;
-    padding-top: 8px;
+    margin-top: 8px;
+    margin-bottom: 0;
+    padding-top: 12px;
     border-top: 1px solid rgba(255, 255, 255, 0.08);
     display: flex;
     flex-direction: column;
     flex-shrink: 0;
+    /* 严禁过渡 margin-bottom（每帧触发整栏 Flex Layout 重排，300Hz 下造成 980 次 Layout） */
+    transition: opacity var(--d-base) var(--e-enter-soft);
+}
+
+body.aria-hub-open #ariaWsRail .aria-ws-rail-foot {
+    margin-bottom: 76px;
 }
 
 body:not(.aria-hub-open) #ariaWsRail:not(.aria-rail-peek) .aria-ws-rail-foot {
@@ -1695,6 +1716,9 @@ body.aria-hub-open.aria-hub-subpage #ariaWsSubbar.aria-ws-subbar {
 }
 
 /* ==================== 6. 右侧无框通栏内容舞台（首帧即停靠，零弹窗闪跳） ==================== */
+html#ariaRoot body.aria-ws-ready #ariaHomeOverlay,
+html#ariaRoot body.aria-ws-ready #ariaStudioOverlay,
+html#ariaRoot body.aria-ws-ready #ariaLibraryOverlay,
 html#ariaRoot body.aria-ws-ready #rankingsOverlay,
 html#ariaRoot body.aria-ws-ready #hotPlaylistsOverlay,
 html#ariaRoot body.aria-ws-ready #modMarketplaceOverlay,
@@ -1725,6 +1749,9 @@ html#ariaRoot body.aria-ws-ready #settingsOverlay {
     contain: layout style;
 }
 
+html#ariaRoot body.aria-ws-ready #ariaHomeOverlay::before,
+html#ariaRoot body.aria-ws-ready #ariaStudioOverlay::before,
+html#ariaRoot body.aria-ws-ready #ariaLibraryOverlay::before,
 html#ariaRoot body.aria-ws-ready #rankingsOverlay::before,
 html#ariaRoot body.aria-ws-ready #hotPlaylistsOverlay::before,
 html#ariaRoot body.aria-ws-ready #modMarketplaceOverlay::before,
@@ -1741,6 +1768,9 @@ html#ariaRoot body.aria-ws-ready #settingsOverlay::before {
     display: none !important;
 }
 
+html#ariaRoot body.aria-ws-ready #ariaHomeOverlay:not(.visible),
+html#ariaRoot body.aria-ws-ready #ariaStudioOverlay:not(.visible),
+html#ariaRoot body.aria-ws-ready #ariaLibraryOverlay:not(.visible),
 html#ariaRoot body.aria-ws-ready #rankingsOverlay:not(.visible),
 html#ariaRoot body.aria-ws-ready #hotPlaylistsOverlay:not(.visible),
 html#ariaRoot body.aria-ws-ready #modMarketplaceOverlay:not(.visible),
@@ -1755,29 +1785,45 @@ html#ariaRoot body.aria-ws-ready #audioRecognizeOverlay:not(.visible),
 html#ariaRoot body.aria-ws-ready #lyricSearchOverlay:not(.visible),
 html#ariaRoot body.aria-ws-ready #settingsOverlay:not(.visible) {
     z-index: 1038;
+    --ws-out-x: 0px;
     --ws-out-y: -8px;
 }
 
-html#ariaRoot body.aria-ws-ready #rankingsOverlay[data-ws-out-dir="up"]:not(.visible),
-html#ariaRoot body.aria-ws-ready #hotPlaylistsOverlay[data-ws-out-dir="up"]:not(.visible),
-html#ariaRoot body.aria-ws-ready #modMarketplaceOverlay[data-ws-out-dir="up"]:not(.visible),
-html#ariaRoot body.aria-ws-ready #roamingOverlay[data-ws-out-dir="up"]:not(.visible),
-html#ariaRoot body.aria-ws-ready #playlistsOverlay[data-ws-out-dir="up"]:not(.visible),
-html#ariaRoot body.aria-ws-ready #favoritesOverlay[data-ws-out-dir="up"]:not(.visible),
-html#ariaRoot body.aria-ws-ready #recentOverlay[data-ws-out-dir="up"]:not(.visible),
-html#ariaRoot body.aria-ws-ready #statsOverlay[data-ws-out-dir="up"]:not(.visible),
-html#ariaRoot body.aria-ws-ready #searchOverlay[data-ws-out-dir="up"]:not(.visible),
-html#ariaRoot body.aria-ws-ready #audioRecognizeOverlay[data-ws-out-dir="up"]:not(.visible),
-html#ariaRoot body.aria-ws-ready #lyricSearchOverlay[data-ws-out-dir="up"]:not(.visible),
-html#ariaRoot body.aria-ws-ready #settingsOverlay[data-ws-out-dir="up"]:not(.visible) {
+html#ariaRoot body.aria-ws-ready [data-ws-out-dir="up"]:not(.visible) {
+    --ws-out-x: 0px;
     --ws-out-y: 8px;
 }
+html#ariaRoot body.aria-ws-ready [data-ws-out-dir="fwd"]:not(.visible) {
+    --ws-out-x: -14px;
+    --ws-out-y: 0px;
+}
+html#ariaRoot body.aria-ws-ready [data-ws-out-dir="back"]:not(.visible) {
+    --ws-out-x: 14px;
+    --ws-out-y: 0px;
+}
+/* 大页面/侧栏跨布局切换：旧页 0ms 即时退场，避免双层叠影与双份 GPU 合成开销 */
+html#ariaRoot body.aria-ws-ready [data-ws-out-dir="instant"]:not(.visible) {
+    visibility: hidden !important;
+    transition: none !important;
+}
+html#ariaRoot body.aria-ws-ready [data-ws-out-dir="instant"]:not(.visible) > .search-modal,
+html#ariaRoot body.aria-ws-ready [data-ws-out-dir="instant"]:not(.visible) > .artist-modal,
+html#ariaRoot body.aria-ws-ready [data-ws-out-dir="instant"]:not(.visible) > .audio-recognize-modal,
+html#ariaRoot body.aria-ws-ready [data-ws-out-dir="instant"]:not(.visible) > .settings-panel {
+    opacity: 0 !important;
+    transform: none !important;
+    transition: none !important;
+    animation: none !important;
+}
 
-html#ariaRoot body.aria-ws-ready.aria-hub-subpage #artistOverlay {
+html#ariaRoot body.aria-ws-ready #artistOverlay {
     top: calc(var(--titlebar-height, 48px) + 58px);
 }
 
-/* 剥离旧居中圆角弹窗外壳，保留顺滑方向性页面转场与交叉淡出 */
+/* 剥离旧居中圆角弹窗外壳，并禁止 motion.css 的 ariaLayerIn 抢跑（消除两段动画打架顿挫） */
+html#ariaRoot body.aria-ws-ready #ariaHomeOverlay > .search-modal,
+html#ariaRoot body.aria-ws-ready #ariaStudioOverlay > .search-modal,
+html#ariaRoot body.aria-ws-ready #ariaLibraryOverlay > .search-modal,
 html#ariaRoot body.aria-ws-ready #rankingsOverlay > .search-modal,
 html#ariaRoot body.aria-ws-ready #hotPlaylistsOverlay > .search-modal,
 html#ariaRoot body.aria-ws-ready #modMarketplaceOverlay > .search-modal,
@@ -1803,8 +1849,13 @@ html#ariaRoot body.aria-ws-ready #settingsOverlay > .settings-panel.fullscreen-m
     box-shadow: none !important;
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
+    transition: none;
+    animation: none;
 }
 
+html#ariaRoot body.aria-ws-ready #ariaHomeOverlay:not(.visible) > .search-modal,
+html#ariaRoot body.aria-ws-ready #ariaStudioOverlay:not(.visible) > .search-modal,
+html#ariaRoot body.aria-ws-ready #ariaLibraryOverlay:not(.visible) > .search-modal,
 html#ariaRoot body.aria-ws-ready #rankingsOverlay:not(.visible) > .search-modal,
 html#ariaRoot body.aria-ws-ready #hotPlaylistsOverlay:not(.visible) > .search-modal,
 html#ariaRoot body.aria-ws-ready #modMarketplaceOverlay:not(.visible) > .search-modal,
@@ -1819,54 +1870,136 @@ html#ariaRoot body.aria-ws-ready #audioRecognizeOverlay:not(.visible) > .audio-r
 html#ariaRoot body.aria-ws-ready #lyricSearchOverlay:not(.visible) > .search-modal,
 html#ariaRoot body.aria-ws-ready #settingsOverlay:not(.visible) > .settings-panel {
     opacity: 0;
-    transform: translate3d(0, var(--ws-out-y, -8px), 0) scale(0.996);
+    transform: translate3d(var(--ws-out-x, 0px), var(--ws-out-y, -6px), 0);
     transition: opacity var(--d-fast) var(--e-exit), transform var(--d-fast) var(--e-exit);
     animation: none;
 }
 
-html#ariaRoot body.aria-ws-ready .aria-ws-page-enter {
-    animation: ariaWsPageInDown var(--d-base) var(--e-enter);
+/* 锁定主滚动容器的滚动条占位槽，彻底消除短页↔长页切换时的左右像素漂移 */
+html#ariaRoot body.aria-ws-ready :is(
+    #rankingsOverlay .rank-list,
+    #hotPlaylistsOverlay .hp-body,
+    #modMarketplaceOverlay .mm-body,
+    #ariaLibraryOverlay .a4-hub-scroll,
+    #ariaHomeOverlay .a4-hub-scroll,
+    #searchOverlay #searchResults,
+    #favoritesOverlay .favorites-list,
+    #playlistsOverlay .playlists-list,
+    #recentOverlay .rank-list,
+    #artistOverlay .artist-list,
+    #statsOverlay .stats-body,
+    #lyricSearchOverlay .ls-results,
+    #roamingOverlay .roam-body,
+    #settingsOverlay .settings-body
+) {
+    scrollbar-gutter: stable;
 }
 
-html#ariaRoot body.aria-ws-ready .aria-ws-page-enter[data-ws-in-dir="up"] {
-    animation: ariaWsPageInUp var(--d-base) var(--e-enter);
+/* 4 槽温热 LRU 之外的隐藏 Hub 浮层彻底挂 content-visibility: hidden：
+   跳过冷页数千 DOM 节点的样式重算/布局/光栅化并停止隐藏页常驻动画（如 a4PulseDot） */
+html#ariaRoot body.aria-ws-ready :is(
+    #ariaHomeOverlay,
+    #ariaStudioOverlay,
+    #ariaLibraryOverlay,
+    #rankingsOverlay,
+    #hotPlaylistsOverlay,
+    #modMarketplaceOverlay,
+    #roamingOverlay,
+    #playlistsOverlay,
+    #favoritesOverlay,
+    #recentOverlay,
+    #statsOverlay,
+    #searchOverlay,
+    #artistOverlay,
+    #audioRecognizeOverlay,
+    #lyricSearchOverlay
+):not(.visible):not([data-ws-warm="1"]) {
+    content-visibility: hidden;
 }
 
-html#ariaRoot body.aria-ws-ready .aria-ws-page-enter[data-ws-in-dir="fwd"] {
-    animation: ariaWsPageInFwd var(--d-base) var(--e-enter);
+/* 侧栏大页面切入：纯 GPU 合成器原地舒缓淡显（300Hz 满帧，零整屏 filter:blur RenderPass 分配与每帧 300 万像素卷积） */
+html#ariaRoot body.aria-ws-ready .aria-ws-page-enter,
+html#ariaRoot body.aria-ws-ready #ariaHomeOverlay.visible > .search-modal.aria-ws-page-enter,
+html#ariaRoot body.aria-ws-ready #ariaStudioOverlay.visible > .search-modal.aria-ws-page-enter,
+html#ariaRoot body.aria-ws-ready #ariaLibraryOverlay.visible > .search-modal.aria-ws-page-enter,
+html#ariaRoot body.aria-ws-ready #rankingsOverlay.visible > .search-modal.aria-ws-page-enter,
+html#ariaRoot body.aria-ws-ready #hotPlaylistsOverlay.visible > .search-modal.aria-ws-page-enter,
+html#ariaRoot body.aria-ws-ready #modMarketplaceOverlay.visible > .search-modal.aria-ws-page-enter,
+html#ariaRoot body.aria-ws-ready #roamingOverlay.visible > .search-modal.aria-ws-page-enter,
+html#ariaRoot body.aria-ws-ready #playlistsOverlay.visible > .search-modal.aria-ws-page-enter,
+html#ariaRoot body.aria-ws-ready #favoritesOverlay.visible > .search-modal.aria-ws-page-enter,
+html#ariaRoot body.aria-ws-ready #recentOverlay.visible > .search-modal.aria-ws-page-enter,
+html#ariaRoot body.aria-ws-ready #statsOverlay.visible > .search-modal.aria-ws-page-enter,
+html#ariaRoot body.aria-ws-ready #searchOverlay.visible > .search-modal.aria-ws-page-enter,
+html#ariaRoot body.aria-ws-ready #artistOverlay.visible > .artist-modal.aria-ws-page-enter,
+html#ariaRoot body.aria-ws-ready #audioRecognizeOverlay.visible > .audio-recognize-modal.aria-ws-page-enter,
+html#ariaRoot body.aria-ws-ready #lyricSearchOverlay.visible > .search-modal.aria-ws-page-enter,
+html#ariaRoot body.aria-ws-ready #settingsOverlay.visible > .settings-panel.aria-ws-page-enter {
+    animation: ariaWsPageInDown 300ms var(--e-enter-soft) both;
 }
 
-html#ariaRoot body.aria-ws-ready .aria-ws-page-enter[data-ws-in-dir="back"] {
-    animation: ariaWsPageInBack var(--d-base) var(--e-enter);
+html#ariaRoot body.aria-ws-ready .aria-ws-page-enter[data-ws-in-dir="up"],
+html#ariaRoot body.aria-ws-ready .visible > .aria-ws-page-enter[data-ws-in-dir="up"] {
+    animation-name: ariaWsPageInUp;
+}
+
+html#ariaRoot body.aria-ws-ready .aria-ws-page-enter[data-ws-in-dir="quick"],
+html#ariaRoot body.aria-ws-ready .visible > .aria-ws-page-enter[data-ws-in-dir="quick"] {
+    animation: ariaWsPageInQuick 180ms ease-out both;
+}
+
+html#ariaRoot body.aria-ws-ready .aria-ws-page-enter[data-ws-in-dir="fwd"],
+html#ariaRoot body.aria-ws-ready .visible > .aria-ws-page-enter[data-ws-in-dir="fwd"] {
+    animation: ariaWsPageInFwd var(--d-base) var(--e-enter) both;
+}
+
+html#ariaRoot body.aria-ws-ready .aria-ws-page-enter[data-ws-in-dir="back"],
+html#ariaRoot body.aria-ws-ready .visible > .aria-ws-page-enter[data-ws-in-dir="back"] {
+    animation: ariaWsPageInBack var(--d-base) var(--e-enter) both;
 }
 
 html#ariaRoot body.aria-ws-ready .aria-ws-pane-enter {
-    animation: ariaWsPaneIn var(--d-base) var(--e-enter-soft);
+    animation: ariaWsPaneIn var(--d-base) var(--e-enter-soft) both;
 }
 
+/* 大页面原地纯合成器舒缓显影（0ms 离屏卷积开销，守住 2K 300 FPS 满帧并保持无位移无缩放观感） */
 @keyframes ariaWsPageInDown {
-    from { opacity: 0; transform: translate3d(0, 8px, 0); }
-    to   { opacity: 1; transform: translate3d(0, 0, 0); }
+    from { opacity: 0.04; }
+    to   { opacity: 1; }
 }
 
 @keyframes ariaWsPageInUp {
-    from { opacity: 0; transform: translate3d(0, -8px, 0); }
-    to   { opacity: 1; transform: translate3d(0, 0, 0); }
+    from { opacity: 0.04; }
+    to   { opacity: 1; }
 }
 
+@keyframes ariaWsPageInQuick {
+    from { opacity: 0.35; }
+    to   { opacity: 1; }
+}
+
+/* 子页深钻（歌手页等）保留克制的水平方向感 */
 @keyframes ariaWsPageInFwd {
-    from { opacity: 0; transform: translate3d(12px, 0, 0); }
-    to   { opacity: 1; transform: translate3d(0, 0, 0); }
+    from { opacity: 0.25; transform: translate3d(12px, 0, 0); }
+    to   { opacity: 1;    transform: none; }
 }
 
 @keyframes ariaWsPageInBack {
-    from { opacity: 0; transform: translate3d(-12px, 0, 0); }
-    to   { opacity: 1; transform: translate3d(0, 0, 0); }
+    from { opacity: 0.25; transform: translate3d(-12px, 0, 0); }
+    to   { opacity: 1;    transform: none; }
 }
 
 @keyframes ariaWsPaneIn {
-    from { opacity: 0; transform: translate3d(0, 7px, 0); }
-    to   { opacity: 1; transform: translate3d(0, 0, 0); }
+    from { opacity: 0.72; transform: translate3d(0, 5px, 0); }
+    to   { opacity: 1; transform: none; }
+}
+
+/* 软件渲染 / 低性能 / 减弱动效：关闭整页 blur，仅作轻透明度淡入 */
+html#ariaRoot.is-software-renderer body.aria-ws-ready .aria-ws-page-enter,
+html#ariaRoot body.perf-low.aria-ws-ready .aria-ws-page-enter,
+html#ariaRoot body.perf-minimal.aria-ws-ready .aria-ws-page-enter,
+html#ariaRoot.aria-reduced-motion body.aria-ws-ready .aria-ws-page-enter {
+    animation: ariaWsPageInQuick 140ms ease-out both !important;
 }
 
 /* 隐藏旧弹窗重复关闭 × 与歌手页重复标题头 */
@@ -1947,6 +2080,7 @@ body.aria-ws-ready #audioRecognizeOverlay .source-toggle {
     max-width: 100%;
     background: rgba(255, 255, 255, 0.065);
     border: 1px solid rgba(255, 255, 255, 0.11);
+    contain: layout style;
     border-radius: var(--aria-radius-full);
     padding: 3px;
 }
@@ -1967,7 +2101,7 @@ body.aria-ws-ready #audioRecognizeOverlay .source-toggle .source-btn {
     border-radius: var(--aria-radius-full);
     padding: 6px 15px;
     font-size: 13px;
-    transition: color var(--d-fast) var(--e-enter-soft);
+    transition: none;
 }
 
 body.aria-ws-ready #artistOverlay .artist-tabs {
@@ -2006,8 +2140,6 @@ body.aria-ws-ready #artistOverlay .artist-tabs .artist-tab {
     transform: translate3d(0, 0, 0);
     transition:
         transform var(--d-slow) var(--e-enter),
-        width var(--d-slow) var(--e-enter),
-        height var(--d-slow) var(--e-enter),
         opacity var(--d-fast) var(--e-enter-soft);
 }
 
@@ -2493,7 +2625,7 @@ body.aria-ws-ready #rankingsOverlay .rank-nav { padding: 12px 28px; }
 body.aria-ws-ready #rankingsOverlay .rank-chips { padding: 10px 28px; }
 body.aria-ws-ready #rankingsOverlay .rank-list { padding: 18px 28px 32px; }
 
-body.aria-ws-ready #rankingsOverlay .rank-board-grid {
+body.aria-ws-ready #rankingsOverlay .rank-board-grid:not(.is-sleeve-grid) {
     grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
     gap: 18px;
 }
@@ -2641,10 +2773,10 @@ body.aria-ws-ready #audioRecognizeOverlay .audio-rec-body {
 }
 
 body.aria-ws-ready #artistOverlay .artist-profile { padding: 24px 32px 14px; gap: 20px; }
-body.aria-ws-ready #artistOverlay .artist-avatar { width: 92px; height: 92px; border: 2px solid rgba(255, 255, 255, 0.18); }
+body.aria-ws-ready #artistOverlay .artist-avatar { width: 92px; height: 92px; border: 2px solid rgba(255, 255, 255, 0.18); box-sizing: border-box; }
 body.aria-ws-ready #artistOverlay .artist-name { font-size: 24px; }
 body.aria-ws-ready #artistOverlay .artist-desc { margin: 0 32px 14px; max-width: 780px; }
-body.aria-ws-ready #artistOverlay .artist-tabs { padding: 0 32px 14px; }
+body.aria-ws-ready #artistOverlay .artist-tabs { align-self: flex-start; width: fit-content; max-width: calc(100% - 64px); margin: 0 32px 14px; padding: 4px; }
 body.aria-ws-ready #artistOverlay .artist-list { padding: 4px 28px 32px; }
 
 /* 二级独立模态全部统一为真全屏覆盖（与一起听 / 海报工坊 / 均衡器保持同一顶层覆盖契约，不再只遮挡歌词区） */
@@ -2752,14 +2884,14 @@ body.aria-hub-open #plmPanel {
 }
 
 /* ==================== 8. 底部三段式均衡 76px 播控 + 进度 + 实时歌词栏（仅浏览页显示） ==================== */
-/* 浏览页下底栏下方仅剩已整屏虚化的 #ariaWsBackdrop（内容区止于 bottom: 76px），无需叠第二层 42px 模糊 */
+/* 通栏贴底无缝衔接侧栏，侧栏本体维持 bottom:0 零高度跳变；切页时支持整体圆角收缩变形 */
 #ariaWsBottomBar.aria-ws-bottombar {
     position: fixed;
     left: 0;
     right: 0;
     bottom: 0;
     height: 76px;
-    z-index: 1070;
+    z-index: 10015;
     background: linear-gradient(180deg, rgba(16, 20, 30, 0.78) 0%, rgba(11, 14, 22, 0.88) 100%);
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
@@ -2769,9 +2901,36 @@ body.aria-hub-open #plmPanel {
     align-items: center;
     opacity: 0;
     visibility: hidden;
-    transform: translateY(14px);
+    transform: translate3d(0, 100%, 0);
     pointer-events: none;
-    transition: opacity var(--d-fast) var(--e-exit), transform var(--d-fast) var(--e-exit), visibility 0s linear var(--d-fast);
+    transition:
+        opacity var(--d-fast) var(--e-exit),
+        transform var(--d-base) var(--e-exit),
+        visibility 0s linear var(--d-base);
+}
+
+body.aria-bar-morphing #ariaWsBottomBar.aria-ws-bottombar,
+body.aria-bar-morphing #bottomControlBar,
+body.aria-bar-morphing.aria-bar-morph-card .player-container.view-cover:not(.preview-player) .player-controls-wrapper {
+    opacity: 0 !important;
+    transition: none !important;
+}
+body.aria-bar-morphing .player-container:not(.preview-player),
+body.aria-bar-morph-snap .player-container:not(.preview-player) {
+    transform: none !important;
+    transition: none !important;
+}
+body.aria-bar-morph-snap #ariaWsBottomBar.aria-ws-bottombar,
+body.aria-bar-morph-snap #bottomControlBar,
+body.aria-bar-morph-snap.aria-bar-morph-card .player-container.view-cover:not(.preview-player) .player-controls-wrapper {
+    transition: none !important;
+}
+@keyframes ariaWsBarExtrasIn {
+    from { opacity: 0; transform: translate3d(0, 6px, 0) scale(0.86); }
+    to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+body.aria-bar-extras-in #bottomControlBar .bottom-controls-row > :not(#bottomPrevBtn):not(#bottomPlayBtn):not(#bottomNextBtn) {
+    animation: ariaWsBarExtrasIn 280ms var(--e-enter) both;
 }
 
 html#ariaRoot.aria-bright-backdrop #ariaWsBottomBar.aria-ws-bottombar {
@@ -2782,9 +2941,12 @@ html#ariaRoot.aria-bright-backdrop #ariaWsBottomBar.aria-ws-bottombar {
 body.aria-hub-open #ariaWsBottomBar.aria-ws-bottombar {
     opacity: 1;
     visibility: visible;
-    transform: translateY(0);
+    transform: translate3d(0, 0, 0);
     pointer-events: auto;
-    transition: opacity var(--d-base) var(--e-enter), transform var(--d-base) var(--e-enter), visibility 0s linear 0s;
+    transition:
+        opacity var(--d-base) var(--e-enter-soft),
+        transform var(--d-layer) var(--e-enter),
+        visibility 0s linear 0s;
 }
 
 .aria-ws-bottom-inner {
@@ -2807,15 +2969,15 @@ body.aria-hub-open #ariaWsBottomBar.aria-ws-bottombar {
 }
 
 .aria-ws-now-cover {
-    width: 46px;
-    height: 46px;
-    border-radius: 7px;
+    width: 48px;
+    height: 48px;
+    border-radius: 12px;
     object-fit: cover;
     background: rgba(255, 255, 255, 0.08);
     border: 1px solid rgba(255, 255, 255, 0.08);
     flex-shrink: 0;
-    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3);
-    transition: transform var(--d-fast) var(--e-enter-soft);
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.26);
+    transition: transform var(--d-fast) var(--e-enter-soft), border-radius var(--d-base) var(--e-enter-soft);
 }
 
 .aria-ws-now-left:hover .aria-ws-now-cover { transform: scale(1.04); }
@@ -2887,12 +3049,73 @@ body.aria-hub-open #ariaWsBottomBar.aria-ws-bottombar {
     flex: none;
 }
 
-.aria-ws-now-lyric {
+.aria-ws-now-lyric-slot {
+    position: relative;
+    display: inline-grid;
+    align-items: center;
+    min-width: 0;
+    flex: 1;
+    overflow: hidden;
+    padding: 2px 0;
+}
+
+.aria-ws-now-lyric,
+.aria-ws-now-lyric-exit {
+    grid-area: 1 / 1;
+    min-width: 0;
     font-size: 11.5px;
+    line-height: 1.35;
     color: rgba(255, 255, 255, 0.48);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+}
+
+.aria-ws-now-lyric-exit {
+    pointer-events: none;
+    animation: ariaWsLyricOut 220ms var(--e-exit, cubic-bezier(0.4, 0, 1, 1)) forwards;
+}
+
+.aria-ws-now-lyric.is-entering {
+    animation: ariaWsLyricIn 320ms var(--e-enter-soft, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+
+@keyframes ariaWsLyricOut {
+    from {
+        opacity: 1;
+        transform: translate3d(0, 0, 0);
+    }
+    to {
+        opacity: 0;
+        transform: translate3d(0, -85%, 0);
+    }
+}
+
+@keyframes ariaWsLyricIn {
+    from {
+        opacity: 0;
+        transform: translate3d(0, 75%, 0);
+    }
+    to {
+        opacity: 1;
+        transform: translate3d(0, 0, 0);
+    }
+}
+
+html#ariaRoot.is-software-renderer .aria-ws-now-lyric-exit,
+html#ariaRoot.is-software-renderer .aria-ws-now-lyric.is-entering,
+html#ariaRoot body.perf-low .aria-ws-now-lyric-exit,
+html#ariaRoot body.perf-low .aria-ws-now-lyric.is-entering,
+html#ariaRoot body.perf-minimal .aria-ws-now-lyric-exit,
+html#ariaRoot body.perf-minimal .aria-ws-now-lyric.is-entering {
+    animation: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .aria-ws-now-lyric-exit,
+    .aria-ws-now-lyric.is-entering {
+        animation: none !important;
+    }
 }
 
 .aria-ws-center-deck {
@@ -2971,7 +3194,6 @@ body.aria-hub-open #ariaWsBottomBar.aria-ws-bottombar {
     background: linear-gradient(90deg, rgba(var(--aria-accent-rgb), 0.74) 0%, var(--aria-accent) 100%);
     box-shadow: 0 0 10px rgba(var(--aria-accent-rgb), 0.25);
     pointer-events: none;
-    transition: filter var(--d-instant) var(--e-enter-soft);
 }
 
 .aria-ws-prog-track:hover .aria-ws-prog-fill,
@@ -3261,7 +3483,11 @@ body.aria-hub-open #ariaWsBottomBar.aria-ws-bottombar {
     body.aria-hub-open .aria-ws-rail-group { flex-direction: row; gap: 4px; }
     body.aria-hub-open .aria-ws-rail-item { width: auto; height: 30px; padding: 0 10px; font-size: 12.5px; }
     body.aria-hub-open .aria-ws-rail-item.active::before { display: none; }
-    html#ariaRoot body.aria-ws-ready #rankingsOverlay,
+    #ariaWsBottomBar.aria-ws-bottombar { left: 0; }
+    html#ariaRoot body.aria-ws-ready #ariaHomeOverlay,
+html#ariaRoot body.aria-ws-ready #ariaStudioOverlay,
+html#ariaRoot body.aria-ws-ready #ariaLibraryOverlay,
+html#ariaRoot body.aria-ws-ready #rankingsOverlay,
     html#ariaRoot body.aria-ws-ready #hotPlaylistsOverlay,
     html#ariaRoot body.aria-ws-ready #modMarketplaceOverlay,
     html#ariaRoot body.aria-ws-ready #roamingOverlay,

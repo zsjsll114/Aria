@@ -73,7 +73,7 @@ const drawEqualizerBloom = ({ target, radius, seed, primary, secondary }) => {
 };
 
 // 71: five eighth notes stepping along an arc, joined by one open beam.
-const drawNoteArc = ({ target, radius, seed, primary, secondary }) => {
+const drawNoteArc = ({ target, radius, seed: _seed, primary, secondary }) => {
     const headR = radius * 0.045;
     const points = [];
     for (let i = 0; i < 5; i += 1) {
@@ -128,7 +128,7 @@ const drawTuningFork = ({ target, radius, seed, primary, secondary }) => {
 };
 
 // 73: piano keys riding a shallow ribbon curve — alternating long/short bars.
-const drawPianoRibbon = ({ target, radius, width, height, seed, primary, secondary }) => {
+const drawPianoRibbon = ({ target, radius, width, height, seed: _seed, primary, secondary }) => {
     const bleed = resolveSonnetShotMgBleed(width, height, radius);
     // Ribbon guide curve, open at both ends.
     target.moveTo(-bleed.x, radius * 0.18)

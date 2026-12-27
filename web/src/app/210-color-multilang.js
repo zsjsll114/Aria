@@ -442,10 +442,10 @@ function applyGlassStrength(strength) {
                 document.head.appendChild(style);
             }
             const s = Math.max(0, Number(strength) || 0);
-            const overlayBlur = Math.min(24, Math.round(s * 0.55));
-            const scrimBlur = Math.min(18, Math.max(s > 0 ? 10 : 0, Math.round(s * 0.35)));
-            const modalBlur = Math.min(28, s);
-            const popBlur = Math.min(24, Math.max(s > 0 ? 14 : 0, Math.round(s * 0.6)));
+            const overlayBlur = Math.min(18, Math.round(s * 0.5));
+            const scrimBlur = Math.min(14, Math.max(s > 0 ? 8 : 0, Math.round(s * 0.32)));
+            const modalBlur = Math.min(20, s);
+            const popBlur = Math.min(16, Math.max(s > 0 ? 10 : 0, Math.round(s * 0.5)));
             /* ★ 2026-11-21：所有浮层遮罩的模糊统一挂在 ::before 兄弟伪元素上，
                绝不直接给 .search-overlay / .settings-overlay / .view-mode-overlay /
                .lyric-source-overlay / .color-picker-overlay / .ai-models-overlay /
@@ -454,13 +454,13 @@ function applyGlassStrength(strength) {
             /* ★ 2026-11-26：当 L2/L2+ 外观模组接管外壳（data-aria-mod-chrome）时，
                交还 backdrop-filter 控制权给模组（如 Material 3 零模糊 / iOS 26 SVG 折射色散）；
                切回 Aria 原生外观时该属性移除，此规则立即恢复。 */
-            /* ★ 2026-11-27 性能优化：整屏 #ariaWsBackdrop 封顶 24px（3.4× 减少高斯核开销），
+            /* ★ 2026-11-27 性能优化：整屏与浮层模糊统一封顶 14~20px（高刷 D3D11/ANGLE 下显著压低串行 render-pass 开销），
                并移除对 #ariaWsBottomBar / #ariaWsRail::before 的冗余双重模糊强制覆盖。 */
             const gRoot = 'html#ariaRoot:not(.is-software-renderer):not([data-aria-mod-chrome]) body:not(.perf-low):not(.perf-minimal)';
             style.textContent = `
                 ${gRoot} #appTitlebar::before {
-                    backdrop-filter: saturate(190%) blur(${Math.min(26, Math.max(s > 0 ? 16 : 0, Math.round(s * 0.65)))}px) !important;
-                    -webkit-backdrop-filter: saturate(190%) blur(${Math.min(26, Math.max(s > 0 ? 16 : 0, Math.round(s * 0.65)))}px) !important;
+                    backdrop-filter: saturate(175%) blur(${Math.min(18, Math.max(s > 0 ? 12 : 0, Math.round(s * 0.5)))}px) !important;
+                    -webkit-backdrop-filter: saturate(175%) blur(${Math.min(18, Math.max(s > 0 ? 12 : 0, Math.round(s * 0.5)))}px) !important;
                 }
                 ${gRoot} .settings-overlay::before {
                     backdrop-filter: saturate(180%) blur(${overlayBlur}px) !important;
@@ -494,7 +494,6 @@ function applyGlassStrength(strength) {
                 }
                 ${gRoot} .setting-dropdown-menu,
                 ${gRoot} .roam-banner,
-                ${gRoot} .roam-channel-card,
                 ${gRoot} .roam-taste-panel,
                 ${gRoot} .ws-header::before,
                 ${gRoot} .ws-mode-popover {
@@ -731,4 +730,50 @@ function applyModeFontFamily(modeFontKey) {
     }
 }
 
-export { applyFontFamily, applyModeFontFamily, applyGlassStrength, hexToHsv, hsvToRgb, openColorPicker, resolveFontFamily, rgbToHex, writeFontFamilyStyle };
+function applyFontWeight(weight) {
+    if (typeof document === 'undefined' || !document.documentElement) return;
+    const raw = Number(weight);
+    const root = document.documentElement;
+    let style = document.getElementById('font-weight-style');
+    if (!Number.isFinite(raw) || raw <= 0) {
+        root.style.removeProperty('--aria-lyric-font-weight');
+        root.style.removeProperty('--aria-lyric-sub-font-weight');
+        if (style && style.textContent) style.textContent = '';
+        return;
+    }
+    const w = Math.max(100, Math.min(900, Math.round(raw / 50) * 50));
+    const subW = Math.max(100, Math.min(900, w - 100));
+    root.style.setProperty('--aria-lyric-font-weight', String(w));
+    root.style.setProperty('--aria-lyric-sub-font-weight', String(subW));
+    const css = `
+        .player-container .lrc-original,
+        .player-container .lrc-original .words-container,
+        .player-container .lrc-original .words-container *,
+        .player-container .lrc-original .word-latin,
+        .player-container .lrc-original .word-highlight,
+        .player-container .lrc-original .word-highlight-latin,
+        .player-container .pv-poster-line,
+        .player-container .pv-word-block,
+        .player-container .pv-char,
+        .player-container .dim-line,
+        .player-container .dim-char,
+        .player-container .dim-word,
+        .player-container .diorama-lyric-main,
+        .player-container .sp-line-main {
+            font-weight: ${w} !important;
+        }
+        .player-container .lrc-translation,
+        .player-container .lrc-romaji,
+        .player-container .diorama-lyric-sub {
+            font-weight: ${subW} !important;
+        }
+    `;
+    if (!style) {
+        style = document.createElement('style');
+        style.id = 'font-weight-style';
+        (document.head || root).appendChild(style);
+    }
+    if (style.textContent !== css) style.textContent = css;
+}
+
+export { applyFontFamily, applyFontWeight, applyModeFontFamily, applyGlassStrength, hexToHsv, hsvToRgb, openColorPicker, resolveFontFamily, rgbToHex, writeFontFamilyStyle };

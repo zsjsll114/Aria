@@ -370,21 +370,33 @@
 /* 折叠大组（与视觉工坊 .ws-tier 一致） */
 details.settings-fold {
     interpolate-size: allow-keywords;
+    padding: 0;
 }
 
 details.settings-fold > summary.settings-fold-summary {
     display: flex;
     align-items: center;
     gap: 10px;
+    min-height: 52px;
+    padding: 12px 18px;
+    margin: 0;
+    line-height: 1.3;
+    border-radius: 16px;
+    box-sizing: border-box;
     cursor: pointer;
     user-select: none;
     list-style: none;
     outline: none;
-    margin-bottom: 0;
+    transition: background-color var(--d-fast, 140ms) ease;
+}
+
+details.settings-fold > summary.settings-fold-summary:hover {
+    background-color: rgba(255, 255, 255, 0.04);
 }
 
 details.settings-fold[open] > summary.settings-fold-summary {
-    margin-bottom: 12px;
+    margin-bottom: 0;
+    border-radius: 16px 16px 10px 10px;
 }
 
 details.settings-fold > summary.settings-fold-summary::-webkit-details-marker {
@@ -392,21 +404,50 @@ details.settings-fold > summary.settings-fold-summary::-webkit-details-marker {
 }
 
 details.settings-fold > summary.settings-fold-summary::after {
-    content: '▸';
+    content: '';
     margin-left: auto;
-    font-size: 11px;
-    color: rgba(255, 255, 255, 0.45);
-    transition: transform var(--d-base, 200ms) var(--e-enter, ease);
+    margin-right: 4px;
+    width: 8px;
+    height: 8px;
+    flex-shrink: 0;
+    border-right: 2px solid rgba(255, 255, 255, 0.56);
+    border-bottom: 2px solid rgba(255, 255, 255, 0.56);
+    border-radius: 1px;
+    transform: translateY(-2px) rotate(45deg);
+    transition: transform 240ms var(--e-enter-soft), border-color 160ms ease;
+}
+
+details.settings-fold > summary.settings-fold-summary:hover::after {
+    border-color: rgba(255, 255, 255, 0.9);
 }
 
 details.settings-fold[open] > summary.settings-fold-summary::after {
-    transform: rotate(90deg);
+    transform: translateY(2px) rotate(-135deg);
+}
+
+details.settings-fold::details-content {
+    block-size: 0;
+    opacity: 0;
+    overflow: clip;
+    transition:
+        block-size 260ms var(--e-enter-soft),
+        opacity 200ms var(--e-enter-soft),
+        content-visibility 260ms allow-discrete;
+}
+
+details.settings-fold[open]::details-content {
+    block-size: auto;
+    opacity: 1;
+    overflow: visible;
 }
 
 .settings-fold-badge {
+    display: inline-flex;
+    align-items: center;
+    line-height: 1.2;
     font-size: 11px;
     font-weight: 500;
-    padding: 2px 8px;
+    padding: 3px 9px;
     border-radius: 999px;
     background: rgba(255, 255, 255, 0.07);
     color: rgba(255, 255, 255, 0.56);
@@ -419,7 +460,7 @@ details.settings-fold[open] > summary.settings-fold-summary::after {
 }
 
 .settings-fold-body {
-    padding-top: 2px;
+    padding: 2px 14px 12px;
 }
 
 /* 卡片内次级折叠（如按平台音质 / MV 同步 / 自动备份） */
@@ -455,14 +496,36 @@ summary.settings-fold-inline-summary::-webkit-details-marker {
 }
 
 summary.settings-fold-inline-summary::before {
-    content: '▸';
+    content: '';
     display: inline-block;
-    font-size: 10px;
-    transition: transform var(--d-base, 200ms) var(--e-enter, ease);
+    width: 6px;
+    height: 6px;
+    border-right: 1.7px solid currentColor;
+    border-bottom: 1.7px solid currentColor;
+    border-radius: 1px;
+    margin-right: 2px;
+    transform: translateY(-1px) rotate(-45deg);
+    transition: transform 220ms var(--e-enter-soft);
 }
 
 details.settings-fold-inline[open] > summary.settings-fold-inline-summary::before {
-    transform: rotate(90deg);
+    transform: translateY(-1px) rotate(45deg);
+}
+
+details.settings-fold-inline::details-content {
+    block-size: 0;
+    opacity: 0;
+    overflow: clip;
+    transition:
+        block-size 240ms var(--e-enter-soft),
+        opacity 180ms var(--e-enter-soft),
+        content-visibility 240ms allow-discrete;
+}
+
+details.settings-fold-inline[open]::details-content {
+    block-size: auto;
+    opacity: 1;
+    overflow: visible;
 }
 
 summary.settings-fold-inline-summary:hover {

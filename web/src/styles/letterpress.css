@@ -77,16 +77,23 @@
     display: flex;
     flex-direction: column;
     justify-content: center;
-    padding: 4% 5%;
+    padding: 4.5% 6.5%;
     box-sizing: border-box;
     border-radius: 3px;
     overflow: hidden;   /* 巨物/翻译不出纸页边界 */
-    box-shadow: 0 30px 80px rgba(0, 0, 0, 0.55);
+    background-image:
+        radial-gradient(ellipse 92% 76% at 28% 18%, rgba(255, 252, 244, 0.14) 0%, transparent 62%),
+        linear-gradient(166deg, rgba(255, 255, 255, 0.05) 0%, rgba(0, 0, 0, 0.08) 100%);
+    box-shadow:
+        0 26px 68px rgba(0, 0, 0, 0.56),
+        0 4px 14px rgba(0, 0, 0, 0.32),
+        inset 0 1px 0 rgba(255, 255, 255, 0.28),
+        inset 0 -1px 0 rgba(0, 0, 0, 0.16);
     opacity: 0;
-    transform: translateY(2.2%) scale(0.985);
+    transform: translate3d(0, 2.2%, 0) scale(0.985);
+    will-change: transform, opacity;
+    contain: layout style;
     transition: opacity 0.55s ease, transform 0.7s cubic-bezier(0.22, 1, 0.36, 1),
-                left 0.7s cubic-bezier(0.22, 1, 0.36, 1), top 0.7s cubic-bezier(0.22, 1, 0.36, 1),
-                width 0.7s cubic-bezier(0.22, 1, 0.36, 1), height 0.7s cubic-bezier(0.22, 1, 0.36, 1),
                 background-color 0.9s ease;
     pointer-events: none;
     z-index: 1;
@@ -96,62 +103,73 @@
     transform: none;
     z-index: 2;
 }
-/* 纸张纤维压纹 */
+.lp-paper.lp-mea {
+    visibility: hidden !important;
+    transition: none !important;
+    contain: strict;
+    opacity: 0 !important;
+    z-index: -1 !important;
+}
+/* 纸张棉纤维压纹 + 宣纸细颗粒（告别塑料平板感） */
 .lp-paper::before {
     content: '';
     position: absolute;
     inset: 0;
-    background:
+    background-image:
         repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.022) 0 1px, transparent 1px 3px),
-        repeating-linear-gradient(90deg, rgba(0, 0, 0, 0.016) 0 1px, transparent 1px 4px);
+        repeating-linear-gradient(90deg, rgba(0, 0, 0, 0.014) 0 1px, transparent 1px 4px),
+        var(--lp-grain-url, url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='140' height='140'><filter id='p'><feTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='2' stitchTiles='stitch'/></filter><rect width='100%' height='100%' opacity='0.11' filter='url(%23p)'/></svg>"));
+    mix-blend-mode: multiply;
     pointer-events: none;
 }
+.lp-paper[data-ink="light"]::before {
+    mix-blend-mode: soft-light;
+    opacity: 0.75;
+}
 
-/* 三档纸色 × 多款变体（段序轮换）：米白/浅金/暖白 × 灰青/灰绿/灰蓝/灰紫 × 炭黑/黛紫/墨绿
-   ★ 亮纸角落「钤印」：一枚小方章（accent 色），活字印品的落款语言 */
-.lp-paper-bright   { background: #f2ead8; --lp-ink: #26241f; --lp-ink-dim: rgba(38, 36, 31, 0.55); --lp-accent: #c2452d; }
-.lp-paper-bright2  { background: #efe4cc; --lp-ink: #2b2620; --lp-ink-dim: rgba(43, 38, 32, 0.55); --lp-accent: #b8860b; }
-.lp-paper-bright3  { background: #f6efe6; --lp-ink: #33302a; --lp-ink-dim: rgba(51, 48, 42, 0.55); --lp-accent: #b0533a; }
-.lp-paper-neutral  { background: #57646a; --lp-ink: #f2f4f2; --lp-ink-dim: rgba(242, 244, 242, 0.5); --lp-accent: #ffd166; }
-.lp-paper-neutral2 { background: #5a6b5f; --lp-ink: #f2f4f0; --lp-ink-dim: rgba(242, 244, 240, 0.5); --lp-accent: #f0d98c; }
-.lp-paper-neutral3 { background: #4f5f70; --lp-ink: #eef2f6; --lp-ink-dim: rgba(238, 242, 246, 0.5); --lp-accent: #8ecaff; }
-.lp-paper-neutral4 { background: #5f5a6b; --lp-ink: #f2f0f4; --lp-ink-dim: rgba(242, 240, 244, 0.5); --lp-accent: #ffb3c8; }
-.lp-paper-dark     { background: #23252d; --lp-ink: #f2f4f2; --lp-ink-dim: rgba(242, 244, 242, 0.5); --lp-accent: #8ecaff; }
-.lp-paper-dark2    { background: #2a2430; --lp-ink: #f0ecf4; --lp-ink-dim: rgba(240, 236, 244, 0.5); --lp-accent: #c9a0ff; }
-.lp-paper-dark3    { background: #1f2a2b; --lp-ink: #ecf4f2; --lp-ink-dim: rgba(236, 244, 242, 0.5); --lp-accent: #7fd4c0; }
+/* 三档典藏纸色 × 多款变体（升级为高级版画棉纸/矿物灰/深靛黑，淘汰发闷平板灰） */
+.lp-paper-bright   { background-color: #f3ebda; --lp-ink: #221f1a; --lp-ink-dim: rgba(34, 31, 26, 0.56); --lp-accent: #c24129; }
+.lp-paper-bright2  { background-color: #efe3cb; --lp-ink: #28231c; --lp-ink-dim: rgba(40, 35, 28, 0.56); --lp-accent: #b47d10; }
+.lp-paper-bright3  { background-color: #f7f1e7; --lp-ink: #2c2822; --lp-ink-dim: rgba(44, 40, 34, 0.56); --lp-accent: #b34d34; }
+.lp-paper-neutral  { background-color: #3d4a56; --lp-ink: #f4f3ee; --lp-ink-dim: rgba(244, 243, 238, 0.56); --lp-accent: #f2c96c; }
+.lp-paper-neutral2 { background-color: #3f5047; --lp-ink: #f4f4ee; --lp-ink-dim: rgba(244, 244, 238, 0.56); --lp-accent: #ecd386; }
+.lp-paper-neutral3 { background-color: #4b473f; --lp-ink: #f5f0e6; --lp-ink-dim: rgba(245, 240, 230, 0.56); --lp-accent: #e59a5c; }
+.lp-paper-neutral4 { background-color: #494257; --lp-ink: #f3eff7; --lp-ink-dim: rgba(243, 239, 247, 0.56); --lp-accent: #f3aac4; }
+.lp-paper-dark     { background-color: #1c1f28; --lp-ink: #f3f2ed; --lp-ink-dim: rgba(243, 242, 237, 0.54); --lp-accent: #8cc8ff; }
+.lp-paper-dark2    { background-color: #241e2b; --lp-ink: #f1edf5; --lp-ink-dim: rgba(241, 237, 245, 0.54); --lp-accent: #cba6ff; }
+.lp-paper-dark3    { background-color: #192425; --lp-ink: #ecf4f2; --lp-ink-dim: rgba(236, 244, 242, 0.54); --lp-accent: #7ad5c1; }
 
-/* —— 30 款版式（段序确定性轮换）：非对称 / 大留白 / 电影宽幅 / 角落构图 / 斜置 ——
-   斜置用独立 rotate 属性，不与入场 transform 冲突；底部最深 94%，控制栏 z-index 更高 —— */
-.lp-layout-duo { left: 8%; top: 14%; width: 84%; height: 58%; text-align: center; }
-.lp-layout-poster { left: 10%; top: 12%; width: 56%; height: 60%; text-align: left; }
-.lp-layout-note { left: 30%; top: 22%; width: 62%; height: 40%; text-align: right; }
-.lp-layout-banner { left: 6%; top: 30%; width: 88%; height: 32%; text-align: center; }
-.lp-layout-banner-high { left: 8%; top: 10%; width: 84%; height: 30%; text-align: center; }
-.lp-layout-banner-low { left: 8%; top: 44%; width: 84%; height: 30%; text-align: center; }
-.lp-layout-ribbon { left: 14%; top: 40%; width: 72%; height: 26%; text-align: center; }
-.lp-layout-strip { left: 4%; top: 46%; width: 92%; height: 26%; text-align: center; }
-.lp-layout-poster-wide { left: 6%; top: 14%; width: 66%; height: 60%; text-align: left; }
-.lp-layout-poster-right { left: 34%; top: 12%; width: 56%; height: 60%; text-align: right; }
-.lp-layout-canvas { left: 8%; top: 12%; width: 84%; height: 58%; text-align: center; }
-.lp-layout-note-left { left: 8%; top: 22%; width: 62%; height: 40%; text-align: left; }
-.lp-layout-card { left: 22%; top: 30%; width: 56%; height: 44%; text-align: center; }
-.lp-layout-ticket { left: 14%; top: 34%; width: 72%; height: 36%; text-align: center; }
-.lp-layout-pillar-left { left: 8%; top: 14%; width: 40%; height: 58%; text-align: left; }
-.lp-layout-pillar-right { left: 52%; top: 14%; width: 40%; height: 58%; text-align: right; }
-.lp-layout-pillar-center { left: 30%; top: 14%; width: 40%; height: 58%; text-align: center; }
-.lp-layout-cinema-scope { left: 5%; top: 34%; width: 90%; height: 32%; text-align: center; }
-.lp-layout-cinema-upper { left: 5%; top: 16%; width: 90%; height: 32%; text-align: center; }
-.lp-layout-cinema-lower { left: 5%; top: 42%; width: 90%; height: 30%; text-align: center; }
-.lp-layout-tilt-l { left: 10%; top: 20%; width: 76%; height: 52%; text-align: left; rotate: -1.6deg; }
-.lp-layout-tilt-r { left: 14%; top: 22%; width: 76%; height: 52%; text-align: right; rotate: 1.6deg; }
-.lp-layout-tilt-poster { left: 12%; top: 14%; width: 54%; height: 56%; text-align: left; rotate: 1.2deg; }
-.lp-layout-corner-tl { left: 5%; top: 6%; width: 52%; height: 46%; text-align: left; }
-.lp-layout-corner-tr { left: 43%; top: 6%; width: 52%; height: 46%; text-align: right; }
-.lp-layout-corner-bl { left: 5%; top: 40%; width: 52%; height: 34%; text-align: left; }
-.lp-layout-corner-br { left: 43%; top: 40%; width: 52%; height: 34%; text-align: right; }
-.lp-layout-offset-band { left: 16%; top: 36%; width: 68%; height: 28%; text-align: left; }
-.lp-layout-half-l { left: 4%; top: 22%; width: 46%; height: 50%; text-align: left; }
-.lp-layout-half-r { left: 50%; top: 22%; width: 46%; height: 50%; text-align: right; }
+/* —— 30 款安全边距版式（四向均衡退让顶栏/侧栏/右侧偏移胶囊/底栏：left≥7%, right≤89%, top≥12%, bottom≤76%） —— */
+.lp-layout-duo { left: 9%; top: 14%; width: 80%; height: 58%; text-align: center; }
+.lp-layout-poster { left: 10%; top: 13%; width: 58%; height: 58%; text-align: left; }
+.lp-layout-note { left: 26%; top: 20%; width: 62%; height: 42%; text-align: right; }
+.lp-layout-banner { left: 8%; top: 28%; width: 82%; height: 34%; text-align: center; }
+.lp-layout-banner-high { left: 9%; top: 13%; width: 80%; height: 32%; text-align: center; }
+.lp-layout-banner-low { left: 9%; top: 42%; width: 80%; height: 31%; text-align: center; }
+.lp-layout-ribbon { left: 13%; top: 36%; width: 72%; height: 28%; text-align: center; }
+.lp-layout-strip { left: 7%; top: 43%; width: 82%; height: 28%; text-align: center; }
+.lp-layout-poster-wide { left: 8%; top: 14%; width: 66%; height: 58%; text-align: left; }
+.lp-layout-poster-right { left: 30%; top: 13%; width: 58%; height: 58%; text-align: right; }
+.lp-layout-canvas { left: 9%; top: 13%; width: 80%; height: 58%; text-align: center; }
+.lp-layout-note-left { left: 9%; top: 20%; width: 62%; height: 42%; text-align: left; }
+.lp-layout-card { left: 20%; top: 24%; width: 58%; height: 46%; text-align: center; }
+.lp-layout-ticket { left: 13%; top: 30%; width: 72%; height: 38%; text-align: center; }
+.lp-layout-pillar-left { left: 9%; top: 14%; width: 42%; height: 58%; text-align: left; }
+.lp-layout-pillar-right { left: 46%; top: 14%; width: 42%; height: 58%; text-align: right; }
+.lp-layout-pillar-center { left: 27%; top: 14%; width: 44%; height: 58%; text-align: center; }
+.lp-layout-cinema-scope { left: 8%; top: 30%; width: 82%; height: 34%; text-align: center; }
+.lp-layout-cinema-upper { left: 8%; top: 16%; width: 82%; height: 34%; text-align: center; }
+.lp-layout-cinema-lower { left: 8%; top: 40%; width: 82%; height: 32%; text-align: center; }
+.lp-layout-tilt-l { left: 10%; top: 19%; width: 74%; height: 52%; text-align: left; rotate: -1.4deg; }
+.lp-layout-tilt-r { left: 13%; top: 20%; width: 74%; height: 52%; text-align: right; rotate: 1.4deg; }
+.lp-layout-tilt-poster { left: 12%; top: 14%; width: 56%; height: 56%; text-align: left; rotate: 1.1deg; }
+.lp-layout-corner-tl { left: 8%; top: 12%; width: 54%; height: 48%; text-align: left; }
+.lp-layout-corner-tr { left: 34%; top: 12%; width: 54%; height: 48%; text-align: right; }
+.lp-layout-corner-bl { left: 8%; top: 36%; width: 54%; height: 38%; text-align: left; }
+.lp-layout-corner-br { left: 34%; top: 36%; width: 54%; height: 38%; text-align: right; }
+.lp-layout-offset-band { left: 14%; top: 32%; width: 70%; height: 32%; text-align: left; }
+.lp-layout-half-l { left: 8%; top: 20%; width: 43%; height: 50%; text-align: left; }
+.lp-layout-half-r { left: 46%; top: 20%; width: 43%; height: 50%; text-align: right; }
 
 /* —— 墨滚：每页开始时横向扫过一遍 —— */
 .lp-roller {
@@ -174,6 +192,8 @@
 
 /* —— 巨物：本行 hero 词的超大压印字（逐行更换） —— */
 .lp-giant {
+    contain: layout style;
+    will-change: transform, opacity;
     position: absolute;
     font-weight: 900;
     line-height: 1;
@@ -189,12 +209,27 @@
     display: inline-block;
     transition: opacity 0.45s ease, color 0.45s ease, transform 0.45s cubic-bezier(0.2, 0.9, 0.3, 1.3);
 }
-/* ★ 巨物落印：整块大字字模重压进纸（大→正、虚→实），行首一次性触发 */
+/* ★ 巨物落印：纯 GPU 合成器 scale + opacity；虚化初态由静态 blur(::after) 淡出承担，零每帧 filter 重卷积 */
 .lp-giant.lp-giant-press { animation: lp-giant-press-in 0.62s cubic-bezier(0.2, 0.9, 0.25, 1.15); }
+.lp-giant.lp-giant-press::after {
+    content: attr(data-hero);
+    position: absolute;
+    inset: 0;
+    filter: blur(8px);
+    opacity: 0;
+    will-change: opacity;
+    pointer-events: none;
+    animation: lp-giant-press-blur-fade 0.62s cubic-bezier(0.2, 0.9, 0.25, 1.15);
+}
 @keyframes lp-giant-press-in {
-    from { opacity: 0;    transform: scale(1.5);  filter: blur(10px); }
-    60%  { opacity: 0.2;  filter: blur(2px); }
-    to   { opacity: 0.14; transform: scale(1);   filter: blur(0); }
+    from { opacity: 0;    transform: scale(1.5); }
+    60%  { opacity: 0.2; }
+    to   { opacity: 0.14; transform: scale(1); }
+}
+@keyframes lp-giant-press-blur-fade {
+    from { opacity: 0.85; }
+    60%  { opacity: 0.25; }
+    to   { opacity: 0; }
 }
 .lp-giant-ch.lp-giant-sung { opacity: 1; }
 .lp-giant-tl { top: 3%;    left: 4%; }
@@ -205,7 +240,7 @@
 .lp-giant-br { bottom: 3%; right: 5%; }
 
 /* —— 版心：主歌词（逐字压印）+ 翻译 —— */
-.lp-body { position: relative; z-index: 1; }
+.lp-body { position: relative; z-index: 1; contain: layout style; }
 .lp-main {
     font-weight: 900;
     font-size: 1em;
@@ -215,6 +250,7 @@
     white-space: normal;
     word-break: keep-all;
     overflow: visible;
+    contain: layout style;
 }
 /* 未唱的字不显示（无预览、无空框——用户反馈框不好看） */
 .lp-char {
@@ -223,32 +259,37 @@
     white-space: pre;
     color: transparent;
     opacity: 0;
+    contain: layout style;
     transform: translateY(0.22em) scale(1.28);
-    transition: opacity 0.2s ease, transform 0.38s cubic-bezier(0.2, 0.9, 0.3, 1.2),
-                color 0.18s ease, text-shadow 0.5s ease;
+    transition: opacity 0.2s ease, transform 0.38s cubic-bezier(0.2, 0.9, 0.3, 1.2);
 }
-/* ★ 钢印按压：墨影**沿笔画形状**分布——text-shadow 是跟着字形走的，
-   笔画中心墨最实（小 blur 高 alpha），按压瞬间 blur 变大 = 墨向笔画边缘
-   渐渐消散。不是套一个椭圆光斑（用户明确否定）。 */
+/* ★ 钢印按压：墨影**沿笔画形状**分布。静态 text-shadow 烤在 ::after 上，
+   仅动画纯 GPU opacity/transform，零每帧 text-shadow 重光栅与 Layout 抖动。 */
 .lp-char.lp-active {
     opacity: 1;
     color: var(--lp-ink);
+    will-change: transform, opacity;
     transform: translateY(0) scale(1.1);
-    animation: lp-press-ink 0.6s ease-out;
+    text-shadow: 0 1px 0 rgba(0, 0, 0, 0.24), 0 -1px 0 rgba(255, 255, 255, 0.26);
 }
-@keyframes lp-press-ink {
-    from {
-        text-shadow:
-            0 1px 0 rgba(0, 0, 0, 0.45),
-            0 0 3px  color-mix(in srgb, var(--lp-ink) 95%, transparent),
-            0 0 9px  color-mix(in srgb, var(--lp-accent) 85%, transparent);
-    }
-    to {
-        text-shadow:
-            0 1px 0 rgba(0, 0, 0, 0.24),
-            0 0 2px  color-mix(in srgb, var(--lp-ink) 30%, transparent),
-            0 0 20px color-mix(in srgb, var(--lp-accent) 0%, transparent);
-    }
+.lp-char.lp-active::after {
+    content: attr(data-ch);
+    position: absolute;
+    left: 0;
+    top: 0;
+    color: transparent;
+    pointer-events: none;
+    text-shadow:
+        0 1px 0 rgba(0, 0, 0, 0.45),
+        0 0 3px  color-mix(in srgb, var(--lp-ink) 95%, transparent),
+        0 0 9px  color-mix(in srgb, var(--lp-accent) 85%, transparent);
+    opacity: 0;
+    will-change: transform, opacity;
+    animation: lp-press-ink-fade 0.6s ease-out forwards;
+}
+@keyframes lp-press-ink-fade {
+    from { opacity: 1; transform: scale(1); }
+    to   { opacity: 0; transform: scale(1.06); }
 }
 /* 落定后的字：压痕还在（emboss），墨晕已消散，墨量带手压不均的微差 */
 .lp-char.lp-sung {
@@ -412,8 +453,6 @@
 .lp-case {
     position: absolute;
     inset: -2px;
-    display: grid;
-    grid-auto-rows: var(--lp-case-cell, 40px);
     overflow: hidden;
     contain: strict;
     pointer-events: none;
@@ -422,7 +461,13 @@
     -webkit-mask-image: radial-gradient(ellipse 75% 70% at 50% 46%, rgba(0,0,0,0.35), #000 85%);
             mask-image: radial-gradient(ellipse 75% 70% at 50% 46%, rgba(0,0,0,0.35), #000 85%);
 }
+.lp-case-canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
 .lp-sort {
+    position: relative;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -439,11 +484,31 @@
     overflow: hidden;
     white-space: nowrap;
 }
-.lp-sort.lp-picked { animation: lp-sort-pick 1.6s ease-out; }
-@keyframes lp-sort-pick {
-    0%   { color: #ffe2a8; background: #3a2f1f; text-shadow: 0 0 10px rgba(255,190,90,0.9); transform: scaleX(-1) translateY(-14%); }
-    25%  { color: #e8b866; transform: scaleX(-1) translateY(0); }
-    100% { color: #34343a; background: linear-gradient(160deg, #1b1b1f 0%, #141417 100%); text-shadow: 0 1px 1px rgba(0,0,0,0.8); }
+/* 双层合成器高光：静态预绘金色铅字浮层，动画期间仅变 opacity/transform，视觉 100% 一致但消除 5500+ Style/Paint 抖动 */
+.lp-sort::after {
+    content: attr(data-ch);
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #ffe2a8;
+    background: #3a2f1f;
+    text-shadow: 0 0 10px rgba(255,190,90,0.9);
+    opacity: 0;
+    pointer-events: none;
+}
+.lp-sort.lp-picked { animation: lp-sort-pick-lift 1.6s ease-out; }
+.lp-sort.lp-picked::after { animation: lp-sort-pick-glow 1.6s ease-out; }
+@keyframes lp-sort-pick-lift {
+    0%   { transform: scaleX(-1) translateY(-14%); }
+    25%  { transform: scaleX(-1) translateY(0); }
+    100% { transform: scaleX(-1) translateY(0); }
+}
+@keyframes lp-sort-pick-glow {
+    0%   { opacity: 1; }
+    25%  { opacity: 0.72; }
+    100% { opacity: 0; }
 }
 
 /* —— 套准十字：纸页四角的印刷对位标 —— */
@@ -550,9 +615,21 @@
     opacity: 0.85;
 }
 
-/* —— 纸页投影加一层纸边厚度（叠纸感）—— */
+/* —— 纸页投影：物理多层柔和阴影 + 叠纸厚边 —— */
 .lp-paper.is-active {
-    box-shadow: 0 30px 80px rgba(0, 0, 0, 0.55), 6px 6px 0 -1px rgba(255, 255, 255, 0.04), 12px 12px 0 -2px rgba(255, 255, 255, 0.025);
+    box-shadow:
+        0 32px 86px rgba(0, 0, 0, 0.62),
+        0 8px 22px rgba(0, 0, 0, 0.36),
+        inset 0 1px 0 rgba(255, 255, 255, 0.30),
+        inset 0 -1px 0 rgba(0, 0, 0, 0.16),
+        5px 5px 0 -1px rgba(255, 250, 240, 0.06),
+        10px 10px 0 -2px rgba(255, 250, 240, 0.032);
+}
+
+html#ariaRoot body.perf-low .lp-paper::before,
+html#ariaRoot.is-software-renderer .lp-paper::before {
+    mix-blend-mode: normal;
+    opacity: 0.35;
 }
 
 html#ariaRoot body.perf-low .lp-case,

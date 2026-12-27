@@ -22,7 +22,8 @@ import { fileURLToPath } from 'url';
 
 const require = createRequire(import.meta.url);
 const core = require('shazamio-core');
-const ffmpegInstaller = require('@ffmpeg-installer/ffmpeg');
+let ffmpegInstaller = null;
+try { ffmpegInstaller = require('@ffmpeg-installer/ffmpeg'); } catch { /* slim portable may load ffmpeg via cache/addons/ffmpeg */ }
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -30,7 +31,19 @@ const PROJECT_ROOT = path.resolve(__dirname, '..');
 
 const PORT = Number(process.env.SHAZAM_PORT) || 18089;
 const HOST = '127.0.0.1';
-const ffmpegPath = ffmpegInstaller.path;
+
+function resolveFfmpegPath() {
+  const cands = [
+    process.env.ARIA_FFMPEG || '',
+    path.join(PROJECT_ROOT, 'cache', 'addons', 'ffmpeg', 'ffmpeg.exe'),
+    (ffmpegInstaller && ffmpegInstaller.path) || '',
+    path.join(PROJECT_ROOT, 'runtime', 'ffmpeg.exe'),
+  ];
+  for (const c of cands) {
+    if (c && fs.existsSync(c)) return c;
+  }
+  return '';
+}
 
 /* 懒加载网易云 afp.wasm 指纹提取器（复用 _eval/NeteaseCloudMusicApi 自带模块） */
 let _neteaseAfpMod = undefined;
@@ -78,7 +91,9 @@ function uuidv4() {
 
 function spawnFfmpegBuffer(args) {
   return new Promise((resolve, reject) => {
-    const proc = spawn(ffmpegPath, args);
+    const bin = resolveFfmpegPath();
+    if (!bin) return reject(new Error('ffmpeg not installed (download ffmpeg-audio addon in Settings or OOBE)'));
+    const proc = spawn(bin, args);
     const chunks = [];
     proc.stdout.on('data', c => chunks.push(c));
     proc.stderr.on('data', () => {});
@@ -579,7 +594,7 @@ const server = http.createServer((req, res) => {
       neteaseAfp: Boolean(getNeteaseAfp()),
       acrCloud: true,
     };
-    try { up.ffmpeg = fs.existsSync(ffmpegPath); } catch { up.ffmpeg = false; }
+    try { up.ffmpeg = Boolean(resolveFfmpegPath()); } catch { up.ffmpeg = false; }
     return sendJSON(res, 200, { ok: true, service: 'aria-recognize-node', port: PORT, up });
   }
   if (pathname === '/proxy') return handleProxy(url, res, req);

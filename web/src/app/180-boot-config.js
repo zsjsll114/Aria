@@ -3,6 +3,7 @@
  * 来源区间: 原第 8210-8840 行 | 单元数: 21
  * 参照源 web/src/app.js 已删除（拆分完成，勿按旧行号定位）；仅改分片
  * ============================================================ */
+import { rerankByFreshness } from '../utils/recencyWeight.js';
 import { AI_PROVIDERS, EQ_STORAGE_KEY, FAV_STORAGE_KEY, PERF_STORAGE_KEY, PLAYLIST_STORAGE_KEY, SETTINGS_STORAGE_KEY, VOLUME_STORAGE_KEY, VOLUME_TS_STORAGE_KEY } from '../config/constants.js';
 import { DEFAULT_SETTINGS, DEFAULT_SONG } from '../config/defaults.js';
 import { PERFORMANCE_PROFILES, readSavedVolume } from './10-config-state.js';
@@ -55,9 +56,12 @@ function normalizeBootTrackKeys(track) {
     const title = String(track.title || track.name || track.song || '')
         .toLowerCase()
         .replace(/\(.*?\)|（.*?）|\[.*?\]|【.*?】/g, '')
+        .replace(/\b(feat|ft|live|remix|ver|version|dj|explicit|instrumental)\b.*/gi, '')
         .replace(/[\s\-_.,!?;:'"·，。！？、]+/g, '')
         .trim();
-    const artist = String(track.artist || track.singer || '')
+    /* 取主歌手（忽略合作排布与分隔符差异），避免同一首歌在 QQ/网易云/酷狗重复入列 */
+    const rawArtist = String(track.artist || track.singer || '').split(/\s*(?:\/|、|,|&|feat\.?|ft\.?|×|x\s+)\s*/i)[0] || '';
+    const artist = rawArtist
         .toLowerCase()
         .replace(/[\s\-_.,!?;:'"·，。！？、/]+/g, '')
         .trim();
@@ -137,7 +141,7 @@ function pickFreshStartTrackIndex(tracks) {
             freshIndices.push(i);
         }
     }
-    let chosenIdx = 0;
+    let chosenIdx;
     if (freshIndices.length > 0) {
         chosenIdx = freshIndices[Math.floor(Math.random() * freshIndices.length)];
     } else {
@@ -177,12 +181,17 @@ function dedupeStartPlaylist(items) {
     for (const item of items) {
         if (!item) continue;
         const keys = normalizeBootTrackKeys(item);
-        const sig = keys.find(k => k.startsWith('sig:')) || keys[0] || '';
-        if (sig && seen.has(sig)) continue;
-        if (sig) seen.add(sig);
+        if (keys.some((k) => seen.has(k))) continue;
+        for (const k of keys) seen.add(k);
         out.push(item);
     }
     return out;
+}
+
+/** 将三平台合并队列按「近期播放指数降权 + 次数衰减 + 随机打散」重排，杜绝每次启动连播相同歌曲 */
+function shuffleFreshStartPlaylist(items) {
+    if (!Array.isArray(items) || items.length <= 2) return items || [];
+    return rerankByFreshness(items);
 }
 
 function orderedStartQueueSources() {
@@ -206,27 +215,27 @@ async function pickPlatformStartQueue() {
         }
     }
     if (daily.length) {
-        const playlist = dedupeStartPlaylist(daily.map(s => ({
+        const playlist = shuffleFreshStartPlaylist(dedupeStartPlaylist(daily.map(s => ({
             url: null, title: s.name || '', artist: s.singer || '', cover: s.cover || '',
             source: s.source || '', id: s.id, mid: s.mid || '', hash: s.hash || '',
             key: (s.source || '') + '_' + (s.id || '')
-        })));
+        }))));
         saveCachedDailyPlaylist(playlist);
         const trackIndex = pickFreshStartTrackIndex(playlist);
         return { tag: 'daily', playlist, trackIndex };
     }
     /* 自建日推冷启动未就绪时，优先使用最近 36h 本地日推缓存，保持开屏仍为每日推荐 */
-    const cachedDaily = readCachedDailyPlaylist();
+    const cachedDaily = shuffleFreshStartPlaylist(dedupeStartPlaylist(readCachedDailyPlaylist()));
     if (cachedDaily.length) {
         const trackIndex = pickFreshStartTrackIndex(cachedDaily);
         return { tag: 'daily', playlist: cachedDaily, trackIndex };
     }
-    /* 未登录/无日推：热歌榜前 30 合并（同样应用 48h 时间戳去重） */
+    /* 未登录/无日推：热歌榜前 30 合并（同样应用 48h 时间戳去重与打散） */
     if (typeof Aria !== 'undefined' && typeof Aria.__fetchHotBoardQueue === 'function') {
         try {
             const hot = await Aria.__fetchHotBoardQueue(30);
             if (Array.isArray(hot) && hot.length) {
-                const dedupedHot = dedupeStartPlaylist(hot);
+                const dedupedHot = shuffleFreshStartPlaylist(dedupeStartPlaylist(hot));
                 const trackIndex = pickFreshStartTrackIndex(dedupedHot);
                 return { tag: 'hot', playlist: dedupedHot, trackIndex };
             }
@@ -235,7 +244,28 @@ async function pickPlatformStartQueue() {
     return null;
 }
 
-/* 预加载默认歌曲：在用户点击公告前就获取 URL、歌词、封面并加载音频，但不播放 */
+/* 预加载默认歌曲：在用户点击公告前就获取 URL、歌词、封面并加载音频，但不播放；
+   首曲若取链失败则自动顺延最多 4 首新鲜候选，杜绝开屏空载/卡加载 */
+async function tryPreloadFromQueue(list, startIdx, maxTries = 4) {
+    if (!Array.isArray(list) || !list.length) return false;
+    const tries = Math.min(maxTries, list.length);
+    for (let attempt = 0; attempt < tries; attempt++) {
+        const idx = (startIdx + attempt) % list.length;
+        try {
+            currentTrackIndex = idx;
+            await loadPlaylistTrack(idx, true);
+            if (preloadedSongReady === true || (audio && audio.currentSrc && !audio.error)) {
+                return true;
+            }
+        } catch (e) {
+            logWarn('bootConfig', `开屏预加载第 ${attempt + 1} 首失败，自动顺延下一首:`, e);
+        }
+        // 已由用户接管。区别于候选耗尽，调用方也不能回退到收藏或默认曲。
+        if (playlist !== list || currentTrackIndex !== idx) return 'superseded';
+    }
+    return false;
+}
+
 async function preloadDefaultSong() {
             if (IS_WALLPAPER_MIRROR) return;
             if (initSongStarted) return;
@@ -243,22 +273,27 @@ async function preloadDefaultSong() {
             preloadedSongReady = false;  /* 标记为加载中 */
             try {
                 /* ★ 开篇歌单 = 平台内容（日推合并 → 热歌榜前30合并），空才走收藏/歌单/默认曲 */
+                const startupQueue = playlist;
+                const startupIndex = currentTrackIndex;
                 const plat = await pickPlatformStartQueue();
-                if (plat) {
+                if (playlist !== startupQueue || currentTrackIndex !== startupIndex) return;
+                if (plat && plat.playlist.length > 0) {
                     playlist = plat.playlist;
-                    currentTrackIndex = plat.trackIndex;
-                    await loadPlaylistTrack(plat.trackIndex, true);  /* preloadOnly=true */
-                    logInfo('bootConfig', `开篇歌单：${plat.tag === 'daily' ? '三平台日推' : '各平台热歌榜'}（${plat.playlist.length} 首）`);
-                    return;
+                    const ok = await tryPreloadFromQueue(playlist, plat.trackIndex, 4);
+                    if (ok === 'superseded') return;
+                    if (ok) {
+                        logInfo('bootConfig', `开篇歌单：${plat.tag === 'daily' ? '三平台日推' : '各平台热歌榜'}（${plat.playlist.length} 首）`);
+                        return;
+                    }
+                    logWarn('bootConfig', '开篇歌单前 4 首均不可播，回退本地收藏/默认曲');
                 }
                 const initialSel = pickInitialTrackSelection();
                 if (!initialSel.isDefault && initialSel.playlist.length > 0) {
                     playlist = initialSel.playlist;
-                    currentTrackIndex = initialSel.trackIndex;
-                    await loadPlaylistTrack(initialSel.trackIndex, true);  /* preloadOnly=true */
-                    return;
+                    const ok = await tryPreloadFromQueue(playlist, initialSel.trackIndex, 3);
+                    if (ok) return;
                 }
-                /* 无收藏/歌单，加载硬编码默认歌曲 */
+                /* 无收藏/歌单或均失败，加载硬编码默认歌曲 */
                 currentSource = DEFAULT_SONG.source;
                 await loadOnlineSong(DEFAULT_SONG, false, false, true);  /* preloadOnly=true */
             } catch (e) {
@@ -273,13 +308,26 @@ async function initDefaultSong() {
             if (initSongStarted) return;
             initSongStarted = true;
             /* ★ 开篇歌单 = 平台内容（日推合并 → 热歌榜前30合并），空才走收藏/歌单/默认曲 */
+            const startupQueue = playlist;
+            const startupIndex = currentTrackIndex;
             const plat = await pickPlatformStartQueue();
-            if (plat) {
+            if (playlist !== startupQueue || currentTrackIndex !== startupIndex) return;
+            if (plat && plat.playlist.length > 0) {
                 playlist = plat.playlist;
-                currentTrackIndex = plat.trackIndex;
-                await loadPlaylistTrack(plat.trackIndex);
-                logInfo('bootConfig', `开篇歌单：${plat.tag === 'daily' ? '三平台日推' : '各平台热歌榜'}（${plat.playlist.length} 首）`);
-                return;
+                for (let attempt = 0; attempt < Math.min(4, playlist.length); attempt++) {
+                    const idx = (plat.trackIndex + attempt) % playlist.length;
+                    currentTrackIndex = idx;
+                    try {
+                        await loadPlaylistTrack(idx);
+                        if (audio && audio.currentSrc && !audio.error) {
+                            logInfo('bootConfig', `开篇歌单：${plat.tag === 'daily' ? '三平台日推' : '各平台热歌榜'}（${plat.playlist.length} 首）`);
+                            return;
+                        }
+                    } catch (e) {
+                        logWarn('bootConfig', `开屏第 ${attempt + 1} 首加载失败，自动顺延:`, e);
+                    }
+                    if (playlist !== plat.playlist || currentTrackIndex !== idx) return;
+                }
             }
             const initialSel = pickInitialTrackSelection();
             if (!initialSel.isDefault && initialSel.playlist.length > 0) {
@@ -349,13 +397,26 @@ async function bootApp() {
             if (typeof window !== 'undefined' && typeof window.__notifyAriaBootReady === 'function') {
                 try { window.__notifyAriaBootReady(); } catch(e) { logCatch('bootConfig', e); }
             }
-            try { initSettingsPanel(); } catch(e) { logError('bootConfig', 'initSettingsPanel error:', e); }
-            /* 设置 → 关于：作者链接呼出系统浏览器（Tauri opener / 网页回退） */
-            try { initAboutLinks(); } catch(e) { logWarn('bootConfig', 'initAboutLinks 跳过:', e); }
+            /* ★ 开屏零掉帧：把重型设置面板 DOM 装配（13 个页签 + 全部控件）移出启动屏淡出帧，
+               淡出完成（360ms）后空闲构建；若用户极早点击设置按钮则立即同步兜底。 */
+            const ensureSettingsBooted = () => {
+                try { initSettingsPanel(); } catch(e) { logError('bootConfig', 'initSettingsPanel error:', e); }
+                try { initAboutLinks(); } catch(e) { logWarn('bootConfig', 'initAboutLinks 跳过:', e); }
+            };
+            const earlyOpenBtn = typeof document !== 'undefined' ? document.getElementById('openSettingsBtn') : null;
+            if (earlyOpenBtn) {
+                earlyOpenBtn.addEventListener('click', ensureSettingsBooted, { capture: true, once: true });
+            }
+            setTimeout(() => {
+                if (typeof requestIdleCallback === 'function') {
+                    requestIdleCallback(ensureSettingsBooted, { timeout: 900 });
+                } else {
+                    ensureSettingsBooted();
+                }
+            }, 360);
             /* ★ 性能（2026-09-20）：自定义字体同步（IndexedDB 全量 + /api/font/list 逐个
                fetch+FontFace 解析，仓库内置字体约 100MB）挪出启动关键路径——低端机冷启动
-               少几十次大 buffer 解析卡顿；延迟到浏览器空闲时执行，字体下拉打开前必然就绪
-               （下拉展示本就晚于设置面板首次交互，且 family 缺失时 CSS 回退链无缝兜底） */
+               少几十次大 buffer 解析卡顿；延迟到启动屏退场后再执行，避免淡出动画掉帧。 */
             const isFirstBootFontCheck = typeof Aria !== 'undefined' && !!Aria.__isFirstLaunch;
             const hasActiveCustomFont = (() => {
                 try {
@@ -371,7 +432,7 @@ async function bootApp() {
                 return false;
             })();
             const scheduleFontInit = (fn) => (isFirstBootFontCheck || hasActiveCustomFont)
-                ? setTimeout(fn, 0)
+                ? setTimeout(fn, 420)
                 : ((typeof requestIdleCallback === 'function')
                     ? requestIdleCallback(fn, { timeout: 4000 })
                     : setTimeout(fn, 1500));
@@ -763,6 +824,9 @@ let _debugHudLastPaintTs = 0;
 const _debugHudFrameMs = new Float32Array(120);
 let _debugHudIdx = 0;
 let _debugHudCount = 0;
+/** @type {Array<{ valEl: HTMLElement, lastV: string, lastColor: string }> | null} */
+let _debugHudRows = null;
+const _DEBUG_HUD_KEYS = ['ARIA DEBUG', 'Lyrics', 'Frame', 'JS Heap', 'GPU', 'CPU / RAM', 'Display', 'Stage'];
 
 function _ensureDebugHudEl() {
             if (_debugHudEl && _debugHudEl.isConnected) return _debugHudEl;
@@ -779,7 +843,7 @@ function _ensureDebugHudEl() {
                 'max-width:340px',
                 'padding:10px 12px',
                 'border-radius:14px',
-                'background:rgba(10,12,18,0.82)',
+                'background:rgba(16,20,28,0.88)',
                 'border:1px solid rgba(255,255,255,0.16)',
                 'box-shadow:0 10px 30px rgba(0,0,0,0.42)',
                 'color:#e8eef8',
@@ -789,9 +853,24 @@ function _ensureDebugHudEl() {
                 'pointer-events:auto',
                 'user-select:none',
                 'cursor:grab',
-                'backdrop-filter:blur(10px)',
-                '-webkit-backdrop-filter:blur(10px)',
+                'contain:layout style paint',
             ].join(';');
+            /* 预建 8 行固定 DOM 节点：后续每 250ms 仅差量改 textContent，零节点创建/销毁与 GC 尖刺 */
+            const rows = [];
+            for (let i = 0; i < _DEBUG_HUD_KEYS.length; i++) {
+                const div = document.createElement('div');
+                div.style.cssText = 'display:flex;justify-content:space-between;gap:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
+                const sK = document.createElement('span');
+                sK.style.color = 'rgba(200,212,235,0.62)';
+                sK.textContent = _DEBUG_HUD_KEYS[i];
+                const sV = document.createElement('span');
+                sV.style.cssText = `overflow:hidden;text-overflow:ellipsis;text-align:right;${i === 0 ? 'font-weight:700;' : ''}`;
+                div.appendChild(sK);
+                div.appendChild(sV);
+                el.appendChild(div);
+                rows.push({ valEl: sV, lastV: '', lastColor: '' });
+            }
+            _debugHudRows = rows;
             /* 允许拖动浮窗到任意角落 */
             let drag = null;
             el.addEventListener('pointerdown', (ev) => {
@@ -882,29 +961,31 @@ function _paintDebugHud(nowTs) {
                 lrcLineVal = `paused [${bgTier.toUpperCase()}]`;
             }
 
-            _debugHudEl.textContent = '';
-            const lines = [
-                { k: 'ARIA DEBUG', v: `${fps.toFixed(0)} FPS  |  1% Low ${low1Fps.toFixed(0)}`, color: fpsColor, bold: true },
-                { k: 'Lyrics', v: lrcLineVal, color: lrcColor },
-                { k: 'Frame', v: `avg ${avgMs.toFixed(2)}ms · p99 ${p99Ms.toFixed(1)}ms · max ${maxMs.toFixed(1)}ms` },
-                { k: 'JS Heap', v: heapStr },
-                { k: 'GPU', v: `${gpuName} (${gpuTier} · ${glTag})` },
-                { k: 'CPU / RAM', v: `${cores} cores · >=${memGb} GB · Score ${scoreStr}` },
-                { k: 'Display', v: `${vw}×${vh} @${dpr}x · Tier ${profile}` },
-                { k: 'Stage', v: `${modeStr} · Engine ${modAttr}` },
+            const vals = [
+                { v: `${fps.toFixed(0)} FPS  |  1% Low ${low1Fps.toFixed(0)}`, color: fpsColor },
+                { v: lrcLineVal, color: lrcColor },
+                { v: `avg ${avgMs.toFixed(2)}ms · p99 ${p99Ms.toFixed(1)}ms · max ${maxMs.toFixed(1)}ms`, color: '' },
+                { v: heapStr, color: '' },
+                { v: `${gpuName} (${gpuTier} · ${glTag})`, color: '' },
+                { v: `${cores} cores · >=${memGb} GB · Score ${scoreStr}`, color: '' },
+                { v: `${vw}×${vh} @${dpr}x · Tier ${profile}`, color: '' },
+                { v: `${modeStr} · Engine ${modAttr}`, color: '' },
             ];
-            for (const row of lines) {
-                const div = document.createElement('div');
-                div.style.cssText = 'display:flex;justify-content:space-between;gap:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
-                const sK = document.createElement('span');
-                sK.style.color = 'rgba(200,212,235,0.62)';
-                sK.textContent = row.k;
-                const sV = document.createElement('span');
-                sV.style.cssText = `overflow:hidden;text-overflow:ellipsis;text-align:right;${row.color ? `color:${row.color};` : ''}${row.bold ? 'font-weight:700;' : ''}`;
-                sV.textContent = row.v;
-                div.appendChild(sK);
-                div.appendChild(sV);
-                _debugHudEl.appendChild(div);
+            if (_debugHudRows) {
+                for (let i = 0; i < vals.length && i < _debugHudRows.length; i++) {
+                    const slot = _debugHudRows[i];
+                    const item = vals[i];
+                    if (slot.lastV !== item.v) {
+                        slot.lastV = item.v;
+                        const node = slot.valEl.firstChild;
+                        if (node?.nodeType === 3 && !node.nextSibling) node.nodeValue = item.v;
+                        else slot.valEl.textContent = item.v;
+                    }
+                    if (slot.lastColor !== item.color) {
+                        slot.lastColor = item.color;
+                        slot.valEl.style.color = item.color;
+                    }
+                }
             }
             _debugHudLastPaintTs = nowTs;
         }
@@ -951,6 +1032,7 @@ function setPerfDebugHud(enabled) {
                 _debugHudIdx = 0;
                 _debugHudCount = 0;
                 if (_debugHudEl) { _debugHudEl.remove(); _debugHudEl = null; }
+                _debugHudRows = null;
                 return;
             }
             _ensureDebugHudEl();
@@ -968,17 +1050,26 @@ if (typeof window !== 'undefined' && window) {
             Aria.__setPerfDebugHud = setPerfDebugHud;
         }
 
-/* 获取保存的性能配置 */
+/* 获取保存的性能配置（内存缓存，避免 HUD / 热路径每 250ms 同步 JSON.parse localStorage） */
+let _perfSettingsCacheLoaded = false;
+let _perfSettingsCache = null;
+
 function getPerformanceSettings() {
+            if (_perfSettingsCacheLoaded) return _perfSettingsCache;
+            _perfSettingsCacheLoaded = true;
             try {
                 const raw = localStorage.getItem(PERF_STORAGE_KEY);
-                if (raw) return JSON.parse(raw);
+                _perfSettingsCache = raw ? JSON.parse(raw) : null;
+                return _perfSettingsCache;
             } catch (e) { logCatch('bootConfig', e); }
+            _perfSettingsCache = null;
             return null;
         }
 
 /* 保存性能配置（含可选后端落盘：手动确认/切档后立即同步 user_config.json，避免刷新时被旧文件回滚成未配置） */
 function savePerformanceSettings(settings, opts = {}) {
+            _perfSettingsCacheLoaded = true;
+            _perfSettingsCache = settings || null;
             try {
                 localStorage.setItem(PERF_STORAGE_KEY, JSON.stringify(settings));
                 const shouldSync = opts.sync !== undefined ? Boolean(opts.sync) : Boolean(settings && settings.manuallyConfigured);
@@ -1479,6 +1570,7 @@ function loadSettings() {
                             const merged = JSON.parse(JSON.stringify(DEFAULT_SETTINGS.modeSettings || {}));
                             if (saved.modeSettings && typeof saved.modeSettings === 'object') {
                                 Object.keys(saved.modeSettings).forEach(m => {
+                                    if (m === 'exposure') return;
                                     merged[m] = { ...(merged[m] || {}), ...(saved.modeSettings[m] || {}) };
                                     /* ★ 迁移旧像素 fontSize 值到倍率系统 (24px = 1.0x) */
                                     if (merged[m].fontSize !== undefined) {

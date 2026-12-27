@@ -282,6 +282,7 @@ export function detectChorusLineFlags(lines = []) {
  */
 export function compileAstrolabeProgram(lines = [], opts = {}) {
     const cutRate = opts.cutRate || 'phrase';
+    const direction = opts.direction || null;
     const seedStr = String(opts.seed || (lines[0]?.original ?? lines[0]?.text ?? 'aria-astrolabe'));
     const masterSeed = hashAstrolabeSeed(`${seedStr}:${lines.length}:${cutRate}`);
     const { flags: chorusFlags, sections: lineSections } = detectChorusLineFlags(lines);
@@ -329,7 +330,19 @@ export function compileAstrolabeProgram(lines = [], opts = {}) {
         }
 
         const allGraphemes = normalizeLineGraphemes(line, nextSec);
-        const chunks = chunkAstrolabeGraphemes(allGraphemes, cutRate);
+        const lineCue = direction ? direction.getLine(i) : null;
+        const resolvedChorus = (direction && direction.hasChorusSignal && lineCue)
+            ? (lineCue.sectionRole === 'chorus')
+            : Boolean(chorusFlags[i] || (lineCue && lineCue.sectionRole === 'chorus'));
+        /* ★ 乐段节奏反差：主歌/桥段/尾奏在 phrase 模式下保持整句大气版面（除非超长 >=18 字），
+           副歌/蓄力/快嘴密句才解锁短句快切，彻底告别从头到尾无脑乱切模板！ */
+        const nonSpaceLen = allGraphemes.filter(g => g.char.trim().length > 0).length;
+        const effCutRate = (direction && lineCue && cutRate === 'phrase')
+            ? ((resolvedChorus || lineCue.sectionRole === 'prechorus' || lineCue.density === 'dense' || nonSpaceLen >= 18)
+                ? 'phrase'
+                : 'line')
+            : cutRate;
+        const chunks = chunkAstrolabeGraphemes(allGraphemes, effCutRate);
         for (let c = 0; c < chunks.length; c++) {
             const grp = chunks[c];
             const cStart = c === 0 ? startMs : grp[0].start;
@@ -337,9 +350,10 @@ export function compileAstrolabeProgram(lines = [], opts = {}) {
             const cText = grp.map(g => g.char).join('').trim() || text;
             rawSegments.push({
                 isInterlude: false,
-                isChorusLine: Boolean(chorusFlags[i]),
-                sectionIndex: lineSections[i] || 0,
+                isChorusLine: resolvedChorus,
+                sectionIndex: lineCue ? lineCue.sectionId : (lineSections[i] || 0),
                 lineIndex: i,
+                cue: lineCue || null,
                 chunkIndex: c,
                 chunkCount: chunks.length,
                 text: cText,
@@ -401,8 +415,22 @@ export function compileAstrolabeProgram(lines = [], opts = {}) {
         recentKinds.push(shotKind);
         if (recentKinds.length > 22) recentKinds.shift();
 
-        // 3. 挑选 12 宫非对称焦点锚区（严格相邻不重）
-        const zonePool = ASTROLABE_FOCAL_ZONES.filter(z => z.id !== prevZoneId);
+        // 3. 挑选 12 宫非对称焦点锚区（严格相邻不重；融入对仗左右镜像与升降意象引导）
+        const segCue = seg.cue || null;
+        let zonePool = ASTROLABE_FOCAL_ZONES.filter(z => z.id !== prevZoneId);
+        if (segCue) {
+            let semanticZones = null;
+            if ((segCue.phraseRelation === 'parallel' || segCue.phraseRelation === 'echo') && segCue.pairGroupId >= 0) {
+                semanticZones = zonePool.filter(z => segCue.pairSlot === 1 ? z.cx > 0.50 : z.cx < 0.50);
+            } else if (segCue.motionVector === 'rise') {
+                semanticZones = zonePool.filter(z => z.cy <= 0.48);
+            } else if (segCue.motionVector === 'fall') {
+                semanticZones = zonePool.filter(z => z.cy >= 0.48);
+            }
+            if (semanticZones && semanticZones.length > 0) {
+                zonePool = semanticZones;
+            }
+        }
         const region = zonePool[(idx * 5 + Math.floor(astrolabeHash01(masterSeed, idx, 29) * zonePool.length)) % zonePool.length];
         prevZoneId = region.id;
 
@@ -416,8 +444,13 @@ export function compileAstrolabeProgram(lines = [], opts = {}) {
         const decorMotif = motifPool[(idx * 7 + Math.floor(astrolabeHash01(masterSeed, idx, 43) * motifPool.length)) % motifPool.length];
         prevMotif = decorMotif;
 
-        // 6. 连续流向角与入场/转场参数（chorus-imprint 仅在副歌段首或副歌高潮点触发，绝不泛滥）
-        const flowAngleDeg = resolveFlowAngleDeg(masterSeed, idx, prevFlowDeg);
+        // 6. 连续流向角与入场/转场参数（融合意象升降角偏置；chorus-imprint 仅在副歌段首触发）
+        let flowAngleDeg = resolveFlowAngleDeg(masterSeed, idx, prevFlowDeg);
+        if (segCue && segCue.motionVector === 'rise') {
+            flowAngleDeg = flowAngleDeg * 0.55 + (-32) * 0.45;
+        } else if (segCue && segCue.motionVector === 'fall') {
+            flowAngleDeg = flowAngleDeg * 0.55 + 32 * 0.45;
+        }
         prevFlowDeg = flowAngleDeg;
         const flowAngleRad = (flowAngleDeg * Math.PI) / 180;
         const enterStyle = ASTROLABE_ENTER_STYLES[(idx + Math.floor(astrolabeHash01(masterSeed, idx, 53) * 5)) % ASTROLABE_ENTER_STYLES.length];
@@ -425,20 +458,23 @@ export function compileAstrolabeProgram(lines = [], opts = {}) {
             ? 'chorus-imprint'
             : ASTROLABE_TRANSITIONS[(idx + Math.floor(astrolabeHash01(masterSeed, idx, 61) * 4)) % 4];
 
-        // 7. 抽取相邻分镜的实词作为版画底纹大字（Editorial Watermark）
+        // 7. 抽取语义锚词或相邻分镜实词作为版画底纹大字（Editorial Watermark）
         const neighborSeg = rawSegments[idx + 1] || rawSegments[idx - 1] || seg;
-        const wmRaw = String(neighborSeg.text || '').replace(/[^\p{L}\p{N}]/gu, '');
+        const wmRaw = (segCue && segCue.focalWord && segCue.focalWord.length >= 2)
+            ? segCue.focalWord
+            : String(neighborSeg.text || '').replace(/[^\p{L}\p{N}]/gu, '');
         const watermarkText = wmRaw.slice(0, 4) || '◇';
 
         // 8. 疏密呼吸层级（densityTier: 'sparse' | 'balanced' | 'dense'）与网格对字锚定模式（gridLockMode）
-        //    - 杜绝 54 张同密度海报连播：极简留白镜（sparse，1块面+1基准线+无水印）与满版高潮镜（dense）交替呼吸
+        //    - 杜绝 54 张同密度海报连播：桥段/尾奏/静谧句倾向留白镜（sparse），副歌/开阔意象倾向满版镜（dense）
         const prevDensity = idx > 0 ? shots[idx - 1]?.densityTier : '';
         const prev2Density = idx > 1 ? shots[idx - 2]?.densityTier : '';
         const hDensity = astrolabeHash01(masterSeed, idx, 71);
         let densityTier = 'balanced';
-        if (seg.isInterlude || (!isChorus && prevWasChorus) || (!isChorus && prevDensity !== 'sparse' && (idx % 3 === 1 || hDensity < 0.32))) {
+        const isSemanticCalm = Boolean(segCue && (segCue.sectionRole === 'bridge' || segCue.sectionRole === 'outro' || segCue.motionVector === 'still'));
+        if (seg.isInterlude || isSemanticCalm || (!isChorus && prevWasChorus) || (!isChorus && prevDensity !== 'sparse' && (idx % 3 === 1 || hDensity < 0.32))) {
             densityTier = 'sparse';
-        } else if (isChorusEntry || (isChorus && !(prevDensity === 'dense' && prev2Density === 'dense')) || (!isChorus && prevDensity === 'sparse' && hDensity > 0.64)) {
+        } else if (isChorusEntry || (isChorus && !(prevDensity === 'dense' && prev2Density === 'dense')) || (segCue && segCue.motionVector === 'expand' && prevDensity !== 'dense') || (!isChorus && prevDensity === 'sparse' && hDensity > 0.64)) {
             densityTier = 'dense';
         }
         const gridLockModes = ['word-split', 'baseline-lock', 'stem-lock'];

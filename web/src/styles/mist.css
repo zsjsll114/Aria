@@ -1,0 +1,36 @@
+:is(.player-container, .preview-player).view-mist {
+    position: relative;
+    overflow: hidden;
+    padding: 0 !important;
+    background: #102532 !important;
+}
+.player-container.view-mist :is(.player-controls-wrapper, .lyrics-area-wrapper, .flyin-translation-area, .blur-background, .color-overlay),
+.preview-player.view-mist :is(.cover-area, .preview-cover-area, .lyrics-container, .preview-lyrics-container, .scroll-container, .preview-lyrics-scroll, .preview-wireframes) {
+    display: none !important;
+}
+.player-container.view-mist .top-action-buttons {
+    display: flex !important;
+    position: absolute;
+    top: calc(var(--titlebar-top-offset, 0px) + clamp(10px, 2vh, 30px));
+    right: clamp(10px, 2vw, 30px);
+    z-index: 100;
+}
+.player-container.view-mist .bottom-control-bar {
+    display: flex !important;
+    position: absolute;
+    bottom: 20px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 90;
+    margin: 0;
+    pointer-events: auto;
+}
+.visualizer-stage-mist canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+}
+.view-mode-preview-mist {
+    background: #16314e url("../img/modes/mist.svg") center / cover no-repeat;
+}

@@ -55,8 +55,8 @@ html#ariaRoot body.aria-ws-nav-suppressed .roam-hud-layer.is-active .roam-stage-
     border-radius: var(--aria-radius-full);
     background: rgba(15, 19, 28, 0.68);
     border: 1px solid rgba(255, 255, 255, 0.08);
-    backdrop-filter: saturate(185%) blur(28px);
-    -webkit-backdrop-filter: saturate(185%) blur(28px);
+    backdrop-filter: saturate(180%) blur(16px);
+    -webkit-backdrop-filter: saturate(180%) blur(16px);
     box-shadow: 0 12px 32px rgba(0, 0, 0, 0.34);
     color: var(--aria-text-1);
     font-size: 12.5px;
@@ -201,8 +201,8 @@ html#ariaRoot .roam-hud-layer.is-active .roam-stage-pill {
     border-radius: 16px;
     border: 1px solid rgba(255, 255, 255, 0.18);
     background: linear-gradient(180deg, rgba(255, 255, 255, 0.15) 0%, rgba(20, 24, 38, 0.48) 100%);
-    backdrop-filter: saturate(205%) blur(44px);
-    -webkit-backdrop-filter: saturate(205%) blur(44px);
+    backdrop-filter: saturate(185%) blur(20px);
+    -webkit-backdrop-filter: saturate(185%) blur(20px);
     box-shadow: 0 22px 54px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.22);
     opacity: 0;
     visibility: hidden;

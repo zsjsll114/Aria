@@ -81,6 +81,8 @@ export const DEFAULT_SETTINGS = {
         swayDuration: 16,
         blur: 60,
         brightness: 0.35,
+        bgAudioPulse: true,
+        bgAudioPulseStrength: 60,
         /* MV 动态背景（搜索结果里点 MV 卡片 → 铺满整窗循环播放）。
            默认开：点 MV 卡片本身就是一次明确动作，开着才有"点了就有反应"。
            mvDim 是压暗比例(0~0.9)、mvBlur 是模糊像素(0~30)，
@@ -129,6 +131,7 @@ export const DEFAULT_SETTINGS = {
         lyricRadius: 12,
         themeColor: DEFAULT_ACCENT,
         fontFamily: 'default',
+        fontWeight: 0,
         desktopLyrics: { fontSize: 34, fontFamily: 'default', emotionWords: true },
         advancedFonts: {
             enabled: false,
@@ -152,7 +155,11 @@ export const DEFAULT_SETTINGS = {
         spatialIr: 'near',
         /* ★ 输出声道（需求 20）：stereo（默认）/ mono / left / right / swap。
            纯声道矩阵，接在链路最末端（compressor 之后）。stereo 逐样本透明。 */
-        channelMode: 'stereo'
+        channelMode: 'stereo',
+        /* ★ 歌曲音量平衡（响度归一化）：通过 WebAudio DynamicsCompressor 平衡不同歌曲响度。
+           默认开启 + 'normal' 档（与既有压缩参数一致）；关闭时 1:1 旁通不断链，仅作用于 WebAudio 路径。 */
+        loudnessNorm: true,
+        loudnessStrength: 'normal'
     },
     /* ★ 自动备份（需求 23，2026-10-05）：默认关（要用户选文件夹才有意义）。
        lastAt 是上次成功备份的时间戳，用于按间隔触发。目录句柄另存 IndexedDB
@@ -185,6 +192,7 @@ export const DEFAULT_SETTINGS = {
     modeSettings: {
         cover: {
             align: 'left', fontSize: 1.0, blurLevel: 5,
+            lyricLineGap: 12, lyricStaggerMs: 48, lyricSpringSpeed: 9.2, lyricFocusPos: 28,
             highlightColor: '#ffffff', highlightInactiveColor: 'rgba(255,255,255,0.6)', inactiveColor: '#ffffff',
             showTranslation: true, showRomaji: true,
             themeColor: DEFAULT_ACCENT, bgBlur: 60, bgBrightness: 0.35,
@@ -192,6 +200,7 @@ export const DEFAULT_SETTINGS = {
         },
         lyrics: {
             align: 'center', fontSize: 1.0, blurLevel: 5,
+            lyricLineGap: 12, lyricStaggerMs: 48, lyricSpringSpeed: 9.2, lyricFocusPos: 28,
             highlightColor: '#ffffff', highlightInactiveColor: 'rgba(255,255,255,0.6)', inactiveColor: '#ffffff',
             showTranslation: true, showRomaji: true,
             themeColor: DEFAULT_ACCENT, bgBlur: 60, bgBrightness: 0.35,
@@ -401,12 +410,28 @@ export const DEFAULT_SETTINGS = {
             emotionGlow: 10, automatonTheme: 'auto', automatonFlapSpeed: 1.0,
             automatonGears: 1.0, automatonLens: true, automatonTelemetry: true
         },
+        shadowplay: { fontSize: 1, fontFamily: 'default', showTranslation: true, showRomaji: true },
+        linebreak: { fontSize: 1, fontFamily: 'default', showTranslation: true, showRomaji: true },
+        echomap: { fontSize: 1, fontFamily: 'default', showTranslation: true, showRomaji: true,
+            echoMapPaper: 'auto', echoMapTour: true, echoMapLabels: true, echoMapRelief: 1 },
+        mist: { fontSize: 1, highlightColor: '', fontFamily: 'default', showTranslation: true, showRomaji: true, mistScene: 'city', mistRain: 1, mistTravel: true, mistDrops: true },
+        weave: { fontSize: 1, highlightColor: '', fontFamily: 'default', showTranslation: true,
+            showRomaji: true, weaveMaterial: 'silk', weaveWidth: 1, weaveMotion: 1, weaveScene: true },
         hakoniwa: {
             fontSize: 1.0, highlightColor: '', themeColor: DEFAULT_ACCENT,
             fontFamily: 'default', showTranslation: true, showRomaji: true,
             emotionGlow: 10, hakoniwaScene: 'auto', hakoniwaCamera: 'narrative',
             hakoniwaStyle: 'auto', hakoniwaDensity: 'ultra',
             hakoniwaDiegetic: true, hakoniwaLyricPos: 'top-left'
+        },
+        voxelium: {
+            fontSize: 1.0, highlightColor: '', themeColor: DEFAULT_ACCENT,
+            fontFamily: 'default', showTranslation: true, showRomaji: true,
+            emotionGlow: 10, voxeliumScene: 'auto', voxeliumFrame: 'glass',
+            voxeliumWeather: 'auto', voxeliumLighting: 'auto',
+            voxeliumEmotionSwitch: true, voxeliumTransition: 'lift',
+            voxeliumCamera: 'narrative', voxeliumDiegetic: true,
+            voxeliumLyricPos: 'top-left'
         }
     },
     ai: {

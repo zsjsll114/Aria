@@ -1,134 +1,67 @@
+use std::io::{self, Read, Write};
+use std::net::TcpStream;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
-use std::net::{TcpListener, TcpStream};
-use std::io::{Read, Write};
 use std::time::{Duration, Instant};
 use tauri::{Emitter, Manager};
 
-/* 主服务运行端口：默认 8001；若 8001 已被第三方软件占用则自动顺延至 8002..=8099 首个空闲端口 */
-static SERVER_PORT: AtomicU16 = AtomicU16::new(8001);
-
-fn server_port() -> u16 {
-    SERVER_PORT.load(Ordering::SeqCst)
-}
-
-fn is_port_free(port: u16) -> bool {
-    if TcpStream::connect_timeout(
-        &std::net::SocketAddr::from(([127, 0, 0, 1], port)),
-        Duration::from_millis(120),
-    )
-    .is_ok()
-    {
-        return false;
-    }
-    TcpListener::bind(("127.0.0.1", port)).is_ok()
-}
-
-fn http_probe_contains(port: u16, path: &str, needle: &str, timeout: Duration) -> bool {
-    let addr = format!("127.0.0.1:{}", port);
-    if let Ok(mut stream) = TcpStream::connect(&addr) {
-        let _ = stream.set_read_timeout(Some(timeout));
-        let _ = stream.set_write_timeout(Some(timeout));
-        let req = format!(
-            "GET {} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
-            path
-        );
-        if stream.write_all(req.as_bytes()).is_ok() {
-            let mut buf = [0u8; 1024];
-            if let Ok(n) = stream.read(&mut buf) {
-                let text = String::from_utf8_lossy(&buf[..n]);
-                return (text.starts_with("HTTP/1.1 200") || text.starts_with("HTTP/1.0 200"))
-                    && text.contains(needle);
-            }
-        }
-    }
-    false
-}
-
-/// 解析本次启动应使用的主服务端口：优先 8001（空闲或已是 Aria 自身）；若被第三方软件占用则顺延空闲端口。
-fn resolve_server_port() -> u16 {
-    let preferred: u16 = std::env::var("ARIA_PORT")
-        .ok()
-        .and_then(|v| v.trim().parse::<u16>().ok())
-        .filter(|&p| p >= 1024)
-        .unwrap_or(8001);
-    if is_port_free(preferred) || http_probe_contains(preferred, "/api/version", "server_version", Duration::from_millis(500)) {
-        SERVER_PORT.store(preferred, Ordering::SeqCst);
-        return preferred;
-    }
-    for p in (preferred.saturating_add(1))..=preferred.saturating_add(99) {
-        if is_port_free(p) {
-            eprintln!("[sidecar] port {} is busy (non-Aria); switching to free port {}", preferred, p);
-            SERVER_PORT.store(p, Ordering::SeqCst);
-            return p;
-        }
-    }
-    SERVER_PORT.store(preferred, Ordering::SeqCst);
-    preferred
-}
-
-/* 原生音频引擎的 IPC 层（Phase 2b）。
-   ★ 单独一个模块而不是塞进本文件：本文件是「Tauri 壳与 sidecar 生命周期」，
-   音频是另一件事，混在一起会让本来就长的 run() 更难读。 */
 mod native_audio;
 use native_audio::NativeAudioState;
 
-/* 轮询等待本地服务端口就绪（Python 冷启动可能需要数秒，
-   此前 WebView 立即导航会命中"连接拒绝"错误页，表现为
-   启动时只有一层透明边框、且需手动操作后才恢复） */
-fn wait_for_port(host: &str, port: u16, timeout: Duration) -> bool {
-    let addr = format!("{}:{}", host, port);
-    let start = Instant::now();
-    loop {
-        if TcpStream::connect(&addr).is_ok() {
-            return true;
-        }
-        if start.elapsed() >= timeout {
-            return false;
-        }
-        std::thread::sleep(Duration::from_millis(250));
-    }
+mod server_port;
+use server_port::{server_addr, server_port};
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|err| err.into_inner())
 }
 
-/* ★ TCP 可连 ≠ HTTP 可用：Python 监听后仍需数秒初始化（导入依赖、建路由），
-   该阶段请求会挂起或直接失败。发一个极简 GET 验证状态码为 200。 */
-fn http_probe_ok(port: u16, path: &str, timeout: Duration) -> bool {
-    let addr = format!("127.0.0.1:{}", port);
-    if let Ok(mut stream) = TcpStream::connect(&addr) {
-        let _ = stream.set_read_timeout(Some(timeout));
-        let _ = stream.set_write_timeout(Some(timeout));
-        let req = format!(
-            "GET {} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
-            path
-        );
-        if stream.write_all(req.as_bytes()).is_ok() {
-            let mut buf = [0u8; 128];
-            if let Ok(n) = stream.read(&mut buf) {
-                let head = String::from_utf8_lossy(&buf[..n]);
-                return head.starts_with("HTTP/1.1 200")
-                    || head.starts_with("HTTP/1.0 200");
-            }
-        }
-    }
-    false
+fn http_ok(response: &[u8]) -> bool {
+    response.starts_with(b"HTTP/1.1 200 ") || response.starts_with(b"HTTP/1.0 200 ")
 }
 
-fn wait_for_http(port: u16, path: &str, timeout: Duration) -> bool {
-    let start = Instant::now();
-    loop {
-        if http_probe_ok(port, path, Duration::from_millis(1500)) {
-            return true;
+fn version_ready(response: &[u8]) -> bool {
+    let Some(pos) = response.windows(4).position(|w| w == b"\r\n\r\n") else {
+        return false;
+    };
+    let Ok(body) = serde_json::from_slice::<serde_json::Value>(&response[pos + 4..]) else {
+        return false;
+    };
+    http_ok(response)
+        && body["server_version"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty())
+        && body["tauri_supported"] == true
+        && body["port"] == server_port()
+}
+
+// 接受分包的状态行与 JSON，限制整个探测时间和响应大小。
+fn probe(mut stream: TcpStream, path: &str, ready: fn(&[u8]) -> bool) -> io::Result<bool> {
+    let deadline = Instant::now() + Duration::from_millis(1500);
+    stream.set_write_timeout(Some(Duration::from_millis(300)))?;
+    write!(
+        stream,
+        "GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+    )?;
+    let mut buf = [0u8; 8192];
+    let mut used = 0;
+    while used < buf.len() && Instant::now() < deadline {
+        stream.set_read_timeout(Some(deadline.saturating_duration_since(Instant::now())))?;
+        let n = stream.read(&mut buf[used..])?;
+        if n == 0 {
+            break;
         }
-        if start.elapsed() >= timeout {
-            return false;
+        used += n;
+        if ready(&buf[..used]) {
+            return Ok(true);
         }
-        std::thread::sleep(Duration::from_millis(300));
     }
+    Ok(false)
 }
 
 /* ★ 前端就绪信标：index.html 内联脚本在页面加载完成时调用 page_loaded。
-   Rust 端据此确认"页面真的加载成功"，避免把连接错误页当成加载完成。 */
+Rust 端据此确认"页面真的加载成功"，避免把连接错误页当成加载完成。 */
 static PAGE_LOADED: AtomicBool = AtomicBool::new(false);
 
 #[tauri::command]
@@ -136,76 +69,399 @@ fn page_loaded() {
     PAGE_LOADED.store(true, Ordering::SeqCst);
 }
 
-struct SidecarState {
-    children: Mutex<Vec<Child>>,
-    running: AtomicBool,
+// 不继承的 Job 句柄由本次启动独占，最后一个句柄关闭（包括壳进程异常退出）
+// 会终止整棵树，包括 PyInstaller 解包后的进程、按需启动的 Shazam 和 vendor。
+#[cfg(windows)]
+mod windows_job {
+    use std::io;
+    use std::mem::size_of;
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
+    use std::process::Child;
+    use std::ptr::null;
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct ExtendedLimits {
+        // JOBOBJECT_BASIC_LIMIT_INFORMATION
+        process_time: i64,
+        job_time: i64,
+        flags: u32,
+        min_working_set: usize,
+        max_working_set: usize,
+        active_processes: u32,
+        affinity: usize,
+        priority: u32,
+        scheduling: u32,
+        // IO_COUNTERS + 4 个 SIZE_T
+        io_counters: [u64; 6],
+        memory_limits: [usize; 4],
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct ThreadEntry {
+        size: u32,
+        usage: u32,
+        tid: u32,
+        pid: u32,
+        base_priority: i32,
+        delta_priority: i32,
+        flags: u32,
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateJobObjectW(attrs: *const (), name: *const u16) -> RawHandle;
+        fn SetInformationJobObject(
+            job: RawHandle,
+            class: i32,
+            data: *const ExtendedLimits,
+            len: u32,
+        ) -> i32;
+        fn AssignProcessToJobObject(job: RawHandle, process: RawHandle) -> i32;
+        fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> RawHandle;
+        fn Thread32First(snapshot: RawHandle, entry: *mut ThreadEntry) -> i32;
+        fn Thread32Next(snapshot: RawHandle, entry: *mut ThreadEntry) -> i32;
+        fn OpenThread(access: u32, inherit: i32, tid: u32) -> RawHandle;
+        fn GetProcessIdOfThread(thread: RawHandle) -> u32;
+        fn ResumeThread(thread: RawHandle) -> u32;
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> RawHandle;
+        fn IsProcessInJob(process: RawHandle, job: RawHandle, result: *mut i32) -> i32;
+    }
+
+    #[link(name = "iphlpapi")]
+    extern "system" {
+        fn GetExtendedTcpTable(
+            table: *mut u32,
+            len: *mut u32,
+            sort: i32,
+            family: u32,
+            class: u32,
+            reserved: u32,
+        ) -> u32;
+    }
+
+    pub struct Job(OwnedHandle);
+
+    impl Job {
+        pub fn new() -> io::Result<Self> {
+            const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x2000;
+            // Only the installer requests CREATE_BREAKAWAY_FROM_JOB. Ordinary
+            // descendants still die when the sidecar job is closed.
+            const JOB_OBJECT_LIMIT_BREAKAWAY_OK: u32 = 0x0800;
+            let limits = ExtendedLimits {
+                flags: JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK,
+                ..Default::default()
+            };
+            // SAFETY: unnamed, non-inheritable job. Move ownership once and pass
+            // the repr(C) buffer only for the synchronous call (class 9).
+            unsafe {
+                let raw = CreateJobObjectW(null(), null());
+                if raw.is_null() {
+                    return Err(io::Error::last_os_error());
+                }
+                let job = Self(OwnedHandle::from_raw_handle(raw));
+                if SetInformationJobObject(raw, 9, &limits, size_of::<ExtendedLimits>() as u32) == 0
+                {
+                    return Err(io::Error::last_os_error());
+                }
+                Ok(job)
+            }
+        }
+
+        pub fn attach_and_resume(&self, child: &Child) -> io::Result<()> {
+            // Stable std exposes the process handle but not its primary thread.
+            // CREATE_SUSPENDED leaves exactly one initial thread before any
+            // application code can launch descendants. Recheck ownership by handle.
+            const TH32CS_SNAPTHREAD: u32 = 4;
+            const THREAD_RESUME_QUERY: u32 = 0x0002 | 0x0800;
+            let mut entry = ThreadEntry {
+                size: size_of::<ThreadEntry>() as u32,
+                ..Default::default()
+            };
+            // SAFETY: live borrowed handles, checked return sentinels and RAII for both opened handles.
+            unsafe {
+                if AssignProcessToJobObject(self.0.as_raw_handle(), child.as_raw_handle()) == 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                let raw = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+                if raw as isize == -1 {
+                    return Err(io::Error::last_os_error());
+                }
+                let snapshot = OwnedHandle::from_raw_handle(raw);
+                let mut found = Thread32First(snapshot.as_raw_handle(), &mut entry);
+                while found != 0 {
+                    if entry.pid == child.id() {
+                        let raw = OpenThread(THREAD_RESUME_QUERY, 0, entry.tid);
+                        if raw.is_null() {
+                            return Err(io::Error::last_os_error());
+                        }
+                        let thread = OwnedHandle::from_raw_handle(raw);
+                        if GetProcessIdOfThread(thread.as_raw_handle()) == child.id()
+                            && ResumeThread(thread.as_raw_handle()) == 1
+                        {
+                            return Ok(());
+                        }
+                        return Err(io::Error::other("cannot resume sidecar thread"));
+                    }
+                    found = Thread32Next(snapshot.as_raw_handle(), &mut entry);
+                }
+                Err(io::Error::last_os_error())
+            }
+        }
+
+        // Verify the server end of this exact connection, not just a listener
+        // sampled before connect. Frozen server.exe may delegate to a different PID.
+        pub fn owns_connection(&self, server: u16, client: u16) -> bool {
+            const TCP_TABLE_OWNER_PID_CONNECTIONS: u32 = 4;
+            const AF_INET: u32 = 2;
+            let mut len = 0;
+            // SAFETY: Windows writes at most len bytes to the aligned DWORD buffer.
+            // MIB_TCPTABLE_OWNER_PID is a count followed by rows of 6 DWORDs.
+            unsafe {
+                if GetExtendedTcpTable(
+                    std::ptr::null_mut(),
+                    &mut len,
+                    0,
+                    AF_INET,
+                    TCP_TABLE_OWNER_PID_CONNECTIONS,
+                    0,
+                ) != 122
+                {
+                    return false;
+                }
+                // Allow concurrent connections between the sizing and read calls.
+                len = len.saturating_add(4096);
+                let mut table = vec![0u32; (len as usize).div_ceil(4)];
+                if GetExtendedTcpTable(
+                    table.as_mut_ptr(),
+                    &mut len,
+                    0,
+                    AF_INET,
+                    TCP_TABLE_OWNER_PID_CONNECTIONS,
+                    0,
+                ) != 0
+                {
+                    return false;
+                }
+                let loopback = u32::from_ne_bytes([127, 0, 0, 1]);
+                let Some((&count, rows)) = table.split_first() else {
+                    return false;
+                };
+                for row in rows.chunks_exact(6).take(count as usize) {
+                    if row[0] != 5
+                        || row[1] != loopback
+                        || row[3] != loopback
+                        || u16::from_be(row[2] as u16) != server
+                        || u16::from_be(row[4] as u16) != client
+                    {
+                        continue;
+                    }
+                    let raw = OpenProcess(0x0400, 0, row[5]); // PROCESS_QUERY_INFORMATION
+                    if raw.is_null() {
+                        return false;
+                    }
+                    let process = OwnedHandle::from_raw_handle(raw);
+                    let mut member = 0;
+                    return IsProcessInJob(
+                        process.as_raw_handle(),
+                        self.0.as_raw_handle(),
+                        &mut member,
+                    ) != 0
+                        && member != 0;
+                }
+                false
+            }
+        }
+    }
 }
 
-// 从可执行文件路径定位到工程根目录, 规避启动时 CWD 不在工程根导致相对路径失效
-fn project_root() -> Option<std::path::PathBuf> {
-    let exe = std::env::current_exe().ok()?;
-    exe.parent()?
-        .parent()?
-        .parent()?
-        .parent()
-        .map(|p| p.to_path_buf())
+#[derive(Default)]
+struct SidecarState(Mutex<ServerSlot>);
+
+#[derive(Default)]
+enum ServerSlot {
+    #[default]
+    Stopped,
+    Running(Server),
+    Closed,
 }
 
-// ★ 便携版（绿色版）仓库根：EXE 同级目录 == server.exe / runtime / web / _eval 所在目录
-fn app_dir() -> std::path::PathBuf {
+struct Server {
+    child: Child,
+    #[cfg(windows)]
+    job: Option<windows_job::Job>,
+}
+
+impl Server {
+    fn spawn(command: &mut Command) -> io::Result<Self> {
+        #[cfg(windows)]
+        let job = windows_job::Job::new()?;
+        #[cfg(windows)]
+        command.creation_flags(0x0800_0000 | 0x0000_0004); // CREATE_NO_WINDOW | CREATE_SUSPENDED
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            command.process_group(0);
+        }
+        let server = Self {
+            child: command.spawn()?,
+            #[cfg(windows)]
+            job: Some(job),
+        };
+        #[cfg(windows)]
+        if let Some(job) = &server.job {
+            job.attach_and_resume(&server.child)?;
+        }
+        Ok(server)
+    }
+
+    #[cfg(windows)]
+    fn owns(&self, stream: &TcpStream) -> bool {
+        let (Ok(local), Ok(peer)) = (stream.local_addr(), stream.peer_addr()) else {
+            return false;
+        };
+        self.job
+            .as_ref()
+            .is_some_and(|job| job.owns_connection(peer.port(), local.port()))
+    }
+
+    #[cfg(windows)]
+    fn request_shutdown(&self) -> io::Result<()> {
+        let timeout = Duration::from_millis(150);
+        let mut stream = TcpStream::connect_timeout(&server_addr(), timeout)?;
+        if !self.owns(&stream) {
+            return Err(io::Error::other("unowned server connection"));
+        }
+        stream.set_write_timeout(Some(timeout))?;
+        stream.write_all(
+            b"GET /api/shutdown HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+        )
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        #[cfg(windows)]
+        drop(self.job.take());
+        #[cfg(unix)]
+        {
+            extern "C" {
+                fn kill(pid: i32, sig: i32) -> i32;
+            }
+            // Only signal our private group while its unreaped leader still pins the PID.
+            if matches!(self.child.try_wait(), Ok(None)) {
+                unsafe {
+                    kill(-(self.child.id() as i32), 9);
+                }
+            }
+        }
+        // Also covers failure to assign a suspended process to its job.
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl ServerSlot {
+    fn running(&mut self) -> bool {
+        let Self::Running(server) = self else {
+            return false;
+        };
+        match server.child.try_wait() {
+            Ok(None) => true,
+            Ok(Some(status)) => {
+                eprintln!("[sidecar] server exited: {status}");
+                *self = Self::Stopped; // close job even if descendants survived
+                false
+            }
+            Err(e) => {
+                eprintln!("[sidecar] server status failed: {e}");
+                *self = Self::Stopped;
+                false
+            }
+        }
+    }
+
+    fn start(&mut self) -> io::Result<bool> {
+        if matches!(self, Self::Closed) || self.running() {
+            return Ok(matches!(self, Self::Running(_)));
+        }
+        server_port::select_once()?;
+        let mut cmd = server_command(&app_dir(), Path::is_file)?;
+        *self = Self::Running(Server::spawn(&mut cmd)?);
+        Ok(true)
+    }
+
+    fn stop(&mut self, exiting: bool) {
+        if matches!(self, Self::Closed) {
+            return;
+        }
+        #[cfg(windows)]
+        if let Self::Running(server) = self {
+            if matches!(server.child.try_wait(), Ok(None)) && server.request_shutdown().is_ok() {
+                let deadline = Instant::now() + Duration::from_millis(350);
+                while Instant::now() < deadline && matches!(server.child.try_wait(), Ok(None)) {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            }
+        }
+        *self = if exiting { Self::Closed } else { Self::Stopped };
+    }
+}
+
+fn project_root() -> Option<PathBuf> {
+    let dir = app_dir();
+    let root = dir.ancestors().nth(3)?;
+    root.join("server.py").is_file().then(|| root.to_owned())
+}
+
+fn app_dir() -> PathBuf {
     std::env::current_exe()
         .ok()
-        .and_then(|p| p.parent().map(|p| p.to_path_buf()))
+        .and_then(|exe| exe.parent().map(Path::to_owned))
         .unwrap_or_default()
 }
 
-// 直接 spawn 后端(8001) 与识曲 node(18089), 各自独立进程, 避免 cmd && 串行阻塞
-// ★ 绿色版：EXE 同级 server.exe（PyInstaller 产物）+ runtime/node.exe（便携 Node），零依赖 PATH
-//   dev 环境：回退 PATH 里的 python/python3 与 node，保持开发体验
-// ★ 所有子进程必须隐藏控制台（CREATE_NO_WINDOW）：主窗口是透明无边框窗，
-//   若子 spawn 的 console 程序（node.exe）冒出新黑框会破坏整体观感。
-#[cfg(target_os = "windows")]
+fn server_command(app: &Path, is_file: impl Fn(&Path) -> bool) -> io::Result<Command> {
+    if !app.is_absolute() {
+        return Err(io::Error::other("missing executable directory"));
+    }
+    let bundled = [
+        app.join("server.exe"),
+        app.join("runtime").join("server").join("server.exe"),
+    ]
+    .into_iter()
+    .find(|path| is_file(path));
+    let mut cmd = if let Some(bundled) = bundled {
+        let mut cmd = Command::new(bundled);
+        cmd.current_dir(app);
+        cmd
+    } else {
+        let root = app
+            .ancestors()
+            .nth(3)
+            .filter(|root| is_file(&root.join("server.py")))
+            .ok_or_else(|| {
+                io::Error::new(io::ErrorKind::NotFound, "server.exe or server.py missing")
+            })?;
+        let mut cmd = Command::new(if cfg!(windows) { "python" } else { "python3" });
+        cmd.current_dir(root).arg(root.join("server.py"));
+        cmd
+    };
+    cmd.env("ARIA_PORT", server_port().to_string())
+        .env("ARIA_NO_PORT_KILL", "1")
+        .env("ARIA_STRICT_PORT", "1")
+        .env("ARIA_SIDECAR_JOB", "1")
+        .env_remove("ARIA_STARTUP_REPORT");
+    Ok(cmd)
+}
+
+#[cfg(windows)]
 use std::os::windows::process::CommandExt;
 
+#[cfg(windows)]
 fn hide_console(cmd: &mut Command) -> &mut Command {
-    #[cfg(target_os = "windows")]
-    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    cmd
-}
-fn spawn_sidecars() -> (Option<Child>, Option<Child>) {
-    let app = app_dir();
-    let port = resolve_server_port();
-    let port_str = port.to_string();
-
-    /* ★ 2026-11-30 关键修复（绿色版浅目录打不开报错 8001 超时）：
-       便携版必须优先检查同级 server.exe，绝对不能先调 project_root()（要向上跳 4 级目录）；
-       否则用户解压到 D:\AriaPortable\ 或 C:\AriaPortable\ 时 project_root() 返回 None，
-       直接提前 return (None, None)，导致 server.exe 根本没启动、45 秒后误报 8001 端口被占用！ */
-    let bundled_server = app.join("server.exe");
-    let py_cmd = if bundled_server.is_file() {
-        hide_console(Command::new(&bundled_server).current_dir(&app).env("ARIA_PORT", &port_str)).spawn()
-    } else {
-        let root = match project_root() {
-            Some(r) => r,
-            None => {
-                eprintln!("[sidecar] server.exe not found in {:?} and cannot resolve dev project root", app);
-                return (None, None);
-            }
-        };
-        #[cfg(target_os = "windows")]
-        let p = hide_console(Command::new("python").current_dir(&root).env("ARIA_PORT", &port_str).arg("server.py")).spawn();
-        #[cfg(not(target_os = "windows"))]
-        let p = Command::new("python3").current_dir(&root).env("ARIA_PORT", &port_str).arg("server.py").spawn();
-        p
-    };
-
-    match py_cmd {
-        Ok(c) => (Some(c), None),
-        Err(e) => {
-            eprintln!("[sidecar] server spawn failed: {e}");
-            (None, None)
-        }
-    }
+    cmd.creation_flags(0x0800_0000)
 }
 
 #[cfg(target_os = "windows")]
@@ -411,75 +667,179 @@ fn apply_transparent_overlay_frame_fix(window: &tauri::WebviewWindow) {
     }
 }
 
-fn start_sidecar(state: &tauri::State<'_, SidecarState>) -> bool {
-    let mut children = state.children.lock().unwrap();
-    if state.running.load(Ordering::SeqCst) && !children.is_empty() {
-        return true;
-    }
-    let (py, node) = spawn_sidecars();
-    if let Some(c) = py {
-        children.push(c);
-    }
-    if let Some(c) = node {
-        children.push(c);
-    }
-    let ok = !children.is_empty();
-    state.running.store(ok, Ordering::SeqCst);
-    children.len() > 0
+fn start_sidecar(state: &SidecarState) -> bool {
+    lock(&state.0).start().unwrap_or_else(|e| {
+        eprintln!("[sidecar] start failed: {e}");
+        false
+    })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn sidecar_status(state: tauri::State<'_, SidecarState>) -> bool {
-    state.running.load(Ordering::SeqCst)
+    lock(&state.0).running()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn sidecar_start(state: tauri::State<'_, SidecarState>) -> bool {
     start_sidecar(&state)
 }
 
-// ★ 进程树清理：关窗后 server.exe / node 副进程必须回收，否则端口残留
-//   （历史缺陷：只能靠 StopAria.bat 手动清）。Windows 用 taskkill /T 连子进程树
-//   一起杀 —— server 派生的 vendor node(3100/3200/3201) 也在其树内，一并回收。
-fn kill_tree(child: &mut Child) {
-    #[cfg(target_os = "windows")]
-    {
-        let mut cmd = Command::new("taskkill");
-        hide_console(&mut cmd)
-            .args(["/PID", &child.id().to_string(), "/T", "/F"])
-            .status()
-            .ok();
-    }
-    let _ = child.kill();
-    let _ = child.wait();
-}
-
-// ★ 关窗前通知 8001 优雅退出（触发 server.py → selfhost_service.shutdown_all
-//   清理自建 vendor），随后由 kill_tree 强杀进程树兜底。非阻塞，忽略结果。
-fn request_shutdown(port: u16) {
-    std::thread::spawn(move || {
-        if let Ok(mut s) = TcpStream::connect(("127.0.0.1", port)) {
-            let _ = s.set_read_timeout(Some(Duration::from_millis(1200)));
-            let _ = s.set_write_timeout(Some(Duration::from_millis(1200)));
-            let _ = s.write_all(
-                b"GET /api/shutdown HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
-            );
-        }
-    });
-}
-
-#[tauri::command]
+#[tauri::command(async)]
 fn sidecar_stop(state: tauri::State<'_, SidecarState>) -> bool {
-    let mut children = state.children.lock().unwrap();
-    for c in children.iter_mut() {
-        kill_tree(c);
-    }
-    children.clear();
-    state.running.store(false, Ordering::SeqCst);
+    lock(&state.0).stop(false);
     true
 }
 
+fn server_ready(state: &SidecarState) -> bool {
+    let probe_owned = |path, ready| {
+        let Ok(stream) =
+            TcpStream::connect_timeout(&server_addr(), Duration::from_millis(200))
+        else {
+            return false;
+        };
+        #[cfg(windows)]
+        if !matches!(&*lock(&state.0), ServerSlot::Running(server) if server.owns(&stream)) {
+            return false;
+        }
+        probe(stream, path, ready).unwrap_or(false)
+    };
+    if !lock(&state.0).running() {
+        return false;
+    }
+    probe_owned("/api/version", version_ready) && probe_owned("/index.html", http_ok)
+}
+
+fn wait_for_server(state: &SidecarState) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(75);
+    while Instant::now() < deadline {
+        if !lock(&state.0).running() {
+            break;
+        }
+        if server_ready(state) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    false
+}
+
+// Serialize only asynchronous creation / destruction. Never wait for this
+// guard on the UI thread: WebviewWindowBuilder needs its message pump.
+static WINDOW_TOGGLE: tauri::async_runtime::Mutex<()> = tauri::async_runtime::Mutex::const_new(());
+
+fn ensure_open(app: &tauri::AppHandle) -> Result<(), String> {
+    if !app
+        .try_state::<SidecarState>()
+        .is_some_and(|state| lock(&state.0).running())
+    {
+        return Err("local server unavailable".into());
+    }
+    if app
+        .try_state::<OcclusionMonitorState>()
+        .is_some_and(|s| s.running.load(Ordering::SeqCst))
+    {
+        Ok(())
+    } else {
+        Err("application shutting down".into())
+    }
+}
+
+fn validate_position(x: Option<f64>, y: Option<f64>) -> Result<(), String> {
+    if [x, y].into_iter().flatten().all(|v| v.abs() <= 1_000_000.0) {
+        Ok(())
+    } else {
+        Err("invalid window position".into())
+    }
+}
+
+fn validate_size(w: f64, h: f64) -> Result<(), String> {
+    if [w, h].into_iter().all(|v| (1.0..=16_384.0).contains(&v)) {
+        Ok(())
+    } else {
+        Err("invalid window size".into())
+    }
+}
+
+/// 读取主窗口 `tauri.conf.json` 中的 `additionalBrowserArgs`（唯一来源）。
+/// WebView2 严禁在同一 userDataFolder 下用不同的 browser args 创建第二个 Environment，
+/// 否则 `CreateCoreWebView2EnvironmentWithOptions` 会直接失败，引发幽灵句柄与
+/// `failed to receive message from webview` / `already exists` 连锁报错。
+#[cfg(target_os = "windows")]
+fn shared_browser_args(app: &tauri::AppHandle) -> Option<String> {
+    app.config()
+        .app
+        .windows
+        .first()
+        .and_then(|w| w.additional_browser_args.clone())
+        .filter(|s| !s.trim().is_empty())
+}
+
 /* ================= 桌面歌词窗口控制（2026-11-29 改为懒创建 + 关闭即销毁，省 55MB 常驻内存） ================= */
+
+/// 等待 `Message::CreateWindow` 在主线程执行完毕（tao 事件循环代理 FIFO 保证随后派发的 Task 晚于建窗），
+/// 核验真实 HWND 存在后再执行透明悬浮窗去框修复，杜绝异步建窗未完成或静默失败后留下幽灵句柄。
+fn finalize_overlay_window(
+    app: &tauri::AppHandle,
+    win: &tauri::WebviewWindow,
+    label: &str,
+) -> Result<(), String> {
+    let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
+    let w_check = win.clone();
+    let label_owned = label.to_string();
+    app.run_on_main_thread(move || {
+        #[cfg(target_os = "windows")]
+        let res = match w_check.hwnd() {
+            Ok(_) => {
+                apply_transparent_overlay_frame_fix(&w_check);
+                Ok(())
+            }
+            Err(e) => Err(format!("create_verify({}): {}", label_owned, e)),
+        };
+        #[cfg(not(target_os = "windows"))]
+        let res = match w_check.is_visible() {
+            Ok(_) => Ok(()),
+            Err(e) => Err(format!("create_verify({}): {}", label_owned, e)),
+        };
+        let _ = tx.send(res);
+    })
+    .map_err(|e| format!("run_on_main_thread({}): {}", label, e))?;
+
+    match rx.recv_timeout(Duration::from_secs(5)) {
+        Ok(res) => res,
+        Err(e) => Err(format!("create_verify_timeout({}): {}", label, e)),
+    }
+}
+
+/// 探活已有悬浮窗句柄；若已失效（如主线程建窗静默失败留下的幽灵条目，调用 url()/hwnd() 会报
+/// `failed to receive message from webview`），尝试强制销毁并返回 false 交由调用方重建。
+fn probe_existing_overlay(win: &tauri::WebviewWindow, label: &str, check_url: Option<&tauri::Url>) -> bool {
+    if let Some(target) = check_url {
+        match win.url() {
+            Ok(cur) => {
+                if cur.path() != target.path() || cur.origin() != target.origin() {
+                    if let Err(e) = win.navigate(target.clone()) {
+                        eprintln!("[overlay:{}] navigate failed: {}", label, e);
+                    }
+                }
+                true
+            }
+            Err(e) => {
+                eprintln!("[overlay:{}] existing handle unresponsive (url): {}; destroying stale handle", label, e);
+                let _ = win.destroy();
+                false
+            }
+        }
+    } else {
+        match win.is_visible() {
+            Ok(_) => true,
+            Err(e) => {
+                eprintln!("[overlay:{}] existing handle unresponsive (is_visible): {}; destroying stale handle", label, e);
+                let _ = win.destroy();
+                false
+            }
+        }
+    }
+}
 
 #[tauri::command]
 async fn desktop_lyrics_show(
@@ -488,16 +848,26 @@ async fn desktop_lyrics_show(
     x: Option<f64>,
     y: Option<f64>,
 ) -> Result<(), String> {
+    let _toggle = WINDOW_TOGGLE.lock().await;
     if show {
-        let win = if let Some(existing) = app.get_webview_window("desktop_lyrics") {
+        ensure_open(&app)?;
+        validate_position(x, y)?;
+        let url = tauri::Url::parse(&format!("http://localhost:{}/lyrics.html", server_port()))
+            .map_err(|e| format!("url_parse(desktop_lyrics): {}", e))?;
+        let mut reuse_win: Option<tauri::WebviewWindow> = None;
+        if let Some(existing) = app.get_webview_window("desktop_lyrics") {
+            if probe_existing_overlay(&existing, "desktop_lyrics", Some(&url)) {
+                reuse_win = Some(existing);
+            } else {
+                std::thread::sleep(Duration::from_millis(80));
+            }
+        }
+        let win = if let Some(existing) = reuse_win {
             existing
         } else {
             /* ★ 必须用 localhost 而不是 127.0.0.1：见 AGENTS.md Origin 白名单约束
                ★ 必须 async fn：Tauri v2 在 Windows 上若在同步命令（主 UI 线程）里
                  WebviewWindowBuilder::build() 会阻塞 Win32 消息泵导致 WebView2 死锁/无法显示。 */
-            let lyrics_url = format!("http://localhost:{}/lyrics.html", server_port());
-            let url = tauri::Url::parse(&lyrics_url)
-                .map_err(|e| e.to_string())?;
             let mut builder = tauri::WebviewWindowBuilder::new(
                 &app,
                 "desktop_lyrics",
@@ -513,6 +883,10 @@ async fn desktop_lyrics_show(
             .shadow(false)
             .focused(false)
             .visible(true);
+            #[cfg(target_os = "windows")]
+            if let Some(args) = shared_browser_args(&app) {
+                builder = builder.additional_browser_args(&args);
+            }
             if let (Some(px), Some(py)) = (x, y) {
                 if px > -8000.0 && py > -8000.0 {
                     builder = builder.position(px, py);
@@ -525,31 +899,31 @@ async fn desktop_lyrics_show(
                 let dy = (mh - 140.0).max(40.0);
                 builder = builder.position(dx, dy);
             }
-            let w = builder.build().map_err(|e| e.to_string())?;
-            #[cfg(target_os = "windows")]
-            apply_transparent_overlay_frame_fix(&w);
+            let w = builder
+                .build()
+                .map_err(|e| format!("build(desktop_lyrics): {}", e))?;
+            finalize_overlay_window(&app, &w, "desktop_lyrics")?;
             w
         };
         if let (Some(px), Some(py)) = (x, y) {
             if px > -8000.0 && py > -8000.0 {
                 use tauri::LogicalPosition;
-                let _ = win.set_position(LogicalPosition::new(px, py));
+                win.set_position(LogicalPosition::new(px, py))
+                    .map_err(|e| format!("set_position(desktop_lyrics): {}", e))?;
             }
         }
-        if let Ok(cur) = win.url() {
-            if cur.path() != "/lyrics.html" {
-                let lyrics_url = format!("http://localhost:{}/lyrics.html", server_port());
-                if let Ok(u) = tauri::Url::parse(&lyrics_url) {
-                    let _ = win.navigate(u);
-                }
-            }
-        }
-        let _ = win.unminimize();
-        let _ = win.show();
-        let _ = win.set_always_on_top(true);
+        win.unminimize()
+            .map_err(|e| format!("unminimize(desktop_lyrics): {}", e))?;
+        win.show()
+            .map_err(|e| format!("show(desktop_lyrics): {}", e))?;
+        win.set_always_on_top(true)
+            .map_err(|e| format!("always_on_top(desktop_lyrics): {}", e))?;
     } else if let Some(win) = app.get_webview_window("desktop_lyrics") {
         /* 关掉桌面歌词时直接销毁 WebView 窗口，立即释放整条 ~55MB WebView2 渲染进程 */
-        let _ = win.close();
+        if let Err(e) = win.close() {
+            eprintln!("[overlay:desktop_lyrics] close failed: {}; trying destroy", e);
+            let _ = win.destroy();
+        }
     }
     Ok(())
 }
@@ -574,6 +948,9 @@ async fn desktop_widget_open(
     always_on_top: Option<bool>,
 ) -> Result<(), String> {
     let label = widget_window_label(&kind)?;
+    validate_size(width, height)?;
+    let _toggle = WINDOW_TOGGLE.lock().await;
+    ensure_open(&app)?;
     let title = match kind.as_str() {
         "island" => "Aria 灵动音乐岛",
         "vinyl" => "Aria 黑胶唱片小组件",
@@ -584,8 +961,8 @@ async fn desktop_widget_open(
     let w = width.max(180.0);
     let h = height.max(48.0);
     let on_top = always_on_top.unwrap_or(true);
-    let target_url = format!("http://localhost:{}/widget.html?kind={}", server_port(), kind);
-    let parsed_url = tauri::Url::parse(&target_url).map_err(|e| e.to_string())?;
+    let mut parsed_url = tauri::Url::parse(&format!("http://localhost:{}/widget.html", server_port())).map_err(|e| e.to_string())?;
+    parsed_url.query_pairs_mut().append_pair("kind", &kind);
 
     /* 计算主显示器可见工作区，用于默认落位与防越界钳位（避免历史负坐标导致窗口跑到屏幕外不可见） */
     let (mon_w, mon_h) = app
@@ -612,11 +989,19 @@ async fn desktop_widget_open(
         _ => (def_x, def_y),
     };
 
-    let win = if let Some(existing) = app.get_webview_window(&label) {
+    let mut reuse_win: Option<tauri::WebviewWindow> = None;
+    if let Some(existing) = app.get_webview_window(&label) {
+        if probe_existing_overlay(&existing, &label, Some(&parsed_url)) {
+            reuse_win = Some(existing);
+        } else {
+            std::thread::sleep(Duration::from_millis(80));
+        }
+    }
+    let win = if let Some(existing) = reuse_win {
         existing
     } else {
         /* ★ 必须在 async fn 中调用 WebviewWindowBuilder::build()，避免阻塞 Windows WebView2 主线程导致小组件无法显示 */
-        let builder = tauri::WebviewWindowBuilder::new(
+        let mut builder = tauri::WebviewWindowBuilder::new(
             &app,
             &label,
             tauri::WebviewUrl::External(parsed_url.clone()),
@@ -632,25 +1017,35 @@ async fn desktop_widget_open(
         .shadow(false)
         .focused(false)
         .visible(true);
-        let built = builder.build().map_err(|e| e.to_string())?;
         #[cfg(target_os = "windows")]
-        apply_transparent_overlay_frame_fix(&built);
+        if let Some(args) = shared_browser_args(&app) {
+            builder = builder.additional_browser_args(&args);
+        }
+        let built = builder
+            .build()
+            .map_err(|e| format!("build({}): {}", label, e))?;
+        finalize_overlay_window(&app, &built, &label)?;
         built
     };
 
     use tauri::LogicalPosition;
-    let _ = win.set_position(LogicalPosition::new(pos_x, pos_y));
-    let _ = win.unminimize();
-    let _ = win.show();
-    let _ = win.set_always_on_top(on_top);
+    win.set_position(LogicalPosition::new(pos_x, pos_y))
+        .map_err(|e| format!("set_position({}): {}", label, e))?;
+    win.unminimize()
+        .map_err(|e| format!("unminimize({}): {}", label, e))?;
+    win.show()
+        .map_err(|e| format!("show({}): {}", label, e))?;
+    win.set_always_on_top(on_top)
+        .map_err(|e| format!("always_on_top({}): {}", label, e))?;
     Ok(())
 }
 
 #[tauri::command]
-fn desktop_widget_close(app: tauri::AppHandle, kind: String) -> Result<(), String> {
+async fn desktop_widget_close(app: tauri::AppHandle, kind: String) -> Result<(), String> {
+    let _toggle = WINDOW_TOGGLE.lock().await;
     let label = widget_window_label(&kind)?;
     if let Some(win) = app.get_webview_window(&label) {
-        let _ = win.close();
+        win.close().map_err(|e| e.to_string())?;
     }
     Ok(())
 }
@@ -691,13 +1086,15 @@ fn desktop_widget_resize(
     x: Option<f64>,
 ) -> Result<(), String> {
     use tauri::{LogicalSize, PhysicalPosition};
+    validate_size(w, h)?;
+    validate_position(x, None)?;
     let pos = win.outer_position().map_err(|e| e.to_string())?;
     win.set_size(LogicalSize::new(w.max(180.0), h.max(48.0)))
         .map_err(|e| e.to_string())?;
     if let Some(xl) = x {
         let scale = win.scale_factor().unwrap_or(1.0).max(1.0);
         let x_phys = (xl * scale).round() as i32;
-        let _ = win.set_position(PhysicalPosition::new(x_phys, pos.y));
+        win.set_position(PhysicalPosition::new(x_phys, pos.y)).map_err(|e| e.to_string())?;
     }
     Ok(())
 }
@@ -962,52 +1359,30 @@ fn redraw_workerw(workerw: isize) {
 }
 
 #[cfg(target_os = "windows")]
-fn set_wallpaper_mode_impl(app: &tauri::AppHandle, enable: bool) -> Result<bool, String> {
-    /* ★ 2026-12-05 重构：
-       不再劫持 main 主窗口塞进 WorkerW（解决「切换壁纸后主窗口消失不保留」），
-       改为独立的 `desktop_wallpaper` WebView 窗口加载全铺 `wallpaper.html` 挂载到 WorkerW；
-       退出时直接关闭 `desktop_wallpaper` 并重绘 WorkerW，主窗口全程 100% 完好保留。 */
-    let state = app.state::<WallpaperState>();
-    let mut guard = state.active.lock().unwrap();
-
-    if !enable {
-        let saved = guard.take();
-        drop(guard);
-        if let Some(wp_win) = app.get_webview_window("desktop_wallpaper") {
-            let _ = wp_win.close();
-        }
-        if let Some(info) = saved {
-            redraw_workerw(info.workerw);
-        }
-        broadcast_wallpaper_state(app, false);
-        return Ok(false);
+fn close_wallpaper(app: &tauri::AppHandle) -> Result<bool, String> {
+    if let Some(win) = app.get_webview_window("desktop_wallpaper") {
+        win.close().map_err(|e| e.to_string())?;
     }
-
-    if let Some(existing) = app.get_webview_window("desktop_wallpaper") {
-        if let Some(info) = *guard {
-            let _ = attach_wallpaper_window_to_workerw(app, &existing, info.workerw);
-        }
-        drop(guard);
-        broadcast_wallpaper_state(app, true);
-        return Ok(true);
+    let saved = app.try_state::<WallpaperState>().and_then(|s| lock(&s.active).take());
+    if let Some(info) = saved {
+        redraw_workerw(info.workerw);
     }
-
-    let workerw = find_desktop_workerw()?;
-    *guard = Some(WallpaperSavedInfo { workerw });
-    drop(guard);
-    Ok(true)
+    broadcast_wallpaper_state(app, false);
+    Ok(false)
 }
 
 #[cfg(not(target_os = "windows"))]
-fn set_wallpaper_mode_impl(_app: &tauri::AppHandle, _enable: bool) -> Result<bool, String> {
+fn close_wallpaper(_app: &tauri::AppHandle) -> Result<bool, String> {
     Err("动态壁纸模式仅支持 Windows 桌面版".into())
 }
 
 #[tauri::command]
 async fn desktop_wallpaper_toggle(app: tauri::AppHandle, enable: bool) -> Result<bool, String> {
+    let _toggle = WINDOW_TOGGLE.lock().await;
     if !enable {
-        return set_wallpaper_mode_impl(&app, false);
+        return close_wallpaper(&app);
     }
+    ensure_open(&app)?;
     #[cfg(not(target_os = "windows"))]
     {
         return Err("动态壁纸模式仅支持 Windows 桌面版".into());
@@ -1020,10 +1395,9 @@ async fn desktop_wallpaper_toggle(app: tauri::AppHandle, enable: bool) -> Result
         } else {
             /* ★ 直接加载 Aria 真实主应用（?wallpaper=1 纯舞台镜像模式）：
                完整渲染 Aria 全部 17 种歌词/视觉舞台，零 GUI 控件栏，同时 100% 保留主窗口。 */
-            let wp_url = format!("http://localhost:{}/index.html?wallpaper=1", server_port());
-            let url = tauri::Url::parse(&wp_url)
+            let url = tauri::Url::parse(&format!("http://localhost:{}/index.html?wallpaper=1", server_port()))
                 .map_err(|e| e.to_string())?;
-            let builder = tauri::WebviewWindowBuilder::new(
+            let mut builder = tauri::WebviewWindowBuilder::new(
                 &app,
                 "desktop_wallpaper",
                 tauri::WebviewUrl::External(url),
@@ -1038,12 +1412,19 @@ async fn desktop_wallpaper_toggle(app: tauri::AppHandle, enable: bool) -> Result
             .shadow(false)
             .focused(false)
             .visible(true);
+            #[cfg(target_os = "windows")]
+            if let Some(args) = shared_browser_args(&app) {
+                builder = builder.additional_browser_args(&args);
+            }
             builder.build().map_err(|e| e.to_string())?
         };
-        attach_wallpaper_window_to_workerw(&app, &wp_win, workerw)?;
+        if let Err(err) = attach_wallpaper_window_to_workerw(&app, &wp_win, workerw) {
+            let _ = close_wallpaper(&app);
+            return Err(err);
+        }
         {
-            let state = app.state::<WallpaperState>();
-            let mut guard = state.active.lock().unwrap();
+            let state = app.try_state::<WallpaperState>().ok_or("wallpaper state unavailable")?;
+            let mut guard = lock(&state.active);
             *guard = Some(WallpaperSavedInfo { workerw });
         }
         broadcast_wallpaper_state(&app, true);
@@ -1060,7 +1441,7 @@ fn desktop_wallpaper_status(app: tauri::AppHandle) -> bool {
     app.get_webview_window("desktop_wallpaper").is_some()
         && app
             .try_state::<WallpaperState>()
-            .map(|s| s.active.lock().unwrap().is_some())
+            .map(|s| lock(&s.active).is_some())
             .unwrap_or(false)
 }
 
@@ -1242,6 +1623,7 @@ fn load_splash_theme_json() -> Option<String> {
 #[tauri::command]
 fn desktop_lyrics_move(win: tauri::WebviewWindow, x: f64, y: f64) -> Result<(), String> {
     use tauri::LogicalPosition;
+    validate_position(Some(x), Some(y))?;
     win.set_position(LogicalPosition::new(x, y))
         .map_err(|e| e.to_string())
 }
@@ -1300,6 +1682,8 @@ fn desktop_lyrics_resize(
        x = None（冷启动/锚点未知）：只改尺寸、保持左边缘不挪位，与旧「防重启右漂」一致。
        Y 用 outer_position() 的**物理整数原样回传**，避免 Y 也被取整逻辑带偏。 */
     use tauri::{LogicalSize, PhysicalPosition};
+    validate_size(w, h)?;
+    validate_position(x, None)?;
     let pos = win.outer_position().map_err(|e| e.to_string())?;
     win.set_size(LogicalSize::new(w, h))
         .map_err(|e| e.to_string())?;
@@ -1538,28 +1922,39 @@ fn probe_main_window_occlusion(_main_hwnd: isize) -> (bool, bool, bool) {
     (false, false, false)
 }
 
-fn sync_game_overlay_visibility(app: &tauri::AppHandle, state: &OcclusionMonitorState, hide: bool) {
-    if hide && state.auto_hide_overlays_in_game.load(Ordering::SeqCst) {
-        let mut hidden = state.hidden_overlays.lock().unwrap();
-        for lbl in OVERLAY_WINDOW_LABELS {
-            if let Some(w) = app.get_webview_window(lbl) {
-                if w.is_visible().unwrap_or(false) && !hidden.iter().any(|s| s == lbl) {
-                    let _ = w.hide();
-                    hidden.push(lbl.to_string());
+// Window visibility queries can block waiting for the UI thread. Run the
+// entire reconciliation there and never call Tauri under hidden_overlays.
+fn sync_game_overlay_visibility(app: &tauri::AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let Some(state) = handle.try_state::<OcclusionMonitorState>() else {
+            return;
+        };
+        if !state.running.load(Ordering::SeqCst) {
+            return;
+        }
+        if state.last_fullscreen_game.load(Ordering::SeqCst)
+            && state.auto_hide_overlays_in_game.load(Ordering::SeqCst)
+        {
+            for label in OVERLAY_WINDOW_LABELS {
+                if let Some(win) = handle.get_webview_window(label) {
+                    if win.is_visible().unwrap_or(false) && win.hide().is_ok() {
+                        let mut hidden = lock(&state.hidden_overlays);
+                        if !hidden.iter().any(|s| s == label) {
+                            hidden.push(label.to_owned());
+                        }
+                    }
+                }
+            }
+        } else {
+            let restore = std::mem::take(&mut *lock(&state.hidden_overlays));
+            for label in restore {
+                if let Some(win) = handle.get_webview_window(&label) {
+                    let _ = win.show();
                 }
             }
         }
-    } else {
-        let to_restore: Vec<String> = {
-            let mut hidden = state.hidden_overlays.lock().unwrap();
-            std::mem::take(&mut *hidden)
-        };
-        for lbl in to_restore {
-            if let Some(w) = app.get_webview_window(&lbl) {
-                let _ = w.show();
-            }
-        }
-    }
+    });
 }
 
 fn emit_window_occlusion(app: &tauri::AppHandle, occluded: bool, fullscreen_game: bool, minimized: bool) {
@@ -1593,27 +1988,299 @@ fn set_game_auto_hide_overlays(
     enabled: bool,
 ) -> bool {
     state.auto_hide_overlays_in_game.store(enabled, Ordering::SeqCst);
-    let fs_now = state.last_fullscreen_game.load(Ordering::SeqCst);
-    sync_game_overlay_visibility(&app, &state, enabled && fs_now);
+    sync_game_overlay_visibility(&app);
     enabled
+}
+
+#[cfg(target_os = "windows")]
+mod desktop_input {
+    use super::*;
+    use std::os::windows::io::{FromRawHandle, OwnedHandle, RawHandle};
+    use std::ptr::null;
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct Msg {
+        hwnd: isize,
+        message: u32,
+        wparam: usize,
+        lparam: isize,
+        time: u32,
+        point: [i32; 2],
+        private: u32,
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateMutexW(attrs: *const (), owner: i32, name: *const u16) -> RawHandle;
+        fn GetLastError() -> u32;
+        fn GetCurrentThreadId() -> u32;
+    }
+    #[link(name = "user32")]
+    extern "system" {
+        fn FindWindowW(class: *const u16, title: *const u16) -> isize;
+        fn IsIconic(hwnd: isize) -> i32;
+        fn ShowWindow(hwnd: isize, command: i32) -> i32;
+        fn SetForegroundWindow(hwnd: isize) -> i32;
+        fn SetPropW(hwnd: isize, key: *const u16, data: isize) -> i32;
+        fn GetPropW(hwnd: isize, key: *const u16) -> isize;
+        fn RegisterHotKey(hwnd: isize, id: i32, modifiers: u32, key: u32) -> i32;
+        fn UnregisterHotKey(hwnd: isize, id: i32) -> i32;
+        fn PeekMessageW(msg: *mut Msg, hwnd: isize, min: u32, max: u32, remove: u32) -> i32;
+        fn GetMessageW(msg: *mut Msg, hwnd: isize, min: u32, max: u32) -> i32;
+        fn PostThreadMessageW(thread: u32, msg: u32, w: usize, l: isize) -> i32;
+    }
+
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain([0]).collect()
+    }
+
+    // The second process has its own OnceLock. Publish the actual port in
+    // case the first process found 8001 busy.
+    const PORT_KEY: &str = "AriaMusicPlayer_ServerPort_V1";
+    pub fn publish_port(window: &tauri::WebviewWindow) {
+        if let Ok(hwnd) = window.hwnd() {
+            unsafe { SetPropW(hwnd.0 as isize, wide(PORT_KEY).as_ptr(), server_port() as isize) };
+        }
+    }
+
+    pub(super) fn forward(path: &Path, port: u16) -> io::Result<()> {
+        let timeout = Duration::from_millis(1500);
+        let mut stream = TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), timeout)?;
+        stream.set_read_timeout(Some(timeout))?;
+        stream.set_write_timeout(Some(timeout))?;
+        let body = serde_json::json!({"path": path.to_string_lossy()}).to_string();
+        write!(
+            stream,
+            "POST /api/local-music/open-external HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\
+             Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )?;
+        stream.read_exact(&mut [0; 1])
+    }
+
+    pub fn acquire() -> Result<Option<OwnedHandle>, ()> {
+        if std::env::var("ARIA_ALLOW_MULTI_INSTANCE").as_deref() == Ok("1") {
+            return Ok(None);
+        }
+        let name = wide(r"Local\AriaMusicPlayer_SingleInstance_V1");
+        let raw = unsafe { CreateMutexW(null(), 0, name.as_ptr()) };
+        let error = unsafe { GetLastError() };
+        if raw.is_null() {
+            eprintln!("[instance] CreateMutexW failed: {error}");
+            return Ok(None);
+        }
+        let guard = unsafe { OwnedHandle::from_raw_handle(raw) };
+        if error != 183 {
+            return Ok(Some(guard));
+        }
+        let hwnd = unsafe { FindWindowW(null(), wide("Aria").as_ptr()) };
+        let audio = std::env::args_os().skip(1).map(PathBuf::from).find(|p| {
+            let ext = p.extension().and_then(|ext| ext.to_str()).map(str::to_ascii_lowercase);
+            matches!(ext.as_deref(), Some(
+                "mp3" | "flac" | "wav" | "m4a" | "aac" | "ogg" | "opus" | "wma" | "alac" | "ape" | "aiff"
+            )) && p.is_file()
+        });
+        if let Some(path) = audio.and_then(|p| std::path::absolute(p).ok()) {
+            let port = unsafe { GetPropW(hwnd, wide(PORT_KEY).as_ptr()) };
+            let port = u16::try_from(port).ok().filter(|p| *p >= 1024).unwrap_or_else(server_port);
+            if let Err(err) = forward(&path, port) {
+                eprintln!("[instance] forwarding failed: {err}");
+            }
+        }
+        if hwnd != 0 {
+            unsafe {
+                ShowWindow(hwnd, if IsIconic(hwnd) != 0 { 9 } else { 5 });
+                SetForegroundWindow(hwnd);
+            }
+        }
+        Err(())
+    }
+
+    pub struct Hotkeys {
+        thread: u32,
+        worker: std::thread::JoinHandle<()>,
+        pub registered: u32,
+    }
+
+    impl Hotkeys {
+        pub fn start(app: tauri::AppHandle) -> Result<Self, String> {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let worker = std::thread::Builder::new()
+                .name("aria-hotkeys".into())
+                .spawn(move || {
+                    let mut msg = Msg::default();
+                    // Create the message queue before publishing the thread ID.
+                    unsafe { PeekMessageW(&mut msg, 0, 0, 0, 0) };
+                    let mut active = [false; BINDINGS.len()];
+                    for (i, &(key, _, shortcut)) in BINDINGS.iter().enumerate() {
+                        let id = (i + 1) as i32;
+                        if unsafe { RegisterHotKey(0, id, 0x4003, key) } == 0 {
+                            eprintln!("[hotkeys] cannot register {shortcut}: {}", io::Error::last_os_error());
+                        } else {
+                            active[i] = true;
+                        }
+                    }
+                    let tid = unsafe { GetCurrentThreadId() };
+                    let count = active.iter().filter(|&&ok| ok).count() as u32;
+                    if tx.send((tid, count)).is_ok() {
+                        while unsafe { GetMessageW(&mut msg, 0, 0, 0) } > 0 {
+                            const WM_HOTKEY: u32 = 0x0312;
+                            let index = msg.wparam.wrapping_sub(1);
+                            if msg.message != WM_HOTKEY || active.get(index) != Some(&true) {
+                                continue;
+                            }
+                            let payload = serde_json::json!({"action": BINDINGS[index].1});
+                            if let Err(err) = app.emit("aria://global-hotkey", payload) {
+                                eprintln!("[hotkeys] emit failed: {err}");
+                            }
+                        }
+                    }
+                    for (i, registered) in active.into_iter().enumerate() {
+                        if registered {
+                            unsafe { UnregisterHotKey(0, (i + 1) as i32) };
+                        }
+                    }
+                })
+                .map_err(|err| err.to_string())?;
+            let (thread, registered) = rx.recv().map_err(|err| err.to_string())?;
+            Ok(Self { thread, worker, registered })
+        }
+
+        pub fn request_stop(&self) -> Result<(), String> {
+            const WM_QUIT: u32 = 0x0012;
+            if !self.worker.is_finished() && unsafe { PostThreadMessageW(self.thread, WM_QUIT, 0, 0) } == 0 {
+                return Err(io::Error::last_os_error().to_string());
+            }
+            Ok(())
+        }
+
+        pub fn join(self) {
+            let _ = self.worker.join();
+        }
+    }
+}
+
+const BINDINGS: [(u32, &str, &str); 6] = [
+    (0x20, "play_pause", "Ctrl+Alt+Space"),
+    (0x27, "next", "Ctrl+Alt+Right"),
+    (0x25, "prev", "Ctrl+Alt+Left"),
+    (0x4C, "toggle_desktop_lyrics", "Ctrl+Alt+L"),
+    (0x26, "vol_up", "Ctrl+Alt+Up"),
+    (0x28, "vol_down", "Ctrl+Alt+Down"),
+];
+
+#[derive(Default)]
+struct GlobalHotkeyState {
+    #[cfg(target_os = "windows")]
+    worker: Mutex<Option<desktop_input::Hotkeys>>,
+}
+
+impl GlobalHotkeyState {
+    #[cfg(target_os = "windows")]
+    fn configure(&self, app: &tauri::AppHandle, enabled: bool) -> Result<u32, String> {
+        let mut slot = lock(&self.worker);
+        if enabled {
+            if slot.is_none() {
+                *slot = Some(desktop_input::Hotkeys::start(app.clone())?);
+            }
+        } else if let Some(worker) = slot.as_ref() {
+            worker.request_stop()?;
+            if let Some(worker) = slot.take() {
+                worker.join();
+            }
+        }
+        Ok(slot.as_ref().map_or(0, |w| w.registered))
+    }
+}
+
+#[tauri::command]
+fn set_global_hotkeys_enabled(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, GlobalHotkeyState>,
+    enabled: bool,
+) -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "windows")]
+    {
+        let registered = state.configure(&app, enabled)?;
+        Ok(serde_json::json!({"ok": true, "enabled": enabled, "registered": registered}))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (app, state, enabled);
+        Ok(serde_json::json!({"ok": true, "supported": false, "enabled": false, "registered": 0}))
+    }
+}
+
+#[tauri::command]
+fn get_global_hotkeys_status(state: tauri::State<'_, GlobalHotkeyState>) -> serde_json::Value {
+    #[cfg(target_os = "windows")]
+    let (enabled, registered) = {
+        let slot = lock(&state.worker);
+        (slot.is_some(), slot.as_ref().map_or(0, |w| w.registered))
+    };
+    #[cfg(not(target_os = "windows"))]
+    let (enabled, registered) = { let _ = state; (false, 0) };
+    let bindings: Vec<_> = BINDINGS.iter().map(|&(_, action, shortcut)| {
+        serde_json::json!({"action": action, "shortcut": shortcut})
+    }).collect();
+    serde_json::json!({"supported": cfg!(windows), "enabled": enabled, "registered": registered, "bindings": bindings})
+}
+
+fn shutdown(app: &tauri::AppHandle) {
+    #[cfg(target_os = "windows")]
+    if let Some(state) = app.try_state::<GlobalHotkeyState>() {
+        if let Err(err) = state.configure(app, false) {
+            eprintln!("[hotkeys] shutdown failed: {err}");
+        }
+    }
+    if let Some(state) = app.try_state::<OcclusionMonitorState>() {
+        state.running.store(false, Ordering::SeqCst);
+    }
+    if let Some(state) = app.try_state::<SidecarState>() {
+        lock(&state.0).stop(true);
+    }
+    if let Some(state) = app.try_state::<NativeAudioState>() {
+        state.shutdown();
+    }
+}
+
+fn hotkey_permissions(authority: &mut tauri::ipc::RuntimeAuthority, port: u16) {
+    // The inline app manifest does not include these commands. Tauri's HTTP
+    // IPC supplies only Origin, while postMessage may include the page path.
+    let pattern = format!("http://localhost:{port}/*");
+    for command in ["set_global_hotkeys_enabled", "get_global_hotkeys_status"] {
+        authority.__allow_command(
+            command.into(),
+            tauri::utils::acl::ExecutionContext::Remote {
+                url: pattern.parse().expect("valid Aria origin"),
+            },
+        );
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "windows")]
+    let Ok(_instance) = desktop_input::acquire() else { return };
     /* ★ WebView2 启动前自动自愈麦克风误拒记录：避免用户误点「拒绝」后因无地址栏图标而永久变砖 */
     let _ = heal_webview_mic_denial();
 
-    tauri::Builder::default()
+    let mut context = tauri::generate_context!();
+    if server_port::select_once().is_ok() {
+        hotkey_permissions(context.runtime_authority_mut(), server_port());
+    }
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_shell::init())
-        .manage(SidecarState {
-            children: Mutex::new(Vec::new()),
-            running: AtomicBool::new(false),
-        })
+        .manage(SidecarState::default())
         .manage(NativeAudioState::new())
         .manage(WallpaperState::default())
         .manage(OcclusionMonitorState::default())
+        .manage(GlobalHotkeyState::default())
         .invoke_handler(tauri::generate_handler![
+            set_global_hotkeys_enabled,
+            get_global_hotkeys_status,
             sidecar_status,
             sidecar_start,
             sidecar_stop,
@@ -1652,7 +2319,11 @@ pub fn run() {
             native_audio::native_audio_release_output
         ])
         .setup(|app| {
-            // 启动时确定性拉起 Python(8001) 核心服务（shazam 18089 改为按需拉起，省 20MB 内存）
+            #[cfg(target_os = "windows")]
+            if let Err(err) = app.state::<GlobalHotkeyState>().configure(app.handle(), true) {
+                eprintln!("[hotkeys] startup failed: {err}");
+            }
+            // 启动时确定性拉起 Python 核心服务（shazam 18089 改为按需拉起，省 20MB 内存）
             let state = app.state::<SidecarState>();
             if !start_sidecar(&state) {
                 eprintln!("[sidecar] auto-start failed; frontend may retry via sidecar_start");
@@ -1661,8 +2332,10 @@ pub fn run() {
                - `main` 主窗口以原尺寸（1200×800）visible:true 启动，直接加载 dist-stub/splash.html；
                - 启动瞬间即从磁盘读取 cache/splash_theme.json（或 mods_state.json）注入外观模组启动屏样式，
                  解决 tauri://localhost 与 http://localhost:8001 不同源导致启动屏不跟随外观模组的问题；
-               - 后台线程等 Python(8001) TCP/HTTP 就绪后，原地导航 `main` 到 http://localhost:8001/index.html。 */
+               - 后台线程等 Python TCP/HTTP 就绪后，原地导航 `main` 到 http://localhost:<port>/index.html。 */
             if let Some(window) = app.get_webview_window("main") {
+                #[cfg(target_os = "windows")]
+                desktop_input::publish_port(&window);
                 #[cfg(target_os = "windows")]
                 apply_windows_frame_fix(&window);
                 if let Some(splash_json) = load_splash_theme_json() {
@@ -1677,7 +2350,8 @@ pub fn run() {
                 let win = window.clone();
                 std::thread::spawn(move || {
                     let port = server_port();
-                    let ready = wait_for_port("127.0.0.1", port, Duration::from_secs(45));
+                    let Some(state) = win.try_state::<SidecarState>() else { return };
+                    let ready = wait_for_server(&state);
                     if !ready {
                         eprintln!("[sidecar] server not ready within timeout on port {}", port);
                         let notice_js = format!(
@@ -1687,15 +2361,21 @@ pub fn run() {
                         let _ = win.eval(&notice_js);
                         return;
                     }
-                    /* TCP 就绪后再等 HTTP 200（Python listen 后仍在初始化） */
-                    if !wait_for_http(port, "/index.html", Duration::from_secs(30)) {
-                        eprintln!("[sidecar] http probe failed within timeout on port {}", port);
+                    // Only report after verifying the child job, /api/version and /index.html.
+                    #[cfg(debug_assertions)]
+                    if let Some(path) = std::env::var_os("ARIA_STARTUP_REPORT") {
+                        if let Err(e) = server_port::report(Path::new(&path), port) {
+                            eprintln!("[sidecar] readiness report failed: {e}");
+                        }
                     }
                     /* ★ 同 lyrics.html：窗口必须走 localhost —— AI 反代 Worker 的来源
                        白名单只放行 localhost，用 127.0.0.1 会 403。 */
-                    let main_url = format!("http://localhost:{}/index.html", port);
-                    if let Ok(url) = tauri::Url::parse(&main_url) {
+                    if let Ok(url) = tauri::Url::parse(&format!("http://localhost:{}/index.html", server_port())) {
                         for attempt in 1..=3 {
+                            let alive = lock(&state.0).running();
+                            if !alive || (attempt > 1 && !server_ready(&state)) {
+                                return;
+                            }
                             PAGE_LOADED.store(false, Ordering::SeqCst);
                             if let Err(e) = win.navigate(url.clone()) {
                                 eprintln!("[boot] navigate attempt {} error: {}", attempt, e);
@@ -1738,6 +2418,10 @@ pub fn run() {
                         if !occ_state.running.load(Ordering::SeqCst) {
                             break;
                         }
+                        // Reap a crashed parent and close its job even with no IPC traffic.
+                        if let Some(state) = app_handle.try_state::<SidecarState>() {
+                            lock(&state.0).running();
+                        }
                         let Some(main_win) = app_handle.get_webview_window("main") else {
                             continue;
                         };
@@ -1750,7 +2434,7 @@ pub fn run() {
                         let prev_fs = occ_state.last_fullscreen_game.swap(fs_game, Ordering::SeqCst);
                         let prev_min = occ_state.last_minimized.swap(minimized, Ordering::SeqCst);
                         if occ != prev_occ || fs_game != prev_fs || minimized != prev_min {
-                            sync_game_overlay_visibility(&app_handle, &occ_state, fs_game);
+                            sync_game_overlay_visibility(&app_handle);
                             emit_window_occlusion(&app_handle, occ, fs_game, minimized);
                         }
                     }
@@ -1762,17 +2446,17 @@ pub fn run() {
             /* 主窗口关闭时同步关闭所有桌面歌词/桌面小组件悬浮窗并退出壁纸模式，绝不留孤儿窗体 */
             if window.label() == "main" {
                 match event {
-                    tauri::WindowEvent::CloseRequested { .. } => {
+                    tauri::WindowEvent::Destroyed => {
                         let app = window.app_handle();
-                        if let Some(occ_state) = app.try_state::<OcclusionMonitorState>() {
-                            occ_state.running.store(false, Ordering::SeqCst);
-                        }
-                        let _ = set_wallpaper_mode_impl(app, false);
+                        shutdown(app);
+                        let _ = close_wallpaper(app);
                         for lbl in OVERLAY_WINDOW_LABELS {
                             if let Some(sub) = app.get_webview_window(lbl) {
                                 let _ = sub.close();
                             }
                         }
+                        // An in-flight WebView build may finish after the label scan.
+                        app.exit(0);
                     }
                     tauri::WindowEvent::Focused(true) => {
                         /* 切回 Aria 主窗口瞬间零延迟唤醒，不等下一轮 450ms 探针 */
@@ -1782,7 +2466,7 @@ pub fn run() {
                             let was_fs = occ_state.last_fullscreen_game.swap(false, Ordering::SeqCst);
                             let was_min = occ_state.last_minimized.swap(false, Ordering::SeqCst);
                             if was_fs {
-                                sync_game_overlay_visibility(app, &occ_state, false);
+                                sync_game_overlay_visibility(app);
                             }
                             if was_occ || was_fs || was_min {
                                 emit_window_occlusion(app, false, false, false);
@@ -1793,27 +2477,221 @@ pub fn run() {
                 }
             }
         })
-        .build(tauri::generate_context!())
-        .expect("error while running tauri application")
-        .run(|app, event| {
-            /* ★ 进程回收：关窗/退出时先通知 8001 优雅清理（vendor/shazam 副进程），
-               随即 taskkill 强杀 sidecar 进程树兜底 —— 修「关窗即退出但 node
-               副进程全部残留、只能手动 StopAria.bat 清理」的历史硬缺陷。 */
-            if let tauri::RunEvent::ExitRequested { .. } = event {
-                if let Some(occ_state) = app.try_state::<OcclusionMonitorState>() {
-                    occ_state.running.store(false, Ordering::SeqCst);
-                }
-                let _ = set_wallpaper_mode_impl(app, false);
-                request_shutdown(server_port());
-                std::thread::sleep(Duration::from_millis(350));
-                if let Some(state) = app.try_state::<SidecarState>() {
-                    let mut children = state.children.lock().unwrap();
-                    for c in children.iter_mut() {
-                        kill_tree(c);
-                    }
-                    children.clear();
-                    state.running.store(false, Ordering::SeqCst);
-                }
+        .build(context);
+    match app {
+        Ok(app) => app.run(|app, event| {
+            // ExitRequested can be cancelled. Exit also covers app.exit / tray quit.
+            if let tauri::RunEvent::Exit = event {
+                shutdown(app);
             }
-        });
+        }),
+        Err(err) => eprintln!("[boot] failed to build Tauri application: {err}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn portable_and_dev_launch_preserve_native_paths() {
+        let root = if cfg!(windows) {
+            Path::new(r"D:\旧电脑\下载\歌词\歌词 播放器")
+        } else {
+            Path::new("/tmp/歌词 播放器")
+        };
+        let app = root.join("src-tauri/target/debug");
+        let script = root.join("server.py");
+        let cmd = server_command(&app, |p| p == script).expect("dev");
+        assert_eq!(cmd.get_current_dir(), Some(root));
+        assert_eq!(cmd.get_args().collect::<Vec<_>>(), [script.as_os_str()]);
+        assert!(cmd
+            .get_envs()
+            .any(|(k, v)| k == "ARIA_NO_PORT_KILL" && v == Some("1".as_ref())));
+        assert!(cmd
+            .get_envs()
+            .any(|(k, v)| k == "ARIA_PORT" && v == Some("8001".as_ref())));
+
+        let portable = if cfg!(windows) {
+            Path::new(r"D:\Aria Portable")
+        } else {
+            Path::new("/Aria Portable")
+        };
+        let cmd = server_command(portable, |_| true).expect("portable");
+        assert_eq!(cmd.get_current_dir(), Some(portable));
+        assert_eq!(cmd.get_program(), portable.join("server.exe").as_os_str());
+        assert_eq!(cmd.get_args().count(), 0);
+        assert!(server_command(&app, |_| false).is_err());
+        assert!(server_command(Path::new(""), |_| true).is_err());
+    }
+
+    #[test]
+    fn hotkey_acl_accepts_only_the_selected_localhost_origin() {
+        let mut context: tauri::Context<tauri::Wry> = tauri::generate_context!();
+        let authority = context.runtime_authority_mut();
+        hotkey_permissions(authority, 19191);
+        for command in ["set_global_hotkeys_enabled", "get_global_hotkeys_status"] {
+            let allowed = |url: &str| {
+                let origin = tauri::ipc::Origin::Remote { url: url.parse().unwrap() };
+                authority.resolve_access(command, "main", "main", &origin).is_some()
+            };
+            assert!(allowed("http://localhost:19191"));
+            assert!(allowed("http://localhost:19191/index.html"));
+            assert!(!allowed("http://localhost:19192"));
+            assert!(!allowed("http://example.org:19191"));
+        }
+    }
+
+    #[test]
+    fn onedir_server_uses_portable_root_as_working_directory() {
+        let root = std::env::temp_dir().join("Aria Portable");
+        let exe = root.join("runtime").join("server").join("server.exe");
+        let cmd = server_command(&root, |path| path == exe).expect("onedir");
+        assert_eq!(cmd.get_program(), exe.as_os_str());
+        assert_eq!(cmd.get_current_dir(), Some(root.as_path()));
+        assert_eq!(cmd.get_args().count(), 0);
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn forwarding_preserves_unicode_and_uses_json_byte_length() {
+        use std::io::{BufRead, BufReader};
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let path = Path::new(r"D:\外部 音频\test+.FLAC");
+        let client = std::thread::spawn(move || desktop_input::forward(path, port));
+        let (stream, _) = listener.accept().unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let mut reader = BufReader::new(stream);
+        let mut lines = reader.by_ref().lines();
+        assert_eq!(lines.next().unwrap().unwrap(), "POST /api/local-music/open-external HTTP/1.1");
+        let mut size = None;
+        for line in lines {
+            let line = line.unwrap();
+            if line.is_empty() {
+                break;
+            }
+            if let Some(value) = line.strip_prefix("Content-Length: ") {
+                size = Some(value.parse::<usize>().unwrap());
+            }
+        }
+        let mut body = vec![0; size.unwrap()];
+        reader.read_exact(&mut body).unwrap();
+        assert_eq!(serde_json::from_slice::<serde_json::Value>(&body).unwrap(), serde_json::json!({"path": path}));
+        reader.get_mut().write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n").unwrap();
+        client.join().unwrap().unwrap();
+    }
+
+    #[test]
+    fn readiness_requires_complete_aria_response() {
+        let response = "HTTP/1.0 200 OK\r\nServer: server_version\r\n\r\n{\"server_version\":\"3.1\",\"tauri_supported\":true,\"port\":8001}";
+        assert!(version_ready(response.as_bytes()));
+        for invalid in [
+            "HTTP/1.1 2000 OK",
+            "HTTP/1.1 404 Not Found",
+            "HTTP/1.0 200 OK\r\n\r\n{}",
+        ] {
+            assert!(!version_ready(invalid.as_bytes()));
+        }
+        for i in 0..response.len() {
+            assert!(!version_ready(&response.as_bytes()[..i]));
+        }
+        assert!(!version_ready(response.replace("8001", "8002").as_bytes()));
+        assert!(!version_ready(response.replace("200", "500").as_bytes()));
+        assert!(!version_ready(response.replace("true", "false").as_bytes()));
+    }
+
+    #[test]
+    fn window_arguments_reject_invalid_geometry_and_labels() {
+        for bad in [f64::NAN, f64::NEG_INFINITY, f64::INFINITY, f64::MAX] {
+            assert!(validate_size(920.0, bad).is_err());
+            assert!(validate_position(Some(bad), None).is_err());
+        }
+        assert!(validate_size(0.0, 96.0).is_err());
+        assert!(validate_size(920.0, 96.0).is_ok());
+        assert!(validate_position(Some(-1920.0), Some(0.0)).is_ok());
+        assert!(widget_window_label("../main").is_err());
+        assert!(widget_window_label("card&kind=island").is_err());
+        assert_eq!(widget_window_label("card").as_deref(), Ok("widget_card"));
+    }
+
+    #[test]
+    fn exit_is_terminal_even_after_explicit_stop() {
+        let mut slot = ServerSlot::default();
+        slot.stop(false);
+        assert!(matches!(slot, ServerSlot::Stopped));
+        slot.stop(true);
+        slot.stop(false);
+        assert!(!slot.running());
+        assert!(!slot.start().expect("closed"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn job_tracks_only_its_child_and_closes_on_drop() -> io::Result<()> {
+        // The same test binary acts as a bounded child. No Tauri runtime or server.
+        const KEY: &str = "ARIA_JOB_TEST_PORT";
+        let mut cmd = Command::new(std::env::current_exe()?);
+        cmd.args([
+            "--exact",
+            "tests::job_tracks_only_its_child_and_closes_on_drop",
+        ])
+        .stdout(std::process::Stdio::null());
+        if let Ok(port) = std::env::var(KEY) {
+            let mut stream = TcpStream::connect(format!("127.0.0.1:{port}"))?;
+            stream.set_read_timeout(Some(Duration::from_secs(6)))?;
+            // Mimic server.py spawning Node after startup.
+            let mut descendant = if std::env::var_os("ARIA_JOB_TEST_LEAF").is_none() {
+                Some(cmd.env("ARIA_JOB_TEST_LEAF", "1").spawn()?)
+            } else {
+                None
+            };
+            let _ = stream.read(&mut [0]);
+            if let Some(child) = &mut descendant {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            return Ok(());
+        }
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
+        listener.set_nonblocking(true)?;
+        cmd.env(KEY, listener.local_addr()?.port().to_string());
+        let mut server = Server::spawn(&mut cmd)?;
+        let deadline = Instant::now() + Duration::from_secs(4);
+        let mut streams = Vec::new();
+        while streams.len() < 2 {
+            if let Ok((stream, _)) = listener.accept() {
+                assert!(server.owns(&stream));
+                assert!(!windows_job::Job::new()?
+                    .owns_connection(stream.peer_addr()?.port(), stream.local_addr()?.port()));
+                streams.push(stream);
+            }
+            assert!(
+                server.child.try_wait()?.is_none(),
+                "child exited before connect"
+            );
+            assert!(Instant::now() < deadline, "child did not connect");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        drop(server.job.take());
+        // Windows may use exit code 0 on job teardown. Both generations must
+        // disconnect before their own socket timeouts, without child.kill().
+        for mut stream in streams {
+            stream.set_nonblocking(false)?;
+            stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+            match stream.read(&mut [0]) {
+                Ok(0) => {}
+                Err(e) if e.kind() == io::ErrorKind::ConnectionReset => {}
+                other => panic!("job failed to disconnect child: {other:?}"),
+            }
+        }
+        let mut slot = ServerSlot::Running(server);
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while slot.running() {
+            assert!(Instant::now() < deadline, "job failed to terminate child");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(matches!(slot, ServerSlot::Stopped));
+        Ok(())
+    }
 }

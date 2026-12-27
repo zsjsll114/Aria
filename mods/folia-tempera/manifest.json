@@ -1,0 +1,19 @@
+{
+  "ariaMod": 1,
+  "id": "folia-tempera",
+  "name": "版画 · Tempera（Folia 提取）",
+  "version": "1.0.0",
+  "author": "Folia (folia-major) · Aria 社区移植",
+  "kind": "visualizer",
+  "tier": "L3-N",
+  "defaultEnabled": true,
+  "description": "从开源歌词引擎 Folia (folia-major, AGPL-3.0) 提取并移植的版画拼贴动态舞台：基于 PixiJS 渲染 30 套几何构图、连续流向角推镜交棒、14 套艺术画派色板与全屏大字排版，适合张力充沛的视觉演出。默认开启，可随时在模组市场启停。",
+  "tags": ["Folia 提取", "AGPL-3.0", "版画分镜", "PixiJS", "默认开启"],
+  "previewGradient": "linear-gradient(135deg, #2b1810 0%, #c84b31 38%, #ecdbba 72%, #2d4263 100%)",
+  "visualizer": {
+    "modeId": "tempera",
+    "builtinMode": "tempera",
+    "title": "版画 · Tempera",
+    "desc": "从 Folia 提取 · 30 镜 PixiJS 版画拼贴与流向推镜舞台"
+  }
+}

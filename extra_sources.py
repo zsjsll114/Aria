@@ -145,7 +145,7 @@ _DEFAULT_EXTRA_CFG = {
     'qishui': {'enabled': False, 'sessionid': '', 'cookie': ''},
     'ytmusic': {'enabled': False, 'proxy': '', 'cookie': '', 'lang': 'zh-CN', 'location': 'US'},
     'lx': {'enabled': False},
-    'spotify': {'enabled': False, 'clientId': '', 'clientSecret': '', 'accessToken': '', 'spDc': '', 'market': 'US'},
+    'spotify': {'enabled': False, 'clientId': '', 'clientSecret': '', 'accessToken': '', 'spDc': '', 'market': 'US', 'proxy': ''},
     'apple': {'enabled': False, 'storefront': 'cn', 'developerToken': '', 'mediaUserToken': ''},
     'feiniu': {'enabled': False, 'serverUrl': '', 'username': '', 'password': '', 'accessCode': '', 'token': '', 'user': None, 'deviceId': ''},
     'navidrome': {'enabled': False, 'serverUrl': '', 'username': '', 'password': ''},
@@ -307,6 +307,13 @@ def ensure_extra_running(pid):
                 if pcfg.get('location'):
                     env['YTMUSIC_LOCATION'] = str(pcfg['location'])
             elif pid == 'spotify':
+                if pcfg.get('proxy'):
+                    env['SPOTIFY_PROXY'] = str(pcfg['proxy'])
+                else:
+                    sys_proxies = urllib.request.getproxies() or {}
+                    sp = sys_proxies.get('https') or sys_proxies.get('http') or ''
+                    if sp:
+                        env['ARIA_SYSTEM_PROXY'] = str(sp)
                 if pcfg.get('clientId'):
                     env['SPOTIFY_CLIENT_ID'] = str(pcfg['clientId'])
                 if pcfg.get('clientSecret'):

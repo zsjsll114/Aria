@@ -37,20 +37,54 @@ export const HAKONIWA_SCENE_META = Object.freeze({
         accent: '#c43a36',
         emotion: '#c43a36',
     },
+    lighthouse: {
+        id: 'lighthouse',
+        zh: '海崖灯塔',
+        en: 'CLIFFSIDE LIGHTHOUSE',
+        isLight: false,
+        accent: '#f2be69',
+        emotion: '#ffd89a',
+    },
+    cablecar: {
+        id: 'cablecar',
+        zh: '雪山缆车站',
+        en: 'ALPINE CABLE CAR',
+        isLight: true,
+        accent: '#23657a',
+        emotion: '#bb422b',
+    },
+    waterclock: {
+        id: 'waterclock',
+        zh: '石窟水钟',
+        en: 'GROTTO WATER CLOCK',
+        isLight: false,
+        accent: '#7cd9cc',
+        emotion: '#f0bd80',
+    },
+    slipway: { id: 'slipway', zh: '退潮船坞', en: 'LOW TIDE SLIPWAY', isLight: true, accent: '#286b66', emotion: '#a9422c' },
+    observatory: { id: 'observatory', zh: '岩坡天文台', en: 'MERIDIAN OBSERVATORY', isLight: false, accent: '#a9d8d1', emotion: '#ffca82' },
+    nightmart: {
+        id: 'nightmart',
+        zh: '凌晨便利店',
+        en: 'AFTER-HOURS MINIMART',
+        isLight: false,
+        accent: '#94efd6',
+        emotion: '#ffc783',
+    },
 });
 
-export const HAKONIWA_SCENE_IDS = Object.freeze(['greenhouse', 'nightstop', 'subway', 'corner']);
+export const HAKONIWA_SCENE_IDS = Object.freeze(Object.keys(HAKONIWA_SCENE_META));
 
 /**
- * 按曲风 / AI 情绪智能匹配四套微缩场景（支持手动指定覆盖）
- * @param {string} preferred 'auto' | 'greenhouse' | 'nightstop' | 'subway' | 'corner'
+ * 按曲风 / AI 情绪智能匹配微缩场景（支持手动指定覆盖）
+ * @param {string} preferred 'auto' 或场景 ID
  * @param {Record<string, any>|null} [songData]
  * @param {Record<string, any>|null} [aiData]
- * @returns {'greenhouse'|'nightstop'|'subway'|'corner'}
+ * @returns {string}
  */
 export function resolveHakoniwaScene(preferred, songData = null, aiData = null) {
     if (preferred && preferred !== 'auto' && Object.prototype.hasOwnProperty.call(HAKONIWA_SCENE_META, preferred)) {
-        return /** @type {'greenhouse'|'nightstop'|'subway'|'corner'} */ (preferred);
+        return preferred;
     }
 
     const corpus = [
@@ -70,7 +104,26 @@ export function resolveHakoniwaScene(preferred, songData = null, aiData = null) 
         .join(' ')
         .toLowerCase();
 
-    if (/(夜|雨|孤|泪|伤|悲|蓝调|深夜|晚安|失眠|旧|雪|雾|night|rain|sad|melanchol|blue|r&b|ballad|lonely|midnight|slow|tear|sorrow)/.test(corpus)) {
+    if (/(船坞|修船所|退潮|船厂|渔港|港湾|港口|码头|潮汐|帆船|木船|泊岸|dry ?dock|slipway|boatyard|shipyard|harbou?r|pier|tide|sail)/.test(corpus)) {
+        return 'slipway';
+    }
+    if (/(天文台|观星台|星空|星河|银河|宇宙|星座|星辰|星尘|星光|流星|月光|月色|苍穹|observator(?:y|ies)|starry|galaxy|cosmos|nebula|constellation|stargaz|moonlight|lunar|celestial)/.test(corpus)) {
+        return 'observatory';
+    }
+    if (/(水钟|漏刻|滴漏|石窟|古刹|禅意|古风|国风|古韵|空灵|清泉|古典|光阴|岁月|clepsydra|water clock|grotto|ancient|zen|ambient|classical|ethereal)/.test(corpus)) {
+        return 'waterclock';
+    }
+    if (/(便利店|深夜超商|关东煮|凌晨|通宵|夜宵|微醺|深夜食堂|lo-?fi|chill|convenience store|mini[ -]?mart|after[- ]?hours|late[- ]?night|2am|3am)/.test(corpus)) {
+        return 'nightmart';
+    }
+    if (/(灯塔|海崖|礁岸|海岸|海风|海浪|海边|大海|海洋|沧海|孤岛|远航|lighthouse|sea cliffs?|coastal|ocean|seaside|waves?)/.test(corpus)) {
+        return 'lighthouse';
+    }
+    if (/(缆车|索道|雪山|雪|冬日|寒冬|冰川|霜雪|高山|山巅|云海|cable car|ropeway|gondola|alpine|snow|winter|glacier|frost|mountain)/.test(corpus)) {
+        return 'cablecar';
+    }
+
+    if (/(夜|雨|孤|泪|伤|悲|蓝调|深夜|晚安|失眠|旧|雾|night|rain|sad|melanchol|blue|r&b|ballad|lonely|midnight|slow|tear|sorrow)/.test(corpus)) {
         return 'nightstop';
     }
     if (/(都市|地铁|站台|电子|摇滚|赛博|霓虹|城市|霓|列车|疾驰|city\s*pop|urban|electro|synth|rock|metro|subway|train|neon|cyber|funk|drive)/.test(corpus)) {
@@ -83,11 +136,15 @@ export function resolveHakoniwaScene(preferred, songData = null, aiData = null) 
         return 'greenhouse';
     }
 
-    // 确定性歌名哈希轮转（确保无 AI 情绪数据时不同歌曲呈现丰富场景）
-    const titleStr = String(songData?.title || songData?.song || songData?.name || 'aria');
-    let hash = 0;
-    for (let i = 0; i < titleStr.length; i++) {
-        hash = ((hash * 31) + titleStr.charCodeAt(i)) >>> 0;
+    // 确定性全量哈希轮转（FNV-1a，无关键词线索时在全部十套微缩世界间均匀分布）
+    const seed = [
+        songData?.title || songData?.song || songData?.name || '',
+        songData?.artist || songData?.singer || '',
+    ].filter(Boolean).join('|') || 'aria';
+    let hash = 2166136261;
+    for (let i = 0; i < seed.length; i++) {
+        hash ^= seed.charCodeAt(i);
+        hash = Math.imul(hash, 16777619) >>> 0;
     }
     return HAKONIWA_SCENE_IDS[hash % HAKONIWA_SCENE_IDS.length];
 }

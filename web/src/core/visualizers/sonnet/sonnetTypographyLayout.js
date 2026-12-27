@@ -23,7 +23,6 @@
 import { layoutWithLines, prepareWithSegments } from '../../../../vendor/pretext/layout.js';
 import {
     findSonnetHeroSegmentIndex,
-    findSonnetSemiHeroSegmentIndex,
     findSonnetSemiHeroSegmentIndices,
     getSonnetVisibleSegmentLength,
     resolveSonnetRoleFontWeight,
@@ -46,7 +45,6 @@ import { hashSonnetSeed } from './sonnetRandom.js';
 
 export {
     findSonnetHeroSegmentIndex,
-    findSonnetSemiHeroSegmentIndex,
     findSonnetSemiHeroSegmentIndices,
     isSonnetEmphasisRole,
 } from './sonnetTypographyRoles.js';
@@ -105,7 +103,7 @@ export const measureText = (text, fontSpec, fontSize) => {
 export const resolveSonnetTypographyLayout = ({
     lines,
     shotKind,
-    paragraphKind,
+    paragraphKind: _paragraphKind,
     width,
     height,
     baseFontSize,
@@ -188,8 +186,8 @@ export const resolveSonnetTypographyLayout = ({
         const isHero = heroIndices.includes(index) || (index === secondaryHeroIndex && shotKind === 'editorial-column' && editorialVariant === 3);
         const isSemiHero = semiHeroIndices.includes(index) && !isHero;
         const isEmphasized = isHero || isSemiHero;
-        let heroFontScale = 1.0;
-        let supportFontScale = 1.0;
+        let heroFontScale;
+        let supportFontScale;
         let vertical = false;
         let rotation = 0;
 

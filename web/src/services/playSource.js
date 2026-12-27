@@ -302,8 +302,8 @@ export function sniffPlatform(url) {
 /** @param {string} url @returns {string} */
 export function sniffQuality(url) {
     if (!url) return '';
-    let path = '';
-    let query = '';
+    let path;
+    let query;
     try {
         const u = new URL(String(url), 'http://aria.invalid/');
         path = u.pathname.toLowerCase();

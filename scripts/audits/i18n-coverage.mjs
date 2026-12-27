@@ -371,7 +371,7 @@ const isCli = process.argv[1] && import.meta.url === pathToFileURL(path.resolve(
 if (isCli) {
 const files = walk(SCAN_ROOT).filter(f => f !== SELF);
 const result = scanSources(files.map(f => [f, fs.readFileSync(path.join(ROOT, f), 'utf8')]));
-const { unregistered, dynamicSentences, restBucket, registeredHits, allKeys,
+const { unregistered, registeredHits, allKeys,
     unregisteredList, dynamicList, restList } = result;
 
 /* ================= 棘轮 ================= */

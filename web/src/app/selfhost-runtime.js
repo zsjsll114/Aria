@@ -275,11 +275,15 @@ export async function selfhostNeteasePlayUrl(id, level = 'exhigh', signal = null
       }
       const j = await res.json().catch(() => null);
       /* /song/url/v1 返回 {data:[{id,url,freeTrialInfo?,time?}]}（数组）；兼容 {data:{url}} 与双层包裹 */
-      const d0 = (j && j.data) || {};
-      const first = Array.isArray(d0) ? d0[0] : d0;
-      const url = (first && first.url) || (d0 && d0.url) || (j && maybeNeteaseUrl(j));
-      const trial = !!(first && first.freeTrialInfo) || !!(d0 && d0.freeTrialInfo);
-      const timeMs = Number((first && first.time) || (d0 && d0.time) || 0);
+      const d0 = j?.data || {};
+      const data = d0.data ?? d0;
+      const rows = Array.isArray(data) ? data : [data];
+      // 批量回包不保证顺序，不能把同批另一首歌的音频/试听标记套到请求的 id。
+      const first = rows.find(row => row?.id != null && String(row.id) === String(id))
+        || (rows.length === 1 && rows[0]?.id == null ? rows[0] : null);
+      const url = first?.url;
+      const trial = !!(first?.freeTrialInfo || d0.freeTrialInfo);
+      const timeMs = Number(first?.time || d0.time || 0);
       if (!url || !String(url).startsWith('http')) {
         lastNote = `${lv} 无直链（疑 VIP/版权受限）`;
         continue;
@@ -299,6 +303,10 @@ export async function selfhostNeteasePlayUrl(id, level = 'exhigh', signal = null
         lastNote = `${lv} 返回时长仅 ${Math.round(timeMs / 1000)}s (< 期望 ${Math.round(expSec)}s)`;
         continue;
       }
+      if (expSec > 0 && timeMs > 0 && Math.abs(timeMs / 1000 - expSec) > Math.max(6, expSec * 0.035)) {
+        lastNote = '返回音频与请求曲目时长不符';
+        continue;
+      }
       if (lv !== ladder[0]) logInfo('selfhost', `[网易云] 目标音质 ${ladder[0]} 不可用，已降到 ${lv} 取到整曲直链`);
       return url;
     }
@@ -308,12 +316,6 @@ export async function selfhostNeteasePlayUrl(id, level = 'exhigh', signal = null
     logWarn('selfhost', '[网易云] 自建取链接异常:', e && e.message);
     return null;
   }
-}
-function maybeNeteaseUrl(j) {
-  /* /song/url/v1 偶见外层 {data:{data:{url}}} 双层包裹，兜底多点取值 */
-  const d = j && j.data && j.data.data;
-  const u = d && d.url;
-  return (u && u.startsWith('http')) ? u : null;
 }
 
 /* ============================================================
@@ -486,7 +488,7 @@ export async function selfhostQQPlayUrl(songmid, quality = '320', mediaId = '') 
         lastErr = `HTTP ${res.status}${detail ? '：' + detail : ''}`;
         break;
       }
-      const url = findFirstHttpUrl(await res.json());
+      const url = findQQPlayUrl(await res.json(), String(songmid));
       if (url) {
         if (q !== ladder[0]) logInfo('selfhost', `[QQ] 目标音质 ${ladder[0]} 该曲不可用，已降到 ${q} 取到链接`);
         return url;
@@ -506,7 +508,6 @@ export async function selfhostQQPlayUrl(songmid, quality = '320', mediaId = '') 
  * @param {'qq'|'kugou'|'netease'} source 覆盖默认来源
  */
 export async function dayRecommend(source = null) {
-  const prefs = loadPrefs();
   const from = source;  // 显式指定（每日推荐三栏化后不再用 prefs.dailySource）
   if (!from) return { ok: false, err: '未指定日推来源' };
   if (!selfhostEnabled(from)) return { ok: false, err: '该平台未启用自建服务' };
@@ -667,7 +668,7 @@ function normKugou(d) {
   const push = it => {
     if (!it || !it.hash) return;
     /* ★ 封面：sizable_cover（含 {size} 占位需替换）；作者：singerinfo/author_name/singername */
-    let singer = '';
+    let singer;
     const si = (it.singerinfo && Array.isArray(it.singerinfo)) ? it.singerinfo
       : (Array.isArray(it.author) ? it.author : null);
     if (Array.isArray(si)) singer = si.map(a => (typeof a === 'string' ? a : (a.name || a.author_name || ''))).filter(Boolean).join(' / ');
@@ -706,7 +707,7 @@ function normQQ(d) {
     const song = it.song || it;
     const mid = song.mid || song.songmid || song.songMid || (song.strMediaMid || '');
     if (!mid) return;
-    let singer = '';
+    let singer;
     const sg = song.singer || song.singers || (Array.isArray(song.singerName) ? song.singerName : null);
     if (Array.isArray(sg)) singer = sg.map(x => (typeof x === 'string' ? x : (x.name || x.title || ''))).filter(Boolean).join(' / ');
     else singer = song.singerName || song.singername || '';
@@ -766,7 +767,7 @@ export function normQQTracks(d) {
     const song = it && it.song && typeof it.song === 'object' ? it.song : it;
     const mid = song && (song.mid || song.songmid || song.songMid || song.strMediaMid || (song.id != null ? String(song.id) : ''));
     if (!song || !mid) return null;
-    let singer = '';
+    let singer;
     const sg = song.singer;
     if (Array.isArray(sg)) singer = sg.map(x => (x && typeof x === 'object' ? (x.name || x.title || '') : String(x))).filter(Boolean).join(' / ');
     else if (sg && typeof sg === 'object') singer = sg.name || sg.title || '';
@@ -962,11 +963,12 @@ export async function selfhostPlaylists(source) {
     }
     if (source === 'kugou') {
       const pl = await shProxy('kugou', '/user/playlist?page=1&pagesize=100');
-      const items = kugouListItems(pl.data);
+      const items = selectKugouPlaylistItems(kugouListItems(pl.data));
       const cards = items.map(it => {
         const rawName = String(it.listname || it.specialname || it.filename || it.name || '').trim();
-        const isDef = kugouLiked(it);
-        const displayName = (isDef && (!rawName || /^(default|默认|默认列表|默认收藏|我喜欢)$/i.test(rawName)))
+        const isBuiltIn = kugouBuiltInDefault(it);
+        const isDef = isBuiltIn || kugouLiked(it);
+        const displayName = (isBuiltIn && (!rawName || /^(default|默认|默认列表)$/i.test(rawName)))
           ? '默认收藏'
           : (rawName || '歌单');
         return {
@@ -974,10 +976,11 @@ export async function selfhostPlaylists(source) {
           listId: String(it.listid || it.id || ''),
           name: displayName,
           /* ★ count 字段：酷狗列表项用 count / m_count（无 songcount） */
-          count: it.count || it.m_count || it.songcount || it.songscount || 0,
-          cover: it.imgurl || it.cover || it.img || it.pic || '',
+          count: kugouSongCount(it),
+          /* ★ 酷狗歌单 pic 含 {size} 占位符；未替换会返回 404 的蓝色黑胶默认图 */
+          cover: kugouCoverUrl(it.imgurl || it.cover || it.img || it.pic || '', '300'),
           owned: !isDef && Boolean(it.listid),
-          isDefaultFav: isDef,
+          isDefaultFav: isBuiltIn,
         };
       });
       return { ok: true, cards };
@@ -1032,9 +1035,9 @@ export async function selfhostPlaylistSongs(source, key, cardMeta = null) {
       return { ok: true, title: (cardMeta && cardMeta.name) ? `${cardMeta.name} · 网易云` : '歌单 · 网易云', list };
     }
     if (source === 'kugou') {
-      const title = (cardMeta && (cardMeta.isDefaultFav || /默认收藏/.test(cardMeta.name || '')))
-        ? '默认收藏 · 酷狗'
-        : ((cardMeta && cardMeta.name) ? `${cardMeta.name} · 酷狗` : '歌单 · 酷狗');
+      const title = (cardMeta && cardMeta.name)
+        ? `${cardMeta.name} · 酷狗`
+        : (cardMeta && cardMeta.isDefaultFav ? '默认收藏 · 酷狗' : '歌单 · 酷狗');
       return await kugouSongs({ global_collection_id: key }, title);
     }
     if (source === 'qq') {
@@ -1070,18 +1073,55 @@ function kugouListItems(d) {
   const info = (Array.isArray(d0) ? d0 : d0.info) || [];
   return Array.isArray(info) ? info : [];
 }
+function kugouCoverUrl(u, size = '300') {
+  const s = String(u || '').trim();
+  if (!s) return '';
+  return s.replace(/\{size\}/g, String(size));
+}
+function kugouSongCount(it) {
+  return Number((it && (it.count || it.m_count || it.songcount || it.songscount)) || 0);
+}
+function kugouBuiltInDefault(it) {
+  if (!it) return false;
+  const st = String(it.specialtype || it.type || it.ptype || '');
+  return String(it.is_def) === '1' || String(it.is_def) === '2' || st === '1' || st === '5';
+}
 function kugouLiked(it) {
   if (!it) return false;
   /* ★ 酷狗内置收藏列表（默认收藏 / 我喜欢）：is_def=2 / is_def=1 均属于默认收藏体系 */
-  const st = String(it.specialtype || it.type || it.ptype || '');
   const nm = (it.specialname || it.listname || it.filename || it.name || '');
-  return String(it.is_def) === '2' || String(it.is_def) === '1' || st === '1' || st === '5' || /默认收藏|喜欢|heart/i.test(nm);
+  return kugouBuiltInDefault(it) || /默认收藏|喜欢|heart/i.test(nm);
+}
+function selectKugouPlaylistItems(items) {
+  const alive = (Array.isArray(items) ? items : []).filter(it => it && Number(it.is_del) !== 1 && Number(it.is_drop) !== 1);
+  const builtInDefs = alive.filter(kugouBuiltInDefault);
+  const hasNonEmptyDef = builtInDefs.some(it => kugouSongCount(it) > 0);
+  const fallbackDef = (!hasNonEmptyDef && builtInDefs.length > 1)
+    ? pickKugouDefaultCollection(builtInDefs)
+    : null;
+  const seenKeys = new Set();
+  return alive.filter(it => {
+    /* 酷狗会同时返回 is_def=1「默认收藏」和 is_def=2「我喜欢」；其中空的那条不展示成重复卡片 */
+    if (kugouBuiltInDefault(it) && builtInDefs.length > 1) {
+      if (hasNonEmptyDef) {
+        if (kugouSongCount(it) <= 0) return false;
+      } else if (fallbackDef && it !== fallbackDef) {
+        return false;
+      }
+    }
+    const key = String(it.global_collection_id || it.listid || it.id || '');
+    if (key) {
+      if (seenKeys.has(key)) return false;
+      seenKeys.add(key);
+    }
+    return true;
+  });
 }
 function pickKugouDefaultCollection(items) {
   if (!Array.isArray(items) || !items.length) return null;
   const matched = items.filter(it => kugouLiked(it));
   if (!matched.length) return null;
-  const nonEmpty = (it) => Number(it.count || it.m_count || it.songcount || it.songscount || 0) > 0;
+  const nonEmpty = (it) => kugouSongCount(it) > 0;
   const namedDefault = matched.find(it => /默认收藏/.test(it.listname || it.specialname || it.name || '') && nonEmpty(it))
     || matched.find(it => /默认收藏/.test(it.listname || it.specialname || it.name || ''));
   return namedDefault || matched.find(nonEmpty) || matched[0];
@@ -1115,7 +1155,7 @@ async function kugouSongs(item, title) {
     });
     const name = cleanKg.song || '未知歌曲';
     singer = cleanKg.singer || singer;
-    const _cov = (u) => (u ? String(u).replace('{size}', '300') : '');
+    const _cov = (u) => kugouCoverUrl(u, '300');
     return {
       id: it.hash, hash: it.hash,
       fileid: it.fileid || it.FileId || '',
@@ -1255,22 +1295,25 @@ export async function selfhostPlaylistMutateTracks(source, cardOrId, songs, op =
 }
 
 /* 递归找第一个 http(s) 音频直链 */
-function findFirstHttpUrl(obj, depth = 0) {
+function findQQPlayUrl(obj, songmid, depth = 0) {
   if (depth > 8 || obj == null) return null;
   if (typeof obj === 'string') {
-    if (/^https?:\/\//.test(obj) && !/\.(png|jpe?g|svg|gif)/i.test(obj)) return obj;
-    return null;
+    return /^https?:\/\//.test(obj) && !/\.(png|jpe?g|svg|gif)(?:$|\?)/i.test(obj) ? obj : null;
   }
+  if (typeof obj !== 'object') return null;
+  const identity = (row) => row?.songmid ?? row?.songMid ?? row?.mid;
   if (Array.isArray(obj)) {
-    for (const it of obj) { const r = findFirstHttpUrl(it, depth + 1); if (r) return r; }
-    return null;
+    const hit = obj.find(row => String(identity(row)) === songmid);
+    return findQQPlayUrl(hit ?? (obj.length === 1 ? obj[0] : null), songmid, depth + 1);
   }
-  if (typeof obj === 'object') {
-    // 优先 url/purl 字段
-    for (const k of ['purl', 'url', 'playUrl', 'src']) {
-      if (typeof obj[k] === 'string' && /^https?:\/\//.test(obj[k])) return obj[k];
-    }
-    for (const k of Object.keys(obj)) { const r = findFirstHttpUrl(obj[k], depth + 1); if (r) return r; }
+  // 仅在已知的播放字段与匹配的 MID 中查找，避免误用别的 MID 或封面链接。
+  if (identity(obj) != null && String(identity(obj)) !== songmid) return null;
+  if (Object.prototype.hasOwnProperty.call(obj, songmid)) {
+    return findQQPlayUrl(obj[songmid], songmid, depth + 1);
+  }
+  for (const k of ['purl', 'url', 'playUrl', 'src', 'data', 'response', 'result', 'midurlinfo']) {
+    const url = findQQPlayUrl(obj[k], songmid, depth + 1);
+    if (url) return url;
   }
   return null;
 }

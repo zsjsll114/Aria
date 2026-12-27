@@ -96,6 +96,7 @@ const hpState = {
     categories: /** @type {Array<{ id: string, name: string }>} */ ([]),
     playlists: /** @type {Array<any>} */ ([]),
     page: 1,
+    batchSeed: 0,
     hasMore: false,
     loading: false,
     loadingMore: false,
@@ -104,6 +105,7 @@ const hpState = {
     detailTracks: /** @type {Array<any>} */ ([]),
     detailLoading: false,
     detailError: '',
+    lastReturnId: '',
     reqSeq: 0,
     renderedGridSig: '',
 };
@@ -146,6 +148,10 @@ function ensureOverlayMounted() {
     return ov;
 }
 
+const hpScrollBySrc = new Map();
+let hpPendingSourceFx = false;
+let hpPrevCovers = [];
+
 function renderSourceTabs() {
     const host = byId('hpSourceTabs');
     if (!host) return;
@@ -172,12 +178,18 @@ function renderSourceTabs() {
             const next = btn.getAttribute('data-hpsrc');
             if (!next || (!HOT_PLAYLIST_SOURCES.includes(next) && !isExtraSource(next))) return;
             if (next === hpState.source && hpState.view === 'grid' && !hpState.error) return;
+            const curBody = byId('hpBody');
+            if (curBody && hpState.view === 'grid') {
+                hpScrollBySrc.set(hpState.source, curBody.scrollTop || 0);
+                hpPrevCovers = Aria.inkImage?.capturePrevCovers?.(curBody, 120) || [];
+            }
             hpState.source = next;
             hpState.sourceChosen = true;
             hpState.view = 'grid';
             hpState.activeCard = null;
             hpState.categoryId = defaultCategoryFor(next);
             hpState.page = 1;
+            hpPendingSourceFx = true;
             renderSourceTabs();
             loadGrid(false);
         });
@@ -300,15 +312,20 @@ function renderGridView() {
             ${cats.map((c) => `
                 <button type="button" class="hp-chip${c.id === hpState.categoryId ? ' active' : ''}" data-hpcat="${esc(c.id)}">${esc(c.name)}</button>
             `).join('')}
+            <button type="button" class="hp-chip" id="hpRotateBatchBtn" title="${esc(tx('换一批推荐歌单'))}">↻ ${esc(tx('换一批'))}</button>
         </div>
     ` : '';
 
     if (hpState.loading && !hpState.playlists.length) {
-        const skel = Aria.__skeleton ? Aria.__skeleton('cards', 10) : `<div class="hp-state-box"><div class="hp-state-sub">${esc(tx('正在加载热门歌单…'))}</div></div>`;
-        body.innerHTML = chipsHtml + skel;
+        if (hpPendingSourceFx) body.scrollTop = 0;
+        const chipsSkel = !cats.length && Aria.__skeleton ? Aria.__skeleton('chips', 8) : chipsHtml;
+        const skel = Aria.__skeleton ? Aria.__skeleton('sleeve-cards', 10, { showUniBar: true }) : `<div class="hp-state-box"><div class="hp-state-sub">${esc(tx('正在加载热门歌单…'))}</div></div>`;
+        body.setAttribute('aria-busy', 'true');
+        body.innerHTML = chipsSkel + skel;
         bindChipClicks(body);
         return;
     }
+    body.removeAttribute('aria-busy');
 
     if (hpState.error && !hpState.playlists.length) {
         const platLabel = sourceLabelOf(hpState.source);
@@ -403,6 +420,8 @@ function renderGridView() {
             openLabel: tx('进入歌单'),
             onOpen: (i) => {
                 const card = hpState.playlists[i];
+                const cardEl = hpGrid.querySelector(`.hp-card[data-hpidx="${i}"]`);
+                Aria.sharedTransition?.capture('pl-hero', cardEl?.querySelector('.hp-card-cover-wrap') || cardEl);
                 if (card) openPlaylistDetail(card);
             },
             onQuickPlay: async (i) => {
@@ -426,16 +445,36 @@ function renderGridView() {
         el.addEventListener('click', (e) => {
             if (e.target && e.target.closest && e.target.closest('.hp-card-quickplay')) return;
             const card = hpState.playlists[idx];
+            Aria.sharedTransition?.capture('pl-hero', el.querySelector('.hp-card-cover-wrap') || el);
             if (card) openPlaylistDetail(card);
         });
         el.addEventListener('keydown', (e) => {
             if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault();
                 const card = hpState.playlists[idx];
+                Aria.sharedTransition?.capture('pl-hero', el.querySelector('.hp-card-cover-wrap') || el);
                 if (card) openPlaylistDetail(card);
             }
         });
     });
+
+    if (hpState.lastReturnId) {
+        const retIdx = hpState.playlists.findIndex((p) => String(p.id) === hpState.lastReturnId);
+        hpState.lastReturnId = '';
+        if (retIdx >= 0) {
+            const retEl = body.querySelector(`.hp-card[data-hpidx="${retIdx}"] .hp-card-cover-wrap`) || body.querySelector(`.hp-card[data-hpidx="${retIdx}"]`);
+            if (retEl instanceof HTMLElement) Aria.sharedTransition?.play('pl-hero-back', retEl);
+        }
+    }
+    if (hpPendingSourceFx && !hpState.loading) {
+        const prevCovers = hpPrevCovers;
+        hpPendingSourceFx = false;
+        hpPrevCovers = [];
+        const hasSaved = hpScrollBySrc.has(hpState.source);
+        const savedTop = hpScrollBySrc.get(hpState.source) || 0;
+        Aria.inkImage?.replayContainer?.(body, { max: 20, prevCovers, savedTop, preloadAll: true });
+        Aria.inkImage?.scrollToMatch?.(body, { savedTop, hasSaved, preferPlaying: false });
+    }
 
     body.querySelectorAll('.hp-card-quickplay').forEach((btn) => {
         btn.addEventListener('click', async (e) => {
@@ -464,10 +503,26 @@ function bindChipClicks(root) {
         chip.addEventListener('click', () => {
             const cat = chip.getAttribute('data-hpcat');
             if (!cat || cat === hpState.categoryId) return;
+            const curBody = byId('hpBody');
+            if (curBody) {
+                hpPrevCovers = Aria.inkImage?.capturePrevCovers?.(curBody, 120) || [];
+            }
+            hpPendingSourceFx = true;
             hpState.categoryId = cat;
             hpState.page = 1;
             loadGrid(false);
         });
+    });
+    root.querySelector('#hpRotateBatchBtn')?.addEventListener('click', () => {
+        const curBody = byId('hpBody');
+        if (curBody) {
+            hpPrevCovers = Aria.inkImage?.capturePrevCovers?.(curBody, 120) || [];
+        }
+        hpPendingSourceFx = true;
+        hpState.batchSeed += 1;
+        hpState.page = 1;
+        clearHotPlaylistsCache();
+        loadGrid(true);
     });
 }
 
@@ -495,7 +550,8 @@ function renderDetailView() {
     body.classList.remove('pl-uni-aura-host');
 
     if (hpState.detailLoading) {
-        const skel = Aria.__skeleton ? Aria.__skeleton('list', 8) : `<div class="hp-state-box"><div class="hp-state-sub">${esc(tx('正在加载歌单曲目…'))}</div></div>`;
+        const skel = Aria.__skeleton ? Aria.__skeleton('detail-songs', 8, { skipHero: true, showIndex: false }) : `<div class="hp-state-box"><div class="hp-state-sub">${esc(tx('正在加载歌单曲目…'))}</div></div>`;
+        body.setAttribute('aria-busy', 'true');
         body.innerHTML = barHtml + skel;
         enhanceDetailContainer(body, {
             title: card.title,
@@ -512,6 +568,7 @@ function renderDetailView() {
         byId('hpBackGridBtn')?.addEventListener('click', backToGrid);
         return;
     }
+    body.removeAttribute('aria-busy');
 
     if (hpState.detailError || !hpState.detailTracks.length) {
         body.innerHTML = barHtml + `
@@ -618,7 +675,13 @@ function renderDetailView() {
     preloadImages(collectCoverUrls(hpState.detailTracks, 20), { limit: 20 });
 }
 
-function backToGrid() {
+function backToGrid(opts = {}) {
+    if (!opts.fromHistory && globalThis.Aria?.workspaceHub?.popDetail?.('hotPlaylists')) return;
+    const heroArt = byId('hpBody')?.querySelector('.pl-detail-hero-art');
+    if (heroArt && hpState.activeCard) {
+        hpState.lastReturnId = String(hpState.activeCard.id || '');
+        Aria.sharedTransition?.capture('pl-hero-back', heroArt);
+    }
     hpState.view = 'grid';
     hpState.activeCard = null;
     hpState.detailTracks = [];
@@ -630,13 +693,14 @@ function backToGrid() {
 const hpGridInFlight = new Map();
 
 function fetchHotPlaylistsDedup(src, categoryId, force = false) {
-    const key = `${src}|${categoryId}`;
+    const seedOffset = hpState.batchSeed;
+    const key = `${src}|${categoryId}|${seedOffset}`;
     if (!force && hpGridInFlight.has(key)) {
         return hpGridInFlight.get(key);
     }
     const p = Promise.all([
         fetchHotPlaylistCategories(src),
-        fetchHotPlaylists(src, { categoryId, page: 1, limit: 30, force }),
+        fetchHotPlaylists(src, { categoryId, page: 1, limit: 30, force, seedOffset }),
     ]).finally(() => {
         if (hpGridInFlight.get(key) === p) hpGridInFlight.delete(key);
     });
@@ -721,6 +785,7 @@ async function loadMorePage() {
             categoryId: hpState.categoryId,
             page: nextPage,
             limit: 30,
+            seedOffset: hpState.batchSeed,
         });
         if (seq !== hpState.reqSeq) return;
         hpState.loadingMore = false;
@@ -746,7 +811,15 @@ async function loadMorePage() {
     }
 }
 
-async function openPlaylistDetail(card, force = false) {
+async function openPlaylistDetail(card, force = false, opts = {}) {
+    if (!card) return;
+    if (!opts.fromHistory) {
+        globalThis.Aria?.workspaceHub?.pushDetail?.('hotPlaylists', {
+            detailKey: `detail:${card.source || ''}:${card.id || ''}`,
+            detailData: { card: { ...card } },
+            subTitle: card.title || '',
+        });
+    }
     const seq = ++hpState.reqSeq;
     hpState.view = 'detail';
     hpState.renderedGridSig = '';
@@ -829,6 +902,18 @@ function refresh() {
 }
 
 if (typeof window !== 'undefined') {
+    (globalThis.Aria.__wsDetailRestorers ||= new Map()).set('hotPlaylists', ({ detailKey, detailData }) => {
+        if (!detailKey) {
+            if (hpState.view !== 'grid') backToGrid({ fromHistory: true });
+            else openHub();
+            return;
+        }
+        if (detailData && detailData.card) {
+            void openPlaylistDetail(detailData.card, false, { fromHistory: true });
+        } else {
+            backToGrid({ fromHistory: true });
+        }
+    });
     window.addEventListener('keydown', (e) => {
         if (e.key === 'Escape' && isOpen()) {
             if (hpState.view === 'detail') {

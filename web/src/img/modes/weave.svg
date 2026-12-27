@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 240 152">
+  <defs>
+    <!-- One chart square is one actual pair of stockinette strands. -->
+    <pattern id="knit" width="4" height="4" patternUnits="userSpaceOnUse">
+      <path d="M0-1 2 4 4-1M0 3 2 8 4 3" fill="none" stroke="#210e13" stroke-opacity=".29" stroke-width="2.3"/>
+      <path d="M.4 0Q.3 2.2 2 3.6L3.7 0" fill="none" stroke="#fff3d3" stroke-opacity=".20" stroke-width="1.1"/>
+      <path d="M.6.4 1.5 2m2-2L2.4 2.6" stroke="#fff8dc" stroke-width=".53" opacity=".4"/>
+    </pattern>
+    <pattern id="fair" width="8" height="5" patternUnits="userSpaceOnUse">
+      <path fill="#243652" d="M0 0h8v5H0z"/>
+      <path fill="#f5e2b5" d="M0 2h1v1H0zM2 2h1V1h1V0h1v1h1v1h1v1H6v1H5v1H4V4H3V3H2Z"/>
+      <path fill="#a43c2b" d="M3 2h1V1h1v1h1v1H5v1H4V3H3Z"/>
+      <path fill="#e8a441" d="M0 0h2v1H0zM7 0h1v1H7zm0 4h1v1H7zM0 4h2v1H0z"/>
+    </pattern>
+    <pattern id="selvage" width="4" height="2" patternUnits="userSpaceOnUse">
+      <path fill="#a63526" d="M0 0h4v2H0Z"/>
+      <path fill="#f3d596" d="M1 0h2v1H1zM0 1h1v1H0zm3 0h1v1H3z"/>
+    </pattern>
+    <linearGradient id="shade"><stop stop-color="#311727" stop-opacity=".23"/><stop offset=".27" stop-color="#fff8d2" stop-opacity=".04"/><stop offset=".7" stop-opacity="0"/><stop offset="1" stop-color="#441a23" stop-opacity=".21"/></linearGradient>
+    <g id="pine">
+      <path d="M0 0h1v2h1v1h1v1H2v1h1v1h1v1H2v1h1v1h1v1h1v1H1v2H0v-2h-4v-1h1V9h1V8h1V7h-2V6h1V5h1V4h-1V3h1V2h1Z"/>
+      <path d="M-1 2h1v1h-1zM-2 5h2v1h-2zM-3 9h2v1h-2z" fill="#629171"/>
+    </g>
+    <g id="star"><path d="M0 0h1v1h1v1H1v1H0V2h-1V1h1Z" fill="#f4d594"/></g>
+  </defs>
+  <g transform="scale(4)" shape-rendering="crispEdges">
+    <path fill="#e9cf9c" d="M0 0h60v38H0Z"/>
+    <path fill="url(#fair)" d="M0 0h60v5H0Zm0 33h60v5H0Z"/>
+    <path fill="url(#selvage)" d="M0 5h60v2H0zm0 26h60v2H0Z"/>
+    <path fill="#f7e5b6" d="M0 8h60v22H0Z"/>
+    <path fill="#f39a16" d="M29 9h4v1h2v2h1v4h-1v2h-2v1h-4v-1h-2v-2h-1v-4h1v-2h2Z"/>
+    <path fill="#e5681a" d="M26 14h10v2h-1v2h-2v1h-4v-1h-2v-2h-1Z"/>
+    <path fill="#fff3cc" d="M2 11h2v-1h3V9h4v1h2v1h3v1H2zm16 2h4v-1h3v1h3v1H18zm18-2h2v-1h3v1h3v1h-8zm15 1h1v-1h2v-1h3v1h3v2h-9Z"/>
+    <path fill="#9ba397" d="M0 15h5v-1h2v-1h3v1h2v1h3v2h3v2h3v-1h2v-1h2v-1h2v-1h2v1h2v1h2v1h3v-1h3v-1h3v1h2v1h4v-1h2v-1h3v-2h2v-1h2v1h3v8H0Z"/>
+    <path fill="#395876" d="M0 19h5v-1h3v-1h3v-1h2v-1h2v-1h1v-1h1v-1h1v-1h2v1h1v1h1v1h1v1h2v1h1v1h1v1h2v1h2v1h3v-1h2v-1h2v-1h2v-1h1v-1h2v-1h1v-1h2v1h1v1h2v1h2v1h2v2h7v5H0Z"/>
+    <path fill="#fff3d2" d="M11 17h2v-1h2v-1h1v-1h1v-1h1v-1h2v1h1v1h1v1h1v1h2v1h-2v-1h-2v-1h-1v1h-1v1h-1v-2h-1v1h-2v1zm28 1h1v-1h1v-1h2v-1h1v-1h2v1h1v1h2v1h1v1h-3v-1h-2v1h-2v-1h-1v1Z"/>
+    <path fill="#526784" d="M0 18h5v-1h4v1h3v1h3v1h4v1h4v1h7v1h3v-1h4v-1h5v-1h7v-1h4v-1h7v12H0Z"/>
+    <path fill="#92ac8d" d="M0 22h4v-1h6v1h4v1h5v1h5v1h7v1h5v-1h6v-1h7v-2h5v1h6v7H0Z"/>
+    <path fill="#f6e4b9" d="M15 29h6v-1h7v-1h5v-1h7v1h-3v1h-3v1h-4v1H15Z"/>
+    <!-- Cabin with a strand of chimney smoke. -->
+    <path fill="#fff4d8" d="M35 16h2v1h-2zm-1-2h2v1h-2zm3-2h1v1h-1z"/>
+    <path fill="#793525" d="M35 18h2v5h-2z"/>
+    <path fill="#a32d1d" d="M26 21h1v-1h1v-1h1v-1h6v1h1v1h1v1h1v1h-4v4h-8Z"/>
+    <path fill="#d9411a" d="M26 22h1v-1h1v-1h1v-1h1v1h1v1h1v1h1v4h-7Z"/>
+    <path fill="#981e1c" d="M33 22h5v4h-5z"/>
+    <path fill="#f9efce" d="M25 21h1v-1h1v-1h1v-1h1v-1h6v1h-5v1h-1v1h-1v1h-1v1h-2Z"/>
+    <path fill="#4d2330" d="M25 22h2v-1h1v-1h1v-1h1v1h-1v1h-1v1h-1v1h-2zm5-3h1v1h1v1h1v1h5v1h-6v-1h-1v-1h-1z"/>
+    <path fill="#ffef83" d="M27 23h2v2h-2zm8 0h2v2h-2z"/>
+    <path fill="#392e3d" d="M30 23h2v3h-2z"/>
+    <g fill="#286153">
+      <use xlink:href="#pine" x="5" y="11"/><use xlink:href="#pine" x="52" y="13"/>
+      <use xlink:href="#pine" x="42" y="16"/><use xlink:href="#pine" x="18" y="16"/>
+    </g>
+    <g fill="#142b41">
+      <use xlink:href="#pine" x="11" y="15"/><use xlink:href="#pine" x="48" y="15"/>
+      <use xlink:href="#pine" x="58" y="14"/><use xlink:href="#pine" x="1" y="16"/>
+      <path d="M0 26h5v1h9v1h4v1h4v1H0Zm37 3h4v-1h5v-1h6v-1h8v4H37Z"/>
+    </g>
+    <use xlink:href="#star" x="6" y="25"/><use xlink:href="#star" x="53" y="24"/>
+  </g>
+  <path fill="url(#knit)" d="M0 0h240v152H0Z"/>
+  <path fill="url(#shade)" d="M0 0h240v152H0Z"/>
+</svg>

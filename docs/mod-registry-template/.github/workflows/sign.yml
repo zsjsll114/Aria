@@ -1,0 +1,104 @@
+name: Sign & Import Mod (Comment Triggered)
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+  issues: read
+
+jobs:
+  authorize:
+    if: startsWith(github.event.comment.body, '/sign ') && !github.event.issue.pull_request
+    runs-on: ubuntu-latest
+    outputs:
+      allowed: ${{ steps.auth.outputs.allowed }}
+      commit: ${{ steps.auth.outputs.commit }}
+      channel: ${{ steps.auth.outputs.channel }}
+      repo: ${{ steps.auth.outputs.repo }}
+    steps:
+      - name: Check maintainer write access
+        id: auth
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
+          COMMENT_USER: ${{ github.event.comment.user.login }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
+          REPO_SLUG: ${{ github.repository }}
+        run: |
+          PERM=$(gh api "repos/${REPO_SLUG}/collaborators/${COMMENT_USER}/permission" --jq '.permission' 2>/dev/null || echo "none")
+          if [[ "$PERM" != "admin" && "$PERM" != "maintain" && "$PERM" != "write" ]]; then
+            echo "allowed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          node --input-type=module -e '
+            import fs from "node:fs";
+            const out = process.env.GITHUB_OUTPUT;
+            const c = (process.env.COMMENT_BODY || "").match(/^\/sign\s+([a-f0-9]{40})(?:\s+(beta))?/i);
+            const r = (process.env.ISSUE_BODY || "").match(/https:\/\/[A-Za-z0-9._-]+\/[A-Za-z0-9._/-]+/);
+            if (!c || !r) { fs.appendFileSync(out, "allowed=false\n"); process.exit(0); }
+            fs.appendFileSync(out, `allowed=true\ncommit=${c[1].toLowerCase()}\nchannel=${c[2] ? "beta" : "community"}\nrepo=${r[0].replace(/\.git$/, "")}\n`);
+          '
+
+  sign:
+    needs: authorize
+    if: needs.authorize.outputs.allowed == 'true'
+    runs-on: ubuntu-latest
+    environment: signing
+    permissions:
+      contents: write
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Import, validate, sign, and push
+        env:
+          MOD_REPO: ${{ needs.authorize.outputs.repo }}
+          MOD_COMMIT: ${{ needs.authorize.outputs.commit }}
+          MOD_CHANNEL: ${{ needs.authorize.outputs.channel }}
+          ARIA_SIGNING_KEY_JSON: ${{ secrets.ARIA_SIGNING_KEY_JSON }}
+          ARIA_BETA_SIGNING_KEY_JSON: ${{ secrets.ARIA_BETA_SIGNING_KEY_JSON }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node --input-type=module -e '
+            import { execFileSync } from "node:child_process";
+            import fs from "node:fs";
+            import path from "node:path";
+            import { validateModDir } from "./tools/validate-mod.mjs";
+            import { signModDirectory } from "./tools/lib/signing.mjs";
+            import { buildIndex } from "./tools/build-index.mjs";
+
+            fs.rmSync("_tmp_in", { recursive: true, force: true });
+            fs.mkdirSync("_tmp_in", { recursive: true });
+            execFileSync("git", ["-C", "_tmp_in", "init"], { stdio: "inherit" });
+            execFileSync("git", ["-C", "_tmp_in", "-c", "core.hooksPath=/dev/null", "fetch", "--depth", "1", process.env.MOD_REPO, process.env.MOD_COMMIT], { stdio: "inherit" });
+            execFileSync("git", ["-C", "_tmp_in", "checkout", "--detach", process.env.MOD_COMMIT], { stdio: "inherit" });
+            fs.rmSync("_tmp_in/.git", { recursive: true, force: true });
+
+            const val = validateModDir("_tmp_in");
+            if (!val.ok) throw new Error(val.errors.join("; "));
+            const ch = process.env.MOD_CHANNEL === "beta" ? "beta" : "community";
+            const dest = path.join("mods", ch, val.manifest.id);
+            fs.rmSync(dest, { recursive: true, force: true });
+            fs.mkdirSync(path.dirname(dest), { recursive: true });
+            fs.cpSync("_tmp_in", dest, { recursive: true });
+            fs.rmSync("_tmp_in", { recursive: true, force: true });
+
+            const keyEnv = ch === "beta" ? process.env.ARIA_BETA_SIGNING_KEY_JSON : process.env.ARIA_SIGNING_KEY_JSON;
+            if (!keyEnv) throw new Error("缺少签名密钥 Secret");
+            signModDirectory(dest, { modId: val.manifest.id, modVersion: val.manifest.version, keyJson: JSON.parse(keyEnv) });
+            buildIndex(process.cwd(), { requireSigned: true, writeFiles: true });
+
+            execFileSync("git", ["config", "user.name", "aria-compound-bot"]);
+            execFileSync("git", ["config", "user.email", "aria-compound-bot@users.noreply.github.com"]);
+            execFileSync("git", ["add", dest, "index.json", "AWESOME.md"]);
+            execFileSync("git", ["commit", "-m", `chore(mod): sign ${val.manifest.id}@${val.manifest.version} (${ch})`]);
+            execFileSync("git", ["push", "origin", "main"]);
+            execFileSync("gh", ["issue", "close", process.env.ISSUE_NUMBER, "--comment", `已导入并签发 \`${val.manifest.id}@${val.manifest.version}\` 至 \`mods/${ch}/\`。`]);
+          '

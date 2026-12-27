@@ -222,7 +222,7 @@ node scripts/audits/globals-dts.mjs --check        # CI 里跑的那条：生成
 
 ## 与现有约束体系的关系
 
-- 这份路线解决 `AGENTS.md` 约束 18「JSDoc 类型注释是活的」。
+- 这份路线解决 `AGENTS.md` 约束 28「JSDoc 类型注释是活的」。
 - 与配置键门禁（`settings-contract.mjs`）、页面 URL 门禁（`localhost-origin.mjs`）同属
   「把靠人记的规则变成跑 CI 就红」这一族。
 ·

@@ -60,8 +60,21 @@
         }
 
         @media (max-width: 700px) {
-            /* 窄屏顶栏按钮允许自动换行且左右留白，绝不向左溢出裁切 */
-            .player-container .top-action-buttons {
+            /* 窄屏顶栏：精简舞台（仅留桌面歌词 + 切换样式）保持紧凑右上胶囊，绝不拉通覆盖左侧导轨 */
+            body.aria-ws-slim-tb .player-container .top-action-buttons {
+                left: auto !important;
+                right: 16px !important;
+                top: calc(var(--titlebar-top-offset, 0px) + 10px) !important;
+                width: auto !important;
+                max-width: calc(100% - 32px);
+                flex-wrap: nowrap;
+                justify-content: flex-end;
+                gap: 4px;
+                padding: 5px 6px;
+                border-radius: 9999px;
+            }
+            /* 非精简回退：顶栏允许自动换行且左右留白 */
+            body:not(.aria-ws-slim-tb) .player-container .top-action-buttons {
                 left: clamp(12px, 3vw, 20px) !important;
                 right: clamp(12px, 3vw, 20px) !important;
                 top: calc(var(--titlebar-top-offset, 0px) + 10px) !important;
@@ -85,6 +98,13 @@
                 flex-direction: column;
                 gap: 0;
                 padding: 0;
+            }
+            /* 原生工作区窄屏：让出左侧 56px 导轨宽度并清零桌面 left padding，确保切换胶囊严格居中且卡片对称留白 */
+            body.aria-ws-ready:not(.aria-hub-open) .player-container.view-cover:not(.preview-player) {
+                margin-left: 56px;
+                width: calc(100% - 56px);
+                padding: 0 !important;
+                box-sizing: border-box;
             }
 
             /* 页面切换胶囊：动态位于已换行的右上角控件栏下方，绝不重叠 */
@@ -137,14 +157,14 @@
                 min-height: 0;
                 overflow-y: auto;
                 overflow-x: hidden;
-                padding: var(--mobile-page-top-pad, calc(var(--titlebar-top-offset, 0px) + 162px)) 18px calc(16px + env(safe-area-inset-bottom, 0px));
+                padding: var(--mobile-page-top-pad, calc(var(--titlebar-top-offset, 0px) + 162px)) 18px calc(76px + env(safe-area-inset-bottom, 0px));
                 box-sizing: border-box;
                 scrollbar-width: none;
             }
             .player-container.view-cover .player-controls-wrapper::-webkit-scrollbar { display: none; }
 
             /* 第2页：歌词页（默认隐藏）与歌词区安全距（取消桌面 -24px 负边距并预留左右安全区防 active 放大裁边） */
-            .player-container.view-cover .lyrics-area-wrapper { display: none; }
+            html#ariaRoot .player-container.view-cover:not(.mobile-page-lyrics):not(.preview-player) .lyrics-area-wrapper { display: none !important; }
             /* 悬浮延时控件：仅手机版「歌词页」显示，封面页不遮挡 */
             .player-container.view-cover .lyric-offset-control { display: none; }
             .player-container.view-cover.mobile-page-lyrics .lyrics-area-wrapper,
@@ -169,6 +189,9 @@
                 box-sizing: border-box;
                 overflow-wrap: break-word;
                 word-break: break-word;
+            }
+            .player-container:is(.view-cover, .view-lyrics):not(.preview-player) .lyrics-container .line {
+                padding: 4px 18px;
             }
             .player-container.view-cover.mobile-page-lyrics .player-controls-wrapper { display: none; }
             .player-container.view-cover:not(.mobile-page-lyrics) .player-controls-wrapper {

@@ -67,7 +67,7 @@ const drawPaperPlaneTrail = ({ target, radius, seed, primary, secondary }) => {
 };
 
 // 78: woven band — vertical strips pass over/under two horizontals via gaps.
-const drawWeaveBand = ({ target, radius, seed, primary, secondary }) => {
+const drawWeaveBand = ({ target, radius, seed: _seed, primary, secondary }) => {
     const bandY = [-radius * 0.12, radius * 0.12];
     const strips = 7;
     // Horizontal strips first (behind), each broken at every other crossing.
@@ -98,7 +98,7 @@ const drawWeaveBand = ({ target, radius, seed, primary, secondary }) => {
 };
 
 // 79: figure-eight knot drawn in segments with crossing gaps for over/under.
-const drawKnotLoop = ({ target, radius, seed, primary, secondary }) => {
+const drawKnotLoop = ({ target, radius, seed: _seed, primary, secondary }) => {
     const s = radius * 0.34;
     // Left loop, broken where the right loop passes over.
     target.moveTo(0, 0);
@@ -122,7 +122,7 @@ const drawKnotLoop = ({ target, radius, seed, primary, secondary }) => {
 };
 
 // 80: cross-stitch sampler rows that fade toward the edges.
-const drawStitchSampler = ({ target, radius, seed, primary, secondary }) => {
+const drawStitchSampler = ({ target, radius, seed: _seed, primary, secondary }) => {
     const stitch = (x, y, size, color, alpha) => {
         target.moveTo(x - size, y - size).lineTo(x + size, y + size).stroke({ color, width: 1.5, alpha });
         target.moveTo(x + size, y - size).lineTo(x - size, y + size).stroke({ color, width: 1.5, alpha });
@@ -139,7 +139,7 @@ const drawStitchSampler = ({ target, radius, seed, primary, secondary }) => {
 };
 
 // 81: folded fan — ribs from a pivot, double guard arc, open at the top.
-const drawFoldedFan = ({ target, radius, seed, primary, secondary }) => {
+const drawFoldedFan = ({ target, radius, seed: _seed, primary, secondary }) => {
     const pivotY = radius * 0.42;
     const ribs = 11;
     const spread = Math.PI * 0.9;
@@ -182,7 +182,7 @@ const drawRibbonCurl = ({ target, radius, seed, primary, secondary }) => {
 };
 
 // 83: three overlapping patchwork triangles with hand-built inner stripes.
-const drawPatchworkTrio = ({ target, radius, seed, primary, secondary }) => {
+const drawPatchworkTrio = ({ target, radius, seed: _seed, primary, secondary }) => {
     const configs = [
         { x: -radius * 0.22, y: -radius * 0.05, s: radius * 0.3, up: true },
         { x: radius * 0.18, y: -radius * 0.12, s: radius * 0.24, up: false },

@@ -21,8 +21,25 @@ import {
     resetAllProviderCooldowns,
 } from '../../web/src/core/resolveCache.js';
 
-import { fetchQQSongMid, fetchSameSongUrlFrom } from '../../web/src/services/musicApi.js';
+import { fetchQQSongMid, fetchSameSongUrlFrom, qqResolveInfo } from '../../web/src/services/musicApi.js';
 import { selfhostNeteasePlayUrl, selfhostQQPlayUrl } from '../../web/src/app/selfhost-runtime.js';
+
+test('QQ 仅在播放重试时绕过解析池缓存，保留音质、时长和试听回调', async (t) => {
+    const requests = [];
+    t.mock.method(globalThis, 'fetch', async (url) => {
+        requests.push(new URL(url, 'http://localhost:8001'));
+        return { json: async () => ({ ok: false, trial_url: 'https://audio.invalid/preview' }) };
+    });
+    await qqResolveInfo('test', 180, 'flac');
+    let trial;
+    await qqResolveInfo('test', 180, 'flac', { skipCache: true, onTrial: url => { trial = url; } });
+    assert.equal(requests[0].searchParams.has('skip_cache'), false);
+    assert.equal(requests[1].pathname, '/api/qq/resolve');
+    assert.deepEqual(Object.fromEntries(requests[1].searchParams), {
+        mid: 'test', dur: '180', q: 'flac', skip_cache: '1',
+    });
+    assert.equal(trial, 'https://audio.invalid/preview');
+});
 
 test('resolveCache: 键规范化、TTL 过期与 LRU 淘汰保护最近命中项', () => {
     clearResolvedPlayCache();

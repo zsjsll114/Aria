@@ -278,7 +278,7 @@ test('低音量切歌回归：25% 音量经 Automix 交叉后严格按对数曲�
         globalThis.volume = 25;
         const s = setup({ overlapMs: 4000 });
         const expected = volumePercentToGain(25);
-        assert.ok(expected < 0.01, `25% 对数增益应小于 0.01，实际 ${expected}`);
+        assert.ok(expected < 0.12, `25% 对数增益应明显低于线性 0.25（< 0.12），实际 ${expected}`);
         startCrossing();
         s.clock.advance(2000); s.clock.fireRaf();
         assert.ok(s.b.volume <= expected + 1e-6, `交叉中段 B 音量不得超出对数目标：${s.b.volume} > ${expected}`);

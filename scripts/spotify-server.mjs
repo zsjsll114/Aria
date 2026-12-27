@@ -25,13 +25,74 @@ const require = createRequire(path.join(VENDOR_DIR, 'package.json'));
 const sdkEntry = pathToFileURL(require.resolve('@spotify/web-api-ts-sdk')).href;
 const { SpotifyApi } = await import(sdkEntry);
 
+let undiciMod = null;
+try {
+    const ytReq = createRequire(path.join(PROJECT_DIR, '_eval', 'ytmusic-api', 'package.json'));
+    const uEntry = pathToFileURL(ytReq.resolve('undici')).href;
+    undiciMod = await import(uEntry);
+} catch {
+    try {
+        const uEntry = pathToFileURL(require.resolve('undici')).href;
+        undiciMod = await import(uEntry);
+    } catch { /* undici 不可用时退回默认 fetch */ }
+}
+
 let cfg = {
     clientId: process.env.SPOTIFY_CLIENT_ID || '',
     clientSecret: process.env.SPOTIFY_CLIENT_SECRET || '',
     accessToken: process.env.SPOTIFY_ACCESS_TOKEN || '',
     spDc: process.env.SPOTIFY_SP_DC || '',
     market: process.env.SPOTIFY_MARKET || 'US',
+    proxy: process.env.SPOTIFY_PROXY || '',
+    systemProxy: process.env.ARIA_SYSTEM_PROXY || process.env.HTTPS_PROXY || process.env.HTTP_PROXY || '',
 };
+
+let useSystemProxyFallback = false;
+/** @type {Map<string, any>} */
+const proxyAgentCache = new Map();
+
+function activeProxyUrl() {
+    const explicit = String(cfg.proxy || '').trim();
+    if (explicit) return explicit;
+    if (useSystemProxyFallback) return String(cfg.systemProxy || '').trim();
+    return '';
+}
+
+function getProxyDispatcher(proxyUrl) {
+    if (!proxyUrl || !undiciMod || !undiciMod.ProxyAgent) return undefined;
+    let agent = proxyAgentCache.get(proxyUrl);
+    if (!agent) {
+        agent = new undiciMod.ProxyAgent(proxyUrl);
+        proxyAgentCache.set(proxyUrl, agent);
+    }
+    return agent;
+}
+
+async function fetchWithProxy(input, init, proxyOverride) {
+    const pUrl = proxyOverride !== undefined ? String(proxyOverride || '').trim() : activeProxyUrl();
+    if (pUrl && undiciMod && undiciMod.fetch) {
+        const dispatcher = getProxyDispatcher(pUrl);
+        return undiciMod.fetch(input, { ...(init || {}), dispatcher });
+    }
+    return fetch(input, init);
+}
+
+async function spotifyFetch(input, init) {
+    try {
+        return await fetchWithProxy(input, init);
+    } catch (firstErr) {
+        const sysProxy = String(cfg.systemProxy || '').trim();
+        if (!cfg.proxy && sysProxy && !useSystemProxyFallback && undiciMod && undiciMod.ProxyAgent) {
+            useSystemProxyFallback = true;
+            try {
+                return await fetchWithProxy(input, init, sysProxy);
+            } catch {
+                useSystemProxyFallback = false;
+            }
+        }
+        throw firstErr;
+    }
+}
 
 let cachedToken = { token: '', expiresAt: 0, mode: '' };
 
@@ -45,7 +106,7 @@ async function getBearerToken() {
         return cachedToken.token;
     }
     if (cfg.spDc) {
-        const res = await fetch('https://open.spotify.com/get_access_token?reason=transport&productType=web_player', {
+        const res = await spotifyFetch('https://open.spotify.com/get_access_token?reason=transport&productType=web_player', {
             headers: {
                 Cookie: `sp_dc=${cfg.spDc}`,
                 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
@@ -65,7 +126,7 @@ async function getBearerToken() {
     }
     if (cfg.clientId && cfg.clientSecret) {
         const basic = Buffer.from(`${cfg.clientId}:${cfg.clientSecret}`).toString('base64');
-        const res = await fetch('https://accounts.spotify.com/api/token', {
+        const res = await spotifyFetch('https://accounts.spotify.com/api/token', {
             method: 'POST',
             headers: {
                 Authorization: `Basic ${basic}`,
@@ -89,8 +150,9 @@ async function getBearerToken() {
 }
 
 async function getSdkClient() {
+    const sdkOpts = { fetch: (input, init) => spotifyFetch(input, init) };
     if (cfg.clientId && cfg.clientSecret && !cfg.spDc && !cfg.accessToken) {
-        return SpotifyApi.withClientCredentials(cfg.clientId, cfg.clientSecret);
+        return SpotifyApi.withClientCredentials(cfg.clientId, cfg.clientSecret, undefined, sdkOpts);
     }
     const token = await getBearerToken();
     if (!token) return null;
@@ -99,7 +161,7 @@ async function getSdkClient() {
         token_type: 'Bearer',
         expires_in: 3600,
         refresh_token: '',
-    });
+    }, sdkOpts);
 }
 
 function normalizeTrack(t) {
@@ -167,6 +229,7 @@ const server = http.createServer(async (req, res) => {
                 ok: true,
                 platform: 'spotify',
                 loggedIn: hasCreds,
+                proxyActive: Boolean(activeProxyUrl()),
                 mode: cfg.spDc ? 'sp_dc' : (cfg.accessToken ? 'token' : (cfg.clientId ? 'client_credentials' : '')),
             });
         }
@@ -178,9 +241,13 @@ const server = http.createServer(async (req, res) => {
             if ('accessToken' in body) cfg.accessToken = String(body.accessToken || '').trim();
             if ('spDc' in body) cfg.spDc = String(body.spDc || '').trim();
             if ('market' in body && body.market) cfg.market = String(body.market).trim().toUpperCase();
+            if ('proxy' in body) {
+                cfg.proxy = String(body.proxy || '').trim();
+                useSystemProxyFallback = false;
+            }
             cachedToken = { token: '', expiresAt: 0, mode: '' };
             const tok = await getBearerToken().catch(() => '');
-            return sendJson(res, 200, { ok: Boolean(tok), loggedIn: Boolean(tok), err: tok ? '' : '凭证校验失败，请检查网络或配置' });
+            return sendJson(res, 200, { ok: Boolean(tok), loggedIn: Boolean(tok), err: tok ? '' : '凭证校验失败，请检查网络、代理或配置' });
         }
 
         if (p === '/auth/logout' && req.method === 'POST') {
@@ -230,7 +297,7 @@ const server = http.createServer(async (req, res) => {
             if (!id) return sendJson(res, 400, { ok: false, lrc: '' });
             const token = await getBearerToken();
             if (!token) return sendJson(res, 200, { ok: false, lrc: '' });
-            const resp = await fetch(`https://spclient.wg.spotify.com/color-lyrics/v2/track/${encodeURIComponent(id)}?format=json&market=from_token`, {
+            const resp = await spotifyFetch(`https://spclient.wg.spotify.com/color-lyrics/v2/track/${encodeURIComponent(id)}?format=json&market=from_token`, {
                 headers: {
                     Authorization: `Bearer ${token}`,
                     'app-platform': 'WebPlayer',

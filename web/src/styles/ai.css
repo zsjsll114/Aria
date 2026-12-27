@@ -38,8 +38,12 @@
 
         /* ========== AI 飞入与渐显风格 (Fly-in & Fade-in) ========== */
         /* 深色极简背景：压暗原有模糊背景，叠加暗色遮罩 */
-        .ai-theme-flyin .blur-background {
-            filter: blur(80px) brightness(0.15) !important;
+        .ai-theme-flyin .blur-background:not(.is-prebaked) {
+            filter: blur(48px) brightness(0.15) !important;
+            animation: ai-flyin-bg 20s ease-in-out infinite !important;
+        }
+        .ai-theme-flyin .blur-background.is-prebaked {
+            filter: brightness(0.45) !important;
             animation: ai-flyin-bg 20s ease-in-out infinite !important;
         }
         @keyframes ai-flyin-bg {
@@ -212,12 +216,11 @@
             border: 2px solid rgba(var(--aria-accent-rgb), 0.2);
             border-top-color: var(--aria-accent);
             border-radius: 50%;
-            animation: ai-spin 0.7s linear infinite;
-            animation-play-state: paused;
+            animation: none;
             flex-shrink: 0;
         }
         .ai-status-panel.visible .ai-status-spinner:not(.done):not(.error) {
-            animation-play-state: running;
+            animation: ai-spin 0.7s linear infinite;
         }
         .ai-status-spinner.done {
             animation: none;
@@ -427,9 +430,7 @@
             font-size: 13px;
             font-weight: 700;
             cursor: pointer;
-            /* 唯一需要成套属性之外的一项：.active 才出现 blur(20px)，不加进来会硬闪。
-               不把 backdrop-filter 收进 --t-* 令牌：那会让 50 处控件都去过渡模糊，低配机吃不消。 */
-            transition: var(--t-slow), backdrop-filter var(--d-slow) var(--e-enter-soft);
+            transition: opacity var(--d-fast) var(--e-enter-soft), transform var(--d-fast) var(--e-enter-soft);
         }
 
         .source-btn .aria-src-ico {
@@ -437,15 +438,13 @@
             height: 15px;
             flex: 0 0 15px;
             border-radius: 3px;
-            opacity: 0.78;
-            filter: saturate(0.86);
-            transition: opacity var(--d-fast) var(--e-enter-soft), filter var(--d-fast) var(--e-enter-soft), transform var(--d-fast) var(--e-enter-soft);
+            opacity: 0.72;
+            transition: opacity var(--d-fast) var(--e-enter-soft), transform var(--d-fast) var(--e-enter-soft);
         }
 
         .source-btn:hover .aria-src-ico,
         .source-btn.active .aria-src-ico {
             opacity: 1;
-            filter: saturate(1.06);
         }
 
         .source-btn .aria-src-lbl {
@@ -924,7 +923,7 @@
         }
         .ai-models-modal {
             width: min(520px, 100%); max-width: 100%; max-height: min(680px, 100%); display: flex; flex-direction: column;
-            background: rgba(255, 255, 255, 0.13); backdrop-filter: saturate(200%) blur(56px); -webkit-backdrop-filter: saturate(200%) blur(56px);
+            background: rgba(255, 255, 255, 0.13); backdrop-filter: saturate(185%) blur(20px); -webkit-backdrop-filter: saturate(185%) blur(20px);
             border: 1px solid rgba(255, 255, 255, 0.22); border-radius: 24px; overflow: hidden;
             box-shadow: 0 20px 56px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.22);
         }

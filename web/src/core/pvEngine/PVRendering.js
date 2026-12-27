@@ -343,11 +343,11 @@ export class PVRendering {
 
     let activeBlockCenter = null;
     let latestActiveCharTime = -1;
-    let latestActiveCharEl = null;
+    let _latestActiveCharEl = null;
     let activeLineData = null;
 
     // 严格实时唤醒 (绝不提前显示未播放字符)
-    const LOOKAHEAD_MS = 0;
+    const _LOOKAHEAD_MS = 0;
 
     /* ===== 词级特效发射器（提前起势 + 拖尾） =====
        判定式是 `now >= start - lead`，所以粒子在**唱到这个字之前** 200~380ms 就炸开，
@@ -388,7 +388,7 @@ export class PVRendering {
 
         if (start >= latestActiveCharTime) {
           latestActiveCharTime = start;
-          latestActiveCharEl = el;
+          _latestActiveCharEl = el;
           /* ★ 上游参考项目 renderHints：微行(<100ms)瞬时上屏、不夺镜头——极短行不值得
              驱动相机跟焦（否则 <0.1s 的"哦/啊"会把镜头拽走再拽回） */
           const lnHints = item.lineData && item.lineData.renderHints;
@@ -635,7 +635,7 @@ export class PVRendering {
    * 用 pathLength="1" + dashoffset 揭示，所以不测长度、不进每帧循环。
    * @private
    */
-  _drawWordTrail(el, w) {
+  _drawWordTrail(el, _w) {
     const box = { w: el.offsetWidth || 60, h: el.offsetHeight || 40 };
     const trail = buildStarTrail(Math.random, box);
     const ns = 'http://www.w3.org/2000/svg';

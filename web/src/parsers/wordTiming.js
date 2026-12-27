@@ -191,9 +191,12 @@ export function hasRealWordTiming(lines) {
  */
 export function ensureWordTiming(lines, opts = {}) {
     if (!Array.isArray(lines) || lines.length < 2) return lines;
-    if (!hasRealWordTiming(lines)) return synthesizeWords(lines, opts);
-    if (lines.every(lineHasRealWords)) return lines;
+    // 已有的离线声学估算可用于展示，但 realWordsOf / 导出仍按合成时间处理。
+    const keep = (/** @type {any} */ line) => lineHasRealWords(line)
+        || (line?.wordTimingSource === 'offline' && isSyntheticWordLine(line) && line.words?.length);
+    if (lines.every(keep)) return lines;
+    if (!lines.some(keep)) return synthesizeWords(lines, opts);
     /* 合成整组只为拿到逐行的位次区间，带真实节拍的行原样留着 */
     const fallback = synthesizeWords(lines, opts);
-    return lines.map((line, i) => (lineHasRealWords(line) ? line : /** @type {Object} */ (fallback[i])));
+    return lines.map((line, i) => (keep(line) ? line : /** @type {Object} */ (fallback[i])));
 }

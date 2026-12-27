@@ -97,6 +97,34 @@ function setFavNav(show, title, count) {
   $('selfFavModes').hidden = state.sub ? true : false;
 }
 
+const favScrollByKey = new Map();
+let favPendingSourceFx = false;
+let favPrevCovers = [];
+let lastFavRenderSig = '';
+
+function favListSignature(kind, items) {
+  if (!Array.isArray(items) || !items.length) return '';
+  const head = items[0] || {};
+  const tail = items[items.length - 1] || {};
+  return `${favViewKey()}|${kind}|${items.length}|${head.id || head.key || head.name || ''}|${tail.id || tail.key || tail.name || ''}`;
+}
+
+function favViewKey() {
+  return `${state.src}:${state.mode}:${state.sub || ''}`;
+}
+
+function applyFavSourceFx(listEl, preferPlaying) {
+  if (!favPendingSourceFx || !listEl) return;
+  const prevCovers = favPrevCovers;
+  favPendingSourceFx = false;
+  favPrevCovers = [];
+  const key = favViewKey();
+  const hasSaved = favScrollByKey.has(key);
+  const savedTop = favScrollByKey.get(key) || 0;
+  Aria.inkImage?.replayContainer?.(listEl, { max: 24, prevCovers, savedTop, preloadAll: true });
+  Aria.inkImage?.scrollToMatch?.(listEl, { savedTop, hasSaved, preferPlaying: preferPlaying && !hasSaved });
+}
+
 /* 命中当前视图：liked / playlists / playlist(卡片已点开) */
 async function loadCurrent(forceRefresh = false) {
   const listEl = $('selfFavList');
@@ -117,7 +145,8 @@ async function loadCurrent(forceRefresh = false) {
       setFavNav(true, state.navTitle, cachedList.length);
       renderSongList(cachedList);
     } else {
-      Aria.skeleton.load(listEl, 'list', 8);
+      if (favPendingSourceFx) listEl.scrollTop = 0;
+      Aria.skeleton.load(listEl, 'detail-songs', 8, { showIndex: true, showMeta: false, immediate: favPendingSourceFx });
     }
     const res = await selfhostPlaylistSongs(src, key, state.subCard);
     if (seq !== _favLoadSeq || state.src !== src) return;
@@ -130,6 +159,8 @@ async function loadCurrent(forceRefresh = false) {
     }
     favCacheSet(src, 'pl_' + key, res.list);
     setFavNav(true, res.title || state.navTitle, res.list.length);
+    const plSig = favListSignature('songs', res.list);
+    if (plSig && plSig === lastFavRenderSig && listEl.querySelector('.result-item')) return;
     renderSongList(res.list);
     return;
   }
@@ -146,7 +177,8 @@ async function loadLiked(listEl, forceRefresh = false, seq = _favLoadSeq, src = 
     setFavNav(true, `${favName} · ${SRC_LABEL[src]}`, cached.length);
     renderSongList(cached);
   } else {
-    Aria.skeleton.load(listEl, 'list', 9);
+    if (favPendingSourceFx) listEl.scrollTop = 0;
+    Aria.skeleton.load(listEl, 'detail-songs', 9, { showIndex: true, showMeta: false, immediate: favPendingSourceFx });
   }
   const res = await selfhostFavorites(src);
   if (seq !== _favLoadSeq || state.src !== src) return;
@@ -174,6 +206,8 @@ async function loadLiked(listEl, forceRefresh = false, seq = _favLoadSeq, src = 
   }
   favCacheSet(src, 'liked', res.list);
   setFavNav(true, res.title, res.list.length);
+  const likedSig = favListSignature('songs', res.list);
+  if (likedSig && likedSig === lastFavRenderSig && listEl.querySelector('.result-item')) return;
   renderSongList(res.list);
 }
 
@@ -183,7 +217,8 @@ async function loadPlaylists(listEl, forceRefresh = false, seq = _favLoadSeq, sr
     state.cards = cached;
     renderCards(cached);
   } else {
-    Aria.skeleton.load(listEl, 'cards', 9);
+    if (favPendingSourceFx) listEl.scrollTop = 0;
+    Aria.skeleton.load(listEl, 'sleeve-cards', 9, { showUniBar: true, immediate: favPendingSourceFx });
   }
   const res = await selfhostPlaylists(src);
   if (seq !== _favLoadSeq || state.src !== src) return;
@@ -204,6 +239,8 @@ async function loadPlaylists(listEl, forceRefresh = false, seq = _favLoadSeq, sr
   }
   state.cards = cards;
   favCacheSet(src, 'playlists', cards);
+  const cardSig = favListSignature('cards', cards);
+  if (cardSig && cardSig === lastFavRenderSig && listEl.querySelector('.rank-board-card')) return;
   renderCards(cards);
 }
 
@@ -274,6 +311,7 @@ function renderSongList(songs) {
     badge: srcName,
     songs,
     cover: (state.subCard && state.subCard.cover) || (songs.find(s => s && s.cover) || {}).cover || '',
+    ...(favPendingSourceFx ? { animate: false, animateHero: false } : {}),
   });
   listEl.querySelectorAll('.result-item').forEach(el => {
     el.onclick = (e) => { if (e.target.closest('.result-action-btn')) return; playFavSong(Number(el.dataset.i)); };
@@ -309,6 +347,8 @@ function renderSongList(songs) {
   listEl.querySelectorAll('.result-action-btn[data-action="fav-self"]').forEach(btn => {
     btn.onclick = (e) => { e.stopPropagation(); toggleFavSong(songs[Number(btn.dataset.i)], btn); };
   });
+  lastFavRenderSig = favListSignature('songs', songs);
+  applyFavSourceFx(listEl, true);
 }
 
 /* 播放全部：整单进队列并播第一首 */
@@ -434,8 +474,13 @@ function renderCards(cards) {
     });
   }
   listEl.querySelectorAll('.rank-board-card').forEach(card => {
-    card.onclick = () => openFavPlaylist(Number(card.dataset.i));
+    card.onclick = () => {
+      Aria.sharedTransition?.capture('pl-hero', card.querySelector('.pl-sleeve-art') || card);
+      openFavPlaylist(Number(card.dataset.i));
+    };
   });
+  lastFavRenderSig = favListSignature('cards', cards);
+  applyFavSourceFx(listEl, false);
 }
 
 async function openFavPlaylist(idx) {
@@ -464,10 +509,16 @@ function backToTop() {
   $('selfFavTabs')?.addEventListener('click', (e) => {
     const btn = e.target.closest('.source-btn');
     if (!btn || btn.dataset.fsrc === state.src) return;
+    const listEl = $('selfFavList');
+    if (listEl) {
+      favScrollByKey.set(favViewKey(), listEl.scrollTop || 0);
+      favPrevCovers = Aria.inkImage?.capturePrevCovers?.(listEl, 120) || [];
+    }
     state.src = btn.dataset.fsrc;
     state.sub = null;
     state.subCard = null;
     state.navTitle = '';
+    favPendingSourceFx = true;
     syncTabs();
     syncModes();
     loadCurrent();
@@ -475,9 +526,15 @@ function backToTop() {
   $('selfFavModes')?.addEventListener('click', (e) => {
     const btn = e.target.closest('.rank-chip');
     if (!btn) return;
+    const listEl = $('selfFavList');
+    if (listEl) {
+      favScrollByKey.set(favViewKey(), listEl.scrollTop || 0);
+      favPrevCovers = Aria.inkImage?.capturePrevCovers?.(listEl, 120) || [];
+    }
     state.mode = btn.dataset.fmode;
     state.sub = null;
     state.navTitle = '';
+    favPendingSourceFx = true;
     syncModes();
     loadCurrent();
   });

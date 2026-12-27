@@ -41,22 +41,15 @@
  *   需要一条跨条目的兜底（例如底栏隐藏项一律并进 #ctxMenu 那面）。
  *   没做完不是因为接口不通，是这个兜底策略要先定。
  * ============================================================ */
-import { esc } from '../utils/formatters.js';
 import { logCatch, logWarn } from '../services/log.js';
-import { registerSettingsGroup } from '../core/settingsRegistry.js';
-import { state } from '../infrastructure/state.js';
-import { saveSettings } from './180-boot-config.js';
+import { registerSettingsHook } from '../core/settingsRegistry.js';
 import { hideCtxMenu } from './80-context-menu.js';
-import { translatePhrase } from '../core/i18n.js';
 import {
-    TOOLBAR_BARS, TOOLBAR_PREF_KEY, controlsOfBar, controlGroupOf, buildPref, defaultLayout,
-    isRemovable, layoutEqual, moveId, normalizePref, resolveChildIds,
-    sanitizeLayout, setHidden,
+    TOOLBAR_BARS, controlsOfBar, controlGroupOf, defaultLayout,
+    resolveChildIds,
 } from '../core/toolbarLayout.js';
 
 const TAG = 'toolbar';
-const GROUP_ID = 'toolbarSettingsGroup';
-const LIST_ID = 'toolbarCtlRows';
 const HIDDEN_CLASS = 'tb-ctl-hidden';
 const ITEM_CLASS = 'tb-overflow-item';
 /* 选中态的勾：内联 SVG（和 283/285 自己的 ICON 常量同一写法）。
@@ -68,27 +61,15 @@ const CHECK_ICON = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" 
 const SUBMENU_FLAG = 'has-toolbar-items';
 /* 工具条宿主：key 必须与 core/toolbarLayout.js 的 bar 名一致 */
 const BARS = { top: '.top-action-buttons' };
-/* 精简舞台（Workspace Hub）模式下右上角默认仅保留这两颗常用键（其余全部收进「⋯」菜单，
-   并支持用户在「设置 → 界面 → 界面控件」或「⋯ → 自定义右上角栏」自由增删与排序）。 */
-const SLIM_PREF_KEY = 'stageToolbar';
+/* 舞台右上角固定仅保留「桌面歌词」与「切换样式」，不再暴露「自定义工具栏」设置卡片
+   （其余操作均由常驻左导轨与右下角舞台控制面板承载；专注模式下 #zenModeBtn 由 CSS 恢复）。 */
 const SLIM_DEFAULT_VISIBLE = new Set(['desktopLyricsBtn', 'openViewModeBtn']);
 
 function doc() { return typeof document !== 'undefined' ? document : null; }
 function q(sel) { const d = doc(); return d && d.querySelector ? d.querySelector(sel) : null; }
 function byId(id) { const d = doc(); return d && d.getElementById ? d.getElementById(id) : null; }
-function tx(zh) {
-    try {
-        return translatePhrase(zh);
-    } catch (e) { logCatch(TAG, e); return zh; }
-}
 
-function settings() {
-    try {
-        return state.appSettings || (typeof globalThis !== 'undefined' && globalThis.appSettings) || null;
-    } catch (e) { logCatch(TAG, e); return null; }
-}
-
-/* ==================== 偏好读写 ==================== */
+/* ==================== 固定精简布局（忽略历史 slimStageToolbar/stageToolbar/toolbar 覆写） ==================== */
 
 function defaultSlimTopLayout() {
     const order = defaultLayout('top').order;
@@ -98,106 +79,16 @@ function defaultSlimTopLayout() {
     };
 }
 
-function sanitizeSlimTopLayout(raw) {
-    const def = defaultSlimTopLayout();
-    if (!raw || typeof raw !== 'object' || !Array.isArray(raw.order)) return def;
-    const regSet = new Set(def.order);
-    const seen = new Set();
-    const order = [];
-    for (const id of raw.order) {
-        if (typeof id === 'string' && regSet.has(id) && !seen.has(id)) {
-            seen.add(id);
-            order.push(id);
-        }
-    }
-    /* 新版本往 registry 新增的按钮（如 desktopWidgetsBtn）：插入默认槽位，且默认归入 hidden，
-       绝不打扰老用户已经排好的右上角精简栏 */
-    const newlyAdded = new Set();
-    for (let i = 0; i < def.order.length; i++) {
-        const id = def.order[i];
-        if (seen.has(id)) continue;
-        newlyAdded.add(id);
-        let insertAt = order.length;
-        for (let j = i - 1; j >= 0; j--) {
-            const idx = order.indexOf(def.order[j]);
-            if (idx !== -1) { insertAt = idx + 1; break; }
-        }
-        order.splice(insertAt, 0, id);
-        seen.add(id);
-    }
-    const rawHidden = new Set(Array.isArray(raw.hidden) ? raw.hidden.filter(id => typeof id === 'string' && regSet.has(id)) : []);
-    for (const id of newlyAdded) {
-        if (!SLIM_DEFAULT_VISIBLE.has(id)) rawHidden.add(id);
-    }
-    return { order, hidden: order.filter(id => rawHidden.has(id)) };
+function layoutFor(_bar) {
+    return defaultSlimTopLayout();
 }
 
-function readBars() {
-    try {
-        const s = settings();
-        return normalizePref(s && s.interface && s.interface[TOOLBAR_PREF_KEY]).bars;
-    } catch (e) {
-        logCatch(TAG, e);
-        const bars = {};
-        TOOLBAR_BARS.forEach(b => { bars[b] = defaultLayout(b); });
-        return bars;
-    }
+function activeDefaultLayout(_bar) {
+    return defaultSlimTopLayout();
 }
 
-function readSlimTopLayout() {
-    try {
-        const s = settings();
-        const saved = s && s.interface ? s.interface[SLIM_PREF_KEY] : null;
-        return sanitizeSlimTopLayout(saved);
-    } catch (e) {
-        logCatch(TAG, e);
-        return defaultSlimTopLayout();
-    }
-}
-
-function writeSlimTopLayout(nextLayout) {
-    const s = settings();
-    if (!s || !s.interface) return false;
-    const clean = sanitizeSlimTopLayout(nextLayout);
-    if (layoutEqual(clean, defaultSlimTopLayout())) delete s.interface[SLIM_PREF_KEY];
-    else s.interface[SLIM_PREF_KEY] = clean;
-    try {
-        saveSettings();
-    } catch (e) { logCatch(TAG, e); }
-    return true;
-}
-
-function writeBars(bars) {
-    const s = settings();
-    if (!s || !s.interface) return false;
-    const pref = buildPref(bars);
-    if (pref) s.interface[TOOLBAR_PREF_KEY] = pref;
-    else delete s.interface[TOOLBAR_PREF_KEY];
-    try {
-        saveSettings();
-    } catch (e) { logCatch(TAG, e); }
-    return true;
-}
-
-function layoutFor(bar) {
-    if (bar === 'top' && isSlimStageActive()) return readSlimTopLayout();
-    return readBars()[bar] || defaultLayout(bar);
-}
-
-function activeDefaultLayout(bar) {
-    if (bar === 'top' && isSlimStageActive()) return defaultSlimTopLayout();
-    return defaultLayout(bar);
-}
-
-function activeSanitizeLayout(bar, raw) {
-    if (bar === 'top' && isSlimStageActive()) return sanitizeSlimTopLayout(raw);
-    return sanitizeLayout(bar, raw);
-}
-
-function activeIsRemovable(bar, id) {
-    /* 精简工作区模式下，左侧导轨与「⋯」菜单常驻，右上角所有已登记按钮均可自由显隐 */
-    if (bar === 'top' && isSlimStageActive()) return controlsOfBar(bar).some(c => c.id === id);
-    return isRemovable(bar, id);
+function activeSanitizeLayout(_bar, _raw) {
+    return defaultSlimTopLayout();
 }
 
 /* ==================== 工具条与按钮 ==================== */
@@ -463,27 +354,6 @@ function ensureStyles() {
     d.head.appendChild(style);
 }
 
-function rowHTML(ctrl, index, total) {
-    const disabled = ctrl.removable ? '' : ' disabled';
-    const stateClass = ctrl.hidden ? '' : ' on';
-    const stateLabel = ctrl.removable
-        ? (ctrl.hidden ? tx('隐藏') : tx('显示'))
-        : tx('固定显示');
-    return `<div class="setting-row tb-ctl-row${ctrl.hidden ? ' is-hidden' : ''}" data-toolbar-id="${esc(ctrl.id)}">
-        <div class="tb-ctl-name">
-            <span class="tb-ctl-icon" data-tb-icon></span>
-            <div class="setting-label">${esc(ctrl.label)}</div>
-        </div>
-        <div class="setting-control tb-ctl-actions">
-            <button type="button" class="setting-toggle${stateClass}" data-tb-act="toggle" aria-label="${esc(stateLabel)}" title="${esc(stateLabel)}"${disabled}></button>
-            <button type="button" class="setting-btn tb-move-btn" data-tb-act="up" aria-label="${esc(tx('上移'))}" title="${esc(tx('上移'))}"${index === 0 ? ' disabled' : ''}>↑</button>
-            <button type="button" class="setting-btn tb-move-btn" data-tb-act="down" aria-label="${esc(tx('下移'))}" title="${esc(tx('下移'))}"${index === total - 1 ? ' disabled' : ''}>↓</button>
-        </div>
-    </div>`;
-}
-
-/** 当前顺序里「此刻真在工具条上」的控件；缺席的（别的分片还没挂 / 新版本删了）
- *  直接不列——列一行灰掉的去隐藏一个不存在的按钮没有意义 */
 function listedControls(bar) {
     const { map } = childrenOf(bar);
     const layout = activeSanitizeLayout(bar, layoutFor(bar));
@@ -497,167 +367,26 @@ function listedControls(bar) {
             el,
             label: labelOf(el),
             hidden: layout.hidden.includes(id),
-            removable: activeIsRemovable(bar, id),
+            removable: !SLIM_DEFAULT_VISIBLE.has(id),
         });
     });
     return out;
 }
 
-function renderSettings() {
-    const list = byId(LIST_ID);
-    if (!list) return;
-    try {
-        const controls = listedControls('top');
-        syncGroupHost();
-        const descEl = byId('tbCustomizeDesc');
-        if (descEl) {
-            descEl.textContent = isSlimStageActive()
-                ? tx('选择要在舞台右上角直接显示的按钮并调整顺序；隐藏的按钮会自动收进「⋯」菜单，绝不丢失。')
-                : tx('调整右上角按钮的顺序，或隐藏不常用的。隐藏的按钮不会消失，会收进「更多」菜单，点它等于点原按钮。');
-        }
-        if (!controls.length) {
-            list.innerHTML = `<div class="setting-desc">${esc(tx('当前没有可设置的按钮'))}</div>`;
-            return;
-        }
-        const total = controls.length;
-        list.innerHTML = controls.map((c, i) => rowHTML(c, i, total)).join('');
-        controls.forEach((c) => {
-            const row = list.querySelector(`[data-toolbar-id="${CSS.escape(c.id)}"]`);
-            if (!row) return;
-            const slot = row.querySelector('[data-tb-icon]');
-            const svg = c.el.querySelector('svg');
-            if (slot && svg) {
-                const icon = svg.cloneNode(true);
-                icon.removeAttribute('id');
-                icon.querySelectorAll?.('[id]').forEach(n => n.removeAttribute('id'));
-                slot.appendChild(icon);
-            }
-            row.querySelector('[data-tb-act="toggle"]')?.addEventListener('click', () => {
-                commit(setHidden(activeSanitizeLayout('top', layoutFor('top')), c.id, !c.hidden, c.removable));
-            });
-            row.querySelector('[data-tb-act="up"]')?.addEventListener('click', () => {
-                commit(moveId(activeSanitizeLayout('top', layoutFor('top')), c.id, -1));
-            });
-            row.querySelector('[data-tb-act="down"]')?.addEventListener('click', () => {
-                commit(moveId(activeSanitizeLayout('top', layoutFor('top')), c.id, 1));
-            });
-        });
-    } catch (e) { logCatch(TAG, e); }
-}
-
-/**
- * 宿主自愈：这一组按需求挂在「界面」分区里，但分区本身渲染得出来吗？
- * 2026-09-26 实测过一种真实状态：index.html 视觉模式那一段少了 18 个未闭合的 </div>
- * （已由并阵补上），浏览器解析完 [data-section="interface"] 成了
- * .appearance-section[data-mode-section=…] 的后代，而那个祖先在 cover 模式下
- * display:none —— 切到「界面」页签后 .settings-body.innerText 长度为 0，
- * 连既有的「界面语言」下拉、「主题强调色」都看不见（289 的说明组同样中招）。
- * 那种情形下把这一组挪到 #settingsBody（看得见、点得到），分区能渲染时立刻挪回去。
- * 判据必须带 .active——不看当前页签的话，停在「视觉模式」时也会误挪。
- * 本分片不改 index.html（不是我的文件），这里只保证自己的控件不会静默不可达。
- */
-function isSlimStageActive() {
-    const d = doc();
-    return Boolean(d && d.body && d.body.classList && d.body.classList.contains('aria-ws-slim-tb'));
-}
-
-function syncGroupHost() {
-    const d = doc();
-    if (!d) return;
-    const group = byId(GROUP_ID);
-    const section = q('[data-section="interface"]');
-    const body = byId('settingsBody');
-    if (!group || !body) return;
-    group.hidden = false;
-    const active = !!(section && section.classList.contains('active'));
-    const sectionRenders = !!(section && section.offsetParent);
-    const inInterface = !!(section && group.closest && group.closest('[data-section="interface"]') === section);
-    if (inInterface && (!active || sectionRenders)) return;
-    const want = (section && (!active || sectionRenders)) ? section : body;
-    if (group.parentElement !== want) {
-        try {
-            want.appendChild(group);
-        } catch (e) { logCatch(TAG, e); }
-    }
-}
-
-function mountSettingsGroup(targetHost) {
-    const d = doc();
-    if (!d || byId(GROUP_ID)) return;
-    const host = targetHost || q('[data-section="interface"]') || q('#settingsBody');
-    if (!host) return;
-    try {
-        const group = d.createElement('div');
-        group.className = 'settings-group';
-        group.id = GROUP_ID;
-        group.innerHTML = `
-            <div class="settings-group-title">${esc(tx('界面控件'))}</div>
-            <div class="setting-row">
-                <div>
-                    <div class="setting-label">${esc(tx('自定义工具栏'))}</div>
-                    <div class="setting-desc" id="tbCustomizeDesc">${esc(tx('调整右上角按钮的顺序，或隐藏不常用的。隐藏的按钮不会消失，会收进「更多」菜单，点它等于点原按钮。'))}</div>
-                </div>
-                <div class="setting-control">
-                    <button type="button" class="setting-btn" id="tbRestoreDefaults">${esc(tx('恢复默认'))}</button>
-                </div>
-            </div>
-            <div id="${LIST_ID}"></div>`;
-        host.appendChild(group);
-        group.querySelector('#tbRestoreDefaults')?.addEventListener('click', () => {
-            const def = activeDefaultLayout('top');
-            if (layoutEqual(layoutFor('top'), def)) return;
-            commit(def);
-        });
-    } catch (e) { logCatch(TAG, e); }
-}
-
-registerSettingsGroup('interface', {
-    id: 'toolbar-customize',
-    order: 25,
-    render: (wrapper) => { mountSettingsGroup(wrapper); },
-    onMount: () => { applyAll(); renderSettings(); },
-    onShow: () => { applyAll(); renderSettings(); },
+registerSettingsHook('interface', {
+    id: 'toolbar-sync',
+    onShow: () => { applyAll(); syncStaticSubmenu(); },
 });
 
-/* 改一份布局 → 存盘 → 立即生效（不需要刷新页面） */
-function commit(nextLayout) {
+function commit() {
     try {
-        let ok = false;
-        if (isSlimStageActive()) {
-            ok = writeSlimTopLayout(nextLayout);
-        } else {
-            const bars = readBars();
-            bars.top = nextLayout;
-            ok = writeBars(bars);
-        }
-        if (!ok) return;
         applyAll();
         syncStaticSubmenu();
-        renderSettings();
     } catch (e) { logCatch(TAG, e); }
 }
 
 function openToolbarSettings() {
-    try {
-        const btn = byId('openSettingsBtn');
-        if (btn) btn.click();
-        setTimeout(() => {
-            try {
-                if (typeof window !== 'undefined' && typeof window.switchSettingsTab === 'function') {
-                    window.switchSettingsTab('interface');
-                }
-                setTimeout(() => {
-                    try {
-                        renderSettings();
-                        const grp = byId(GROUP_ID);
-                        if (grp && typeof grp.scrollIntoView === 'function') {
-                            grp.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                        }
-                    } catch (e) { logCatch(TAG, e); }
-                }, 120);
-            } catch (e) { logCatch(TAG, e); }
-        }, 80);
-    } catch (e) { logCatch(TAG, e); }
+    /* 自定义工具栏入口已移除；保留空函数避免旧调用报错 */
 }
 
 /* ==================== 变更来源（全部事件驱动，没有轮询定时器） ==================== */
@@ -694,36 +423,14 @@ function watchConfigLanded() {
         try {
             applyAll();
             syncStaticSubmenu();
-            if (byId(GROUP_ID)) renderSettings();
         } catch (e) { logCatch(TAG, e); }
     };
-    if (typeof MutationObserver !== 'undefined') {
-        try {
-            new MutationObserver(onConfig)
-                .observe(d.documentElement, { attributes: true, attributeFilter: ['style'] });
-            if (d.body) {
-                let lastSlim = isSlimStageActive();
-                new MutationObserver(() => {
-                    try {
-                        const slim = isSlimStageActive();
-                        if (slim === lastSlim) return;
-                        lastSlim = slim;
-                        applyAll();
-                        syncStaticSubmenu();
-                        syncGroupHost();
-                        if (byId(GROUP_ID)) renderSettings();
-                    } catch (e) { logCatch(TAG, e); }
-                }).observe(d.body, { attributes: true, attributeFilter: ['class'] });
-            }
-        } catch (e) { logCatch(TAG, e); }
-    }
     if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
         window.addEventListener('load', onConfig);
-        /* 按钮的 data-tooltip 会被 i18n 就地翻成英文，菜单条目/设置行的标题得跟着重取 */
+        /* 按钮的 data-tooltip 会被 i18n 就地翻成英文，菜单条目文案得跟着重取 */
         window.addEventListener('aria:languagechange', () => {
             try {
                 syncStaticSubmenu();
-                if (byId(GROUP_ID)) renderSettings();
             } catch (e) { logCatch(TAG, e); }
         });
     }
@@ -736,10 +443,9 @@ function boot() {
             /* 桌面歌词窗口 / 手机远端页没有右上角工具条：整套功能静默缺席，不报错 */
             return;
         }
-        mountSettingsGroup();
+        if (doc()?.body) doc().body.classList.add('aria-ws-slim-tb');
         applyAll();
         syncStaticSubmenu();
-        renderSettings();
         watchBars();
         wireMoreButton();
         watchConfigLanded();
@@ -748,12 +454,10 @@ function boot() {
                 apply: applyAll,
                 layout: () => layoutFor('top'),
                 defaults: () => activeDefaultLayout('top'),
-                reset: () => commit(activeDefaultLayout('top')),
+                reset: () => commit(),
                 openSettings: openToolbarSettings,
-                hide: id => commit(setHidden(activeSanitizeLayout('top', layoutFor('top')), id,
-                    true, activeIsRemovable('top', id))),
-                show: id => commit(setHidden(activeSanitizeLayout('top', layoutFor('top')), id,
-                    false, activeIsRemovable('top', id))),
+                hide: () => commit(),
+                show: () => commit(),
                 controls: () => listedControls('top'),
                 overflow: () => TOOLBAR_BARS.reduce((acc, bar) => acc.concat(overflowControls(bar)), []).map((ctrl) => ({
                     id: ctrl.id,
@@ -767,7 +471,7 @@ function boot() {
         }
     } catch (e) {
         logCatch(TAG, e);
-        logWarn(TAG, '工具栏自定义未启用');
+        logWarn(TAG, '工具栏同步未启用');
     }
 }
 

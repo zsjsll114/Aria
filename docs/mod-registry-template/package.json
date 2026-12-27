@@ -1,0 +1,19 @@
+{
+  "name": "aria-compound",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "validate": "node tools/validate-mod.mjs --all",
+    "index": "node tools/build-index.mjs",
+    "index:strict": "node tools/build-index.mjs --require-signed",
+    "site": "node tools/build-site.mjs",
+    "site:strict": "node tools/build-site.mjs --require-signed",
+    "keygen": "node tools/keygen.mjs",
+    "test": "node --test test/compound.test.mjs",
+    "verify": "npm run test && npm run validate && npm run index",
+    "deploy": "node tools/should-build.mjs && npm run site && npx wrangler deploy"
+  }
+}

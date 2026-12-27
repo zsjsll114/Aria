@@ -6,6 +6,7 @@
 import { API_BASE } from '../config/constants.js';
 import { escapeHtml } from '../utils/formatters.js';
 import { parseNeteaseYrc } from '../parsers/yrcParser.js';
+import { translatePhrase } from '../core/i18n.js';
 import { parseLrc } from '../parsers/lrcParser.js';
 import { detectAndParseLyrics, mergeLyrics } from '../parsers/lyricMerger.js';
 import { hasRealWordTiming } from '../parsers/wordTiming.js';
@@ -13,10 +14,10 @@ import { lyricMatchRate } from '../parsers/lyricMatch.js';
 import { calculateLyricMatchScore } from '../services/lyricMatcher.js';
 import { toSimplified } from '../services/vendor/han-convert/index.mjs';
 import { platformKeyOf, selfhostKeyOf } from '../services/playSource.js';
-import { fetchKugouLyric, fetchKuwoLyric, fetchLyricWithFallback, fetchQQQrcLyric, fetchVendorLyric } from '../services/musicApi.js';
+import { fetchKugouLyric, fetchKuwoLyric, fetchLyricWithFallback, fetchQQQrcLyric, fetchVendorLyric, intervalToSec, rankCrossSourceCandidates } from '../services/musicApi.js';
 import { parseEnhancedLrc } from '../services/enhancedLrcConverter.js';
 import { audio, renderLyrics } from './20-lyrics-render.js';
-import { aiThemeCache } from './40-playback-state.js';
+import { aiThemeCache, lyricOrigin, updateLineTimes } from './40-playback-state.js';
 import { updateLyricsHighlight } from './57-wordcloud-camera.js';
 import { showToast } from './155-random-toast-match.js';
 import { audioRecognizeOverlay, closeAudioRecognizeModal } from './165-audio-recognize.js';
@@ -30,6 +31,26 @@ audioRecognizeOverlay?.addEventListener('click', (e) => {
 
 /* 全局歌词源探测结果缓存：key -> { [sourceKey]: result } */
 const lyricSourceProbeCache = new Map();
+/** 按目标前缀隔离并发探测序号，防止旧探测批次回调覆盖用户刚切换的新词源徽章 */
+const _probeSeqByPrefix = new Map();
+
+export function currentLyricSource() {
+    const song = globalThis.currentSongData;
+    return globalThis.lyricSourceOverride || platformKeyOf(lyricOrigin()?.source || song?.source)
+        || (song?.mid ? 'tencent' : 'netease');
+}
+
+/* 当前音频匹配到的曲目与原歌单曲目各自保留本平台 ID。探测、手选、下载
+   都优先按确切 ID 查，不能拿同名搜索第一项替代（同名 Live 也可能歌词相同）。 */
+function knownLyricTrack(platform) {
+    const track = [lyricOrigin(), globalThis.currentSongData].find(t =>
+        platformKeyOf(t?.source) === platform && (t.id || t.mid));
+    return track ? {
+        id: String(track.id || track.mid), mid: track.mid || '', source: platform,
+        song: track.song || track.title, singer: track.singer || track.artist,
+        album: track.album, duration: track.duration,
+    } : null;
+}
 
 globalThis.isLyricSwitching = false;
 
@@ -56,12 +77,15 @@ function renderSourceBadges(badgeContainer, optEl, sourceKey, result, isActive) 
 
                 badgeContainer.innerHTML = badgeHtml;
                 optEl.classList.remove('unavailable');
+                optEl.classList.toggle('active', Boolean(isActive));
             } else {
                 if (!isActive) {
                     badgeContainer.innerHTML = '<span class="lyric-badge score-low">未收录此歌曲</span>';
                     optEl.classList.add('unavailable');
+                    optEl.classList.remove('active');
                 } else {
                     badgeContainer.innerHTML = '<span class="lyric-badge feat-active">当前生效</span><span class="lyric-badge score-med">已加载</span>';
+                    optEl.classList.add('active');
                 }
             }
         }
@@ -77,8 +101,7 @@ async function showLyricSourceModal() {
 
             const songTitle = (currentSongData && currentSongData.title) ? currentSongData.title : '（当前未播放歌曲）';
             const songArtist = (currentSongData && currentSongData.artist) ? currentSongData.artist : '';
-            const songSource = (currentSongData && currentSongData.source) || (currentSongData && currentSongData.mid ? 'tencent' : 'netease');
-            const currentLyricSrc = lyricSourceOverride || songSource;
+            const currentLyricSrc = currentLyricSource();
 
             const sources = [
                 {
@@ -155,7 +178,7 @@ async function showLyricSourceModal() {
                         return;
                     }
                     const source = opt.dataset.source;
-                    const activeSrc = lyricSourceOverride || songSource;
+                    const activeSrc = currentLyricSource();
                     if (source === activeSrc) {
                         showToast('当前已在使用该歌词来源');
                         return;
@@ -225,14 +248,16 @@ async function showLyricSourceModal() {
                 uploadBtn.onclick = () => fileInput.click();
                 fileInput.onchange = async () => {
                     if (fileInput.files && fileInput.files[0]) {
+                        const gen = playbackGeneration;
                         const lrcText = await fileInput.files[0].text();
+                        if (gen !== playbackGeneration) return;
                         const parsed = parseEnhancedLrc(lrcText);
+                        lyricSourceOverride = 'custom_local';
                         lyrics = parsed.lines;
                         activeLineIndex = -1;
                         aiEmotionWords = [];
                         renderLyrics(lyrics);
                         updateLyricsHighlight();
-                        lyricSourceOverride = 'custom_local';
                         overlay.classList.remove('visible');
                         showToast('已成功应用自定义本地歌词');
                     }
@@ -251,17 +276,22 @@ if (typeof window !== 'undefined') window.showLyricSourceModal = showLyricSource
 
 /* 并发真实探测各源歌词可用性（真正获取歌词验证逐字与翻译，带全局缓存与匹配度算法）。
    ★ badgeIdPrefix/optIdPrefix 允许复用于下载歌词弹窗等场景，避免与来源弹窗 ID 冲突 */
-async function probeLyricSourcesAvailability(title, artist, currentLyricSrc, badgeIdPrefix = 'badges_', optIdPrefix = 'lyricOpt_') {
-            const cacheKey = `${title}__${artist || ''}__${currentSongData ? (currentSongData.id || currentSongData.mid || '') : ''}`;
+async function probeLyricSourcesAvailability(title, artist, _currentLyricSrc, badgeIdPrefix = 'badges_', optIdPrefix = 'lyricOpt_') {
+            const gen = playbackGeneration;
+            const origin = lyricOrigin();
+            const mySeq = (_probeSeqByPrefix.get(badgeIdPrefix) || 0) + 1;
+            _probeSeqByPrefix.set(badgeIdPrefix, mySeq);
+            const cacheKey = JSON.stringify([title, artist, currentSongData?.source, currentSongData?.id,
+                currentSongData?.mid, origin?.source, origin?.id, origin?.mid]);
 
-            // 如果该歌曲已经探测过，直接瞬间从缓存还原所有源的状态
+            // 如果该歌曲已经探测过，直接瞬间从缓存还原所有源的状态（始终读取实时 currentLyricSource，绝不用过期参数）
             if (lyricSourceProbeCache.has(cacheKey)) {
                 const cachedMap = lyricSourceProbeCache.get(cacheKey);
+                const liveSrc = currentLyricSource();
                 for (const [sourceKey, result] of Object.entries(cachedMap)) {
                     const badgeContainer = typeof document !== 'undefined' ? document.getElementById(`${badgeIdPrefix}${sourceKey}`) : null;
                     const optEl = typeof document !== 'undefined' ? document.getElementById(`${optIdPrefix}${sourceKey}`) : null;
-                    const isActive = (sourceKey === currentLyricSrc);
-                    renderSourceBadges(badgeContainer, optEl, sourceKey, result, isActive);
+                    renderSourceBadges(badgeContainer, optEl, sourceKey, result, sourceKey === liveSrc);
                 }
                 return;
             }
@@ -281,10 +311,10 @@ async function probeLyricSourcesAvailability(title, artist, currentLyricSrc, bad
 
             const probeTencent = async () => {
                 try {
-                    const list = await searchPlatformSongCandidates('tencent', title, artist, { durationSec: refDurSec });
-                    if (list.length > 0) {
-                        const best = list[0];
-                        const lyricData = await fetchLyricWithFallback({ ...best, source: 'tencent' }, 'tencent');
+                    const best = knownLyricTrack('tencent')
+                        || (await searchPlatformSongCandidates('tencent', title, artist, { durationSec: refDurSec }))[0];
+                    if (best) {
+                        const lyricData = await fetchLyricWithFallback({ ...best, source: 'tencent' }, 'tencent', { exactOnly: true });
                         const parsed = detectAndParseLyrics(lyricData);
                         if (parsed.originals.length > 0) {
                             const isWord = hasRealWordTiming(parsed.originals);
@@ -302,10 +332,10 @@ async function probeLyricSourcesAvailability(title, artist, currentLyricSrc, bad
 
             const probeNetease = async () => {
                 try {
-                    const list = await searchPlatformSongCandidates('netease', title, artist, { durationSec: refDurSec });
-                    if (list.length > 0) {
-                        const best = list[0];
-                        const lyricData = await fetchLyricWithFallback({ ...best, source: 'netease' }, 'netease');
+                    const best = knownLyricTrack('netease')
+                        || (await searchPlatformSongCandidates('netease', title, artist, { durationSec: refDurSec }))[0];
+                    if (best) {
+                        const lyricData = await fetchLyricWithFallback({ ...best, source: 'netease' }, 'netease', { exactOnly: true });
                         const parsed = detectAndParseLyrics(lyricData);
                         if (parsed.originals.length > 0) {
                             const isWord = hasRealWordTiming(parsed.originals);
@@ -409,12 +439,16 @@ async function probeLyricSourcesAvailability(title, artist, currentLyricSrc, bad
 
             for (const [sourceKey, promise] of Object.entries(probeTasks)) {
                 promise.then(result => {
+                    if (gen !== playbackGeneration || origin !== lyricOrigin()) return;
                     songResultsMap[sourceKey] = result;
-                    lyricSourceProbeCache.set(cacheKey, songResultsMap);
+                    if (Object.keys(songResultsMap).length === Object.keys(probeTasks).length) {
+                        lyricSourceProbeCache.set(cacheKey, songResultsMap);
+                    }
+                    if (_probeSeqByPrefix.get(badgeIdPrefix) !== mySeq) return;
 
                     const badgeContainer = typeof document !== 'undefined' ? document.getElementById(`${badgeIdPrefix}${sourceKey}`) : null;
                     const optEl = typeof document !== 'undefined' ? document.getElementById(`${optIdPrefix}${sourceKey}`) : null;
-                    const isActive = (sourceKey === currentLyricSrc);
+                    const isActive = (sourceKey === currentLyricSource());
                     renderSourceBadges(badgeContainer, optEl, sourceKey, result, isActive);
                 }).catch((e) => logCatch('lyricSources', e));
             }
@@ -429,42 +463,12 @@ async function searchPlatformSongCandidates(platform, songTitle, songArtist, ext
                 .replace(/\s+-\s+.+$/, '')
                 .replace(/\s+/g, ' ')
                 .trim();
-            const normCmp = (s) => toSimplified(String(s || ''))
-                .replace(/[０-９Ａ-Ｚａ-ｚ]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
-                .toLowerCase()
-                .replace(/[\p{P}\p{S}\s\u3000]/gu, '');
             const baseTitle = stripBrackets(rawTitle) || rawTitle;
             const simpTitle = toSimplified(baseTitle);
-            const titleWant = normCmp(baseTitle);
             const primaryArtist = String(songArtist || '').split(/[/、,&]+/).map(s => s.trim()).filter(Boolean)[0] || '';
-            const artistTokens = String(songArtist || '').split(/[/、,&]+/).map(s => normCmp(s)).filter(Boolean);
-            const refDurSec = Number(extraOpts && extraOpts.durationSec) || 0;
-            const JUNK_TAG_RE = /(伴奏|纯音乐|无人声|钢琴版|吉他版|dj版?|翻唱|cover|live|remix|karaoke|off\s*vocal|加速版?|减速版?|片段|铃声|试听)/i;
-            const origHasJunk = JUNK_TAG_RE.test(rawTitle);
-
-            const scoreCandidate = (item) => {
-                const rawItemTitle = String(item.song || item.name || item.songname || '');
-                const t = normCmp(stripBrackets(rawItemTitle) || rawItemTitle);
-                const s = normCmp(item.singer || item.artist || '');
-                let score = 0;
-                if (t && titleWant && t === titleWant) score += 55;
-                else if (t && titleWant && (t.includes(titleWant) || titleWant.includes(t))) score += 28;
-                if (artistTokens.length && artistTokens.some(tok => s.includes(tok))) score += 28;
-                const itemDur = Number(item.duration || item.interval || 0);
-                if (refDurSec > 0 && itemDur > 0) {
-                    const diff = Math.abs(refDurSec - itemDur);
-                    if (diff <= 5) score += 12;
-                    else if (diff > 20) score -= 35;
-                }
-                if (!origHasJunk && JUNK_TAG_RE.test(rawItemTitle)) score -= 42;
-                return score;
-            };
-            const rankList = (list) => {
-                if (!Array.isArray(list) || !list.length) return [];
-                const scored = list.map((item, idx) => ({ item, score: scoreCandidate(item), idx }));
-                scored.sort((a, b) => (b.score - a.score) || (a.idx - b.idx));
-                return scored.map(x => x.item);
-            };
+            // 查询可用主标题，确认时须保留原版次。零分不是“最后一轮也得选一个”。
+            const rankList = list => rankCrossSourceCandidates(list, rawTitle, songArtist,
+                { expSec: extraOpts.durationSec || 0 });
 
             const queryVariants = [`${rawTitle} ${primaryArtist}`.trim()];
             const cleanQuery = `${baseTitle} ${primaryArtist}`.trim();
@@ -499,7 +503,7 @@ async function searchPlatformSongCandidates(platform, songTitle, songArtist, ext
                                     song: it.songname || '',
                                     singer: Array.isArray(it.singer) ? it.singer.map(s => s.name).join('/') : (it.singer || ''),
                                     album: it.albumname || '',
-                                    duration: parseInt(it.interval, 10) || 0
+                                    duration: intervalToSec(it.interval)
                                 })).filter(it => it.id || it.mid);
                             } else {
                                 const raw = ((j.result || {}).songs) || [];
@@ -517,7 +521,7 @@ async function searchPlatformSongCandidates(platform, songTitle, songArtist, ext
                                 }).filter(it => it.id);
                             }
                             const ranked = rankList(normalized);
-                            if (ranked.length > 0 && scoreCandidate(ranked[0]) >= 20) return ranked;
+                            if (ranked.length > 0) return ranked;
                         }
                     } catch (e) { logCatch('lyricSources', e); }
                 }
@@ -529,7 +533,7 @@ async function searchPlatformSongCandidates(platform, songTitle, songArtist, ext
                         if (json && json.code === 200 && json.data) {
                             const list = Array.isArray(json.data) ? json.data : [json.data];
                             const ranked = rankList(list);
-                            if (ranked.length > 0 && (scoreCandidate(ranked[0]) >= 20 || word === queryVariants[queryVariants.length - 1])) {
+                            if (ranked.length > 0) {
                                 return ranked;
                             }
                         }
@@ -676,20 +680,14 @@ async function fetchLyricLinesFromSource(targetSource, opts = {}) {
                     if (originals.length > 0 && !skipExtraTrans) await fetchExtraTransAndRomaAsync();
                 } else {
                     /* ===== 网易云 / QQ 音乐：优先直查当前曲目自有 ID，再逐个核对候选逐字歌词 ===== */
-                    const curPlat = platformKeyOf(currentSongData.source || '');
-                    const candidateIds = [];
-                    if (curPlat === targetSource && !requireWord && (currentSongData.id || currentSongData.mid)) {
-                        candidateIds.push({
-                            id: currentSongData.id ? String(currentSongData.id) : '',
-                            mid: currentSongData.mid || '',
-                            source: targetSource
-                        });
-                    }
-                    const searchList = await searchPlatformSongCandidates(targetSource, songTitle, songArtist, { durationSec: refDurSec });
+                    const known = knownLyricTrack(targetSource);
+                    const candidateIds = known && (!requireWord || targetSource !== currentLyricSource()) ? [known] : [];
+                    const searchList = candidateIds.length ? [] :
+                        await searchPlatformSongCandidates(targetSource, songTitle, songArtist, { durationSec: refDurSec });
                     for (const item of searchList.slice(0, requireWord ? 4 : 3)) {
                         const itemId = item.id ? String(item.id) : '';
                         const itemMid = item.mid || '';
-                        if (requireWord && curPlat === targetSource && itemId && String(currentSongData.id) === itemId) continue;
+                        if (requireWord && known && ((itemId && known.id === itemId) || (itemMid && known.mid === itemMid))) continue;
                         if (candidateIds.some(c => (c.id && c.id === itemId) || (c.mid && c.mid === itemMid))) continue;
                         candidateIds.push({ id: itemId, mid: itemMid, song: item.song, singer: item.singer, source: targetSource });
                     }
@@ -713,7 +711,7 @@ async function fetchLyricLinesFromSource(targetSource, opts = {}) {
                                 } catch (e) { logCatch('lyricSources', e); }
                             }
                         } else {
-                            lyricData = await fetchLyricWithFallback(cand, targetSource);
+                            lyricData = await fetchLyricWithFallback(cand, targetSource, { exactOnly: true });
                         }
                         if (!lyricData) continue;
                         const parsed = detectAndParseLyrics(lyricData);
@@ -724,7 +722,7 @@ async function fetchLyricLinesFromSource(targetSource, opts = {}) {
                                 romaji = parsed.romaji;
                                 break;
                             }
-                            if (!requireWord && !lineFallbackParsed) lineFallbackParsed = parsed;
+                            if (!requireWord && !lineFallbackParsed && acceptUpgradedLines(parsed.originals)) lineFallbackParsed = parsed;
                         }
                     }
                     if (!requireWord && originals.length === 0 && lineFallbackParsed) {
@@ -748,30 +746,29 @@ async function fetchLyricLinesFromSource(targetSource, opts = {}) {
 function applyLyricSourceResult(targetSource, parts, opts = {}) {
             const originals = (parts && parts.originals) || [];
             if (!originals.length) return false;
-            let trans = (parts && parts.translations) || [];
-            let roma = (parts && parts.romaji) || [];
-            /* 自动替换逐字歌词时若新源无翻译/罗马音而当前歌词已有，则保留既有译文/罗马音 */
-            if (opts.upgradeRate != null && Array.isArray(lyrics) && lyrics.length > 0) {
-                if (!trans.length) {
-                    trans = lyrics.filter(l => l && l.translation && String(l.translation).trim() && String(l.translation).trim() !== '//')
-                        .map(l => ({ time: l.start, text: l.translation }));
-                }
-                if (!roma.length) {
-                    roma = lyrics.filter(l => l && l.romaji && String(l.romaji).trim())
-                        .map(l => ({ start: l.start, original: l.romaji, words: l.romajiWords || [] }));
-                }
+            // 自动增强已逐句核对并复制了原词，不得再拿候选原文、译文和时间轴替换整首。
+            const automatic = opts.upgradeRate != null;
+            if (automatic && lyricSourceOverride) return false;
+            if (!automatic) {
+                lyricSourceOverride = targetSource;
+                globalThis.lyricSourceOverride = targetSource;
             }
-            lyrics = mergeLyrics(originals, trans, roma);
+            lyrics = automatic ? originals : mergeLyrics(originals, parts.translations, parts.romaji);
             activeLineIndex = -1;
             aiEmotionWords = [];
             renderLyrics(lyrics);
+            updateLineTimes();
             updateLyricsHighlight();
-            lyricSourceOverride = targetSource;
             if (!opts.silent) {
                 showToast(opts.toastText || (opts.upgradeRate != null
-                    ? `已自动升级为逐字歌词（${SOURCE_NAMES[targetSource] || targetSource}，匹配 ${Math.round((opts.upgradeRate || 0) * 100)}%）`
+                    ? `${translatePhrase('已为原词补充逐字时间')} (${SOURCE_NAMES[targetSource] || targetSource} · ${Math.round((opts.upgradeRate || 0) * 100)}%)`
                     : `已切换到 ${(SOURCE_NAMES[targetSource] || targetSource)} 歌词`));
             }
+            try {
+                if (typeof window !== 'undefined' && window.Aria?.stagePanel?.refresh) {
+                    window.Aria.stagePanel.refresh();
+                }
+            } catch (e) { logCatch('lyricSources', e); }
             /* 切换歌词源后自动触发 AI 情感词分析 */
             if (typeof triggerAiAnalysisIfNeeded === 'function') {
                 triggerAiAnalysisIfNeeded();
@@ -786,14 +783,17 @@ async function switchLyricSource(targetSource) {
             if (!targetSource) { showLyricSourceModal(); return false; }
             if (!currentSongData || !currentSongData.title) { showToast('请先播放歌曲'); return false; }
             const sourceName = SOURCE_NAMES[targetSource] || targetSource;
+            const gen = playbackGeneration;
             try {
                 const parts = await fetchLyricLinesFromSource(targetSource);
+                if (gen !== playbackGeneration) return false;
                 if (!parts.originals || parts.originals.length === 0) {
                     showToast(`切换失败：未从${sourceName}获取到有效歌词`);
                     return false;
                 }
                 return applyLyricSourceResult(targetSource, parts);
             } catch (err) {
+                if (gen !== playbackGeneration) return false;
                 logError('lyricSources', '切换歌词来源失败:', err);
                 showToast(`切换歌词失败: ${err.message || '网络超时'}`);
                 return false;

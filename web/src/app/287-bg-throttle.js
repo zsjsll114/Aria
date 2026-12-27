@@ -6,6 +6,7 @@
  * 失去焦点 500ms 或最小化后全部立即休眠，仅保留音频播放与轻量 10Hz 桌面歌词同步。
  * ============================================================ */
 import { audio } from './20-lyrics-render.js';
+import { getActiveAudio } from '../core/dualDeck.js';
 import { startLyricsLoop, stopLyricsLoop, syncForegroundLyricsNow } from './70-audio-engine.js';
 import { isLyricsFxLoopRunning, snapLyricsWaveOnResume, startLyricsFxLoop, stopLyricsFxLoop } from './57-wordcloud-camera.js';
 import { isMobileLyricProgressRunning, startMobileLyricProgress, stopMobileLyricProgress } from './60-mobile-dual-page.js';
@@ -89,6 +90,20 @@ registerThrottleTarget({
     isBusy: inst => !!inst && inst.isPlaying === true,
     pause: inst => inst.pause(),
     resume: inst => inst.start(),
+    /* 工作区（视觉工坊 / 设置）在前台盖住舞台时，_stageOccluded 会每 3s 触发 reassert 并把预览误杀暂停；
+       仅在整窗真正不可见（最小化、失焦或被他窗/游戏遮挡）时才暂停预览。 */
+    skipWhen: () => {
+        if (typeof document === 'undefined') return false;
+        if (document.hidden === true) return false;
+        if (typeof document.hasFocus === 'function' && document.hasFocus() === false) return false;
+        const root = document.documentElement;
+        if (root && root.classList && root.classList.contains('is-window-hidden')) return false;
+        const studio = document.getElementById('ariaStudioOverlay');
+        if (studio && studio.classList.contains('visible')) return true;
+        const settings = document.getElementById('settingsOverlay');
+        if (settings && settings.classList.contains('visible')) return true;
+        return false;
+    },
 });
 
 /* ---- 6. 音频能量动态呼吸（每帧 FFT + CSS 变量变更） ---- */
@@ -125,10 +140,11 @@ registerThrottleTarget({
     resume: v => {
         if (!v || !v.src) return;
         if (typeof document !== 'undefined' && document.body && !document.body.classList.contains('mv-bg-on')) return;
-        if (audio && audio.paused) return;
+        const activeAudio = (typeof getActiveAudio === 'function' ? getActiveAudio() : null) || audio;
+        if (activeAudio && activeAudio.paused) return;
         try {
-            if (audio && Number.isFinite(audio.currentTime) && Math.abs((v.currentTime || 0) - audio.currentTime) > 0.6) {
-                v.currentTime = audio.currentTime;
+            if (activeAudio && Number.isFinite(activeAudio.currentTime) && Math.abs((v.currentTime || 0) - activeAudio.currentTime) > 0.6) {
+                v.currentTime = activeAudio.currentTime;
             }
             const p = v.play();
             if (p && typeof p.catch === 'function') p.catch(e => logCatch('bgThrottle', e));

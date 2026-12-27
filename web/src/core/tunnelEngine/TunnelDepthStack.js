@@ -263,10 +263,14 @@ export class TunnelParticle3DLayer {
     this._treble = 0;
     this._projX = new Float32Array(8);
     this._projY = new Float32Array(8);
+    this._lastSolidLaunchSec = -99;
+    this._pendingAccent = false;
+    this._bassAvg = 0;
   }
 
   setStyle(style) { this.style = style || 'default'; }
   setPalette(palette) { this.palette = palette || null; }
+  triggerAccent() { this._pendingAccent = true; }
 
   setPerf(cfg = {}) {
     if (typeof cfg.dpr === 'number' && cfg.dpr > 0) {
@@ -293,29 +297,34 @@ export class TunnelParticle3DLayer {
         bin: i % 48,
       });
     }
-    /* 3D 频谱响应立体多面体（八面体 / 立方体 / 四面体），随低中高频实时形变、脉冲与自转 */
-    const solidCount = this.count <= 0 ? 0 : Math.max(5, Math.min(12, Math.round(this.count / 6)));
+    /* 3D 频谱响应立体多面体（八面体 / 立方体 / 四面体）
+       ★ 蒙德里安模式下采用「乐句/重拍按需轻抛」：最多 2 枚同时在视野外围缓行，杜绝密集刷屏迎面轰炸 */
+    const isMondrian = this.style === 'mondrian';
+    const solidCount = this.count <= 0 ? 0 : (isMondrian ? 3 : Math.max(4, Math.min(8, Math.round(this.count / 8))));
     this.solids = [];
+    this._lastSolidLaunchSec = -99;
+    this._pendingAccent = false;
     for (let i = 0; i < solidCount; i++) {
-      const angle = (i / Math.max(1, solidCount)) * Math.PI * 2 + (Math.random() - 0.5) * 0.4;
-      const ringR = 260 + Math.random() * 520;
+      const angle = (i / Math.max(1, solidCount)) * Math.PI * 2 + (Math.random() - 0.5) * 0.45;
+      const ringR = isMondrian ? (420 + Math.random() * 260) : (280 + Math.random() * 480);
       this.solids.push({
         baseX: Math.cos(angle) * ringR,
         baseY: Math.sin(angle) * ringR * 0.62,
         x: Math.cos(angle) * ringR,
         y: Math.sin(angle) * ringR * 0.62,
-        z: -(180 + Math.random() * 980),
-        radius: 26 + Math.random() * 44,
+        z: isMondrian ? -1360 : -(260 + Math.random() * 980),
+        active: !isMondrian || i === 0,
+        radius: isMondrian ? (24 + Math.random() * 26) : (26 + Math.random() * 40),
         shapeIdx: i % POLY_SHAPES.length,
         rx: Math.random() * Math.PI * 2,
         ry: Math.random() * Math.PI * 2,
         rz: Math.random() * Math.PI * 2,
-        vrx: (Math.random() - 0.5) * 0.65,
-        vry: (Math.random() - 0.5) * 0.85,
-        vrz: (Math.random() - 0.5) * 0.45,
+        vrx: (Math.random() - 0.5) * (isMondrian ? 0.32 : 0.60),
+        vry: (Math.random() - 0.5) * (isMondrian ? 0.42 : 0.78),
+        vrz: (Math.random() - 0.5) * (isMondrian ? 0.24 : 0.42),
         bin: Math.min(60, 2 + i * 4),
         band: i % 3, /* 0=低频脉冲, 1=中频主旋, 2=高频跃动 */
-        opacity: 0.22 + Math.random() * 0.24,
+        opacity: isMondrian ? (0.16 + Math.random() * 0.12) : (0.20 + Math.random() * 0.22),
       });
     }
     this.resize();
@@ -325,7 +334,8 @@ export class TunnelParticle3DLayer {
     if (!this.canvas || !this.ctx) return;
     const rect = this.canvas.getBoundingClientRect();
     if (rect.width > 0 && rect.height > 0) {
-      const requested = Math.min(window.devicePixelRatio || 1, this.dprCap);
+      const dprRaw = (typeof window !== 'undefined' && window.devicePixelRatio) ? window.devicePixelRatio : 1;
+      const requested = Math.min(dprRaw, this.dprCap);
       /* ★ 像素预算钳制：全屏 3D 粒子 Canvas 按 DPR2 绘制在高分屏易过载，自动下调 */
       const dpr = budgetCanvasDpr(rect.width, rect.height, requested);
       this.canvas.width = Math.round(rect.width * dpr);
@@ -363,7 +373,7 @@ export class TunnelParticle3DLayer {
     return hasSignal;
   }
 
-  update(camState, timeSec) {
+  update(camState, timeSec, musicalFrame = null) {
     if (!this.ctx || (!this.particles.length && !this.solids.length)) return;
     const ctx = this.ctx;
     const w = this.canvas.width, h = this.canvas.height;
@@ -378,43 +388,94 @@ export class TunnelParticle3DLayer {
     const cx = w / 2, cy = h / 2;
     const isMondrian = this.style === 'mondrian';
     const pal = this.palette;
+    const rgbCache = this._hexRgbCache || (this._hexRgbCache = new Map());
     const hexToRgba = (hex, a) => {
-      const m = String(hex || '').replace('#', '');
-      if (m.length !== 6) return `${this.color}${a.toFixed(3)})`;
-      return `rgba(${parseInt(m.slice(0, 2), 16)},${parseInt(m.slice(2, 4), 16)},${parseInt(m.slice(4, 6), 16)},${a.toFixed(3)})`;
+      if (!hex) return `${this.color}${a.toFixed(3)})`;
+      let prefix = rgbCache.get(hex);
+      if (prefix === undefined) {
+        const m = String(hex).replace('#', '');
+        prefix = m.length === 6
+          ? `rgba(${parseInt(m.slice(0, 2), 16)},${parseInt(m.slice(2, 4), 16)},${parseInt(m.slice(4, 6), 16)},`
+          : '';
+        rgbCache.set(hex, prefix);
+      }
+      if (!prefix) return `${this.color}${a.toFixed(3)})`;
+      return `${prefix}${a.toFixed(3)})`;
     };
     const palCols = pal ? [pal.red, pal.blue, pal.yellow, pal.paper].filter(Boolean) : null;
 
-    /* 1. 频谱驱动的 3D 线框多面体（随低中高频缩放、旋转加速、径向呼吸与高亮） */
+    /* 1. 频谱驱动的 3D 线框多面体
+       ★ 蒙德里安模式：克制冷却发射（>= 3.8s，副歌强拍 >= 2.6s），同屏最多 2 枚外围缓滑，空拍停发 */
     const dt = 0.016;
+    const restDepth = musicalFrame ? Math.min(1, Math.max(0, musicalFrame.restDepth || 0)) : 0;
+    const isChorusCue = Boolean(musicalFrame && musicalFrame.cue && musicalFrame.cue.sectionRole === 'chorus');
+    const beatHit = Boolean(musicalFrame && musicalFrame.isBeatHit && (musicalFrame.beatKick || 0) >= 0.52);
+    if (this._bassAvg <= 0.001) this._bassAvg = bass;
+    const localBassAccent = hasAudio && bass > 0.34 && bass > this._bassAvg * 1.38;
+    this._bassAvg = this._bassAvg * 0.94 + bass * 0.06;
+
+    if (isMondrian && this.solids.length > 0) {
+      let activeCount = 0;
+      for (let i = 0; i < this.solids.length; i++) if (this.solids[i].active) activeCount++;
+      const cooldownSec = isChorusCue ? 2.6 : 3.8;
+      const sinceLaunch = timeSec - this._lastSolidLaunchSec;
+      const wantLaunch = restDepth < 0.55 && activeCount < 2 && sinceLaunch >= cooldownSec && (
+        this._pendingAccent || beatHit || localBassAccent || sinceLaunch >= 6.8
+      );
+      if (wantLaunch) {
+        const dormant = this.solids.find((item) => !item.active);
+        if (dormant) {
+          const angle = Math.random() * Math.PI * 2;
+          const ringR = 440 + Math.random() * 240;
+          dormant.baseX = Math.cos(angle) * ringR;
+          dormant.baseY = Math.sin(angle) * ringR * 0.62;
+          dormant.z = -1340;
+          dormant.active = true;
+          this._lastSolidLaunchSec = timeSec;
+          this._pendingAccent = false;
+        }
+      }
+      if (sinceLaunch < 0.5) this._pendingAccent = false;
+    }
+
     for (let si = 0; si < this.solids.length; si++) {
       const s = this.solids[si];
+      if (isMondrian && !s.active) continue;
       const binEnergy = hasAudio ? (this._freqBuf[s.bin] || 0) / 255 : 0;
       const bandEnergy = s.band === 0 ? bass : (s.band === 1 ? mid : treble);
       const energy = Math.max(binEnergy * 0.72, bandEnergy);
 
-      /* 转速随中高频实时提速，无音频时保持缓慢优雅自转 */
-      const spinBoost = 1 + energy * 3.6 + mid * 1.4;
+      /* 转速随中高频轻度提速，蒙德里安保持沉静建筑仪态 */
+      const spinBoost = isMondrian ? (0.75 + energy * 1.45) : (1 + energy * 3.0 + mid * 1.1);
       s.rx += s.vrx * dt * spinBoost;
       s.ry += s.vry * dt * spinBoost;
-      s.rz += s.vrz * dt * (1 + treble * 2.4);
+      s.rz += s.vrz * dt * (isMondrian ? (0.75 + treble * 1.0) : (1 + treble * 2.0));
 
-      /* 低频推动径向呼吸外扩 + 隧道纵深推进 */
-      const radialPush = 1 + bass * 0.24 + energy * 0.14;
-      s.x = s.baseX * radialPush + Math.sin(timeSec * 0.45 + si) * 18;
-      s.y = s.baseY * radialPush + Math.cos(timeSec * 0.38 + si) * 14;
-      s.z += (0.55 + bass * 6.5 + energy * 3.2);
-      if (s.z > -120) s.z = -1180;
+      /* 低频推动径向呼吸 + 纵深推进（蒙德里安限速缓行，到达近景即休眠等待下次重拍冷却） */
+      const radialPush = 1 + bass * (isMondrian ? 0.12 : 0.22) + energy * (isMondrian ? 0.08 : 0.12);
+      s.x = s.baseX * radialPush + Math.sin(timeSec * 0.35 + si) * 14;
+      s.y = s.baseY * radialPush + Math.cos(timeSec * 0.30 + si) * 12;
+      if (isMondrian) {
+        s.z += (1.15 + bass * 1.55 + (isChorusCue ? 0.55 : 0)) * (1 - restDepth * 0.45);
+        if (s.z > -150) {
+          s.active = false;
+          s.z = -1360;
+          continue;
+        }
+      } else {
+        s.z += (0.55 + bass * 4.2 + energy * 2.0);
+        if (s.z > -120) s.z = -1180;
+      }
 
       const relZ = s.z - (camState.z || 0);
-      if (relZ >= -60) continue;
+      if (relZ >= -80) continue;
       const centerScale = this.perspective / (this.perspective - relZ);
       const centerX = cx + (s.x + (camState.x || 0) * 0.34) * centerScale;
       const centerY = cy + (s.y + (camState.y || 0) * 0.34) * centerScale;
       if (centerX < -180 || centerX > w + 180 || centerY < -180 || centerY > h + 180) continue;
 
       const shape = POLY_SHAPES[s.shapeIdx];
-      const rad = s.radius * (1 + bass * 0.55 + energy * 0.65);
+      const rad = s.radius * (1 + bass * (isMondrian ? 0.24 : 0.45) + energy * (isMondrian ? 0.28 : 0.55));
       const cxA = Math.cos(s.rx), sxA = Math.sin(s.rx);
       const cyA = Math.cos(s.ry), syA = Math.sin(s.ry);
       const czA = Math.cos(s.rz), szA = Math.sin(s.rz);
@@ -440,12 +501,17 @@ export class TunnelParticle3DLayer {
         this._projY[vi] = cy + (s.y + y3 + (camState.y || 0) * 0.34) * vScale;
       }
 
-      const depthAlpha = s.opacity * Math.max(1 - Math.abs(relZ) / 1450, 0.14);
-      const alpha = Math.min(isMondrian ? 0.42 : 0.78, depthAlpha * (1 + energy * 1.45 + bass * 0.5));
+      /* 远景淡入 + 近景淡出平滑包络，杜绝突兀闪现/撞脸 */
+      const farFade = Math.min(1, Math.max(0, (s.z + 1340) / 280));
+      const nearFade = Math.min(1, Math.max(0, (-s.z - 150) / 180));
+      const envAlpha = isMondrian ? (farFade * nearFade) : 1;
+      const depthAlpha = s.opacity * Math.max(1 - Math.abs(relZ) / 1450, 0.14) * envAlpha;
+      const alpha = Math.min(isMondrian ? 0.28 : 0.72, depthAlpha * (1 + energy * 1.15 + bass * 0.4));
+      if (alpha < 0.01) continue;
       ctx.strokeStyle = isMondrian && palCols && palCols.length
         ? hexToRgba(palCols[si % palCols.length], alpha)
         : `${this.color}${alpha.toFixed(3)})`;
-      ctx.lineWidth = Math.max(0.85, (1.1 + energy * 1.65) * centerScale);
+      ctx.lineWidth = Math.max(0.85, (1.0 + energy * (isMondrian ? 0.9 : 1.5)) * centerScale);
       ctx.beginPath();
       const edges = shape.e;
       for (let ei = 0; ei < edges.length; ei++) {

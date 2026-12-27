@@ -210,7 +210,25 @@ async function resolveArtistByName(source, name) {
     return hit;
 }
 
-export function clearArtistCache() { CACHE.clear(); NAME_CACHE.clear(); }
+export function clearArtistCache() { CACHE.clear(); NAME_CACHE.clear(); ALBUM_CACHE.clear(); }
+
+const ALBUM_CACHE = new Map();
+const ALBUM_CACHE_MAX = 40;
+
+/** @param {string} key @returns {any} */
+function albumCacheGet(key) {
+    const hit = ALBUM_CACHE.get(key);
+    if (!hit) return null;
+    if (Date.now() - hit.at > CACHE_TTL) { ALBUM_CACHE.delete(key); return null; }
+    ALBUM_CACHE.delete(key); ALBUM_CACHE.set(key, hit);
+    return hit.data;
+}
+
+/** @param {string} key @param {any} data */
+function albumCacheSet(key, data) {
+    ALBUM_CACHE.set(key, { at: Date.now(), data });
+    while (ALBUM_CACHE.size > ALBUM_CACHE_MAX) ALBUM_CACHE.delete(ALBUM_CACHE.keys().next().value);
+}
 
 /** @param {string} key @returns {any} */
 function cacheGet(key) {
@@ -245,8 +263,8 @@ function cacheSet(key, data) {
  * @returns {Promise<any>}
  */
 export async function fetchArtist(artist, opts = {}) {
-    const src = String((artist && artist.source) || '');
-    const key = selfhostKeyOf(src);
+    let src = String((artist && artist.source) || '');
+    let key = selfhostKeyOf(src);
     /** @type {any} */
     const result = {
         source: src,
@@ -257,9 +275,27 @@ export async function fetchArtist(artist, opts = {}) {
         desc: '', fans: '', stat: '', songs: [], albums: [],
         partial: false, empty: false,
     };
+
+    /* ★ 只有歌手名、无 id 且无可用源（例如首页「常听歌手」/ 本地曲库 / QQ 无 mid 兜底）时，
+       自动在支持歌手搜索的网易云 / 酷狗间按名反查一次，避免直接空页面返回。 */
+    if (!result.artistId && !result.artistMid && result.name && (!key || !artistSearchSupported(src))) {
+        const candidates = key && artistSearchSupported(src) ? [key] : ['netease', 'kugou'];
+        for (const cand of candidates) {
+            const hit = await resolveArtistByName(cand, result.name);
+            if (hit && (hit.artistId || hit.artistMid)) {
+                src = cand;
+                key = cand;
+                result.source = cand;
+                result.artistId = hit.artistId || '';
+                result.artistMid = hit.artistMid || '';
+                result.avatar = result.avatar || hit.avatar || '';
+                break;
+            }
+        }
+    }
     if (!key) { result.empty = true; return result; }
 
-    /* ★ 只有名字时先按名字解析出 id（见 resolveArtistByName 注释）。
+    /* ★ 已有可用源但只有名字时按名字解析出 id（见 resolveArtistByName 注释）。
        QQ 搜索恒给 mid，不会走到这里；酷狗 mobilecdn 兜底 / 收藏 / 本地曲目会。 */
     if (!result.artistId && !result.artistMid && result.name && artistSearchSupported(src)) {
         const hit = await resolveArtistByName(key, result.name);
@@ -419,4 +455,133 @@ export async function fetchArtist(artist, opts = {}) {
     /* 空结果不写缓存：上游限流造成的空是暂时的，缓存 30 分钟会把"暂时"变成"半天" */
     if (hasAny) cacheSet(cacheKey, result);
     return result;
+}
+
+/* ---------------- 专辑曲目详情（三源） ---------------- */
+
+/**
+ * 拉取专辑曲目列表，统一归一化为搜索页曲目形状，供歌手页内联专辑详情直接播放。
+ * 绝不抛异常；拿不到曲目时返回 `{ ok: false, empty: true, songs: [], ... }`，
+ * 调用方可顺滑提供「去搜索页查找」兜底。
+ * @param {string} source
+ * @param {{ id?: string, name?: string, cover?: string, year?: string, artistName?: string }} album
+ * @returns {Promise<{ ok: boolean, empty: boolean, source: string, id: string, name: string, cover: string, year: string, desc: string, songs: any[] }>}
+ */
+export async function fetchAlbumTracks(source, album) {
+    const src = String(source || '');
+    const key = selfhostKeyOf(src);
+    const id = String((album && album.id) || '').trim();
+    const fallbackName = String((album && album.name) || '');
+    const fallbackCover = upHttps((album && album.cover) || '');
+    const fallbackYear = String((album && album.year) || '');
+    const fallbackArtist = String((album && album.artistName) || '');
+    /** @type {{ ok: boolean, empty: boolean, source: string, id: string, name: string, cover: string, year: string, desc: string, songs: any[] }} */
+    const out = {
+        ok: false,
+        empty: true,
+        source: src,
+        id,
+        name: fallbackName,
+        cover: fallbackCover,
+        year: fallbackYear,
+        desc: '',
+        songs: [],
+    };
+    if (!key || !id) return out;
+
+    const ck = `alb:${key}:${id}`;
+    const cached = albumCacheGet(ck);
+    if (cached) return cached;
+
+    try {
+        if (key === 'qq') {
+            const j = await shGet('tencent', `/getAlbumSongs?albummid=${enc(id)}&limit=100&begin=0`);
+            const resp = (j && j.response) || j || {};
+            const data = resp.data || (resp.albumSonglist && resp.albumSonglist.data) || resp;
+            const rawList = Array.isArray(data.list) ? data.list
+                : (Array.isArray(data.songList) ? data.songList
+                : (Array.isArray(data.songlist) ? data.songlist : []));
+            out.songs = /** @type {any[]} */ (rawList).map((item) => {
+                const s = (item && item.songInfo) ? item.songInfo : item;
+                if (!s) return null;
+                const ars = Array.isArray(s.singer) ? s.singer : [];
+                const al = s.album || {};
+                const alMid = al.mid || s.albummid || id;
+                const songMid = s.mid || s.songmid || '';
+                if (!songMid) return null;
+                return {
+                    id: songMid,
+                    mid: songMid,
+                    song: s.name || s.title || s.songname || '',
+                    singer: /** @type {any[]} */ (ars).map(x => x.name).filter(Boolean).join('/') || fallbackArtist,
+                    artists: /** @type {any[]} */ (ars).map(x => ({ id: String(x.id || ''), mid: x.mid || '', name: x.name || '' })).filter(a => a.name),
+                    album: al.name || s.albumname || fallbackName,
+                    cover: qqCoverOf(alMid) || fallbackCover,
+                    interval: toSec(s.interval),
+                    source: 'tencent',
+                };
+            }).filter(Boolean);
+        } else if (key === 'netease') {
+            const j = await shGet('netease', `/album?id=${enc(id)}`);
+            const alMeta = (j && j.album) || {};
+            if (alMeta.name) out.name = alMeta.name;
+            if (alMeta.picUrl) out.cover = upHttps(alMeta.picUrl);
+            if (alMeta.publishTime) out.year = String(new Date(alMeta.publishTime).getFullYear());
+            if (alMeta.description) out.desc = String(alMeta.description).trim();
+            const rawSongs = Array.isArray(j && j.songs) ? j.songs : [];
+            out.songs = /** @type {any[]} */ (rawSongs).map((s) => {
+                const al = s.al || {};
+                const ars = Array.isArray(s.ar) ? s.ar : [];
+                return {
+                    id: String(s.id || ''),
+                    mid: '',
+                    song: s.name || '',
+                    singer: /** @type {any[]} */ (ars).map(x => x.name).filter(Boolean).join('/') || fallbackArtist,
+                    artists: /** @type {any[]} */ (ars).map(x => ({ id: String(x.id || ''), mid: '', name: x.name || '' })).filter(x => x.name),
+                    album: al.name || out.name,
+                    cover: upHttps(al.picUrl) || out.cover,
+                    interval: toSec(s.dt),
+                    source: 'netease',
+                };
+            }).filter(s => s.id);
+        } else if (key === 'kugou') {
+            const j = await shGet('kugou', `/album/songs?id=${enc(id)}&pagesize=100&page=1`);
+            const d = (j && j.data) || {};
+            const rawSongs = Array.isArray(d.songs) ? d.songs
+                : (Array.isArray(d.list) ? d.list : (Array.isArray(d) ? d : []));
+            out.songs = /** @type {any[]} */ (rawSongs).map((row) => {
+                const base = (row && row.base) || row || {};
+                const audioInfo = (row && row.audio_info) || row || {};
+                const alInfo = (row && row.album_info) || {};
+                const tp = (row && row.trans_param) || {};
+                const hash = audioInfo.hash || audioInfo.hash_320 || base.hash || row.hash || '';
+                if (!hash) return null;
+                const cleanKg = cleanKugouSongMeta({
+                    song: base.audio_name || row.ori_audio_name || row.audio_name || '',
+                    oriSongName: row.ori_audio_name || base.audio_name || '',
+                    suffix: row.suffix_audio_name || '',
+                    fileName: row.filename || base.audio_name || '',
+                    singer: base.author_name || row.author_name || fallbackArtist,
+                });
+                return {
+                    id: String(hash),
+                    mid: String(hash),
+                    song: cleanKg.song,
+                    singer: cleanKg.singer || fallbackArtist,
+                    artists: [],
+                    album: alInfo.album_name || row.album_name || out.name,
+                    cover: kgUrl(tp.union_cover || alInfo.sizable_cover || '', 400) || out.cover,
+                    interval: toSec(audioInfo.duration || row.timelength),
+                    source: 'kugou',
+                };
+            }).filter(Boolean);
+        }
+    } catch (e) {
+        logCatch('artistApi', e);
+    }
+
+    out.empty = out.songs.length === 0;
+    out.ok = !out.empty;
+    if (out.ok) albumCacheSet(ck, out);
+    return out;
 }

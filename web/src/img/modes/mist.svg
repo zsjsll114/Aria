@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 480 300">
+  <defs>
+    <linearGradient id="city" x2=".1" y2="1">
+      <stop stop-color="#061327"/><stop offset=".4" stop-color="#185075"/>
+      <stop offset=".64" stop-color="#957979"/><stop offset=".78" stop-color="#354964"/><stop offset="1" stop-color="#071a30"/>
+    </linearGradient>
+    <linearGradient id="film" x2="1" y2=".4">
+      <stop stop-color="#073558"/><stop offset=".25" stop-color="#72ddfc" stop-opacity=".36"/><stop offset=".59" stop-color="#5081a6" stop-opacity=".44"/><stop offset=".8" stop-color="#1b505a" stop-opacity=".26"/><stop offset="1" stop-color="#071024" stop-opacity=".87"/>
+    </linearGradient>
+    <linearGradient id="lens" x1=".25" y1=".03" x2=".8" y2="1">
+      <stop stop-color="#d9ffff" stop-opacity=".64"/><stop offset=".18" stop-color="#020a18" stop-opacity=".72"/>
+      <stop offset=".61" stop-color="#0c2142" stop-opacity=".34"/><stop offset=".95" stop-color="#ddfcff" stop-opacity=".91"/>
+    </linearGradient>
+    <radialGradient id="bokeh">
+      <stop stop-color="#fffae9"/><stop offset=".44" stop-color="#ffd79d"/>
+      <stop offset=".61" stop-color="#ffb26a"/><stop offset=".71" stop-color="#ffca8b"/>
+      <stop offset=".76" stop-color="#ff9847" stop-opacity=".54"/><stop offset="1" stop-color="#ff812e" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="cyan">
+      <stop stop-color="#b1fcff"/><stop offset=".5" stop-color="#74e3ff" stop-opacity=".7"/>
+      <stop offset=".67" stop-color="#7ceeff"/><stop offset="1" stop-color="#0ba5e0" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="haze"><feGaussianBlur stdDeviation="7"/></filter>
+    <filter id="soft"><feGaussianBlur stdDeviation="1.7"/></filter>
+    <filter id="fog" x="0" y="0" width="100%" height="100%">
+      <feTurbulence type="fractalNoise" baseFrequency=".18 .21" numOctaves="2" seed="9"/>
+      <feColorMatrix type="saturate" values="0"/>
+    </filter>
+    <g id="drop">
+      <path d="M-6-2Q-5-8-1-9C4-11 7-4 6 1 5 8 1 10-4 7Q-8 4-6-2Z" fill="url(#lens)" stroke="#041532" stroke-opacity=".38" stroke-width=".8"/>
+      <path fill="none" stroke="#fff" stroke-width="1.7" stroke-linecap="round" opacity=".88" d="M-4-5q1-3 4-2M-3 6q4 2 6-2"/>
+      <circle cx="3" cy="-4" r=".9" fill="#efffff"/>
+    </g>
+    <g id="spray">
+      <use xlink:href="#drop" x="11" y="24"/>
+      <use xlink:href="#drop" transform="translate(3 40) scale(.44)"/>
+      <use xlink:href="#drop" transform="translate(17 47) scale(.25)"/>
+      <use xlink:href="#drop" transform="translate(38 12) scale(.42)"/>
+      <use xlink:href="#drop" transform="translate(43 37) scale(.65)"/>
+      <use xlink:href="#drop" transform="translate(51 43) scale(.25)"/>
+      <use xlink:href="#drop" transform="translate(70 33) scale(.35)"/>
+    </g>
+    <path id="mist" d="M115 188C143 169 158 102 163 109S148 179 153 179C161 179 218 89 217 106S190 173 195 179C201 187 223 159 232 146Q210 202 255 149M242 125l-2 4M284 138C284 124 242 140 259 153S283 173 259 178C246 182 238 176 247 168M274 173C298 160 318 119 322 105Q286 181 311 172L349 146M288 139Q311 129 350 130"/>
+  </defs>
+  <path fill="url(#city)" d="M0 0h480v300H0z"/>
+  <g filter="url(#haze)">
+    <path fill="#051930" d="M-20 194V20h65v75h17V36h35v107h16V76h24v48h18V64h20v82h31v-22h18v50h18v-35h16v-21h33V91h17v46h24V74h22v-22h34v73h15V19h53v60h40v121Z"/>
+    <path fill="#0c2032" d="M-10 176l230 18 278-23v144H-10z"/>
+    <path fill="#c4e5e9" opacity=".56" d="M-11 258l199-62h45L5 302zm299-61 51-4 169 45v54Z"/>
+    <path fill="none" stroke-linecap="round" stroke-width="10" stroke="#6dc9ff" d="M21 60V23M55 92h22M79 71V57M110 143v-26m235-26V80m68-41v78M32 274l104-63M4 242l116-48"/>
+    <path fill="none" stroke-linecap="round" stroke-width="12" stroke="#ff8028" d="M116 179l-3-91 22-17M446 63l-68 5-4 99M305 111V81M296 203l56 79m-16-82 101 89"/>
+    <path stroke="#ff3527" stroke-width="14" d="M48 185h36m281 7h77m-300 8-52 98m304-87 55 80"/>
+  </g>
+  <g filter="url(#soft)">
+    <circle cx="78" cy="64" r="25" fill="url(#cyan)"/><circle cx="111" cy="83" r="8" fill="url(#cyan)"/>
+    <circle cx="403" cy="80" r="38" fill="url(#bokeh)"/><circle cx="353" cy="98" r="13" fill="url(#bokeh)"/>
+    <circle cx="374" cy="134" r="16" fill="url(#bokeh)"/><circle cx="287" cy="86" r="7" fill="url(#bokeh)"/>
+    <circle cx="90" cy="168" r="32" fill="url(#cyan)"/><circle cx="42" cy="194" r="16" fill="url(#bokeh)"/>
+    <circle cx="28" cy="121" r="27" fill="url(#cyan)"/><circle cx="187" cy="197" r="9" fill="url(#cyan)"/>
+    <circle cx="165" cy="212" r="11" fill="url(#bokeh)"/><circle cx="126" cy="219" r="14" fill="url(#bokeh)"/>
+    <circle cx="247" cy="201" r="11" fill="url(#cyan)"/><circle cx="352" cy="193" r="20" fill="url(#bokeh)"/>
+    <circle cx="304" cy="200" r="13" fill="url(#bokeh)"/><circle cx="420" cy="185" r="33" fill="url(#bokeh)"/>
+    <circle cx="363" cy="229" r="15" fill="url(#cyan)"/><circle cx="469" cy="143" r="17" fill="url(#cyan)"/>
+  </g>
+  <path fill="url(#film)" opacity=".66" d="M0 0h480v300H0z"/>
+  <path filter="url(#fog)" opacity=".19" d="M0 0h480v300H0z"/>
+  <g fill="none" stroke-linecap="round">
+    <path stroke="#09162c" stroke-width="5" opacity=".26" d="M48-3C47 56 62 57 48 95L42 147M387-8l-3 59q1 18 4 26v77M193-3l-7 60M89 171l-3 24 4 47M325 217q0 18-9 46"/>
+    <path stroke="#c7ffff" stroke-width="1.5" opacity=".39" d="M50-3C49 56 65 58 51 95L44 147M390 17l-2 34q1 18 3 26v77M195 12l-7 45M92 179l-3 16 4 47M327 220q0 18-8 43"/>
+    <g transform="rotate(-6 240 150)" stroke-linejoin="round">
+      <use xlink:href="#mist" stroke="#96d0ed" opacity=".78" stroke-width="22" filter="url(#haze)"/>
+      <use xlink:href="#mist" stroke="#b7e3dd" opacity=".7" stroke-width="12" filter="url(#soft)"/>
+      <use xlink:href="#mist" stroke="#081d36" stroke-width="9"/>
+      <use xlink:href="#mist" stroke="#fcf6de" stroke-width="2.1" transform="translate(0 -4.6)" opacity=".96"/>
+    </g>
+  </g>
+  <use xlink:href="#drop" transform="translate(43 150) scale(1.35 1.8)"/>
+  <use xlink:href="#drop" transform="translate(388 157) scale(1.1 1.6)"/>
+  <use xlink:href="#drop" transform="translate(187 61) scale(.78 1.35)"/>
+  <use xlink:href="#drop" transform="translate(92 246) scale(1.2 1.5)"/>
+  <use xlink:href="#drop" transform="translate(317 267) scale(1.1 1.35)"/>
+  <use xlink:href="#spray" transform="translate(7 16)"/>
+  <use xlink:href="#spray" transform="translate(122 4) scale(.83)"/>
+  <use xlink:href="#spray" transform="translate(196 5) scale(1.1)"/>
+  <use xlink:href="#spray" transform="translate(292 21) rotate(16)"/>
+  <use xlink:href="#spray" transform="translate(413 -7) scale(1.1)"/>
+  <use xlink:href="#spray" transform="translate(95 75) scale(.6)"/>
+  <use xlink:href="#spray" transform="translate(256 56) scale(.55)"/>
+  <use xlink:href="#spray" transform="translate(434 55) rotate(22)"/>
+  <use xlink:href="#spray" transform="translate(62 119) scale(.77)"/>
+  <use xlink:href="#spray" transform="translate(412 125) scale(.9)"/>
+  <use xlink:href="#spray" transform="translate(16 186) scale(.78 1.1)"/>
+  <use xlink:href="#spray" transform="translate(124 200) scale(1.1)"/>
+  <use xlink:href="#spray" transform="translate(234 194) scale(.78)"/>
+  <use xlink:href="#spray" transform="translate(353 206) scale(1.4)"/>
+  <use xlink:href="#spray" transform="translate(58 254)"/>
+  <use xlink:href="#spray" transform="translate(194 247) rotate(-13) scale(1.2)"/>
+  <use xlink:href="#spray" transform="translate(432 250) scale(.92)"/>
+</svg>

@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 260" fill="none">
+  <defs>
+    <linearGradient id="paper" x2=".73" y2="1">
+      <stop stop-color="#e8e3bd"/><stop offset=".55" stop-color="#fbf1d1"/><stop offset="1" stop-color="#e3d8b1"/>
+    </linearGradient>
+    <linearGradient id="water" x2="1" y2="0">
+      <stop stop-color="#b3d4be"/><stop offset=".38" stop-color="#62aaa8"/><stop offset="1" stop-color="#bbd8c6"/>
+    </linearGradient>
+    <pattern id="grid" width="48" height="48" patternUnits="userSpaceOnUse">
+      <path d="M48 0H0V48" stroke="#315344" stroke-opacity=".46"/>
+      <path d="M0 4V0H4M44 0H48V4M0 44V48H4M44 48H48V44" stroke="#315344" stroke-opacity=".58"/>
+    </pattern>
+    <pattern id="tree" width="13" height="13" patternUnits="userSpaceOnUse">
+      <path d="M2 8 5 3 8 8ZM5 8v2" stroke="#557f5a" stroke-width=".8"/>
+    </pattern>
+    <g id="ridge" stroke="#588060">
+      <path d="M-156 22C-160-19-113-28-80-45S-28-84 8-78 30-49 90-39 166-24 153 8 120 27 91 54 67 96 26 76-48 82-63 63-151 65-156 22Z"/>
+      <path d="M-125 18C-124-13-82-18-61-35S-27-67-2-63 28-40 74-29 139-21 128 4 102 22 78 43 49 73 22 62-39 76-54 54-122 49-125 18Z"/>
+    </g>
+    <g id="mount">
+      <use href="#ridge" fill="#c9d3a3"/><use href="#ridge" transform="scale(.72)" fill="#b4c796"/>
+      <use href="#ridge" transform="scale(.48)" fill="#a1bc84" stroke-width="2"/>
+      <use href="#ridge" transform="scale(.27)" fill="#8aad7d" stroke-width="3"/>
+      <path d="m-6 3 6-10 6 10Z" stroke="#355744" stroke-width="1.4" fill="#fff3d0"/>
+    </g>
+    <path id="track" d="M5 207Q41 185 81 190C127 195 137 143 166 151Q213 167 236 124C261 81 307 79 316 108S270 153 248 135Q227 121 243 102C284 51 349 88 365 136S448 159 470 126"/>
+    <g id="stop"><circle r="7" fill="#fcf0cd" stroke="#284d42" stroke-width="2.3"/><circle r="3" fill="#284d42"/></g>
+  </defs>
+  <path fill="url(#paper)" d="M0 0h480v260H0z"/>
+  <use href="#mount" transform="translate(81 53) rotate(-25) scale(1.18)"/>
+  <use href="#mount" transform="translate(393 237) rotate(13) scale(.91)"/>
+  <path d="M296-15Q293 8 268 11T234 43 197 78 199 137 173 199 79 279H246Q243 237 266 229T280 187 287 139 314 98 364 66 389-15Z" stroke="#567d70" fill="url(#water)"/>
+  <path d="M305-4Q298 18 269 20T244 50 207 85 210 134 183 208 114 264M377-9Q373 47 338 57T294 114 272 148 263 181 243 227 227 275" stroke="#5f9894"/>
+  <path fill="url(#tree)" d="M89 95q96-33 89 42T60 156ZM389 31q97-32 99 11v69l-114 8-21-54Z"/>
+  <path fill="url(#grid)" d="M0 0h480v260H0z"/>
+  <use href="#track" stroke="#fff8df" stroke-width="7" stroke-linecap="round"/>
+  <use href="#track" stroke="#bb3825" stroke-linecap="round" stroke-width="3.6"/>
+  <use href="#stop" x="81" y="190"/><use href="#stop" x="166" y="151"/><use href="#stop" x="365" y="136"/>
+  <circle cx="241" cy="119" r="21" stroke="#b13224" stroke-width="1.4"/>
+  <circle cx="241" cy="119" r="15" fill="#b13224" stroke="#fff4d3" stroke-width="3"/>
+  <circle cx="241" cy="119" r="4" fill="#fff4d3"/>
+  <g transform="translate(116 67)">
+    <circle r="21" fill="#fbf0d0" stroke="#2a4c44" stroke-width="1.5"/>
+    <circle r="17" stroke="#2a4c44" stroke-dasharray="1 2"/>
+    <path d="m0-26 4 22 21 4-21 4-4 22-4-22-21-4 21-4Z" fill="#294944"/>
+    <path d="M0-26 5 0H0Z" fill="#bd3c25"/><circle r="3" fill="#fff2d3"/>
+  </g>
+</svg>

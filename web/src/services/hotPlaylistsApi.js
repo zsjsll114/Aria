@@ -591,10 +591,77 @@ export async function fetchHotPlaylistCategories(source) {
     return items;
 }
 
+const SEEN_PLAYLISTS_KEY = 'aria_hp_seen_ids_v1';
+const sessionShift = Math.floor(Math.random() * 4);
+
+/** 按日期 + 会话批次生成轮换偏移，避免「热门歌单」长期停在静态第一页 */
+function getRotationSlot(seedOffset = 0) {
+    const dayNum = Math.floor(Date.now() / (24 * 60 * 60 * 1000));
+    return Math.abs(dayNum + sessionShift + (Number(seedOffset) || 0));
+}
+
+function readSeenPlaylistSet() {
+    try {
+        const raw = JSON.parse(localStorage.getItem(SEEN_PLAYLISTS_KEY) || '[]');
+        return new Set(Array.isArray(raw) ? raw.map(String) : []);
+    } catch { return new Set(); }
+}
+
+/** @param {HotPlaylistCard[]} cards */
+function recordSeenPlaylists(cards) {
+    try {
+        if (!Array.isArray(cards) || !cards.length) return;
+        const prev = Array.from(readSeenPlaylistSet());
+        for (const c of cards.slice(0, 18)) {
+            if (c && c.source && c.id) prev.push(`${c.source}:${c.id}`);
+        }
+        const trimmed = Array.from(new Set(prev)).slice(-120);
+        localStorage.setItem(SEEN_PLAYLISTS_KEY, JSON.stringify(trimmed));
+    } catch { /* ignore storage quota */ }
+}
+
+/** @param {HotPlaylistCard[]} list */
+function dedupeAndRotatePlaylists(list, seedOffset = 0) {
+    const seenIds = new Set();
+    const unique = [];
+    for (const item of (list || [])) {
+        if (!item || !item.id) continue;
+        const k = `${item.source || ''}:${item.id}`;
+        if (seenIds.has(k)) continue;
+        seenIds.add(k);
+        unique.push(item);
+    }
+    const prevSeen = readSeenPlaylistSet();
+    const fresh = [];
+    const old = [];
+    for (const c of unique) {
+        const k = `${c.source || ''}:${c.id}`;
+        if (prevSeen.has(k)) old.push(c);
+        else fresh.push(c);
+    }
+    /* 同桶内做轻量确定性洗牌，让新鲜歌单排在前面、近期看过的自然沉底 */
+    /** @param {HotPlaylistCard[]} arr @param {number} salt */
+    const shuffle = (arr, salt) => {
+        const a = arr.slice();
+        let s = (salt + 1) * 2654435761;
+        for (let i = a.length - 1; i > 0; i--) {
+            s = (Math.imul(s ^ (s >>> 15), 2246822507) >>> 0);
+            const j = s % (i + 1);
+            const left = a[i], right = a[j];
+            if (left && right) { a[i] = right; a[j] = left; }
+        }
+        return a;
+    };
+    const slot = getRotationSlot(seedOffset);
+    const out = [...shuffle(fresh, slot), ...shuffle(old, slot + 7)];
+    recordSeenPlaylists(out);
+    return out;
+}
+
 /**
- * 拉取指定平台 + 分类下的热门歌单列表（纯本机自建通道，绝不回退公网第三方接口）。
+ * 拉取指定平台 + 分类下的热门歌单列表（纯本机自建通道，支持按日与换一批轮换去重）。
  * @param {HotPlaylistSource} source
- * @param {{ categoryId?: string, page?: number, limit?: number, force?: boolean }} [opts]
+ * @param {{ categoryId?: string, page?: number, limit?: number, force?: boolean, seedOffset?: number }} [opts]
  * @returns {Promise<{ ok: boolean, list: HotPlaylistCard[], hasMore: boolean, err: string }>}
  */
 export async function fetchHotPlaylists(source, opts = {}) {
@@ -602,7 +669,9 @@ export async function fetchHotPlaylists(source, opts = {}) {
     const categoryId = String(opts.categoryId || defaultCat);
     const page = Math.max(1, Number(opts.page || 1) || 1);
     const limit = Math.max(12, Math.min(48, Number(opts.limit || 30) || 30));
-    const key = `${source}|${categoryId}|${page}|${limit}`;
+    const seedOffset = Number(opts.seedOffset || 0) || 0;
+    const slot = getRotationSlot(seedOffset);
+    const key = `${source}|${categoryId}|${page}|${limit}|${seedOffset}`;
 
     if (!opts.force) {
         const hit = _listCache.get(key);
@@ -612,46 +681,72 @@ export async function fetchHotPlaylists(source, opts = {}) {
     }
 
     if (source === 'netease') {
-        const offset = (page - 1) * limit;
-        const path = `/top/playlist?order=hot&cat=${encodeURIComponent(categoryId)}&limit=${limit}&offset=${offset}`;
-        const res = await selfhostProxyJson('netease', path);
-        if (!res.ok) {
-            return { ok: false, list: [], hasMore: false, err: res.err || '网易云本地服务未运行' };
+        const basePageShift = (slot % 6);
+        const effPage = page === 1 ? (1 + basePageShift) : (page + basePageShift);
+        const offset = (effPage - 1) * limit;
+        const order = (slot % 3 === 2) ? 'new' : 'hot';
+        const path = `/top/playlist?order=${order}&cat=${encodeURIComponent(categoryId)}&limit=${limit}&offset=${offset}`;
+        const tasks = [selfhostProxyJson('netease', path)];
+        /* 「全部」首页混入每日个性化推荐 /personalized，确保每次打开都有鲜活歌单 */
+        if (page === 1 && categoryId === '全部') {
+            tasks.push(selfhostProxyJson('netease', `/personalized?limit=18`));
         }
-        let parsed = normalizeNeteasePlaylists(res.data);
-        if (!parsed.list.length && page === 1 && categoryId === '全部') {
-            const alt = await selfhostProxyJson('netease', `/personalized?limit=${limit}`);
-            if (alt.ok) parsed = normalizeNeteasePlaylists(alt.data);
+        const [mainRes, persRes] = await Promise.all(tasks);
+        if (!mainRes?.ok && !persRes?.ok) {
+            return { ok: false, list: [], hasMore: false, err: mainRes?.err || '网易云本地服务未运行' };
         }
-        if (parsed.list.length) {
-            _listCache.set(key, { at: Date.now(), list: parsed.list, hasMore: parsed.hasMore });
+        const mainParsed = mainRes?.ok ? normalizeNeteasePlaylists(mainRes.data) : { list: [], hasMore: true };
+        const persParsed = (persRes && persRes.ok) ? normalizeNeteasePlaylists(persRes.data) : { list: [], hasMore: false };
+        let combined = [...persParsed.list, ...mainParsed.list];
+        if (!combined.length && offset > 0) {
+            const fb = await selfhostProxyJson('netease', `/top/playlist?order=hot&cat=${encodeURIComponent(categoryId)}&limit=${limit}&offset=0`);
+            if (fb.ok) combined = normalizeNeteasePlaylists(fb.data).list;
         }
-        return { ok: true, list: parsed.list, hasMore: parsed.hasMore, err: '' };
+        const finalList = page === 1 ? dedupeAndRotatePlaylists(combined, seedOffset).slice(0, limit) : dedupeAndRotatePlaylists(combined, seedOffset);
+        const hasMore = Boolean(mainParsed.hasMore || finalList.length >= Math.floor(limit * 0.6));
+        if (finalList.length) {
+            _listCache.set(key, { at: Date.now(), list: finalList, hasMore });
+        }
+        return { ok: true, list: finalList, hasMore, err: '' };
     }
 
     if (source === 'qq') {
-        const path = `/getSongLists?categoryId=${encodeURIComponent(categoryId)}&sortId=5&limit=${limit}&page=${page - 1}`;
+        const pageShift = slot % 5;
+        const qqPage = (page - 1) + pageShift;
+        const sortId = (slot % 3 === 2) ? 2 : 5;
+        const path = `/getSongLists?categoryId=${encodeURIComponent(categoryId)}&sortId=${sortId}&limit=${limit}&page=${qqPage}`;
         const res = await selfhostProxyJson('qq', path);
         if (!res.ok) {
             return { ok: false, list: [], hasMore: false, err: res.err || 'QQ音乐本地服务未运行' };
         }
-        const parsed = normalizeQQPlaylists(res.data);
-        if (parsed.list.length) {
-            _listCache.set(key, { at: Date.now(), list: parsed.list, hasMore: parsed.hasMore });
+        let parsed = normalizeQQPlaylists(res.data);
+        if (!parsed.list.length && qqPage > 0) {
+            const fb = await selfhostProxyJson('qq', `/getSongLists?categoryId=${encodeURIComponent(categoryId)}&sortId=5&limit=${limit}&page=0`);
+            if (fb.ok) parsed = normalizeQQPlaylists(fb.data);
         }
-        return { ok: true, list: parsed.list, hasMore: parsed.hasMore, err: '' };
+        const finalList = dedupeAndRotatePlaylists(parsed.list, seedOffset);
+        if (finalList.length) {
+            _listCache.set(key, { at: Date.now(), list: finalList, hasMore: parsed.hasMore });
+        }
+        return { ok: true, list: finalList, hasMore: parsed.hasMore, err: '' };
     }
 
-    const kgPath = `/top/playlist?category_id=${encodeURIComponent(categoryId)}&page=${page}&pagesize=${limit}`;
+    const kgPage = page + (slot % 4);
+    const kgPath = `/top/playlist?category_id=${encodeURIComponent(categoryId)}&page=${kgPage}&pagesize=${limit}`;
     const res = await selfhostProxyJson('kugou', kgPath);
     if (!res.ok) {
         return { ok: false, list: [], hasMore: false, err: res.err || '酷狗本地服务未运行' };
     }
-    const parsed = normalizeKugouPlaylists(res.data);
-    if (parsed.list.length) {
-        _listCache.set(key, { at: Date.now(), list: parsed.list, hasMore: parsed.hasMore });
+    let parsed = normalizeKugouPlaylists(res.data);
+    if (!parsed.list.length && kgPage > 1) {
+        const fb = await selfhostProxyJson('kugou', `/top/playlist?category_id=${encodeURIComponent(categoryId)}&page=1&pagesize=${limit}`);
+        if (fb.ok) parsed = normalizeKugouPlaylists(fb.data);
     }
-    return { ok: true, list: parsed.list, hasMore: parsed.hasMore, err: '' };
+    const finalList = dedupeAndRotatePlaylists(parsed.list, seedOffset);
+    if (finalList.length) {
+        _listCache.set(key, { at: Date.now(), list: finalList, hasMore: parsed.hasMore });
+    }
+    return { ok: true, list: finalList, hasMore: parsed.hasMore, err: '' };
 }
 
 /**

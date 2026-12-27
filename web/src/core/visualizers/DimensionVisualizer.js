@@ -15,6 +15,7 @@ import { DimensionBackground } from './dimension/DimensionBackground.js';
 import { DimensionShapes } from './dimension/DimensionShapes.js';
 import { DimensionCamera } from './dimension/DimensionCamera.js';
 import { DimensionAudio } from './dimension/DimensionAudio.js';
+import { getActiveAudio } from '../dualDeck.js';
 import { logCatch } from '../../services/log.js';
 
 // 内置情感词与专属配色字典（兜底保障所有歌曲都有丰富情感着色）
@@ -159,6 +160,7 @@ export class DimensionVisualizer extends VisualizerBase {
 
     onLyricsLoaded() {
         this.currentLineIndex = 0;
+        this._anticipatedIndex = -1;
         this.wordTrackingX = 0;
         this.wordTrackingY = 0;
         this.targetWordTrackingX = 0;
@@ -202,17 +204,14 @@ export class DimensionVisualizer extends VisualizerBase {
         const isMinimal = typeof document !== 'undefined' && document.body && document.body.classList.contains('perf-minimal');
         const isLow = typeof document !== 'undefined' && document.body && document.body.classList.contains('perf-low');
         const geomPool = isMinimal ? null : (isLow ? {
-            cylLow: this.shapesEngine.createCylinderGeometry(35, 70, 6, 2),
-            cubeLow: this.shapesEngine.createCubeGeometry(42, 2),
+            cubeLow: this.shapesEngine.createCubeGeometry(66, 4),
+            cylLow: this.shapesEngine.createCylinderGeometry(44, 92, 4, 10),
         } : {
-            cylA: this.shapesEngine.createCylinderGeometry(45, 95),
-            cubeA: this.shapesEngine.createCubeGeometry(58),
-            cubeB: this.shapesEngine.createCubeGeometry(42),
-            cylB: this.shapesEngine.createCylinderGeometry(34, 70),
-            cylC: this.shapesEngine.createCylinderGeometry(35, 75),
-            cubeC: this.shapesEngine.createCubeGeometry(40),
-            cubeD: this.shapesEngine.createCubeGeometry(35),
-            cylD: this.shapesEngine.createCylinderGeometry(28, 55),
+            cubeA: this.shapesEngine.createCubeGeometry(78, 5),
+            cubeB: this.shapesEngine.createCubeGeometry(60, 4),
+            cylA: this.shapesEngine.createCylinderGeometry(50, 110, 6, 14),
+            octA: this.shapesEngine.createOctahedronGeometry(60),
+            gyroA: this.shapesEngine.createGyroRingGeometry(68, 26),
         });
 
         for (let i = 0; i < this.lines.length; i++) {
@@ -220,8 +219,12 @@ export class DimensionVisualizer extends VisualizerBase {
             const isEven = (i % 2 === 0);
             const sideSign = isEven ? 1 : -1;
             const worldZ = -i * LINE_DEPTH_SPACING;
+            /* ★ 2026 3D 走廊错落排布：前后句按对角错位，彻底消除 Z 轴中心堆叠撞字；
+               摄像机随当前句平滑滑移至 (lineX, lineY, worldZ)，前景主句永远居中清晰 */
+            const lineX = sideSign * 115;
+            const lineY = ((i % 3) - 1) * 92;
 
-            // 伪随机 3D 姿态角
+            // 伪随机克制 3D 姿态角
             const hash1 = Math.sin(i * 12.9898 + 78.233) * 43758.5453;
             const rand1 = hash1 - Math.floor(hash1);
             const hash2 = Math.sin(i * 39.346 + 11.135) * 23421.631;
@@ -229,49 +232,44 @@ export class DimensionVisualizer extends VisualizerBase {
             const hash3 = Math.sin(i * 71.182 + 93.451) * 31234.123;
             const rand3 = hash3 - Math.floor(hash3);
 
-            const yaw = sideSign * (12 + rand1 * 10);
-            const pitch = (rand2 - 0.5) * 11;
-            const roll = sideSign * (2.5 + rand3 * 4);
+            const yaw = sideSign * (7 + rand1 * 6);
+            const pitch = (rand2 - 0.5) * 7;
+            const roll = sideSign * (1.2 + rand3 * 2.2);
 
             this.lineAngles.push({ yaw, pitch, roll });
 
-            let shapes = [];
+            let shapes;
             if (isMinimal) {
                 shapes = [];
             } else if (isLow) {
                 shapes = [
                     {
-                        geom: isEven ? geomPool.cylLow : geomPool.cubeLow,
-                        worldPos: { x: sideSign * 340, y: isEven ? -20 : 25, z: worldZ + 20 },
+                        geom: isEven ? geomPool.cubeLow : geomPool.cylLow,
+                        worldPos: { x: lineX + sideSign * 380, y: lineY + (isEven ? -24 : 28), z: worldZ + 10 },
                         fixedRot: [0.25, 0.35, 0.1],
-                        scale: 0.85
+                        scale: 0.92
                     }
                 ];
             } else {
+                /* ★ 左右远近错落护航：每个粒子立方体/圆柱拥有独立空间位姿，绝不叠成一团 */
                 shapes = [
                     {
-                        geom: isEven ? geomPool.cylA : geomPool.cubeA,
-                        worldPos: { x: sideSign * 380, y: isEven ? -25 : 30, z: worldZ + 20 },
-                        fixedRot: [0.28, 0.42, 0.12],
+                        geom: geomPool.cubeA,
+                        worldPos: { x: lineX + sideSign * 440, y: lineY - 38, z: worldZ + 18 },
+                        fixedRot: [0.36, 0.52, 0.14],
                         scale: 1.0
                     },
                     {
-                        geom: isEven ? geomPool.cubeB : geomPool.cylB,
-                        worldPos: { x: sideSign * 460, y: -115, z: worldZ - 50 },
-                        fixedRot: [-0.22, 0.35, -0.15],
-                        scale: 0.85
+                        geom: isEven ? geomPool.cylA : geomPool.cubeB,
+                        worldPos: { x: lineX - sideSign * 455, y: lineY + 86, z: worldZ + 62 },
+                        fixedRot: [0.32, -0.44, 0.16],
+                        scale: 0.92
                     },
                     {
-                        geom: isEven ? geomPool.cylC : geomPool.cubeC,
-                        worldPos: { x: -sideSign * 360, y: 100, z: worldZ + 60 },
-                        fixedRot: [0.35, -0.28, 0.2],
-                        scale: 0.88
-                    },
-                    {
-                        geom: isEven ? geomPool.cubeD : geomPool.cylD,
-                        worldPos: { x: -sideSign * 280, y: -80, z: worldZ - 120 },
-                        fixedRot: [-0.15, -0.4, 0.1],
-                        scale: 0.75
+                        geom: isEven ? geomPool.octA : geomPool.gyroA,
+                        worldPos: { x: lineX - sideSign * 260, y: lineY - 195, z: worldZ - 260 },
+                        fixedRot: [-0.28, 0.42, -0.15],
+                        scale: 0.78
                     }
                 ];
             }
@@ -280,7 +278,7 @@ export class DimensionVisualizer extends VisualizerBase {
                 index: i,
                 line,
                 shapes,
-                lineWorldPos: { x: 0, y: 0, z: worldZ },
+                lineWorldPos: { x: lineX, y: lineY, z: worldZ },
                 domEl: null,
                 opacity: 0
             });
@@ -296,15 +294,23 @@ export class DimensionVisualizer extends VisualizerBase {
         if (!line) return;
         const tr = (line.translation && line.translation.trim() !== '//') ? line.translation.trim() : '';
         const ro = (line.romaji && line.romaji.trim() !== '//') ? line.romaji.trim() : '';
+        this.transEl.textContent = '';
         if (tr || ro) {
-            this.transEl.innerHTML = `
-                ${tr ? `<div class="vis-dimension-trans-text">${tr}</div>` : ''}
-                ${ro ? `<div class="vis-dimension-roma-text">${ro}</div>` : ''}
-            `;
+            if (tr) {
+                const d = document.createElement('div');
+                d.className = 'vis-dimension-trans-text';
+                d.textContent = tr;
+                this.transEl.appendChild(d);
+            }
+            if (ro) {
+                const d = document.createElement('div');
+                d.className = 'vis-dimension-roma-text';
+                d.textContent = ro;
+                this.transEl.appendChild(d);
+            }
             this.transEl.style.display = 'block';
             this.transEl.style.opacity = '1';
         } else {
-            this.transEl.innerHTML = '';
             this.transEl.style.display = 'none';
             this.transEl.style.opacity = '0';
         }
@@ -359,16 +365,20 @@ export class DimensionVisualizer extends VisualizerBase {
             }
         }
         if (w <= 0 || h <= 0) return;
-        if (this.bgEngine) this.bgEngine.resize(w, h);
+        this._logicalW = w;
+        this._logicalH = h;
+        const isSw = Boolean(
+            (typeof window !== 'undefined' && window.__isSoftwareRenderer)
+            || (typeof document !== 'undefined' && document.documentElement && document.documentElement.classList.contains('is-software-renderer'))
+        );
+        const s = isSw ? Math.min(this._renderScale || 1, 0.65) : (this._renderScale || 1);
+        const dpr = isSw ? 1 : Math.min((typeof window !== 'undefined' && window.devicePixelRatio) || 1, 2);
+        this._shapesDpr = Math.max(0.5, dpr * s);
+        if (this.bgEngine) this.bgEngine.resize(Math.max(1, Math.round(w * s)), Math.max(1, Math.round(h * s)));
         if (this.shapesCanvas) {
-            /* ★ 按性能档位的渲染缩放降采样：减少每帧绘制的物理像素，省 CPU/无 GPU 友好 */
-            const isSw = Boolean(
-                (typeof window !== 'undefined' && window.__isSoftwareRenderer)
-                || (typeof document !== 'undefined' && document.documentElement && document.documentElement.classList.contains('is-software-renderer'))
-            );
-            const s = isSw ? Math.min(this._renderScale || 1, 0.62) : (this._renderScale || 1);
-            this.shapesCanvas.width = Math.max(1, Math.round(w * s));
-            this.shapesCanvas.height = Math.max(1, Math.round(h * s));
+            /* ★ HiDPI 锐利矢量画布：按 dpr × renderScale 建物理像素，渲染期 setTransform 逻辑绘制 */
+            this.shapesCanvas.width = Math.max(1, Math.round(w * this._shapesDpr));
+            this.shapesCanvas.height = Math.max(1, Math.round(h * this._shapesDpr));
         }
 
         // ★ 布局尺寸变化 → 已有行的字符中心缓存全部失效，下一帧惰性重测
@@ -400,17 +410,36 @@ export class DimensionVisualizer extends VisualizerBase {
         }
     }
 
-    onLineChange(lineIndex, lineData) {
+    onLineChange(lineIndex, _lineData) {
         if (lineIndex < 0 || lineIndex >= this.entities.length) return;
         this.currentLineIndex = lineIndex;
+        this._anticipatedIndex = -1;
         this.targetWordTrackingX = 0;
         this.targetWordTrackingY = 0;
         this.updateCameraTarget(lineIndex, false);
         this.updateTranslation(lineIndex);
     }
 
-    onUpdate(timeMs, timeSec, activeIndex) {
+    onUpdate(timeMs, timeSec, _activeIndex) {
         this.audioTime = timeSec;
+        /* ★ 200ms 轻柔前瞻切镜：当本句末字已唱完且距下一句起拍 ≤200ms 时提前起飞运镜，
+           使下一句在首个字发声瞬间已经抵达焦点平面，彻底消除换句滞后 */
+        const curEnt = this.entities[this.currentLineIndex];
+        const nextIdx = this.currentLineIndex + 1;
+        const nextEnt = this.entities[nextIdx];
+        if (curEnt && nextEnt) {
+            const curChars = curEnt.domEl && curEnt.domEl._dimChars;
+            const curLastEnd = (curChars && curChars.length)
+                ? curChars[curChars.length - 1].end
+                : (curEnt.line.end || 0);
+            const nextStart = nextEnt.line.start !== undefined ? nextEnt.line.start : ((nextEnt.line.time || 0) * 1000);
+            if (curLastEnd > 0 && timeMs >= curLastEnd && nextStart > timeMs && (nextStart - timeMs) <= 220) {
+                if (this._anticipatedIndex !== nextIdx) {
+                    this._anticipatedIndex = nextIdx;
+                    this.updateCameraTarget(nextIdx, false);
+                }
+            }
+        }
         this.updateWordHighlight(timeMs);
     }
 
@@ -418,16 +447,18 @@ export class DimensionVisualizer extends VisualizerBase {
      * 3D 摄像机更新目标世界位置与旋转角
      */
     updateCameraTarget(lineIndex, immediate = false) {
-        const targetZ = -lineIndex * LINE_DEPTH_SPACING;
+        const ent = this.entities[lineIndex];
+        const lp = ent ? ent.lineWorldPos : { x: 0, y: 0, z: -lineIndex * LINE_DEPTH_SPACING };
         const isEven = (lineIndex % 2 === 0);
 
-        const targetX = (isEven ? -45 : 45) + this.wordTrackingX;
-        const targetY = (isEven ? -15 : 15) + this.wordTrackingY;
+        const targetX = lp.x + this.wordTrackingX * 0.42;
+        const targetY = lp.y + 18 + this.wordTrackingY * 0.45;
+        const targetZ = lp.z;
 
         const angles = this.lineAngles[lineIndex] || {
-            yaw: isEven ? 16 : -16,
-            pitch: isEven ? -4 : 4,
-            roll: isEven ? 3.5 : -3.5
+            yaw: isEven ? 9 : -9,
+            pitch: isEven ? -2.5 : 2.5,
+            roll: isEven ? 1.8 : -1.8
         };
 
         if (immediate && this.camera) {
@@ -441,14 +472,17 @@ export class DimensionVisualizer extends VisualizerBase {
 
         if (this.camera) {
             this.camera.setTarget(targetX, targetY, targetZ, angles.pitch, angles.yaw, angles.roll);
-            this.camera.addImpulse(0.4);
+            this.camera.addImpulse(0.28);
         }
     }
 
-    createLineDOM(line, worldZ) {
+    createLineDOM(line, worldPos) {
         const el = document.createElement('div');
         el.className = 'dim-line';
-        el.style.transform = `translate3d(0px, 0px, ${worldZ.toFixed(1)}px)`;
+        const wx = typeof worldPos === 'object' ? (worldPos.x || 0) : 0;
+        const wy = typeof worldPos === 'object' ? (worldPos.y || 0) : 0;
+        const wz = typeof worldPos === 'object' ? (worldPos.z || 0) : (Number(worldPos) || 0);
+        el.style.transform = `translate3d(${wx.toFixed(1)}px, ${wy.toFixed(1)}px, ${wz.toFixed(1)}px)`;
         this.buildHeroWords(el, line);
         return el;
     }
@@ -699,30 +733,41 @@ export class DimensionVisualizer extends VisualizerBase {
     renderFrame(dt) {
         if (!this.bgEngine || !this.shapesEngine || !this.camera) return;
 
-        // 1. 安全更新音频频谱
-        const audioEl = window.audio || document.querySelector('audio');
+        // 1. 安全更新音频频谱（优先读取双甲板/原生 WASAPI 活跃音频源，杜绝 Native 模式下误判暂停导致频谱归零）
+        let audioEl;
+        try {
+            audioEl = getActiveAudio() || window.audio || document.querySelector('audio');
+        } catch {
+            audioEl = window.audio || document.querySelector('audio');
+        }
         const isPlaying = audioEl ? !audioEl.paused : true;
         if (this.audio) {
-            this.audio.update(this.audioTime, isPlaying);
+            this.audio.update(this.audioTime, isPlaying, dt);
         }
 
-        // 2. 字符中心平滑追踪插值
-        this.wordTrackingX += (this.targetWordTrackingX - this.wordTrackingX) * 0.09;
-        this.wordTrackingY += (this.targetWordTrackingY - this.wordTrackingY) * 0.09;
+        // 2. 字符中心帧率无关平滑追踪（60~300Hz 保持一致柔顺节奏）
+        const safeDt = Math.max(0.001, Math.min(0.08, dt || 0.016));
+        const kTrack = 1 - Math.exp(-3.2 * safeDt);
+        this.wordTrackingX += (this.targetWordTrackingX - this.wordTrackingX) * kTrack;
+        this.wordTrackingY += (this.targetWordTrackingY - this.wordTrackingY) * kTrack;
 
-        // 摄像机更新目标
-        const angles = this.lineAngles[this.currentLineIndex] || { yaw: 16, pitch: -4, roll: 3.5 };
-        const isEven = (this.currentLineIndex % 2 === 0);
-        const targetZ = -this.currentLineIndex * LINE_DEPTH_SPACING;
+        // 摄像机更新目标（支持提前 220ms 轻柔预启动到下一句，起拍即到位零滞后）
+        const camLineIdx = (this._anticipatedIndex >= 0 && this._anticipatedIndex < this.entities.length)
+            ? this._anticipatedIndex
+            : this.currentLineIndex;
+        const activeEnt = this.entities[camLineIdx];
+        const lp = activeEnt ? activeEnt.lineWorldPos : { x: 0, y: 0, z: -camLineIdx * LINE_DEPTH_SPACING };
+        const angles = this.lineAngles[camLineIdx] || { yaw: 9, pitch: -2.5, roll: 1.8 };
 
-        // 微小呼吸悬浮摆动
-        const breathTime = performance.now() * 0.0015;
-        const breathYaw = Math.sin(breathTime * 0.8) * 1.5;
-        const breathPitch = Math.cos(breathTime * 0.6) * 1.0;
-        const breathRoll = Math.sin(breathTime * 0.5) * 0.8;
+        // 细腻电影手持呼吸微摆
+        const breathTime = performance.now() * 0.0012;
+        const breathYaw = Math.sin(breathTime * 0.75) * 1.1;
+        const breathPitch = Math.cos(breathTime * 0.55) * 0.75;
+        const breathRoll = Math.sin(breathTime * 0.48) * 0.55;
 
-        const targetX = (isEven ? -40 : 40) + this.wordTrackingX;
-        const targetY = (isEven ? -15 : 15) + this.wordTrackingY;
+        const targetX = lp.x + this.wordTrackingX * 0.42;
+        const targetY = lp.y + 18 + this.wordTrackingY * 0.45;
+        const targetZ = lp.z;
 
         this.camera.setTarget(
             targetX, targetY, targetZ,
@@ -738,7 +783,11 @@ export class DimensionVisualizer extends VisualizerBase {
 
         // 4. 将 3D 摄像机逆变换应用到 3D 歌词舞台世界容器
         if (this.lyricStage) {
-            this.lyricStage.style.transform = this.camera.getViewMatrixTransform();
+            const nextTf = this.camera.getViewMatrixTransform();
+        if (nextTf !== this._lastStageTf) {
+            this._lastStageTf = nextTf;
+            this.lyricStage.style.transform = nextTf;
+        }
         }
 
         // 5. 根据摄像机当前 Z 深度更新可见实体的透明度与虚化
@@ -759,31 +808,40 @@ export class DimensionVisualizer extends VisualizerBase {
             }
 
             let wantCls;
-            let wantBlur = 0;
-            // A. 已被摄像机穿过的行 (relZ > 0)
-            if (relZ > 0) {
+            let wantBlur;
+            const isCurrentLine = (i === this.currentLineIndex);
+            // A. 当前正在演唱的活跃行：换句瞬间立即挂 dim-line-active 启动逐字进度动画，
+            //    不再等待摄像机飞到 relZ >= -250 才亮字（彻底根治换行首字滞后）
+            if (isCurrentLine) {
+                const approachDist = Math.max(0, -relZ);
+                ent.opacity = Math.max(0.68, 1.0 - approachDist / 1600);
+                wantBlur = approachDist > 160 ? Math.min(1.6, (approachDist - 160) / 480) : 0;
+                wantCls = 'dim-line dim-line-active';
+            }
+            // B. 已被摄像机穿过的行 (relZ > 0)
+            else if (relZ > 0) {
                 const u = relZ / 450;
                 ent.opacity = Math.max(0, 1.0 - Math.pow(u, 1.4));
                 wantBlur = u * 12;
                 wantCls = 'dim-line dim-line-past';
             }
-            // B. 焦点平面处的活跃行 (relZ ∈ [-250, 0])
+            // C. 焦点平面处的邻近行 (relZ ∈ [-250, 0])
             else if (relZ >= -250) {
                 ent.opacity = 1.0;
                 wantBlur = 0;
                 wantCls = 'dim-line dim-line-active';
             }
-            // C. 摄像机前方深处的后续各行 (relZ < -250)
+            // D. 摄像机前方深处的后续各行 (relZ < -250)：克制雾化退让，突出前景主句
             else {
                 const depth = -relZ;
-                const u = (depth - 250) / 1900;
-                ent.opacity = Math.max(0.08, 0.45 * (1.0 - u));
-                wantBlur = Math.min(10, (depth - 250) / 300);
-                wantCls = depth < 1000 ? 'dim-line dim-line-next1' : 'dim-line dim-line-next2';
+                const u = Math.min(1, (depth - 250) / 1850);
+                ent.opacity = depth < 1050 ? Math.max(0.14, 0.28 * (1.0 - u * 0.45)) : Math.max(0.05, 0.14 * (1.0 - u));
+                wantBlur = Math.min(7, 1.4 + (depth - 250) / 360);
+                wantCls = depth < 1050 ? 'dim-line dim-line-next1' : 'dim-line dim-line-next2';
             }
 
             if (!ent.domEl && this.lyricStage) {
-                ent.domEl = this.createLineDOM(ent.line, ent.lineWorldPos.z);
+                ent.domEl = this.createLineDOM(ent.line, ent.lineWorldPos);
                 this.lyricStage.appendChild(ent.domEl);
             }
             if (ent.domEl) {
@@ -814,13 +872,18 @@ export class DimensionVisualizer extends VisualizerBase {
             }
         }
 
-        // 6. 清空并渲染 3D 世界中的小巧伴随纯点阵星群
+        // 6. 清空并按 HiDPI 逻辑坐标渲染精密 3D 几何雕塑与走廊微尘
         if (this.shapesCtx && this.shapesCanvas) {
+            const dpr = this._shapesDpr || 1;
+            const lw = this._logicalW || (this.shapesCanvas.width / dpr);
+            const lh = this._logicalH || (this.shapesCanvas.height / dpr);
+            this.shapesCtx.setTransform(1, 0, 0, 1, 0, 0);
             this.shapesCtx.clearRect(0, 0, this.shapesCanvas.width, this.shapesCanvas.height);
+            this.shapesCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
             this.shapesEngine.render(
                 this.shapesCtx,
-                this.shapesCanvas.width,
-                this.shapesCanvas.height,
+                lw,
+                lh,
                 dt,
                 this.audio || {},
                 this.entities,
@@ -832,7 +895,7 @@ export class DimensionVisualizer extends VisualizerBase {
                     ry: this.camera.rot.y,
                     rz: this.camera.rot.z
                 },
-                this.themeColor || '#E8BE6A'
+                this.themeColor || '#7ec8ff'
             );
         }
     }
@@ -893,11 +956,10 @@ export class DimensionVisualizer extends VisualizerBase {
         this.wordTrackingX = 0;
         this.wordTrackingY = 0;
         if (this.camera) {
-            const isEven = (idx % 2 === 0);
-            const targetZ = -idx * LINE_DEPTH_SPACING;
-            this.camera.pos.x = isEven ? -40 : 40;
-            this.camera.pos.y = isEven ? -15 : 15;
-            this.camera.pos.z = targetZ;
+            const lp = ent ? ent.lineWorldPos : { x: 0, y: 0, z: -idx * LINE_DEPTH_SPACING };
+            this.camera.pos.x = lp.x;
+            this.camera.pos.y = lp.y + 18;
+            this.camera.pos.z = lp.z;
             this.camera.rot.x = 0;
             this.camera.rot.y = 0;
             this.camera.rot.z = 0;

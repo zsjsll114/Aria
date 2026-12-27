@@ -1,213 +1,293 @@
 /* ============================================================
- * FocalCutVisualizer.js — 「镜幕 · FocalCut」宽银幕电影导演监看台 × 光学光缝动态排版
+ * FocalCutVisualizer.js — 「镜幕 · FocalCut」纯原生 WebGL2 统一融墨场 × 科学手稿线稿 × 硬切分镜
  *
- * 核心视觉语言：
- *   1. 2.39:1 变形宽银幕画幅：封面浸染曜石暗房 ↔ 银盐画廊暖纸（仅乐段切换，零频闪）
- *      + 追踪当前演唱行的横向变形光缝（Anamorphic Light Slit）与实时 SMPTE 镜头遥测；
- *   2. 双层裁切光学扫字（零锯齿描边）：底字磨砂墨层 + `clip-path` 像素锐利高光层左向右推进，
- *      当前行焦平面抬升，非当前行退入光学景深（Rack Focus）；
- *   3. 电影运动控制云台：6 种有意识运镜（24mm 宽景 / 50mm 拉焦 / 35mm 滑轨 /
- *      50mm 建筑斜拍 / 85mm 情感特写 / 62:38 反色双镜滑幕分屏）；
- *   4. 底部译文脱离世界画布，始终在安全区稳态居中。
+ * 世界坐标中的铅字和图稿共享同一张印版。乐段总谱先编排机位；
+ * 显影时再加入连贯的镜门、摄影测量标记、纸纹和专色套印。
+ * 逐词变色不切镜，双视口共用字形与时钟。
  * ============================================================ */
 
 import { VisualizerBase } from './VisualizerBase.js';
 import { mvBackdropAlpha, onMvBackdropChange } from './mvBackdrop.js';
 import { extractCoverColors, buildFocalCutTheme } from './focalcut/focalcutPalette.js';
-import { compileFocalCutWalls, WORLD_W, WORLD_H } from './focalcut/focalcutLayout.js';
+import { compileFocalCutWalls } from './focalcut/focalcutLayout.js';
 import { FocalCutDirector } from './focalcut/focalcutCamera.js';
-import { esc } from '../../utils/formatters.js';
+import {
+  FocalCutGlyphAtlas,
+  compileFocalCutStoryboard,
+  evaluateFocalCutCamera,
+} from './focalcut/focalcutWorld.js';
+import {
+  buildCueVisualPlan,
+  packFrameShapesToBuffer,
+} from './focalcut/focalcutDiagrams.js';
+import {
+  FocalCutWebGLRenderer,
+  GLYPH_STRIDE,
+  MAX_GLYPHS,
+} from './focalcut/focalcutWebGL.js';
 import { logCatch } from '../../services/log.js';
 
 function clamp(v, a, b) { return Math.min(b, Math.max(a, v)); }
 
-function formatTimecode(ms) {
-  const safe = Math.max(0, Number(ms) || 0);
-  const totalSec = Math.floor(safe / 1000);
-  const mm = String(Math.floor(totalSec / 60)).padStart(2, '0');
-  const ss = String(totalSec % 60).padStart(2, '0');
-  const ff = String(Math.floor((safe % 1000) / 41.667)).padStart(2, '0');
-  return `${mm}:${ss}:${ff}`;
+function hexToRgb01(hex, fallback = [0.80, 0.22, 0.16]) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || '').trim());
+  if (!m) return fallback;
+  const n = parseInt(m[1], 16);
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+}
+
+function rgb01ToHue(rgb) {
+  const [r, g, b] = rgb;
+  const mx = Math.max(r, g, b);
+  const mn = Math.min(r, g, b);
+  const d = mx - mn;
+  if (d < 0.05) return -1;
+  let h;
+  if (mx === r) h = ((g - b) / d) % 6;
+  else if (mx === g) h = (b - r) / d + 2;
+  else h = (r - g) / d + 4;
+  return ((h * 60) + 360) % 360;
+}
+
+/* 策展级 Risograph / Criterion 专色锚点（温润克制的高级版画色阶） */
+const PRINT_ACCENTS = [
+  { hue: 10,  rgb: [0.80, 0.23, 0.14] }, /* 朱砂红 Vermilion */
+  { hue: 34,  rgb: [0.76, 0.44, 0.14] }, /* 琥珀赭 Ochre */
+  { hue: 158, rgb: [0.12, 0.46, 0.35] }, /* 深松翠 Pine */
+  { hue: 214, rgb: [0.14, 0.34, 0.64] }, /* 普鲁士蓝 Prussian */
+  { hue: 266, rgb: [0.35, 0.26, 0.64] }, /* 黛青靛 Indigo */
+  { hue: 344, rgb: [0.66, 0.17, 0.29] }, /* 胭脂梅 Crimson */
+];
+
+function pickCuratedAccent01(hex) {
+  const raw = hexToRgb01(hex, [0.82, 0.21, 0.15]);
+  const hue = rgb01ToHue(raw);
+  if (hue < 0) return PRINT_ACCENTS[0].rgb;
+  let best = PRINT_ACCENTS[0];
+  let bestD = 999;
+  for (const item of PRINT_ACCENTS) {
+    const rawD = Math.abs(hue - item.hue);
+    const d = Math.min(rawD, 360 - rawD);
+    if (d < bestD) { bestD = d; best = item; }
+  }
+  return best.rgb;
 }
 
 export class FocalCutVisualizer extends VisualizerBase {
   constructor(container, options = {}) {
     super(container, options);
     this.director = new FocalCutDirector();
+    this.atlas = new FocalCutGlyphAtlas();
+    this.renderer = null;
     this.walls = [];
     this.lineToWall = new Map();
-    this.activeWallId = -1;
-    this.activePolarity = 'dark';
-    this.coverColors = { primaryHex: '#E8BE6A', secondaryHex: '#68AEE8' };
-    this._unitRefs = [];
-    this._lineRefs = [];
-    this._emoGroups = [];
-    this._vw = 0;
-    this._vh = 0;
-    this._lastTransKey = '';
-    this._lastTcBucket = -1;
-    this._lastLensText = '';
-    this._lastSceneText = '';
-    this._slitYNorm = 0.5;
+    this.cues = [];
+    this._planCache = new Map();
+    this.activePolarity = 'light';
+    this.coverColors = { primaryHex: '#D13828', secondaryHex: '#2152C8' };
+    this._palette = this._buildWebGLPalette(true);
+    this._wallAlpha = 1;
+    this._vw = 1280;
+    this._vh = 720;
     this._perfLow = false;
+    this._showTranslation = true;
+    this._lastLightSurface = null;
+    this._captionSheet = null;
+    this._captionHeight = 0;
+    this._sidePad = 0;
+    this._audioSmooth = 0;
     this._unsubBackdrop = null;
+    this._songSeed = 101;
   }
 
   getModeId() { return 'focalcut'; }
 
+  _buildWebGLPalette(baseIsLight) {
+    const acc01 = pickCuratedAccent01(this.coverColors.primaryHex);
+    if (baseIsLight) {
+      return {
+        baseIsLight: true,
+        paper01: [0.955, 0.937, 0.902], /* 馆藏暖白棉纸 #F4EFE6 */
+        ink01:   [0.094, 0.092, 0.088], /* 温润炭墨 #181716 */
+        tone01:  [0.240, 0.232, 0.218], /* 浅石版灰 */
+        accent01: acc01,
+      };
+    }
+    return {
+      baseIsLight: false,
+      paper01: [0.056, 0.060, 0.072],   /* Criterion 暗房曜石 #0E0F12 */
+      ink01:   [0.935, 0.916, 0.876],   /* 暖象牙骨白 #EFEAE0 */
+      tone01:  [0.640, 0.618, 0.585],   /* 银盐浅灰 */
+      accent01: [
+        clamp(acc01[0] * 1.12 + 0.06, 0, 1),
+        clamp(acc01[1] * 1.12 + 0.06, 0, 1),
+        clamp(acc01[2] * 1.12 + 0.06, 0, 1),
+      ],
+    };
+  }
+
   onInit() {
+    this._reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    this._onMotionChange = () => this.onApplySettings();
+    this._reducedMotion.addEventListener?.('change', this._onMotionChange);
     this.viewContainer.classList.add('fc-stage');
     this.viewContainer.innerHTML = `
-      <div class="fc-wall-backdrop" aria-hidden="true"></div>
-      <div class="fc-wash fc-wash-a" aria-hidden="true"></div>
-      <div class="fc-wash fc-wash-b" aria-hidden="true"></div>
-      <div class="fc-watermark" aria-hidden="true"><span class="fc-watermark-glyph"></span></div>
+      <canvas class="fc-canvas fc-gl-canvas" aria-hidden="true"></canvas>
       <div class="fc-anamorphic-slit" aria-hidden="true">
         <div class="fc-slit-halo"></div>
         <div class="fc-slit-core"></div>
       </div>
-      <div class="fc-cinema-frame" aria-hidden="true">
-        <div class="fc-bar fc-bar-top"></div>
-        <div class="fc-bar fc-bar-bot"></div>
-        <i class="fc-corner fc-c-tl"></i><i class="fc-corner fc-c-tr"></i>
-        <i class="fc-corner fc-c-bl"></i><i class="fc-corner fc-c-br"></i>
-        <div class="fc-telemetry fc-telemetry-top">
-          <span class="fc-rec-dot"></span>
-          <span class="fc-tc">00:00:00</span>
-          <span class="fc-sep">·</span>
-          <span class="fc-lens">24mm ANAMORPHIC</span>
-          <span class="fc-sep">·</span>
-          <span class="fc-fstop">f/2.0</span>
-        </div>
-        <div class="fc-telemetry fc-telemetry-bot">
-          <span class="fc-scene-tag">SCENE 01 · VERSE</span>
-        </div>
-      </div>
-      <div class="fc-viewports">
-        <div class="fc-viewport fc-viewport-main">
-          <div class="fc-cam-rig fc-cam-main">
-            <div class="fc-world fc-world-main"></div>
-          </div>
-        </div>
-        <div class="fc-viewport fc-viewport-sub">
-          <div class="fc-split-divider" aria-hidden="true"></div>
-          <div class="fc-cam-rig fc-cam-sub">
-            <div class="fc-world fc-world-sub"></div>
-          </div>
-          <div class="fc-hud-sub" aria-hidden="true">CAM B · MACRO 1.8×</div>
-        </div>
-      </div>
-      <div class="fc-shutter" aria-hidden="true"></div>
+      <div class="fc-trans-strip" aria-hidden="true"></div>
       <div class="fc-subtitles" aria-hidden="true">
+        <div class="fc-context-line"></div>
         <div class="fc-trans"></div>
         <div class="fc-romaji"></div>
       </div>`;
 
-    this._mainVp = this.viewContainer.querySelector('.fc-viewport-main');
-    this._subVp = this.viewContainer.querySelector('.fc-viewport-sub');
-    this._mainRig = this.viewContainer.querySelector('.fc-cam-main');
-    this._subRig = this.viewContainer.querySelector('.fc-cam-sub');
-    this._mainWorld = this.viewContainer.querySelector('.fc-world-main');
-    this._subWorld = this.viewContainer.querySelector('.fc-world-sub');
-    this._hudSub = this.viewContainer.querySelector('.fc-hud-sub');
-    this._tcEl = this.viewContainer.querySelector('.fc-tc');
-    this._lensEl = this.viewContainer.querySelector('.fc-lens');
-    this._fstopEl = this.viewContainer.querySelector('.fc-fstop');
-    this._sceneEl = this.viewContainer.querySelector('.fc-scene-tag');
-    this._shutter = this.viewContainer.querySelector('.fc-shutter');
-    this._washA = this.viewContainer.querySelector('.fc-wash-a');
-    this._washB = this.viewContainer.querySelector('.fc-wash-b');
-    this._slitEl = this.viewContainer.querySelector('.fc-anamorphic-slit');
-    this._watermarkEl = this.viewContainer.querySelector('.fc-watermark');
-    this._watermarkGlyphEl = this.viewContainer.querySelector('.fc-watermark-glyph');
-    this._transEl = this.viewContainer.querySelector('.fc-trans');
-    this._romaEl = this.viewContainer.querySelector('.fc-romaji');
+    this._glCanvas = this.viewContainer.querySelector('.fc-gl-canvas');
+    this._transStripEl = this.viewContainer.querySelector('.fc-trans-strip');
+    this._fallbackLine = this.viewContainer.querySelector('.fc-context-line');
+    this._fallbackLine.dir = 'auto';
+    this._onContextLost = event => {
+      event.preventDefault();
+      this.renderer = null;
+      this.viewContainer.classList.add('fc-type-only');
+      this._renderAtTime(this._lastSec || 0);
+    };
+    this._onContextRestored = () => {
+      this._createRenderer();
+      this.atlas.dirty = true;
+      this._syncSize(this._vw, this._vh);
+      this._renderAtTime(this._lastSec || 0);
+    };
+    this._glCanvas.addEventListener('webglcontextlost', this._onContextLost);
+    this._glCanvas.addEventListener('webglcontextrestored', this._onContextRestored);
+    this._createRenderer();
 
     this._syncBackdropAlpha();
     if (!this._unsubBackdrop) {
       this._unsubBackdrop = onMvBackdropChange(() => this._syncBackdropAlpha());
     }
-    this._refreshCoverColors();
-    this._applyTheme('dark');
-    this._vw = this.viewContainer.clientWidth || 1280;
-    this._vh = this.viewContainer.clientHeight || 720;
+    this._refreshPaletteAndFont();
+    this._syncSize(this.viewContainer.clientWidth || 1280, this.viewContainer.clientHeight || 720);
+  }
+
+  _createRenderer() {
+    try {
+      this.renderer = new FocalCutWebGLRenderer(this._glCanvas);
+    } catch (e) {
+      logCatch('FocalCutVisualizer', e);
+      this.renderer = null;
+    }
+    this.viewContainer.classList.toggle('fc-type-only', !this.renderer?.ready);
+    if (this.renderer?.ready) this._fallbackLine.textContent = '';
+  }
+
+  _syncSize(w, h) {
+    if (w <= 0 || h <= 0) return;
+    this._vw = w;
+    this._vh = h;
+    const controls=this.container.querySelector('.bottom-control-bar');
+    this._footer=controls ? (controls.offsetHeight || 90)+32 : 0;
+    // The workspace rail and offset controls float above the canvas. Measure
+    // them only on resize; posters and detached settings previews have none.
+    let pad = 0;
+    if (this._footer) {
+      const stage = this.viewContainer.getBoundingClientRect();
+      const rail = document.getElementById('ariaWsRail')?.getBoundingClientRect();
+      const offset = this.container.querySelector('.lyric-offset-control')?.getBoundingClientRect();
+      if (rail?.width) pad = Math.max(pad, rail.right - stage.left);
+      if (offset?.width) pad = Math.max(pad, stage.right - offset.left);
+    }
+    this._sidePad = Math.min(w * .22, pad + 8);
+    this._captionSheet = null;
+    const style = this.viewContainer.style;
+    style.setProperty('--fc-caption-bottom', this._footer ? this._footer + 'px' : '6%');
+    style.setProperty('--fc-caption-width', Math.max(100, w - 2 * this._sidePad) + 'px');
+    const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) ? window.devicePixelRatio : 1;
+    if (this.renderer && this.renderer.ready) {
+      this.renderer.resize(w, h, this._perfLow ? 1 : Math.min(1.5, dpr));
+      if (!this.renderer.ready) this.viewContainer.classList.add('fc-type-only');
+    }
   }
 
   onResize(w, h) {
-    if (w > 0) this._vw = w;
-    if (h > 0) this._vh = h;
+    this._syncSize(w, h);
+    // Resizing a WebGL canvas clears its backing buffer even while paused.
+    if (this.cues.length && !this._posterLocked) this._renderAtTime(this._lastSec || 0);
   }
 
   _syncBackdropAlpha() {
     if (!this.viewContainer) return;
-    const alpha = mvBackdropAlpha(this.container);
-    this.viewContainer.style.setProperty('--fc-wall-alpha', alpha.toFixed(3));
+    this._wallAlpha = mvBackdropAlpha(this.container);
+    this.viewContainer.style.setProperty('--fc-wall-alpha', this._wallAlpha.toFixed(3));
   }
 
-  _refreshCoverColors() {
-    const fallback = (this.settings && (this.settings.highlightColor || this.settings.themeColor)) || this.themeColor || '#E8BE6A';
+  _refreshPaletteAndFont() {
+    const fallback = (this.settings && (this.settings.highlightColor || this.settings.themeColor)) || this.themeColor || '#D13828';
     this.coverColors = extractCoverColors(fallback);
-  }
-
-  _applyTheme(polarity) {
-    if (!this.viewContainer) return;
     const pref = (this.settings && this.settings.focalcutPolarity) || 'auto';
-    const eff = pref === 'light' ? 'light' : (pref === 'dark' ? 'dark' : polarity);
-    this.activePolarity = eff;
-    const theme = buildFocalCutTheme(eff, this.coverColors);
-    const inv = theme.inv;
-    const st = this.viewContainer.style;
-    const userHl = (this.settings && this.settings.highlightColor) || '';
+    /* 默认采用最具书志/隐喻版画气质的暖白棉纸底（反相镜头瞬时切黑底），用户选深色时以暗房为基底 */
+    const baseIsLight = pref !== 'dark';
+    this.activePolarity = baseIsLight ? 'light' : 'dark';
+    this._palette = this._buildWebGLPalette(baseIsLight);
+    const book = [.94, .94, .89], night = [.045, .116, .184];
+    this._scorePalette = { ...this._palette, paper01: baseIsLight ? book : night, ink01: baseIsLight ? night : book };
 
-    st.setProperty('--fc-bg', theme.wallBg);
-    st.setProperty('--fc-surface', theme.wallSurface);
-    st.setProperty('--fc-edge', theme.wallEdge);
-    st.setProperty('--fc-grid', theme.gridLine);
-    st.setProperty('--fc-crosshair', theme.crosshair);
-    st.setProperty('--fc-unlit', theme.unlitText);
-    st.setProperty('--fc-lit', theme.litText);
-    st.setProperty('--fc-past', theme.pastText);
-    st.setProperty('--fc-accent', userHl || theme.accent);
-    st.setProperty('--fc-accent-ink', theme.accentInk);
-    st.setProperty('--fc-secondary', theme.secondary);
-    st.setProperty('--fc-beam', theme.beamColor);
-    st.setProperty('--fc-slit', userHl || theme.slitColor);
-    st.setProperty('--fc-shutter-bg', theme.shutterBg);
+    const aiTheme = this.aiData || (typeof globalThis !== 'undefined' ? globalThis.currentAiTheme : null) || null;
+    const theme = buildFocalCutTheme(this.activePolarity, this.coverColors, aiTheme);
+    if (this.viewContainer) {
+      const st = this.viewContainer.style;
+      st.setProperty('--fc-bg', theme.wallBg);
+      st.setProperty('--fc-lit', theme.litText);
+      st.setProperty('--fc-accent', theme.accent);
+      st.setProperty('--fc-emo-start', theme.emoStart);
+      st.setProperty('--fc-emo-end', theme.emoEnd);
+    }
 
-    /* 副视口反色令牌（暗底 ↔ 银盐暖纸实时对照） */
-    st.setProperty('--fc-inv-bg', inv.wallBg);
-    st.setProperty('--fc-inv-surface', inv.wallSurface);
-    st.setProperty('--fc-inv-lit', inv.litText);
-    st.setProperty('--fc-inv-unlit', inv.unlitText);
-    st.setProperty('--fc-inv-past', inv.pastText);
-    st.setProperty('--fc-inv-accent', inv.accent);
-    st.setProperty('--fc-inv-crosshair', inv.crosshair);
-    st.setProperty('--fc-inv-grid', inv.gridLine);
-
-    this.viewContainer.classList.toggle('is-light-wall', eff === 'light');
+    try {
+      if (typeof getComputedStyle === 'function' && this.viewContainer) {
+        const rootCs = typeof document !== 'undefined' ? getComputedStyle(document.documentElement) : null;
+        const userGlobal = rootCs ? rootCs.getPropertyValue('--aria-user-font-family').trim() : '';
+        const ff = getComputedStyle(this.viewContainer).fontFamily;
+        const key = this.settings.fontFamily;
+        const explicitModeFont = key && key !== 'default' && key !== 'inherit';
+        const chosen = explicitModeFont ? ff : (userGlobal || ff);
+        const system = !explicitModeFont && !userGlobal;
+        if (chosen) this.atlas.setLyricFont(chosen, system);
+      }
+    } catch { /* ignore */ }
   }
 
-  onApplySettings(settings = {}) {
+  _syncLightChrome(isLightSurface) {
+    if (this._lastLightSurface === isLightSurface) return;
+    this._lastLightSurface = isLightSurface;
+    if (this.container && this.container.classList) {
+      this.container.classList.toggle('fc-light-surface', isLightSurface);
+    }
+    if (this.viewContainer && this.viewContainer.classList) {
+      this.viewContainer.classList.toggle('is-light-surface', isLightSurface);
+    }
+    // Previews and offscreen posters must not recolour the live title bar.
+    if (this._footer && typeof document !== 'undefined' && document.documentElement) {
+      document.documentElement.classList.toggle('fc-light-surface-active', isLightSurface);
+    }
+  }
+
+  onApplySettings() {
     if (!this.viewContainer) return;
-    const fs = parseFloat(settings.fontSize);
-    if (fs > 0) {
-      const scale = fs >= 8 ? fs / 56 : fs;
-      this.viewContainer.style.setProperty('--fc-font-scale', clamp(scale, 0.55, 1.75).toFixed(3));
+    this._showTranslation = this.settings.showTranslation !== false;
+    const rate = this._reducedMotion?.matches ? 'calm' : this.settings.focalcutCutRate;
+    const previousFont = this.atlas.lyricFont;
+    const previousBook = this.atlas.useBookFace;
+    this._refreshPaletteAndFont();
+    this._captionSheet = null;
+    if (this._rate !== rate || previousFont !== this.atlas.lyricFont || previousBook !== this.atlas.useBookFace) {
+      this._rate = rate;
+      if (this.lines.length) this._rebuildStoryboard();
     }
-    this.viewContainer.classList.toggle('hide-guides', settings.focalcutGuides === false);
-    this.viewContainer.classList.toggle('fc-no-rack', settings.focalcutRackFocus === false);
-    this._showTranslation = settings.showTranslation !== false;
-    this._showRomaji = settings.showRomaji !== false;
-    if (settings.highlightColor) {
-      this.viewContainer.style.setProperty('--fc-accent', settings.highlightColor);
-      this.viewContainer.style.setProperty('--fc-slit', settings.highlightColor);
-    }
-    if (settings.focalcutPolarity) {
-      const wall = this.walls[this.activeWallId];
-      this._applyTheme(wall ? wall.polarity : 'dark');
-    }
-    if (this._transEl) this._transEl.style.display = (this._showTranslation && this._transEl.textContent) ? '' : 'none';
-    if (this._romaEl) this._romaEl.style.display = (this._showRomaji && this._romaEl.textContent) ? '' : 'none';
+    this._planCache.clear();
+    if (this.cues.length && !this._posterLocked) this._renderAtTime(this._lastSec || 0);
   }
 
   setPerfConfig(cfg = {}) {
@@ -218,500 +298,366 @@ export class FocalCutVisualizer extends VisualizerBase {
     );
     const bodyLow = typeof document !== 'undefined' && document.body
       && (document.body.classList.contains('perf-low') || document.body.classList.contains('perf-minimal'));
-    this._perfLow = Boolean(
-      isSw || bodyLow
-      || (v.renderScale !== undefined && v.renderScale <= 0.75)
-      || (cfg.dimension && cfg.dimension.shadowEnabled === false)
-    );
-    if (this.viewContainer) {
-      this.viewContainer.classList.toggle('fc-perf-lite', !!this._perfLow);
-    }
+    this._perfLow = Boolean(isSw || bodyLow || (v.renderScale !== undefined && v.renderScale <= 0.75));
+    this._syncSize(this._vw, this._vh);
   }
 
-  onLyricsLoaded() {
-    this._refreshCoverColors();
-    this.director.reset();
-    this.activeWallId = -1;
-    this._lastTransKey = '';
-    this._lastLensText = '';
-    this._lastSceneText = '';
+  _computeSongSeed() {
+    let h = 131;
+    try {
+      const s = typeof globalThis !== 'undefined' ? globalThis.currentSongData : null;
+      const key = `${(s && (s.title || s.name || s.songname || s.song)) || ''}|${(this.lines && this.lines[0] && (this.lines[0].original || this.lines[0].text)) || ''}`;
+      for (let i = 0; i < key.length; i++) {
+        h = (Math.imul(h, 31) + key.charCodeAt(i)) | 0;
+      }
+    } catch { /* ignore */ }
+    return Math.abs(h) + 17;
+  }
+
+  _rebuildStoryboard() {
+    this._planCache.clear();
     if (!this.lines || !this.lines.length) {
       this.walls = [];
       this.lineToWall = new Map();
-      if (this._mainWorld) this._mainWorld.innerHTML = '';
-      if (this._subWorld) this._subWorld.innerHTML = '';
+      this.cues = compileFocalCutStoryboard([], null, this._songSeed);
       return;
     }
-    const compiled = compileFocalCutWalls(this.lines, this.aiData);
+    const compiled = compileFocalCutWalls(this.lines, this.aiData, this.direction);
     this.walls = compiled.walls || [];
     this.lineToWall = compiled.lineToWall || new Map();
-    if (this.walls.length > 0) {
-      this._mountWall(this.walls[0], false);
+    const flatLines = [];
+    for (const w of this.walls) {
+      for (const ln of w.lines) flatLines.push(ln);
     }
+    this.cues = compileFocalCutStoryboard(flatLines, this.direction, this._songSeed,
+      this._reducedMotion?.matches ? 'calm' : this.settings.focalcutCutRate, (ch, face) => this.atlas.advance(ch, face));
   }
 
-  _triggerShutter() {
-    if (!this._shutter || this._perfLow) return;
-    this._shutter.classList.remove('is-sweeping');
-    requestAnimationFrame(() => {
-      if (this._shutter && this._shutter.isConnected) {
-        this._shutter.classList.add('is-sweeping');
-      }
-    });
+  onLyricsLoaded() {
+    const seed = this._computeSongSeed();
+    if (this._songSeed !== seed || !this.lines.length) {
+      this._audioSmooth = 0;
+      this._lastSec = 0;
+    }
+    this._songSeed = seed;
+    this._refreshPaletteAndFont();
+    this.director.reset();
+    this._rebuildStoryboard();
+    if (this.isRunning && !this._posterLocked) this._renderAtTime(this._lastSec || 0);
   }
 
-  /* 渲染整面电影展墙到主/副两个世界画布，建立毫秒同频字元索引 */
-  _mountWall(wall, animateShutter = true) {
-    if (!wall || !this._mainWorld || !this._subWorld) return;
-    const prevPol = this.activePolarity;
-    this._applyTheme(wall.polarity);
-    if (animateShutter && (this.activeWallId >= 0 || prevPol !== this.activePolarity)) {
-      this._triggerShutter();
+  onMusicalDirectionUpdated(direction) {
+    if (this._posterLocked) return;
+    this.direction = direction;
+    this._rebuildStoryboard();
+  }
+
+  _getCueAtTime(timeSec) {
+    if (!this.cues.length) return null;
+    let lo=0,hi=this.cues.length;
+    while (lo<hi) {
+      const mid=(lo+hi)>>1;
+      if (this.cues[mid].visibleStart<=timeSec) lo=mid+1;
+      else hi=mid;
     }
-    this.activeWallId = wall.id;
-    this._unitRefs = [];
-    this._lineRefs = [];
-    this._emoGroups = [];
+    return this.cues[Math.max(0,lo-1)];
+  }
 
-    if (this._watermarkGlyphEl) {
-      this._watermarkGlyphEl.textContent = wall.watermarkGlyph || '';
-    }
-    const sceneLabel = `SCENE ${String(wall.id + 1).padStart(2, '0')} · ${String(wall.kind || 'verse').toUpperCase()}`;
-    if (this._sceneEl && sceneLabel !== this._lastSceneText) {
-      this._lastSceneText = sceneLabel;
-      this._sceneEl.textContent = sceneLabel;
-    }
-
-    const buildWorldHtml = () => {
-      const b = wall.bounds;
-      const bTop = WORLD_H / 2 + b.minY - 38;
-      const bH = b.h + 76;
-      const axisX = wall.archetype === 'gallery-right'
-        ? (WORLD_W / 2 + b.maxX + 42)
-        : (wall.archetype === 'cinema-center' ? (WORLD_W / 2 + b.minX - 54) : (WORLD_W / 2 + b.minX - 42));
-
-      const guides = `
-        <div class="fc-world-grid"></div>
-        <div class="fc-axis-rail" style="left:${axisX.toFixed(1)}px;top:${bTop.toFixed(1)}px;height:${bH.toFixed(1)}px;"></div>
-        <div class="fc-horizon-rule" style="top:${(WORLD_H / 2 + b.cy).toFixed(1)}px;"></div>`;
-
-      let linesHtml = '';
-      for (const ln of wall.lines) {
-        const lx = WORLD_W / 2 + ln.leftX;
-        const ly = WORLD_H / 2 + ln.wy;
-        const cls = `fc-line ${ln.isFocal ? 'is-focal' : 'is-support'} fc-align-${ln.align}`;
-        let unitsHtml = '';
-        let inEmoGroup = false;
-        const closeEmo = () => { if (inEmoGroup) { unitsHtml += '</span>'; inEmoGroup = false; } };
-
-        for (const u of ln.units) {
-          if (u.isSpace) {
-            closeEmo();
-            unitsHtml += `<span class="fc-unit fc-space" data-u="${ln.lineIndex}_${u.ui}">\u00A0</span>`;
-          } else {
-            if (u.isEmotion && !inEmoGroup) {
-              unitsHtml += '<span class="fc-emo-word">';
-              inEmoGroup = true;
-            } else if (!u.isEmotion && inEmoGroup) {
-              closeEmo();
-            }
-            const uCls = `fc-unit fc-char is-unlit${u.isEmotion ? ' is-emotion' : ''}`;
-            const safeTxt = esc(u.text);
-            unitsHtml += `<span class="${uCls}" data-u="${ln.lineIndex}_${u.ui}" data-text="${safeTxt}">${safeTxt}</span>`;
-          }
-        }
-        closeEmo();
-        linesHtml += `<div class="${cls}" data-line="${ln.lineIndex}" style="left:${lx.toFixed(1)}px;top:${ly.toFixed(1)}px;font-size:${ln.fontSize.toFixed(1)}px;font-weight:${ln.weight};">${unitsHtml}</div>`;
+  _getCuePlan(cue, clean = false, study = -1) {
+    const key = clean ? cue.id + ':type:' + study : cue.id;
+    let plan = this._planCache.get(key);
+    if (!plan) {
+      const cueAccent = cue.layout?.glyphs?.find(g => g.isEmotion && g.emoRgb)?.emoRgb || this._palette.accent01;
+      plan = buildCueVisualPlan(cue, cueAccent, this.settings.focalcutGuides !== false, clean, study);
+      if (this._planCache.size >= 12) {
+        const firstKey = this._planCache.keys().next().value;
+        if (firstKey !== undefined) this._planCache.delete(firstKey);
       }
-      return guides + linesHtml;
+      this._planCache.set(key, plan);
+    }
+    return plan;
+  }
+
+  /**
+   * 将当前 Cue 的全部歌词字形、科学笔记公式注记与间奏曲名打包进 GPU 字形实例缓冲
+   */
+  _packCueGlyphs(cue, plan, timeSec, inkAccents, emPx = Infinity) {
+    const buf = this.renderer.getGlyphBuffer();
+    let count = 0;
+    const acc01 = this._palette.accent01;
+
+    const pushGlyph = (ch, isNote, x, y, emScale, rot, startSec, endSec, flags, bornSec, rgb, alpha) => {
+      if (count >= MAX_GLYPHS || !ch || ch === ' ') return;
+      const gInfo = this.atlas.getGlyph(ch, isNote, cue.layout.face);
+      const quadEm = emScale * gInfo.cellToEm;
+      const o = count * GLYPH_STRIDE;
+      buf[o] = x;
+      buf[o + 1] = y;
+      buf[o + 2] = quadEm;
+      buf[o + 3] = rot;
+      buf[o + 4] = gInfo.u0;
+      buf[o + 5] = gInfo.v0;
+      buf[o + 6] = gInfo.u1;
+      buf[o + 7] = gInfo.v1;
+      buf[o + 8] = startSec;
+      buf[o + 9] = endSec;
+      buf[o + 10] = flags;
+      buf[o + 11] = bornSec;
+      buf[o + 12] = rgb[0];
+      buf[o + 13] = rgb[1];
+      buf[o + 14] = rgb[2];
+      buf[o + 15] = alpha;
+      count++;
     };
 
-    const html = buildWorldHtml();
-    this._mainWorld.innerHTML = html;
-    this._subWorld.innerHTML = html;
+    /* 1. 歌词正文单字（硬切胶片观感：整句保持完整锐利直到切镜前 0.18s 利落收束，杜绝长拖尾残影！） */
+    const tailRem = this._posterLocked ? 1 : Math.max(0, (cue.spread?.end ?? cue.visibleEnd) - timeSec);
+    const tailFade = cue.lineIndex >= 0 && tailRem < 0.18
+      ? clamp(tailRem / 0.18, 0, 1)
+      : 1;
 
-    const mainUnits = new Map();
-    const subUnits = new Map();
-    for (const el of this._mainWorld.querySelectorAll('.fc-unit[data-u]')) {
-      mainUnits.set(el.dataset.u, el);
-    }
-    for (const el of this._subWorld.querySelectorAll('.fc-unit[data-u]')) {
-      subUnits.set(el.dataset.u, el);
+    const glyphs = cue.layout.glyphs || [];
+    const capacity = glyphs.length + (cue.showTitle ? 16 : 0) +
+      plan.notes.reduce((sum, note) => sum + note.text.length, 0);
+    this.atlas.reserve?.(Math.min(MAX_GLYPHS, capacity));
+    for (let i = 0; i < glyphs.length; i++) {
+      const g = glyphs[i];
+      const rgb = g.isEmotion && g.emoRgb ? g.emoRgb : acc01;
+      const accented = g.isEmotion || (inkAccents && g.accentAt != null && timeSec >= g.accentAt);
+      pushGlyph(
+        g.ch, false, g.x, g.y, g.scale, g.rot || 0,
+        g.fillStart ?? g.start, g.fillEnd ?? g.end, accented ? 1 : 0,
+        cue.layout.face === 'display' ? -200 : -100, rgb, tailFade,
+      );
     }
 
-    const emoGroupMap = new Map();
-    for (const ln of wall.lines) {
-      const mLine = this._mainWorld.querySelector(`.fc-line[data-line="${ln.lineIndex}"]`);
-      const sLine = this._subWorld.querySelector(`.fc-line[data-line="${ln.lineIndex}"]`);
-      this._lineRefs.push({ lineIndex: ln.lineIndex, start: ln.start, end: ln.end, mLine, sLine, lastCur: null, lastPast: null });
-      for (const u of ln.units) {
-        if (u.isSpace) continue;
-        const key = `${ln.lineIndex}_${u.ui}`;
-        const mEl = mainUnits.get(key);
-        const sEl = subUnits.get(key);
-        if (mEl) {
-          let emoGroup = null;
-          if (u.isEmotion) {
-            const mWrap = mEl.parentElement && mEl.parentElement.classList.contains('fc-emo-word') ? mEl.parentElement : null;
-            const sWrap = sEl && sEl.parentElement && sEl.parentElement.classList.contains('fc-emo-word') ? sEl.parentElement : null;
-            if (mWrap) {
-              emoGroup = emoGroupMap.get(mWrap);
-              if (!emoGroup) {
-                emoGroup = { mWrap, sWrap, activeCount: 0, pastCount: 0, lastHasActive: false, lastHasPast: false };
-                emoGroupMap.set(mWrap, emoGroup);
-                this._emoGroups.push(emoGroup);
-              }
-            }
-          }
-          this._unitRefs.push({
-            mEl,
-            sEl,
-            emoGroup,
-            lineIndex: ln.lineIndex,
-            start: u.start,
-            end: u.end,
-            isEmotion: u.isEmotion,
-            lastState: '',
-            lastPct: -1,
-          });
+    /* 2. 前奏标题卡（若当前是首段间奏且曲名存在） */
+    if (cue.showTitle && cue.lineIndex < 0) {
+      let title = '';
+      try {
+        const s = typeof globalThis !== 'undefined' ? globalThis.currentSongData : null;
+        title = String((s && (s.title || s.name || s.songname || s.song)) || '').trim();
+      } catch { /* ignore */ }
+      if (title) {
+        const chars = Array.from(title).slice(0, 16);
+        const totalAdv = chars.reduce((s, c) => s + this.atlas.getGlyph(c, false).adv, 0);
+        const scale = Math.min(1.05, 8.35 / Math.max(totalAdv, 1));
+        let cx = -totalAdv * .5 * scale;
+        for (let i = 0; i < chars.length; i++) {
+          const info = this.atlas.getGlyph(chars[i], false);
+          const w = info.adv * scale;
+          pushGlyph(chars[i], false, cx + w * 0.5, 0, scale, 0, cue.startSec + i * 0.08, cue.endSec, 0, cue.startSec, acc01, 1);
+          cx += w;
         }
       }
+    }
+
+    /* 3. 科学笔记公式与书志页码斜体注记 */
+    for (let i = 0; i < plan.notes.length && count < MAX_GLYPHS; i++) {
+      const n = plan.notes[i];
+      if (n.born > timeSec + 0.02 || n.scale * emPx < 9) continue;
+      const chars = Array.from(n.text).slice(0, MAX_GLYPHS - count);
+      const advs = chars.map(ch => (ch === ' ' ? 0.32 : this.atlas.getGlyph(ch, true).adv));
+      const totalW = advs.reduce((s, a) => s + a, 0) * n.scale;
+      let cx = n.x - totalW * 0.5;
+      const flags = n.isToneOnly ? 4 : (n.isAccent ? 3 : 2);
+      for (let k = 0; k < chars.length; k++) {
+        const w = advs[k] * n.scale;
+        if (chars[k] !== ' ') {
+          pushGlyph(chars[k], true, cx + w * 0.5, n.y, n.scale, 0, -100, 1e6, flags, n.born, acc01, 0.92);
+        }
+        cx += w;
+      }
+    }
+
+    return count;
+  }
+
+  _syncCaptions(cue) {
+    const strip = this._transStripEl;
+    if (!strip) return;
+    // Place all translations from a continuous take in one grid cell.
+    // Their tallest wrapping determines the lens clearance for the WHOLE
+    // take, so a second line of romaji cannot jolt the camera on a beat.
+    const sheet = cue.spread || cue;
+    if (this._captionSheet !== sheet) {
+      this._captionSheet = sheet;
+      this._captionCurrent = null;
+      const rows = [];
+      this._captionRows = (sheet.captions || [cue]).map(part => {
+        const romaji = this.settings.showRomaji !== false && part.romaji;
+        const translation = this._showTranslation && part.translation;
+        if (!romaji && !translation) return null;
+        const row = document.createElement('span');
+        row.className = 'fc-caption-pair';
+        for (const [key, text] of [['reading', romaji], ['meaning', translation]]) {
+          if (!text) continue;
+          const item = document.createElement('span');
+          item.className = 'fc-caption-' + key;
+          item.dir = 'auto';
+          item.textContent = text;
+          row.append(item);
+        }
+        rows.push(row);
+        return row;
+      });
+      strip.replaceChildren(...rows);
+      this._captionHeight = rows.length ? strip.offsetHeight : 0;
+    }
+    const current = this._captionRows[cue.spread ? cue.cueIndex - cue.spread.number : 0];
+    if (current !== this._captionCurrent) {
+      this._captionCurrent?.classList.remove('is-current');
+      current?.classList.add('is-current');
+      this._captionCurrent = current;
     }
   }
 
-  _applyCameraToRig(rigEl, cam, vpW, vpH, rackPx, useHeightBase = false) {
-    if (!rigEl || !cam) return;
-    const baseScale = useHeightBase
-      ? ((vpH || 720) / WORLD_H)
-      : Math.min((vpW || 1280) / WORLD_W, (vpH || 720) / WORLD_H);
-    const effZoom = clamp((cam.zoom || 1) * baseScale * 1.12, 0.32, 4.5);
-    const tx = -cam.x * effZoom;
-    const ty = -cam.y * effZoom;
-    const rx = Math.abs(cam.rotX || 0) > 0.04 ? ` rotateX(${cam.rotX.toFixed(2)}deg)` : '';
-    const ry = Math.abs(cam.rotY || 0) > 0.04 ? ` rotateY(${cam.rotY.toFixed(2)}deg)` : '';
-    const rz = Math.abs(cam.rotZ || 0) > 0.04 ? ` rotateZ(${cam.rotZ.toFixed(2)}deg)` : '';
-    rigEl.style.transform = `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0px)${rx}${ry}${rz} scale(${effZoom.toFixed(4)})`;
-    rigEl.style.filter = (rackPx > 0.12 && !this._perfLow) ? `blur(${rackPx.toFixed(2)}px)` : '';
-  }
+  _renderAtTime(timeSec, beatKick = 0, energy = 0, overrideCam = null, overrideCue = null) {
+    const cue = overrideCue || this._getCueAtTime(timeSec);
+    if (!cue) return;
+    this._syncCaptions(cue);
 
-  onUpdate(timeMs, _timeSec, activeIdx) {
-    if (this._posterLocked) return;
-    if (!this.walls.length || !this.viewContainer) return;
+    if (!this.renderer?.ready) {
+      const song = globalThis.currentSongData;
+      const line = cue.text || song?.title || song?.name || song?.songname || song?.song || '♪';
+      if (this._fallbackLine && this._fallbackLine.textContent !== line) this._fallbackLine.textContent = line;
+      this._syncLightChrome(this._palette.baseIsLight);
+      return;
+    }
+    const aspect = this._vw / Math.max(1, this._vh);
+    const camGain = clamp(Number(this.settings?.focalcutCamera ?? 1.0), 0.2, 1.4);
+    const settings = this._reducedMotion?.matches
+      ? { ...this.settings, focalcutCutRate: 'calm', reducedMotion: true } : this.settings;
+    const stage = {
+      top: this._footer ? 96 / this._vh : 0,
+      bottom: this._footer ? (this._footer + this._captionHeight + 14) / this._vh :
+        this._captionHeight ? .06 + (this._captionHeight + 6) / this._vh : 0,
+      side: this._sidePad / this._vw, width: this._vw,
+    };
+    const cam = overrideCam || evaluateFocalCutCamera(cue, timeSec, aspect, beatKick, camGain, settings, stage);
+    const inkAccents = !overrideCam && settings.focalcutCutRate !== 'calm';
+    const missingTitle = cue.showTitle && !globalThis.currentSongData?.title &&
+      !globalThis.currentSongData?.name && !globalThis.currentSongData?.songname && !globalThis.currentSongData?.song;
+    const plan = this._getCuePlan(cue, !missingTitle && Boolean(cam.mask || cam.split || cam.compact), cam.shot?.study);
+    // Freeze paper grain, plates, ink wobble and diagrams on reduced motion;
+    // the lyric timeline itself must continue to advance in real time.
+    const motionTime = settings.reducedMotion ? (cue.spread?.start ?? cue.visibleStart) + 1.5 : timeSec;
 
-    const lineIdx = activeIdx >= 0 ? activeIdx : 0;
-    const wallIdx = this.lineToWall.has(lineIdx) ? this.lineToWall.get(lineIdx) : 0;
-    const wall = this.walls[wallIdx] || this.walls[0];
-    if (!wall) return;
+    const effectiveLight = this._palette.baseIsLight ? !cam.invert : cam.invert;
+    this._syncLightChrome(effectiveLight);
 
-    if (wall.id !== this.activeWallId) {
-      this._mountWall(wall, true);
+    /* 分屏特写时将底栏译文自动居中至主画幅半侧、光圈镜门时抬升避开底部光圈叶片与刻度（差量写入，零 300Hz 无效样式变更） */
+    if (this.viewContainer) {
+      const st = this.viewContainer.style;
+      const nextLeft = cam.split
+        ? `${((cam.split.left ? (1 - cam.split.ratio * 0.5) : (cam.split.ratio * 0.5)) * 100).toFixed(2)}%`
+        : '50%';
+      const nextMaxW = cam.split
+        ? `${Math.max(220, Math.round(this._vw * cam.split.ratio - 64))}px`
+        : '880px';
+      const isIris = Math.abs(cam.mask || 0) === 1;
+      const isRail = Math.abs(cam.mask || 0) === 2;
+      const nextLift = isIris ? '42px' : isRail ? '52px' : '0px';
+      if (nextLeft !== this._lastCapLeft) { this._lastCapLeft = nextLeft; st.setProperty('--fc-caption-left', nextLeft); }
+      if (nextMaxW !== this._lastCapMaxW) { this._lastCapMaxW = nextMaxW; st.setProperty('--fc-caption-max-w', nextMaxW); }
+      if (nextLift !== this._lastCapLift) { this._lastCapLift = nextLift; st.setProperty('--fc-caption-lift', nextLift); }
     }
 
-    const activeLine = wall.lines.find(l => l.lineIndex === lineIdx) || wall.lines[0];
-    let activeUnit = null;
-    if (activeLine && activeLine.units.length) {
-      for (const u of activeLine.units) {
-        if (u.isSpace) continue;
-        if (timeMs >= u.start && timeMs <= u.end) { activeUnit = u; break; }
-        if (timeMs >= u.start) activeUnit = u;
-      }
-      if (!activeUnit) activeUnit = activeLine.units.find(u => !u.isSpace) || activeLine.units[0];
-    }
+    const shapeCount = packFrameShapesToBuffer(
+      this.renderer.getShapeBuffer(),
+      plan,
+      cue,
+      motionTime,
+      settings.reducedMotion ? 0 : beatKick,
+      this._palette.accent01,
+      {
+        camera: cam, width: this._vw, height: this._vh, sideInset: stage.side, low: this._perfLow,
+        still: settings.reducedMotion || this._posterLocked,
+      },
+    );
+    const glyphCount = this._packCueGlyphs(cue, plan, timeSec, inkAccents, this._vh / cam.viewH);
+    this.renderer.syncAtlas(this.atlas);
 
-    /* 1. 连续时间轴三态推进（主/副视口毫秒锁相 + 状态差量零无效写入） */
-    for (const lr of this._lineRefs) {
-      const isCur = lr.lineIndex === lineIdx;
-      const isPast = !isCur && timeMs > lr.end;
-      if (isCur !== lr.lastCur || isPast !== lr.lastPast) {
-        lr.lastCur = isCur;
-        lr.lastPast = isPast;
-        if (lr.mLine) {
-          lr.mLine.classList.toggle('is-current', isCur);
-          lr.mLine.classList.toggle('is-past-line', isPast);
-        }
-        if (lr.sLine) {
-          lr.sLine.classList.toggle('is-current', isCur);
-          lr.sLine.classList.toggle('is-past-line', isPast);
-        }
-      }
-    }
-
-    let emoDirty = false;
-    for (const ref of this._unitRefs) {
-      let state = 'unlit';
-      let pct = 0;
-      if (timeMs >= ref.end) {
-        state = 'past';
-        pct = 100;
-      } else if (timeMs >= ref.start) {
-        state = 'active';
-        pct = Math.round(clamp((timeMs - ref.start) / Math.max(1, ref.end - ref.start), 0, 1) * 100);
-      }
-      if (state !== ref.lastState) {
-        const prev = ref.lastState;
-        ref.lastState = state;
-        const setCls = (el) => {
-          if (!el) return;
-          el.classList.toggle('is-unlit', state === 'unlit');
-          el.classList.toggle('is-active', state === 'active');
-          el.classList.toggle('is-past', state === 'past');
-        };
-        setCls(ref.mEl);
-        setCls(ref.sEl);
-        if (ref.emoGroup) {
-          if (prev === 'active') ref.emoGroup.activeCount--;
-          else if (prev === 'past') ref.emoGroup.pastCount--;
-          if (state === 'active') ref.emoGroup.activeCount++;
-          else if (state === 'past') ref.emoGroup.pastCount++;
-          emoDirty = true;
-        }
-      }
-      if (pct !== ref.lastPct) {
-        ref.lastPct = pct;
-        const pStr = `${pct}%`;
-        const rStr = pct >= 100 ? '-0.36em' : (pct <= 0 ? '100%' : `${100 - pct}%`);
-        if (ref.mEl) {
-          ref.mEl.style.setProperty('--fc-p', pStr);
-          ref.mEl.style.setProperty('--fc-r', rStr);
-        }
-        if (ref.sEl) {
-          ref.sEl.style.setProperty('--fc-p', pStr);
-          ref.sEl.style.setProperty('--fc-r', rStr);
-        }
-      }
-    }
-    if (emoDirty && this._emoGroups && this._emoGroups.length > 0) {
-      for (let i = 0; i < this._emoGroups.length; i++) {
-        const g = this._emoGroups[i];
-        const hasA = g.activeCount > 0;
-        const hasP = g.pastCount > 0;
-        if (hasA !== g.lastHasActive) {
-          g.lastHasActive = hasA;
-          if (g.mWrap) g.mWrap.classList.toggle('has-active', hasA);
-          if (g.sWrap) g.sWrap.classList.toggle('has-active', hasA);
-        }
-        if (hasP !== g.lastHasPast) {
-          g.lastHasPast = hasP;
-          if (g.mWrap) g.mWrap.classList.toggle('has-past', hasP);
-          if (g.sWrap) g.sWrap.classList.toggle('has-past', hasP);
-        }
-      }
-    }
-
-    /* 2. 电影云台平滑推进（使用缓存尺寸，彻底杜绝写后读 Layout Thrashing） */
-    if (!this._vw || !this._vh) {
-      this._vw = this.viewContainer.clientWidth || 1280;
-      this._vh = this.viewContainer.clientHeight || 720;
-    }
-    const vw = this._vw;
-    const vh = this._vh;
-    const nowPerf = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    const camState = this.director.step({
-      wall,
-      activeLine,
-      activeUnit,
-      timeMs,
-      nowPerf,
-      vw,
-      vh,
-      settings: this.settings,
+    this.renderer.render({
+      shapeCount,
+      glyphCount,
+      cam,
+      guides:this.settings.focalcutGuides!==false,
+      timeSec,
+      motionTime,
+      still: Boolean(settings.reducedMotion || this._posterLocked),
+      audioEnergy: settings.reducedMotion ? 0 : clamp(energy, 0, 1),
+      palette: cue.layout.face === 'score' ? this._scorePalette : this._palette,
+      wallAlpha: this._wallAlpha,
+      grain: this._perfLow ? 0.35 : 1.0,
     });
-
-    const isSplit = !!(camState.splitActive && !this._perfLow && vw >= 540);
-    this.viewContainer.classList.toggle('is-split', isSplit);
-    const rackEnabled = !(this.settings && this.settings.focalcutRackFocus === false);
-    const rackPx = rackEnabled ? camState.rackProgress * 1.1 : 0;
-
-    if (camState.wallChanged && camState.polarity && camState.polarity !== this.activePolarity) {
-      const pref = (this.settings && this.settings.focalcutPolarity) || 'auto';
-      if (pref === 'auto') {
-        this._applyTheme(camState.polarity);
-      }
-    }
-
-    /* 3. 变形光缝对齐当前演唱行 + 远景视差氛围层 */
-    const mainW = isSplit ? vw * 0.62 : vw;
-    const baseScale = Math.min(mainW / WORLD_W, vh / WORLD_H);
-    const effZoom = clamp((camState.primary.zoom || 1) * baseScale * 1.12, 0.32, 4.5);
-
-    if (!this._perfLow) {
-      const pCam = camState.primary;
-      const flare = clamp(camState.flareEnergy || 0, 0, 1.25);
-
-      if (this._slitEl && activeLine) {
-        const lineScreenY = vh * 0.5 + (activeLine.wy - pCam.y) * effZoom;
-        const targetNorm = clamp(lineScreenY / Math.max(1, vh), 0.22, 0.72);
-        this._slitYNorm += (targetNorm - this._slitYNorm) * 0.14;
-        const slitOp = clamp(0.46 + flare * 0.38 + (activeUnit && activeUnit.isEmotion ? 0.18 : 0), 0.35, 1.0);
-        this._slitEl.style.top = `${(this._slitYNorm * 100).toFixed(2)}%`;
-        this._slitEl.style.opacity = slitOp.toFixed(3);
-      }
-
-      if (this._washA) {
-        const ox = -pCam.x * 0.10 + Math.sin(timeMs * 0.00055) * 32;
-        const oy = -pCam.y * 0.10 + Math.cos(timeMs * 0.00042) * 24;
-        const os = 1 + flare * 0.14;
-        this._washA.style.transform = `translate3d(${ox.toFixed(1)}px, ${oy.toFixed(1)}px, 0) scale(${os.toFixed(3)})`;
-      }
-      if (this._washB) {
-        const ox = pCam.x * 0.08 + Math.cos(timeMs * 0.00048) * 38;
-        const oy = pCam.y * 0.08 + Math.sin(timeMs * 0.00036) * 28;
-        const os = 1 + flare * 0.10;
-        this._washB.style.transform = `translate3d(${ox.toFixed(1)}px, ${oy.toFixed(1)}px, 0) scale(${os.toFixed(3)})`;
-      }
-      if (this._watermarkEl) {
-        const wx = -pCam.x * 0.09;
-        const wy = -pCam.y * 0.08;
-        this._watermarkEl.style.transform = `translate3d(${wx.toFixed(1)}px, ${wy.toFixed(1)}px, 0)`;
-      }
-    }
-
-    this._applyCameraToRig(this._mainRig, camState.primary, mainW, vh, rackPx, false);
-    if (isSplit) {
-      this._applyCameraToRig(this._subRig, camState.secondary, vw * 0.38, vh, rackPx * 0.45, true);
-    }
-
-    /* 4. 实时 SMPTE 电影时间码与镜头遥测 */
-    const tcBucket = Math.floor(Math.max(0, timeMs) / 80);
-    if (this._tcEl && tcBucket !== this._lastTcBucket) {
-      this._lastTcBucket = tcBucket;
-      this._tcEl.textContent = formatTimecode(timeMs);
-    }
-    if (camState.lensLabel && camState.lensLabel !== this._lastLensText) {
-      this._lastLensText = camState.lensLabel;
-      if (this._lensEl) this._lensEl.textContent = camState.lensLabel;
-      if (this._fstopEl) this._fstopEl.textContent = camState.fstop || 'f/1.4';
-    }
-    if (this._hudSub && isSplit) {
-      this._hudSub.textContent = `CAM B · MACRO ${camState.secondary.zoom.toFixed(1)}×`;
-    }
-
-    /* 5. 底部独立稳态译文 */
-    if (activeLine) {
-      const tKey = `${activeLine.lineIndex}|${activeLine.translation}|${activeLine.romaji}`;
-      if (tKey !== this._lastTransKey) {
-        this._lastTransKey = tKey;
-        if (this._transEl) {
-          this._transEl.textContent = activeLine.translation || '';
-          this._transEl.style.display = (this._showTranslation !== false && activeLine.translation) ? '' : 'none';
-        }
-        if (this._romaEl) {
-          this._romaEl.textContent = activeLine.romaji || '';
-          this._romaEl.style.display = (this._showRomaji !== false && activeLine.romaji) ? '' : 'none';
-        }
-      }
-    }
   }
 
-  /** 海报抓帧前将当前墙/目标行定格到电影级清晰构图 */
-  stageForPoster(targetLineIndex) {
-    if (!this.viewContainer || !this.walls.length) return null;
+  onUpdate(timeMs) {
+    const timeSec = Math.max(0, (Number(timeMs) || 0) / 1000);
+    // Keep receiving the managed clock (including lyric offset) while the
+    // export owns the framebuffer. It may not be the HTML audio element.
+    this._lastSec = timeSec;
+    if (this._posterLocked) return;
+    const mf = this.musicalFrame;
+    const beat = mf ? clamp(mf.beatKick || 0, 0, 1) : 0;
+    const rawEnergy = mf ? clamp(mf.energy || 0, 0, 1) : 0;
+    this._audioSmooth += (rawEnergy - this._audioSmooth) * 0.18;
+    this._renderAtTime(timeSec, beat, this._audioSmooth);
+  }
+
+  /**
+   * 歌词海报离线抓帧协议：整句全墨凝结 + 情感词专色高亮 + 周边科学手稿完整入画（零半唱残影与遮挡）
+   */
+  stageForPoster(targetLineIdx) {
+    if (!this.viewContainer || !this.cues.length) return () => {};
     this._posterLocked = true;
-    const prevIdx = this.activeLineIndex;
-    const idx = (Number.isInteger(targetLineIndex) && targetLineIndex >= 0 && targetLineIndex < this.lines.length)
-      ? targetLineIndex
-      : Math.max(0, prevIdx);
-    const wallIdx = this.lineToWall.has(idx) ? this.lineToWall.get(idx) : 0;
-    const wall = this.walls[wallIdx] || this.walls[0];
-    if (!wall) {
-      this._posterLocked = false;
-      return null;
+    const safeIdx = Number.isInteger(targetLineIdx) && targetLineIdx >= 0 ? targetLineIdx : 0;
+    const page = this.cues.find(c => c.lineIndex === safeIdx) || this.cues.find(c => c.lineIndex >= 0) || this.cues[0];
+    const cue = page.soloLayout ? {
+      ...page, id: page.id + ':solo', layout: page.soloLayout, edition: 'folio', spread: null,
+    } : page;
+    if (cue) {
+      /* 定格在整句刚全部唱完凝墨完成的黄金瞬间（大气占屏 ~52%，每个字与公式都如馆藏印刷海报般锐利） */
+      // The next line is already visible during preroll. Render the requested
+      // cue explicitly, not whichever sheet happens to own the snap clock.
+      const snapTime = Math.max(cue.startSec + .4, cue.endSec + .42);
+      const b = cue.layout.bounds;
+      const aspect = this._vw / Math.max(1, this._vh);
+      const fitAllH = Math.max(b.h * 1.82, (b.w * 1.36) / Math.max(.2, aspect), 4.65);
+      const cover = { ...cue.shots[0], kind: 'wide', roll: 0, offsetX: 0, offsetY: 0 };
+      const frame = cue.print ? evaluateFocalCutCamera({ ...cue, shots: [cover] }, snapTime, aspect, 0, 0,
+        { reducedMotion: true, focalcutPolarity: 'light', fontSize: 1.1 }) : {
+        x: b.cx,
+        y: b.cy - fitAllH * 0.02,
+        viewH: fitAllH,
+        roll: 0,
+        invert: false,
+        halftoneAngle: 0.52,
+        flood: 0,
+        shotAge: 0.5,
+        shot: cue.shots[0] || null,
+      };
+      this._renderAtTime(snapTime, .2, .3, frame, cue);
     }
-
-    this._mountWall(wall, false);
-    const savedSplit = this.viewContainer.classList.contains('is-split');
-    this.viewContainer.classList.remove('is-split');
-
-    const cs = typeof getComputedStyle === 'function' ? getComputedStyle(this.viewContainer) : null;
-    const litColor = (cs && cs.getPropertyValue('--fc-lit').trim()) || '#ffffff';
-    const accentColor = (cs && cs.getPropertyValue('--fc-accent').trim()) || litColor;
-
-    const savedLines = [];
-    const activeLine = wall.lines.find(l => l.lineIndex === idx) || wall.lines[0];
-    for (const lr of this._lineRefs) {
-      const isCur = lr.lineIndex === idx;
-      if (lr.mLine) {
-        savedLines.push([lr.mLine, lr.mLine.style.opacity, lr.mLine.style.filter]);
-        lr.mLine.classList.toggle('is-current', isCur);
-        lr.mLine.classList.toggle('is-past-line', false);
-        if (isCur) {
-          lr.mLine.style.opacity = '1';
-          lr.mLine.style.filter = 'none';
-        }
-      }
-    }
-    const savedUnits = [];
-    for (const ref of this._unitRefs) {
-      if (!ref.mEl) continue;
-      const onCur = ref.lineIndex === idx;
-      savedUnits.push([
-        ref.mEl,
-        ref.mEl.style.color,
-        ref.mEl.style.textShadow,
-        ref.mEl.style.getPropertyValue('--fc-r'),
-      ]);
-      ref.mEl.classList.toggle('is-unlit', !onCur);
-      ref.mEl.classList.toggle('is-active', onCur);
-      ref.mEl.classList.toggle('is-past', onCur);
-      ref.mEl.style.setProperty('--fc-p', onCur ? '100%' : '0%');
-      if (onCur) {
-        const isEmo = Boolean(ref.isEmotion || ref.mEl.classList.contains('is-emotion'));
-        ref.mEl.style.setProperty('--fc-r', '-0.26em');
-        /* domSnapshot 不序列化 ::after 伪元素上的 var(--fc-p)，直接将高亮色写到宿主字符元素，确保海报当前句100%锐利高亮 */
-        ref.mEl.style.color = isEmo ? accentColor : litColor;
-        ref.mEl.style.textShadow = isEmo ? `0 0 14px ${accentColor}` : 'none';
-      } else {
-        ref.mEl.style.removeProperty('--fc-r');
-        ref.mEl.style.color = '';
-        ref.mEl.style.textShadow = '';
-      }
-    }
-
-    const vw = this.viewContainer.clientWidth || 1280;
-    const vh = this.viewContainer.clientHeight || 720;
-    const wideZoom = this.director._wideZoomForWall(wall, vw, vh);
-    this._applyCameraToRig(this._mainRig, {
-      x: wall.bounds ? wall.bounds.cx : 0,
-      y: activeLine ? (activeLine.wy * 0.45 + (wall.bounds ? wall.bounds.cy : -48) * 0.55) : -48,
-      zoom: wideZoom * 1.04,
-      rotX: 0, rotY: 0, rotZ: 0,
-    }, vw, vh, 0);
-
-    if (this._slitEl) {
-      this._slitEl.style.top = '48%';
-      this._slitEl.style.opacity = '0.72';
-    }
-
     return () => {
       this._posterLocked = false;
-      for (const [el, op, flt] of savedLines) {
-        el.style.opacity = op;
-        el.style.filter = flt;
-      }
-      for (const [el, col, sh, fcR] of savedUnits) {
-        el.style.color = col;
-        el.style.textShadow = sh;
-        if (fcR) el.style.setProperty('--fc-r', fcR);
-        else el.style.removeProperty('--fc-r');
-      }
-      if (savedSplit) this.viewContainer.classList.add('is-split');
       try {
-        const audioEl = typeof document !== 'undefined' ? document.getElementById('audioPlayer') : null;
-        this.update(audioEl ? Number(audioEl.currentTime) || 0 : 0);
+        this.update(this._lastSec || 0);
       } catch (_e) { logCatch('FocalCutVisualizer', _e); }
     };
   }
 
-  start() {
-    super.start();
-    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    if (this.director) {
-      this.director._lastStepPerf = now;
-      this.director._cutElapsedAt = now - 1000;
-    }
-  }
-
   destroy() {
+    this._glCanvas?.removeEventListener('webglcontextlost', this._onContextLost);
+    this._glCanvas?.removeEventListener('webglcontextrestored', this._onContextRestored);
+    this._reducedMotion?.removeEventListener?.('change', this._onMotionChange);
+    this._syncLightChrome(false);
+    if (this.renderer) {
+      this.renderer.destroy();
+      this.renderer = null;
+    }
+    this._planCache.clear();
     if (typeof this._unsubBackdrop === 'function') {
       try { this._unsubBackdrop(); } catch { /* 卸载清理忽略 */ }
       this._unsubBackdrop = null;

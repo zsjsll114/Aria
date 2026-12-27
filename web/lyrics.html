@@ -60,7 +60,7 @@
     flex-wrap: nowrap;
     align-items: center;
     justify-content: center;
-    font-weight: 800;
+    font-weight: var(--fw-main, 800);
     font-size: calc(var(--fs-main, 30px) * var(--fs));
     line-height: 1.3;
     letter-spacing: .5px;
@@ -87,17 +87,22 @@
     paint-order: stroke fill;
     text-shadow: 0 2px 6px rgba(0,0,0,.5);
   }
-  .word .fill {    position: absolute;
+  .word .fill {
+    position: absolute;
     /* ★ 纵向放宽：上 0.75em / 下 0.55em。历史三次复发（0.35→0.45→本次）都是因为
        数值靠猜：2026-09-26 改为按实测墨迹定值——14 个已加载字体在 42px 下最坏上伸
        33px、半行距仅 8.4px → 需要 0.586em；桌面歌词另有描边字（墨迹再外溢）且字号
        更大，故取 0.75em，下伸取 0.55em。字形上伸/下伸超出 line-height 行盒的部分
        不能再被 overflow:hidden 裁掉。左右仍按进度裁剪，纵向放宽不影响逐字上色。
-       每帧 clipPath 的负 inset 见 applySmoothFills，双保险。 */
+       每帧 clipPath 的负 inset 见 applySmoothFills，双保险；独立合成层防透明窗闪烁。 */
     inset: -0.75em 0 -0.55em 0;
     overflow: hidden;
     width: 100%;
     pointer-events: none;
+    will-change: clip-path;
+    transform: translateZ(0);
+    backface-visibility: hidden;
+    contain: layout style;
   }  .word .fill > * {
     position: absolute;
     left: 0; top: 0.75em; /* 补回上移的 0.75em：与底层描边字逐像素重合 */
@@ -109,7 +114,7 @@
 
   /* 翻译行：单行显示，不再被换行歌词挤没；宽度随窗口自适应；字号 = 主界面歌词 × 0.62 */
   .trans {
-    font-weight: 700;
+    font-weight: var(--fw-sub, 700);
     font-size: calc(var(--fs-main, 30px) * 0.62 * var(--fs));
     line-height: 1.4;
     color: #ffffff;
@@ -298,8 +303,25 @@
     for (var i = 0; i < fillEls.length; i++) fillEls[i]._lastQ = -1;
   }
 
-  /* ---- 逐字本地插值：rAF 每帧按墙上时钟推进，消除 120ms 推送颗粒的阶梯感 ---- */
-  var anim = { running: false, tms: 0, recvAt: 0, words1: null, curStart: null, nextStart: null, paused: true };
+  /* ---- 逐字本地连续单调时钟：rAF 每帧按 dt * rate 平滑推进，PLL 轻柔纠偏，杜绝 120ms 推送回跳/阶梯感 ---- */
+  var anim = {
+    running: false,
+    rafId: 0,
+    clockMs: 0,
+    lastTickAt: 0,
+    targetMs: 0,
+    rate: 1,
+    driftBias: 0,
+    lineSig: '',
+    words1: null,
+    curStart: null,
+    nextStart: null,
+    paused: true
+  };
+  var _lastThemeHex = '';
+  var _lastBodyFf = '';
+  var _lastFwMain = '';
+  var _lastFsMain = '';
 
   function lineFillRatio(tms, wordItems, i, curStart, nextStart) {
     var len = (wordItems && wordItems.length) || 0;
@@ -320,33 +342,50 @@
     return ratio;
   }
 
-  function applySmoothFills(tms, wordItems, curStart, nextStart) {
+  function applySmoothFills(tms, wordItems, curStart, nextStart, allowBackward) {
     var n = fillEls.length;
     if (!n) return;
     for (var k = 0; k < n; k++) {
       var fEl = fillEls[k];
       var wi = +(fEl.getAttribute('data-wi'));
       var ratio = lineFillRatio(tms, wordItems, wi, curStart, nextStart);
-      var q = Math.round(ratio * 500); /* 0.2% 步进取重 */
+      var q = Math.round(ratio * 2000); /* 0.05% 精度，顺滑扫过零阶梯 */
+      if (!allowBackward && fEl._lastQ >= 0 && q < fEl._lastQ) continue;
       if (fEl._lastQ === q) continue;
       fEl._lastQ = q;
-      /* ★ 上下负 inset 外扩（2026-09-20 首修 0.4em；2026-09-26 按实测墨迹改为
-         上 0.7em / 下 0.5em，与 base.css .word-highlight 同步）：clip-path 的 inset
-         正值/零值会把字形上伸/下伸裁掉（j/y/g/f 高亮不全），负值把裁剪区扩出行盒，
-         与 .fill 的 overflow 扩量形成双保险 */
-      fEl.style.clipPath = 'inset(-0.7em ' + (100 - q / 5).toFixed(1) + '% -0.5em 0)';
+      fEl.style.clipPath = 'inset(-0.7em ' + (100 - q / 20).toFixed(2) + '% -0.5em 0)';
     }
   }
 
-  function animTick() {
-    if (!anim.running) return;
-    requestAnimationFrame(animTick);
-    if (anim.paused) return;
-    var tms = anim.tms + (performance.now() - anim.recvAt);
-    applySmoothFills(tms, anim.words1, anim.curStart, anim.nextStart);
+  function animTick(now) {
+    if (!anim.running) { anim.rafId = 0; return; }
+    anim.rafId = requestAnimationFrame(animTick);
+    if (anim.paused) { anim.lastTickAt = now; return; }
+    var dt = anim.lastTickAt ? Math.min(80, Math.max(0, now - anim.lastTickAt)) : 16.67;
+    anim.lastTickAt = now;
+    var stepRate = anim.rate * (1 + anim.driftBias);
+    if (stepRate < 0.85) stepRate = 0.85;
+    if (stepRate > 1.25) stepRate = 1.25;
+    anim.clockMs += dt * stepRate;
+    /* 偏置向 0 自然衰减，避免持续超前/滞后振荡 */
+    anim.driftBias *= Math.pow(0.92, dt / 16.67);
+    applySmoothFills(anim.clockMs, anim.words1, anim.curStart, anim.nextStart, false);
   }
-  function startAnim() { if (!anim.running) { anim.running = true; requestAnimationFrame(animTick); } }
-  function stopAnim() { anim.running = false; }
+  function startAnim() {
+    if (!anim.running) {
+      anim.running = true;
+      anim.lastTickAt = performance.now();
+      anim.rafId = requestAnimationFrame(animTick);
+    }
+  }
+  function stopAnim() {
+    anim.running = false;
+    anim.driftBias = 0;
+    if (anim.rafId) {
+      cancelAnimationFrame(anim.rafId);
+      anim.rafId = 0;
+    }
+  }
 
   /* 非空格分词文字（中/日/泰/老挝/高棉/缅甸） */
   var NO_SPACE_SCRIPT_RE = /[\u4E00-\u9FFF\u3400-\u4DBF\u3040-\u30FF\u31F0-\u31FF\uFF66-\uFF9F\u0E00-\u0E7F\u0E80-\u0EFF\u1780-\u17FF\u1000-\u109F]/u;
@@ -392,14 +431,21 @@
       }
       var fclss = needSpace ? ' word-latin' : '';
       /* ★ 情感词颜色只在扫过的 fill 层出现（随歌词进度逐步显示），
-         底层 .stroke 保持主题/白色，避免一进歌词整段情感词同时上色 */
-      var emc = '';
-      if (window.__emcOn && window.__emcMap) { emc = window.__emcMap[txt] || ''; }
+         底层 .stroke 保持主题/白色，避免一进歌词整段情感词同时上色；支持双色平滑渐变 */
+      var emc = null;
+      if (window.__emcOn && window.__emcMap) { emc = window.__emcMap[txt] || null; }
       var fillStyle = '';
-      if (emc) fillStyle = 'color:' + emc + ';';
+      if (emc && typeof emc === 'object' && emc.c1) {
+        var c1 = emc.c1;
+        var c2 = emc.c2 || emc.c1;
+        fillStyle = 'background-image:linear-gradient(96deg,' + c1 + ' 0%,' + c2 + ' 100%);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:transparent;';
+      } else if (typeof emc === 'string' && emc) {
+        fillStyle = 'color:' + emc + ';';
+      }
       out += '<span class="word'+fclss+'"><span class="stroke">' + htmlEscape(txt) + '</span>';
       if (fill) {
-        out += '<span class="fill" data-wi="'+i+'"><span style="'+fillStyle+'">' + htmlEscape(txt) + '</span></span>';
+        /* 初始即写全裁切，杜绝换行首帧在 rAF 到来前闪出 100% 满亮 */
+        out += '<span class="fill" data-wi="'+i+'" style="clip-path:inset(-0.7em 100% -0.5em 0)"><span style="'+fillStyle+'">' + htmlEscape(txt) + '</span></span>';
       }
       out += '</span>';
     }
@@ -444,18 +490,35 @@
        每 120ms 跑一次，原先总是用 payload 的主界面实测样式覆盖设置值，
        设置只在启动瞬间生效、第一次推送即被冲掉 */
     const ff = window.__dtkUserFf || s.lyricFontFamily || s.fontFamily;
-    if (ff) {
+    if (ff && ff !== _lastBodyFf) {
+      _lastBodyFf = ff;
       try { document.body.style.fontFamily = ff; } catch (_) {}
       loadDtkCustomFont(ff);
     }
-    /* ★ 字号跟随：主界面原文行字号 → --fs-main（歌词/翻译/标题全部随之缩放）
-       双保险钳制 14~72px，防止异常大字号（如词云排版）把桌面歌词放大
-       ★ 用户显式设置优先：设置里选过字号（__dtkUserFs）时跟随字段不再覆盖 */
+    /* ★ 字重跟随：主界面自定义歌词字重同步到桌面歌词（仅变更时写入，避免每帧样式失效） */
+    try {
+      const fw = Number(s.lyricFontWeight);
+      const fwKey = (Number.isFinite(fw) && fw >= 100 && fw <= 900) ? String(fw) : '';
+      if (fwKey !== _lastFwMain) {
+        _lastFwMain = fwKey;
+        if (fwKey) {
+          document.documentElement.style.setProperty('--fw-main', fwKey);
+          document.documentElement.style.setProperty('--fw-sub', String(Math.max(100, fw - 100)));
+        } else {
+          document.documentElement.style.removeProperty('--fw-main');
+          document.documentElement.style.removeProperty('--fw-sub');
+        }
+      }
+    } catch (_) {}
+    /* ★ 字号跟随：主界面原文行字号 → --fs-main（歌词/翻译/标题全部随之缩放） */
     if (!window.__dtkUserFs && s.lyricFontSize && /^[\d.]+px$/.test(String(s.lyricFontSize))) {
       var fsPx = parseFloat(s.lyricFontSize);
       if (isFinite(fsPx)) {
         var fsClamped = Math.min(72, Math.max(14, fsPx)) + 'px';
-        try { document.documentElement.style.setProperty('--fs-main', fsClamped); } catch (_) {}
+        if (fsClamped !== _lastFsMain) {
+          _lastFsMain = fsClamped;
+          try { document.documentElement.style.setProperty('--fs-main', fsClamped); } catch (_) {}
+        }
       }
     }
     document.body.classList.toggle('paused', !s.playing);
@@ -465,7 +528,8 @@
     var sig1 = wordsSig(ws1) + '|' + (s.l1 || '');
     var tr = s.trans1 || '';
 
-    if (sig1 !== cache.t1 || tr !== cache.tr) {
+    var lineChanged = (sig1 !== cache.t1 || tr !== cache.tr);
+    if (lineChanged) {
       cache.t1 = sig1; cache.tr = tr;
       var html = '';
       if (hasLine) {
@@ -479,16 +543,41 @@
       refreshFillEls();
     }
 
-    /* ---- 逐字 fill：交给本地 rAF 插值循环（按墙上时钟平滑推进）---- */
-    anim.tms = (typeof s.tms === 'number' && isFinite(s.tms) && s.tms >= 0) ? s.tms : (anim.tms || 0);
-    anim.recvAt = performance.now();
+    /* ---- 逐字 fill：本地连续单调时钟 + PLL 轻柔纠偏（消除 120ms 阶梯回跳与首帧满亮闪烁）---- */
+    var rate = (typeof s.rate === 'number' && isFinite(s.rate) && s.rate > 0) ? s.rate : 1;
+    var rawTms = (typeof s.tms === 'number' && isFinite(s.tms) && s.tms >= 0) ? s.tms : anim.clockMs;
+    var nowEpoch = (typeof performance !== 'undefined' && typeof performance.timeOrigin === 'number')
+      ? (performance.timeOrigin + performance.now())
+      : Date.now();
+    var transitMs = (s.playing && typeof s.sentAt === 'number' && isFinite(s.sentAt))
+      ? Math.max(0, Math.min(250, nowEpoch - s.sentAt))
+      : 0;
+    var targetTms = rawTms + transitMs * rate;
+    var err = targetTms - anim.clockMs;
+    var hardSnap = lineChanged || !s.playing || anim.paused || !anim.running || sig1 !== anim.lineSig || Math.abs(err) > 240;
+
+    anim.rate = rate;
+    anim.lineSig = sig1;
+    anim.targetMs = targetTms;
     anim.words1 = (Array.isArray(s.words1) && s.words1.length) ? s.words1 : null;
     anim.curStart = (typeof s.curStart === 'number') ? s.curStart : null;
     anim.nextStart = (typeof s.nextStart === 'number') ? s.nextStart : null;
     anim.paused = !s.playing;
+
+    if (hardSnap) {
+      anim.clockMs = targetTms;
+      anim.driftBias = 0;
+      applySmoothFills(anim.clockMs, anim.words1, anim.curStart, anim.nextStart, true);
+    } else if (Math.abs(err) > 8) {
+      /* 播放中只通过柔和倍速偏置纠偏，绝不瞬时回拉产生一顿一顿 */
+      var bias = err / 360;
+      if (bias > 0.14) bias = 0.14;
+      if (bias < -0.08) bias = -0.08;
+      anim.driftBias = bias;
+    }
+
     if (anim.paused) {
       stopAnim();
-      applySmoothFills(anim.tms, anim.words1, anim.curStart, anim.nextStart);
     } else {
       startAnim();
     }
@@ -590,7 +679,8 @@
     if (!st || !st.themeColor) return;
     try {
       var c = String(st.themeColor).trim();
-      if (!/^#[0-9a-f]{3,8}$/i.test(c)) return;
+      if (!/^#[0-9a-f]{3,8}$/i.test(c) || c === _lastThemeHex) return;
+      _lastThemeHex = c;
       document.documentElement.style.setProperty('--dtk-hl', c);
       var g = hexToRgba(c, 0.35);
       if (g) document.documentElement.style.setProperty('--dtk-hl-glow', g);

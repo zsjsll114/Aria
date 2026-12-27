@@ -18,6 +18,8 @@
  *  10. createFloralManholeAsset()       — 东京高饱和六瓣彩绘花卉圆形井盖
  * ============================================================ */
 import { THREE } from '../threeRef.js';
+import { buildTaxiTrim } from '../props/miniatureDetails.js';
+import { buildCoachwork } from '../props/showaCoachwork.js';
 import {
     createVendingSideTexture,
     createCornerVendingHeaderTexture,
@@ -60,6 +62,37 @@ function createMiniBottleGeometry(radius = 0.030, height = 0.24) {
         new THREE.Vector2(0.001, height),
     ];
     return new THREE.LatheGeometry(pts, 12);
+}
+
+// In an opaque stacking crate only the neck rises above the closed floor.
+// End the lathe below the rim; the base and body never reach the camera.
+function cratedBottle(radius, height, rim) {
+    const points = [[1, (rim - 0.006) / height], [1, 0.56], [0.48, 0.76], [0.42, 0.96], [0.48, 1], [0.01, 1]]
+        .map(([r, h]) => new THREE.Vector2(radius * r, height * h));
+    return new THREE.LatheGeometry(points, 8);
+}
+
+// Reuse the existing Japanese title, mascot and price art. A shallow, wide
+// frame behind the front glass keeps the illustration above the pile of
+// capsules in a 3/4 view. Three UV islands, one material, no new textures.
+function displayInsert() {
+    const points = [], uv = [], indices = [];
+    const piece = (x0, y0, x1, y1, u0, v0, u1, v1) => {
+        const base = points.length / 3;
+        points.push(x0, y0, 0, x1, y0, 0, x1, y1, 0, x0, y1, 0);
+        uv.push(u0 / 128, 1 - v1 / 128, u1 / 128, 1 - v1 / 128,
+            u1 / 128, 1 - v0 / 128, u0 / 128, 1 - v0 / 128);
+        indices.push(base, base + 1, base + 3, base + 1, base + 2, base + 3);
+    };
+    piece(-0.188, -0.073, -0.037, 0.073, 31, 34, 98, 96);
+    piece(-0.037, 0.013, 0.188, 0.073, 3, 3, 125, 29);
+    piece(-0.037, -0.073, 0.188, 0.013, 54, 94, 125, 124);
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
+    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geometry.setIndex(indices);
+    geometry.computeVertexNormals();
+    return geometry;
 }
 
 /** 0. 街角像素专属精密空调室外机（同心铁丝风网+扇叶+品牌蓝标贴图 + 钢托架/水泥垫块 + 侧面阀门盒，彻底告别纯黑圆窟窿！） */
@@ -106,12 +139,12 @@ export function createPixelACUnitAsset(opts = {}) {
 }
 
 /** 1. 昭和方盒芥末金黄出租车（ことり）：沉稳复古黄漆 + 梯形 TAXI 顶灯 + 像素钢圈轮毂 + 红字「空車」+ 翼子板复古后视镜 */
-export function createShowaTaxiAsset() {
+export function createShowaTaxiAsset(isUltra = false) {
     const g = new THREE.Group();
     g.name = 'asset_showa_taxi';
 
     // 复刻 frame_001/004 沉稳温暖的昭和复古芥末金黄（告别刺眼嫩柠檬黄！）
-    const yellowMat = new THREE.MeshStandardMaterial({ color: 0xd2a02c, roughness: 0.44, metalness: 0.10 });
+    const yellowMat = new THREE.MeshStandardMaterial({ color: 0xd4a42d, roughness: 0.35, metalness: 0.16 });
     const doorTex = createTaxiDoorTexture();
     const doorMat = new THREE.MeshStandardMaterial({ map: doorTex, roughness: 0.46, metalness: 0.08 });
     const trimMat = new THREE.MeshStandardMaterial({ color: 0x2c2836, roughness: 0.72, metalness: 0.24 });
@@ -121,90 +154,10 @@ export function createShowaTaxiAsset() {
     const tireMat = new THREE.MeshStandardMaterial({ color: 0x24222c, roughness: 0.90 });
     const wheelFaceMat = new THREE.MeshStandardMaterial({ map: createTaxiWheelTexture(), roughness: 0.56, metalness: 0.22 });
 
-    // 下车身（左右车门带ことり徽章、门缝与防擦条）
-    const lower = new THREE.Mesh(
-        new THREE.BoxGeometry(1.68, 0.58, 3.64),
-        [doorMat, doorMat, yellowMat, trimMat, yellowMat, yellowMat]
-    );
-    lower.position.y = 0.57;
-    lower.castShadow = true;
-    lower.receiveShadow = true;
-    g.add(lower, buildContactShadow(2.08, 4.18, 0.58));
-
-    // 轮拱黑色包边眉饰 + 深凹黑色轮窝暗腔 + 车轮后橡胶挡泥板（彻底告别车轮直贴平面盒子的积木感！）
-    const wellMat = new THREE.MeshStandardMaterial({ color: 0x16141e, roughness: 0.96 });
-    for (const sx of [-0.845, 0.845]) {
-        for (const sz of [-1.14, 1.14]) {
-            const arch = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.14, 0.78), trimMat);
-            arch.position.set(sx, 0.56, sz);
-            const well = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.38, 0.72), wellMat);
-            well.position.set(sx * 0.985, 0.36, sz);
-            well.userData.noOutline = true;
-            const mudflap = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.16, 0.03), trimMat);
-            mudflap.position.set(sx * 0.90, 0.19, sz - 0.38);
-            g.add(arch, well, mudflap);
-        }
-        // 车侧琥珀色转向示宽小灯
-        const sideMarker = new THREE.Mesh(
-            new THREE.BoxGeometry(0.03, 0.05, 0.11),
-            new THREE.MeshStandardMaterial({ color: 0xec8e1c, emissive: 0xb85e08, emissiveIntensity: 0.22 })
-        );
-        sideMarker.position.set(sx, 0.62, 1.48);
-        g.add(sideMarker);
-    }
-    const cowlVent = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.02, 0.14), trimMat);
-    cowlVent.position.set(0, 0.865, 0.94);
-    const hoodCrest = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.05, 0.10), chromeMat);
-    hoodCrest.position.set(0, 0.88, 1.72);
-    g.add(cowlVent, hoodCrest);
-
-    // 复刻 frame_001/004 经典方盒昭和出租车比例：略高挺的乘员舱 + 稍直立风挡 + 饱满车轮！
-    const cabShape = new THREE.Shape();
-    cabShape.moveTo(-1.14, 0.85);
-    cabShape.lineTo(0.88, 0.85);
-    cabShape.lineTo(0.62, 1.58);
-    cabShape.lineTo(-0.96, 1.58);
-    cabShape.closePath();
-    const cabGeo = new THREE.ExtrudeGeometry(cabShape, { depth: 1.52, bevelEnabled: false });
-    cabGeo.translate(0, 0, -0.76);
-    cabGeo.rotateY(-Math.PI / 2);
-    const cabin = new THREE.Mesh(cabGeo, yellowMat);
-    cabin.castShadow = true;
-    cabin.receiveShadow = true;
-    const hoodRidge = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.035, 0.78), yellowMat);
-    hoodRidge.position.set(0, 0.87, 1.38);
-    g.add(cabin, hoodRidge);
-
-    // 紫蓝反光风挡（内含隐约白色蕾丝头枕与方向盘剪影，绝不透黄车身！）+ 后窗、侧窗与黄色 B 柱
-    const fWin = new THREE.Mesh(new THREE.PlaneGeometry(1.38, 0.66), glassMat);
-    fWin.position.set(0, 1.22, 0.76);
-    fWin.rotation.x = -0.345;
-    fWin.userData.noOutline = true;
-    const rWin = new THREE.Mesh(new THREE.PlaneGeometry(1.36, 0.60), glassMat);
-    rWin.position.set(0, 1.21, -1.07);
-    rWin.rotation.y = Math.PI;
-    rWin.rotation.x = -0.245;
-    rWin.userData.noOutline = true;
-    const sWin = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.52, 1.52), glassMat);
-    sWin.position.set(0, 1.23, -0.17);
-    const bPillar = new THREE.Mesh(new THREE.BoxGeometry(1.57, 0.56, 0.095), yellowMat);
-    bPillar.position.set(0, 1.23, -0.14);
-    g.add(fWin, rWin, sWin, bPillar);
-
-    // 双雨刷 + 经典昭和前翼子板复古后视镜（フェンダーミラー）
-    for (const sx of [-0.30, 0.24]) {
-        const wiper = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.024, 0.024), trimMat);
-        wiper.position.set(sx, 0.93, 0.86);
-        wiper.rotation.z = 0.14;
-        g.add(wiper);
-    }
-    for (const sx of [-0.74, 0.74]) {
-        const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.018, 0.14, 10), trimMat);
-        stalk.position.set(sx, 0.92, 1.30);
-        const head = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.09, 0.06), trimMat);
-        head.position.set(sx, 1.00, 1.30);
-        g.add(stalk, head);
-    }
+    // Continuous stamped fenders, glazed tapered cabin and profiled wheels.
+    buildCoachwork(g, { yellowMat, doorMat, glassMat, tireMat, wheelFaceMat }, isUltra);
+    g.add(buildContactShadow(2.08, 4.18, 0.58));
+    if (isUltra) g.add(buildTaxiTrim());
 
     // 挡风玻璃内侧发光像素红字牌「空車」+ 梯形斜角「TAXI」顶灯（复刻 frame_001 经典斜棱顶灯！）+ 鞭状天线
     const vacantMat = new THREE.MeshBasicMaterial({ map: createTaxiVacantTexture() });
@@ -212,7 +165,9 @@ export function createShowaTaxiAsset() {
         new THREE.BoxGeometry(0.30, 0.11, 0.03),
         [trimMat, trimMat, trimMat, trimMat, vacantMat, trimMat]
     );
-    vacant.position.set(-0.38, 1.01, 0.80);
+    // 前挡为不透明反射贴面；让空车牌与玻璃同倾角，前缘略微露出表面。
+    vacant.position.set(-0.435, 1.086, 0.815);
+    vacant.rotation.x = -0.345;
     vacant.userData.noOutline = true;
 
     const lanternTex = createTaxiLanternTexture();
@@ -231,16 +186,18 @@ export function createShowaTaxiAsset() {
     lanternShape.lineTo(0.22, 0.19);
     lanternShape.lineTo(-0.22, 0.19);
     lanternShape.closePath();
-    const lanternBodyGeo = new THREE.ExtrudeGeometry(lanternShape, { depth: 0.22, bevelEnabled: false });
+    const lanternBodyGeo = new THREE.ExtrudeGeometry(lanternShape, {
+        depth: 0.22, bevelEnabled: true, bevelThickness: 0.008, bevelSize: 0.011, bevelSegments: 2,
+    });
     lanternBodyGeo.translate(0, 0, -0.11);
     const lanternBody = new THREE.Mesh(lanternBodyGeo, lanternPlain);
     lanternBody.position.set(0, 1.59, 0.04);
     const lanternFront = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 0.15), lanternFace);
-    lanternFront.position.set(0, 1.685, 0.154);
+    lanternFront.position.set(0, 1.685, 0.16);
     lanternFront.userData.noOutline = true;
     const lanternBack = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 0.15), lanternFace);
     lanternBack.rotation.y = Math.PI;
-    lanternBack.position.set(0, 1.685, -0.074);
+    lanternBack.position.set(0, 1.685, -0.08);
     lanternBack.userData.noOutline = true;
     const lanternBase = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.036, 0.26), trimMat);
     lanternBase.position.set(0, 1.585, 0.04);
@@ -253,15 +210,6 @@ export function createShowaTaxiAsset() {
     fBumper.position.set(0, 0.34, 1.84);
     const rBumper = new THREE.Mesh(new THREE.BoxGeometry(1.76, 0.20, 0.22), trimMat);
     rBumper.position.set(0, 0.34, -1.84);
-    const grilleBg = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.24, 0.05), trimMat);
-    grilleBg.position.set(0, 0.59, 1.825);
-    for (let i = -2; i <= 2; i++) {
-        const slat = new THREE.Mesh(new THREE.BoxGeometry(0.80, 0.018, 0.065), chromeMat);
-        slat.position.set(0, 0.59 + i * 0.042, 1.835);
-        g.add(slat);
-    }
-    const grilleBadge = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.11, 0.075), yellowMat);
-    grilleBadge.position.set(0, 0.59, 1.84);
 
     const plateMat = new THREE.MeshStandardMaterial({ map: createTaxiPlateTexture(), roughness: 0.44 });
     const plate = new THREE.Mesh(
@@ -285,36 +233,20 @@ export function createShowaTaxiAsset() {
         capR.position.set(sx, 0.34, -1.84);
         g.add(capF, capR);
     }
-    g.add(fBumper, rBumper, grilleBg, grilleBadge, plate, rearPlate, exhaust);
+    g.add(fBumper, rBumper, plate, rearPlate, exhaust);
 
-    const hlMat = new THREE.MeshStandardMaterial({ color: 0xfef8e4, emissive: 0xffe4a0, emissiveIntensity: 0.34, roughness: 0.22 });
     const blinkMat = new THREE.MeshStandardMaterial({ color: 0xe6881a, emissive: 0xc2640c, emissiveIntensity: 0.24 });
     const tlMat = new THREE.MeshStandardMaterial({ color: 0xc42824, emissive: 0x981816, emissiveIntensity: 0.28 });
     for (const sx of [-0.60, 0.60]) {
-        const hlBezel = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.22, 0.04), chromeMat);
-        hlBezel.position.set(sx, 0.59, 1.82);
-        const hl = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.16, 0.06), hlMat);
-        hl.position.set(sx, 0.59, 1.83);
         const turn = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.08, 0.06), blinkMat);
         turn.position.set(sx * 1.16, 0.36, 1.95);
         const tl = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.17, 0.06), tlMat);
         tl.position.set(sx, 0.58, -1.83);
-        g.add(hlBezel, hl, turn, tl);
+        g.add(turn, tl);
     }
 
-    // 四只厚胎 + 像素立体同心钢圈轮毂贴图（告别纯白大圆片！）
-    const wheelGeo = new THREE.CylinderGeometry(0.35, 0.35, 0.24, 16);
-    for (const sx of [-0.82, 0.82]) {
-        for (const sz of [-1.14, 1.14]) {
-            const tire = new THREE.Mesh(wheelGeo, [tireMat, wheelFaceMat, wheelFaceMat]);
-            tire.rotation.z = Math.PI / 2;
-            tire.position.set(sx, 0.35, sz);
-            tire.castShadow = true;
-            g.add(tire);
-        }
-    }
 
-    g.userData.assetMeta = { id: 'showa_taxi', category: 'vehicle', size: [1.76, 1.85, 3.9] };
+    g.userData.assetMeta = { id: 'showa_taxi', category: 'vehicle', size: [1.86, 2.1, 4.02] };
     return g;
 }
 
@@ -342,10 +274,12 @@ export function createGachaponBankAsset() {
     const capsuleGeo = new THREE.SphereGeometry(0.040, 8, 6);
     const capsuleMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.30, metalness: 0.05 });
     const capsules = new THREE.InstancedMesh(capsuleGeo, capsuleMat, 48);
+    capsules.name = 'capsule_stack';
     const dummy = new THREE.Object3D();
     const capCols = [0xe25054, 0xebc036, 0x4a9ee0, 0x56b66c, 0xc872d0, 0xe88038];
     let ci = 0;
 
+    const insert = displayInsert();
     for (const s of specs) {
         const bodyMat = new THREE.MeshStandardMaterial({ color: s.col, roughness: 0.50 });
         const lidMat = new THREE.MeshStandardMaterial({ color: s.lid, roughness: 0.46 });
@@ -370,11 +304,11 @@ export function createGachaponBankAsset() {
 
         const cardTex = createGachaponDisplayCardTexture(s.card, s.price);
         const cardPlane = new THREE.Mesh(
-            new THREE.PlaneGeometry(0.38, 0.38),
+            insert,
             new THREE.MeshStandardMaterial({ map: cardTex, roughness: 0.48 })
         );
         cardPlane.rotation.y = Math.PI / 2;
-        cardPlane.position.set(0.036, s.y + 0.55, s.z);
+        cardPlane.position.set(0.238, s.y + 0.65, s.z);
         cardPlane.userData.noOutline = true;
 
         const frontGlass = new THREE.Mesh(new THREE.PlaneGeometry(0.40, 0.38), clearPaneMat);
@@ -401,16 +335,17 @@ export function createGachaponBankAsset() {
 
         // 12 颗紧密堆叠在展示仓下半部的 3D 彩色扭蛋球（不遮住上方卡通角色头像！）
         for (let k = 0; k < 12; k++) {
-            const col = k % 4;
-            const layer = Math.floor(k / 4);
+            // Lay real resting courses (5 + 4 + 3) against the front of each bin.
+            const layer = k < 5 ? 0 : k < 9 ? 1 : 2;
+            const col = k - [0, 5, 9][layer];
             dummy.position.set(
-                0.10 + ((k + layer) % 2) * 0.072,
-                s.y + 0.38 + layer * 0.060 + ((k % 3) * 0.008),
-                s.z - 0.135 + col * 0.090 + (layer % 2) * 0.015
+                0.178 + ((k + s.card) % 2) * 0.014,
+                s.y + 0.38 + layer * 0.069,
+                s.z + (col - 2 + layer / 2) * 0.079
             );
             dummy.updateMatrix();
             capsules.setMatrixAt(ci, dummy.matrix);
-            capsules.setColorAt(ci, new THREE.Color(capCols[(ci + k) % capCols.length]));
+            capsules.setColorAt(ci, new THREE.Color(capCols[(k + s.card * 2 + layer) % capCols.length]));
             ci++;
         }
     }
@@ -458,8 +393,11 @@ export function createGachaponBankAsset() {
         cat.add(ear, innerEar);
     }
     for (const ez of [-0.038, 0.038]) {
-        const eye = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.014, 0.030), eyeLineMat);
-        eye.position.set(0.195, 0.148, 0.11 + ez);
+        const points = [-1, 0, 1].map(t => {
+            const dz = ez + t * 0.017;
+            return new THREE.Vector3(0.09 + 0.109 * Math.sqrt(1 - (dz / 0.11) ** 2), 0.146 + t * t * 0.006, 0.11 + dz);
+        });
+        const eye = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), 5, 0.0047, 4), eyeLineMat);
         eye.userData.noOutline = true;
         cat.add(eye);
     }
@@ -511,6 +449,7 @@ export function createGachaponBankAsset() {
 
     // 前排机器顶部可爱的粉耳白兔 POP 玩偶（加粉红小腮红与迷你红蝴蝶结！）+ 紫色软布包
     const bunny = new THREE.Group();
+    bunny.name = 'shop_bunny';
     bunny.position.set(0.10, 1.60, 0.24);
     const whitePlush = new THREE.MeshStandardMaterial({ color: 0xf6f0f4, roughness: 0.78 });
     const bBody = new THREE.Mesh(new THREE.SphereGeometry(0.096, 12, 8), whitePlush);
@@ -520,15 +459,18 @@ export function createGachaponBankAsset() {
     for (const ez of [-0.042, 0.042]) {
         const bEar = new THREE.Mesh(new THREE.CapsuleGeometry(0.024, 0.11, 4, 8), whitePlush);
         bEar.position.set(0, 0.22, ez);
-        const bEarPink = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.08, 0.018), pinkInnerMat);
-        bEarPink.position.set(0.02, 0.22, ez);
+        const bEarPink = new THREE.Mesh(new THREE.CapsuleGeometry(0.0105, 0.076, 2, 6), pinkInnerMat);
+        bEarPink.position.set(0.018, 0.22, ez);
+        bEar.rotation.x = bEarPink.rotation.x = Math.sign(ez) * 0.18;
         bunny.add(bEar, bEarPink);
     }
     for (const ez of [-0.032, 0.032]) {
-        const bEye = new THREE.Mesh(new THREE.BoxGeometry(0.015, 0.022, 0.022), furDarkMat);
+        const bEye = new THREE.Mesh(new THREE.SphereGeometry(0.011, 7, 5), furDarkMat);
+        bEye.scale.set(0.7, 1.12, 0.9);
         bEye.position.set(0.092, 0.115, ez);
-        const bCheek = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.016, 0.024), pinkInnerMat);
-        bCheek.position.set(0.090, 0.094, ez * 1.45);
+        const bCheek = new THREE.Mesh(new THREE.SphereGeometry(0.011, 7, 4), pinkInnerMat);
+        bCheek.scale.set(0.65, 0.74, 1.24);
+        bCheek.position.set(0.082, 0.094, ez * 1.45);
         bCheek.userData.noOutline = true;
         bunny.add(bEye, bCheek);
     }
@@ -537,7 +479,7 @@ export function createGachaponBankAsset() {
     bunny.add(bBody, bBow);
 
     const pillow = new THREE.Mesh(
-        new THREE.BoxGeometry(0.24, 0.14, 0.28),
+        new THREE.SphereGeometry(1, 12, 8).scale(0.134, 0.084, 0.162),
         new THREE.MeshStandardMaterial({ color: 0x8466b4, roughness: 0.86 })
     );
     pillow.position.set(-0.08, 1.67, 0.30);
@@ -747,7 +689,7 @@ export function createCornerVendingAsset() {
     const yelCrate = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.22, 0.34), yelCrateMat);
     yelCrate.position.set(0.25, h + 0.11, -0.02);
     yelCrate.castShadow = true;
-    const botGeo = createMiniBottleGeometry(0.026, 0.24);
+    const botGeo = cratedBottle(0.026, 0.24, 0.22 - 0.12);
     const botMat = new THREE.MeshStandardMaterial({ color: 0x5c3614, roughness: 0.24, metalness: 0.08 });
     const bots = new THREE.InstancedMesh(botGeo, botMat, 9);
     const botCaps = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.014, 0.014, 0.016, 8), aluMat, 9);
@@ -837,7 +779,7 @@ export function createSakeCratesAndClutterAsset() {
     const g = new THREE.Group();
     g.name = 'asset_shopfront_clutter';
 
-    const botGeo = createMiniBottleGeometry(0.028, 0.28);
+    const botGeo = cratedBottle(0.028, 0.28, 0.30 - 0.14);
     const amberBotMat = new THREE.MeshStandardMaterial({ color: 0x5c3614, roughness: 0.22, metalness: 0.08 });
     const greenBotMat = new THREE.MeshStandardMaterial({ color: 0x32682e, roughness: 0.22, metalness: 0.08 });
 
@@ -854,6 +796,8 @@ export function createSakeCratesAndClutterAsset() {
         box.castShadow = true;
         box.receiveShadow = true;
         c.add(box);
+        g.add(c);
+        if (!botCount) return;
         const inst = new THREE.InstancedMesh(botGeo, useGreen ? greenBotMat : amberBotMat, botCount);
         const dummy = new THREE.Object3D();
         let i = 0;
@@ -868,7 +812,6 @@ export function createSakeCratesAndClutterAsset() {
         }
         inst.instanceMatrix.needsUpdate = true;
         c.add(inst);
-        g.add(c);
     };
 
     // 啤酒箱下方垫放日式防潮原木条地台（すのこ）+ 迷你木制「特売 / 地酒 ¥380」A 字立牌 + 倚墙竹扫帚！
@@ -885,7 +828,8 @@ export function createSakeCratesAndClutterAsset() {
         g.add(bearer);
     }
 
-    makeCrate('#d6aa2a', '', -0.82, 0.038, 0.05, 8, false);
+    // No bottle necks extending through the base of the red crate above.
+    makeCrate('#d6aa2a', '', -0.82, 0.038, 0.05, 0, false);
     makeCrate('#bc262a', 'SAKURA', -0.84, 0.338, 0.04, 12, false);
     makeCrate('#3664b8', '', -0.26, 0.038, 0.10, 8, true);
 
@@ -954,7 +898,7 @@ export function createSakeCratesAndClutterAsset() {
     const potRim = new THREE.Mesh(new THREE.CylinderGeometry(0.172, 0.165, 0.044, 14), potBlue);
     potRim.position.y = 0.265;
     const soil = new THREE.Mesh(new THREE.CylinderGeometry(0.146, 0.146, 0.02, 12), soilMat);
-    soil.position.y = 0.275;
+    soil.position.y = 0.281;
     plant.add(pot, potRim, soil);
 
     for (const [sx, sz, sh, rx, rz] of [[0, 0, 0.48, 0.05, -0.04], [0.03, 0.03, 0.36, 0.24, -0.18], [-0.03, -0.02, 0.34, -0.18, 0.24]]) {
@@ -969,8 +913,15 @@ export function createSakeCratesAndClutterAsset() {
     leafShape.moveTo(0, 0);
     leafShape.bezierCurveTo(0.074, 0.048, 0.078, 0.155, 0, 0.225);
     leafShape.bezierCurveTo(-0.078, 0.155, -0.074, 0.048, 0, 0);
-    const leafGeo = new THREE.ShapeGeometry(leafShape, 6);
-    leafGeo.rotateX(Math.PI * 0.36);
+    // Fold the leaf along a raised midrib instead of a flat cutout.
+    const leafGeo = new THREE.ShapeGeometry(leafShape, 9);
+    const blade = leafGeo.attributes.position;
+    for (let i = 0; i < blade.count; i++) {
+        const t = blade.getY(i) / 0.225;
+        blade.setZ(i, 0.059 * t * t - 0.37 * Math.abs(blade.getX(i)));
+    }
+    leafGeo.computeVertexNormals();
+    leafGeo.rotateX(Math.PI * 0.33);
 
     const leafSpecs = [
         [0.01, 0.35, 0.02, 0.2, 0.34, 1.12], [-0.02, 0.36, 0.03, 1.3, 0.32, 1.06],
@@ -1003,10 +954,10 @@ export function createSakeCratesAndClutterAsset() {
     for (let k = 0; k < 7; k++) {
         const a = (k / 7) * Math.PI * 2;
         const slf = new THREE.Mesh(leafGeo, leafMats[(k + 1) % 3]);
-        slf.position.set(0.24, 0.17 + (k % 2) * 0.04, 0.18);
+        slf.position.set(0.24, 0.153, 0.18);
         slf.rotation.order = 'YXZ';
         slf.rotation.y = a;
-        slf.rotation.x = k < 4 ? 0.22 : -0.16;
+        slf.rotation.x = k < 4 ? 0.14 : -0.22;
         slf.scale.setScalar(0.54);
         slf.userData.noOutline = true;
         plant.add(slf);
@@ -1185,10 +1136,10 @@ export function createRooftopEquipmentAsset() {
         brace.position.set(0, 0.24, sz);
         tank.add(brace);
     }
-    const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.47, 0.47, 0.68, 16), tankMat);
+    const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.47, 0.47, 0.68, 32), tankMat);
     drum.position.y = 0.77;
     drum.castShadow = true;
-    const dome = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.47, 0.14, 16), tankMat);
+    const dome = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.47, 0.14, 32), tankMat);
     dome.position.y = 1.18;
     const hatch = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.06, 14), steelMat);
     hatch.position.set(0, 1.27, 0);
@@ -1255,11 +1206,13 @@ export function createRooftopEquipmentAsset() {
     // 2 台像素精密同心风网空调主机 + 屋面横向管路 + 配管穿墙防雨罩
     const ac1 = createPixelACUnitAsset({ wallMount: false });
     ac1.scale.setScalar(1.10);
-    ac1.position.set(0.78, 0.34, -0.74);
+    ac1.name = 'asset_rooftop_ac';
+    ac1.position.set(0.78, 0.381, -0.74);
     ac1.rotation.y = Math.PI * 0.5;
     const ac2 = createPixelACUnitAsset({ wallMount: false });
     ac2.scale.setScalar(1.06);
-    ac2.position.set(0.78, 0.33, 0.20);
+    ac2.name = 'asset_rooftop_ac';
+    ac2.position.set(0.78, 0.369, 0.20);
     ac2.rotation.y = Math.PI * 0.5;
     const roofConduit = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 1.80, 12), pipeMat);
     roofConduit.rotation.x = Math.PI / 2;
@@ -1532,7 +1485,7 @@ export function createTrafficConeBarAsset(span = 1.66) {
         const base = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.048, 0.34), baseMat);
         base.position.set(sx, 0.024, 0);
         base.castShadow = true;
-        const cone = new THREE.Mesh(new THREE.ConeGeometry(0.135, 0.62, 14), redMat);
+        const cone = new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.135, 0.605, 16), redMat);
         cone.position.set(sx, 0.35, 0);
         cone.castShadow = true;
         // 双道雪白反光套环

@@ -17,6 +17,7 @@ import {
     findActivePrismShot,
 } from './prism/prismProgram.js';
 import { hashPrismSeed, prismHash01 } from './prism/prismRandom.js';
+import { slabDisplacement, createDiffractionSprite, pickDiffractionEdge } from './prism/prismOptics.js';
 import {
     shouldPrewarmNextShot,
     shouldFreezeOutgoingPlate,
@@ -207,6 +208,7 @@ export class PrismVisualizer extends VisualizerBase {
         this._raf = 0;
         this._destroyed = false;
         this._dirty = true;
+        this._hasRenderedOnce = false;
         this._lastSyncTimeMs = 0;
         this._lastSyncPerf = 0;
         this._lastFramePerf = 0;
@@ -295,10 +297,17 @@ export class PrismVisualizer extends VisualizerBase {
             || (typeof document !== 'undefined' && document.documentElement && document.documentElement.classList.contains('is-software-renderer'))
         );
         const rawDpr = typeof window !== 'undefined' ? (window.devicePixelRatio || 1) : 1;
-        const capDpr = isSw ? 0.62 : (lowPerf ? 1 : Math.min(1.25, rawDpr));
-        this._dpr = isSw ? 0.62 : Math.max(0.75, +(capDpr * (lowPerf ? 1 : this._adaptiveScale)).toFixed(2));
-        const cw = Math.round(w * this._dpr);
-        const ch = Math.round(h * this._dpr);
+        /* 2K/4K 像素预算上限（2.1M px）：避免 5 张全屏离屏 2D 画布在 2K+ 超配显存并拖慢切入帧 */
+        const pixelCap = Math.sqrt(2100000 / Math.max(1, w * h));
+        const capDpr = isSw ? 0.62 : (lowPerf ? Math.min(1, pixelCap) : Math.min(1.25, rawDpr, pixelCap));
+        const nextDpr = isSw ? 0.62 : Math.max(0.68, +(capDpr * (lowPerf ? 1 : this._adaptiveScale)).toFixed(2));
+        const cw = Math.round(w * nextDpr);
+        const ch = Math.round(h * nextDpr);
+        /* 尺寸与 DPR 未变化时直接跳过（消除 init 后 ResizeObserver 二次触发重建 5 张画布与清空全部缓存） */
+        if (this._canvas.width === cw && this._canvas.height === ch && this._dpr === nextDpr) {
+            return;
+        }
+        this._dpr = nextDpr;
         this._canvas.width = cw;
         this._canvas.height = ch;
         if (this._plateLight) {
@@ -327,7 +336,9 @@ export class PrismVisualizer extends VisualizerBase {
         this._layoutCache.clear();
         this._backdropCache.clear();
         this._dirty = true;
-        this._renderFrame(this._extrapolatedTimeMs());
+        if (this._isPreviewStage() || (!this.isRunning && this._hasRenderedOnce)) {
+            this._renderFrame(this._extrapolatedTimeMs());
+        }
     }
 
     onLyricsLoaded() {
@@ -346,7 +357,9 @@ export class PrismVisualizer extends VisualizerBase {
         this._dirty = true;
         this._refreshCover(true);
         this._ensureProgram();
-        this._renderFrame(this._extrapolatedTimeMs());
+        if (this._isPreviewStage() || (!this.isRunning && this._hasRenderedOnce)) {
+            this._renderFrame(this._extrapolatedTimeMs());
+        }
     }
 
     /** @param {number} currentTimeSec */
@@ -363,9 +376,11 @@ export class PrismVisualizer extends VisualizerBase {
             this._lastRawPerf = now;
             this._lastFramePerf = now;
         }
-        if (!this.isRunning || this._isPreviewStage()) {
+        if (this._isPreviewStage() || (!this.isRunning && this._hasRenderedOnce)) {
             this._dirty = true;
             this._renderFrame(timeMs, now);
+        } else if (!this.isRunning) {
+            this._dirty = true;
         }
     }
 
@@ -563,6 +578,7 @@ export class PrismVisualizer extends VisualizerBase {
         this._layoutCache.clear();
         this._backdropCache.clear();
         this._glowSpriteCache.clear();
+        this._diffractionSprite = null;
         super.destroy();
     }
 
@@ -661,11 +677,17 @@ export class PrismVisualizer extends VisualizerBase {
             cutRate: /** @type {any} */ (this.opts.prismCutRate),
             title,
             artist,
+            direction: this.direction,
         });
         this._geoCache.clear();
         this._facetGradCache.clear();
         this._layoutCache.clear();
         this._backdropCache.clear();
+        this._dirty = true;
+    }
+
+    onMusicalDirectionUpdated() {
+        this._programKey = '';
         this._dirty = true;
     }
 
@@ -806,6 +828,7 @@ export class PrismVisualizer extends VisualizerBase {
         let geo = this._geoCache.get(key);
         if (!geo) {
             geo = buildPrismFacetGeometry(shot.kind, shot.seed, bucket);
+            geo.diffractionEdge = pickDiffractionEdge(geo.cutSegments, geo.aspect);
             this._geoCache.set(key, geo);
         }
         return geo;
@@ -820,7 +843,7 @@ export class PrismVisualizer extends VisualizerBase {
         const scaleOpt = this.opts.fontSize || 1.0;
         const gCount = shot.graphemes.length || 1;
         // 对齐 Tempera 视口等比例字号算法：随窗口宽度线性放大，同时允许自适应回缩至安全底限以防长句越界
-        const PRISM_LYRICS_FONT_SCALE = isPreview ? 1.0 : 1.72;
+        const PRISM_LYRICS_FONT_SCALE = isPreview ? 1.0 : 1.52;
         const effScale = PRISM_LYRICS_FONT_SCALE * scaleOpt;
         const maxViewportPx = isPreview ? 38 : Math.max(120, w * 0.088);
         let fontPx = Math.round(
@@ -872,7 +895,7 @@ export class PrismVisualizer extends VisualizerBase {
             ? heroCands[Math.floor(prismHash01(shot.seed, shot.index, 101) * heroCands.length) % heroCands.length]
             : 0;
         for (let uIdx = 0; uIdx < wordUnits.length; uIdx++) {
-            wordUnits[uIdx].scale = uIdx === heroIdx ? 1.32 : 1.0;
+            wordUnits[uIdx].scale = uIdx === heroIdx ? 1.18 : 1.0;
         }
 
         // 3. 视口安全框与主动多行换行拼贴（允许长句拆至 3~4 行，且超过行宽上限时强制折行）
@@ -884,9 +907,12 @@ export class PrismVisualizer extends VisualizerBase {
         const safeW = safeMaxX - safeMinX;
         const safeH = safeMaxY - safeMinY;
 
+        const compactCjk = !wordUnits.some(u => u.spaced) &&
+            shot.graphemes.some(g => /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(g.char));
         const targetRows = (shot.layout === 'vertical-triptych' && gCount <= 7)
             ? 1
-            : (gCount >= 18 || wordUnits.length >= 6 ? 4 : (wordUnits.length >= 4 || gCount >= 10 ? 3 : (wordUnits.length >= 2 || gCount >= 5 ? 2 : 1)));
+            : compactCjk ? Math.min(4, Math.max(2, Math.ceil(gCount / 6)))
+                : (gCount >= 18 || wordUnits.length >= 6 ? 4 : (wordUnits.length >= 4 || gCount >= 10 ? 3 : (wordUnits.length >= 2 || gCount >= 5 ? 2 : 1)));
 
         const maxBoxW = safeW * 0.88;
         const maxBoxH = safeH * 0.86;
@@ -919,7 +945,12 @@ export class PrismVisualizer extends VisualizerBase {
                 const remainRows = targetRows - packedRows.length - 1;
                 const forceBreak = curRow.length > 0 && remainRows > 0 && remainWords <= remainRows;
                 const overMax = curRow.length > 0 && (curW + gap + u.width > maxBoxW);
-                const overTarget = curRow.length > 0 && (curW + gap + u.width > rowLimit) && packedRows.length < targetRows - 1;
+                // CJK units contain at most two glyphs. Distribute them across the
+                // remaining rows instead of leaving a long tail on the final row.
+                const rowFull = compactCjk
+                    ? curRow.length * remainRows >= remainWords
+                    : curW + gap + u.width > rowLimit;
+                const overTarget = curRow.length > 0 && remainRows > 0 && rowFull;
                 if (forceBreak || overMax || overTarget) {
                     packedRows.push({ words: curRow, width: curW, height: 0 });
                     curRow = [];
@@ -1154,6 +1185,7 @@ export class PrismVisualizer extends VisualizerBase {
         if (w <= 4 || h <= 4) return;
 
         this._dirty = false;
+        this._hasRenderedOnce = true;
         const amb = typeof ambientMs === 'number' && ambientMs > 0 ? ambientMs : timeMs;
 
         const ctx = this._ctx;
@@ -1167,10 +1199,11 @@ export class PrismVisualizer extends VisualizerBase {
         // 共享舞台深色底幕（只画 1 次，上下游分镜在其上无碰撞顺滑交棒）；渐变对象按 色板+尺寸 缓存，不再每帧分配
         const bgSig = `${palette.bg}|${palette.accent}|${Math.round(w)}x${Math.round(h)}`;
         if (this._bgGradSig !== bgSig) {
-            const g = ctx.createLinearGradient(0, 0, w, h);
-            g.addColorStop(0, mixHex(palette.bg, palette.accent, 0.05));
-            g.addColorStop(0.52, palette.bg);
-            g.addColorStop(1, mixHex(palette.bg, '#020408', 0.45));
+            const g = ctx.createRadialGradient(w * 0.18, h * 0.08, 0, w * 0.18, h * 0.08, Math.hypot(w, h) * 0.78);
+            g.addColorStop(0, mixHex(palette.bg, palette.accent, 0.21));
+            g.addColorStop(0.39, mixHex(palette.bg, palette.dispersion[1], 0.085));
+            g.addColorStop(0.82, palette.bg);
+            g.addColorStop(1, mixHex(palette.bg, '#020408', 0.52));
             this._bgGrad = g;
             this._bgGradSig = bgSig;
         }
@@ -1241,6 +1274,7 @@ export class PrismVisualizer extends VisualizerBase {
     }
 
     _strokePrismSeam(ctx, x1, y1, x2, y2, palette, intensity = 1) {
+        intensity *= ctx.globalAlpha;
         if (intensity <= 0.02) return;
         const dx = x2 - x1;
         const dy = y2 - y1;
@@ -1481,21 +1515,26 @@ export class PrismVisualizer extends VisualizerBase {
         const geo = this._getGeometry(shot, aspect);
         const layout = this._getShotLayout(shot, geo, w, h, ctx);
 
-        // Tempera 同款连续运镜（允许越过 1.0 顺势滑行 overshoot，杜绝切镜瞬间急停）
-        const camInt = this.opts.prismCamera * (shot.isChorus ? 1.12 : 1.0);
+        // Tempera 同款连续运镜 + 实时自适应重拍光学脉冲/拖腔折射/空拍静谧阻尼
+        const mf = this.musicalFrame;
+        const beatKick = mf ? clamp01(mf.beatKick || 0) : 0;
+        const vocalSustain = mf ? clamp01(mf.vocalSustain || 0) : 0;
+        const restDamp = mf ? (1 - clamp01(mf.restDepth || 0) * 0.65) : 1;
+        const camInt = this.opts.prismCamera * (shot.isChorus ? 1.18 : 0.96) * restDamp;
         const pClamped = clamp01(shotProgress);
         const overshoot = Math.max(0, shotProgress - 1) * 0.35;
         const ep = pClamped * 0.72 + (0.5 - 0.5 * Math.cos(pClamped * Math.PI)) * 0.28 + overshoot;
-        const floatX = Math.sin(amb * 0.00055 + shot.index * 1.3) * 0.0045;
-        const floatY = Math.cos(amb * 0.00048 + shot.index * 0.9) * 0.0045;
+        const floatX = Math.sin(amb * 0.00055 + shot.index * 1.3) * 0.0045 * restDamp;
+        const floatY = Math.cos(amb * 0.00048 + shot.index * 0.9) * 0.0045 * restDamp;
         const baseZoom = shot.cameraZoomStart + (shot.cameraZoomEnd - shot.cameraZoomStart) * ep;
-        const zoom = (1 + (baseZoom - 1) * camInt) * (1 + relayOffset * 0.045 * camInt);
+        const beatZoom = (beatKick * 0.032 + vocalSustain * 0.024) * camInt;
+        const zoom = (1 + (baseZoom - 1) * camInt + beatZoom) * (1 + relayOffset * 0.045 * camInt);
         const dx = (shot.cameraDriftX * (ep - 0.5 + relayOffset * 0.35) + floatX) * w * camInt;
         const dy = (shot.cameraDriftY * (ep - 0.5 + relayOffset * 0.35) + floatY) * h * camInt;
         const rollRad = ((shot.cameraRollStartDeg + (shot.cameraRollEndDeg - shot.cameraRollStartDeg) * ep + relayOffset * 0.8) * Math.PI / 180) * camInt;
 
-        const refractAmp = this.opts.prismRefraction * Math.min(w, h) * 0.011;
-        const disp = lowPerf ? 0 : this.opts.prismDispersion;
+        const thickness = this.opts.prismRefraction * Math.min(w, h) * 0.028 * (1 + beatKick * 0.22 + vocalSustain * 0.12);
+        const disp = lowPerf ? 0 : this.opts.prismDispersion * (1 + beatKick * 0.65 + vocalSustain * 0.25);
         // 轴对齐光栅化单镜文字底板。live=新镜每帧渲染；frozen-render=旧镜转场首帧渲染到冻结画布；
         // frozen-reuse=旧镜后续帧直接复用冻结纹理，跳过重栅格化（切镜卡顿主因的对策）
         const renderPlate = this._usePlateBuffer(plateMode);
@@ -1531,10 +1570,16 @@ export class PrismVisualizer extends VisualizerBase {
 
         /** @type {Array<{x:number,y:number}>} */
         const facetOffsets = new Array(geo.facets.length);
+        const viewAngle = rollRad + dx / w - dy / h;
 
         for (let fIdx = 0; fIdx < geo.facets.length; fIdx++) {
             const facet = geo.facets[fIdx];
             const delayF = facet.delayFraction || 0;
+            // Estimate the face tilt from the geometry's projected normal. Both
+            // the cached type plate and direct glyphs use the same displacement.
+            const tilt = Math.hypot(facet.shiftX, facet.shiftY);
+            const incidence = Math.atan(tilt) + viewAngle + 0.055 * Math.sin(amb * 0.0011 + facet.phase) * camInt;
+            const refractAmp = tilt > 0 ? slabDisplacement(incidence, thickness) / tilt : 0;
             const spanF = facet.spanFraction || 0.55;
             const localRaw = clamp01((rawShotEnter - delayF) / spanF);
             const facetEnter = 1 - Math.pow(1 - localRaw, 3.2);
@@ -1580,7 +1625,7 @@ export class PrismVisualizer extends VisualizerBase {
             const bcx = (bx0 + bx1) * 0.5;
             const bcy = (by0 + by1) * 0.5;
             const bSpan = Math.max(80, Math.hypot(bx1 - bx0, by1 - by0) * 0.55);
-            const sRad = ((facet.sheenAngle || 25) * Math.PI) / 180;
+            const sRad = ((facet.sheenAngle ?? 25) * Math.PI) / 180;
             const gx0 = bcx - Math.cos(sRad) * bSpan;
             const gy0 = bcy - Math.sin(sRad) * bSpan;
             const gx1 = bcx + Math.cos(sRad) * bSpan;
@@ -1589,39 +1634,60 @@ export class PrismVisualizer extends VisualizerBase {
             const baseColor = facet.invert
                 ? palette.lightFacet
                 : (palette.tones[facet.tone % palette.tones.length] || palette.bg);
-            // 切面渐变按 镜×切面×色板×尺寸 缓存：原先每切面每帧 1 次 createLinearGradient + 2 次 mixHex 字符串解析
-            const gKey = `${shot.index}:${fIdx}:${baseColor}:${palette.accent}:${Math.round(w)}x${Math.round(h)}`;
-            let grad = this._facetGradCache.get(gKey);
-            if (!grad) {
-                grad = ctx.createLinearGradient(gx0, gy0, gx1, gy1);
+            // 切面、倒角共用光源。把色带烘进填充，软件渲染也保留折射层次。
+            const spectral = this.opts.prismDispersion;
+            const gKey = `${shot.index}:${fIdx}:${baseColor}:${palette.accent}:${spectral}:${Math.round(w)}x${Math.round(h)}`;
+            let glass = this._facetGradCache.get(gKey);
+            if (!glass) {
+                const grad = ctx.createLinearGradient(gx0, gy0, gx1, gy1);
+                const [rose, violet, cyan] = palette.dispersion.map(c => mixHex(palette.accent, c, spectral));
+                const ridge = 0.32 + 0.32 * prismHash01(shot.seed, fIdx, 223);
                 if (facet.invert) {
-                    // 珍珠母贝式亮切面：两端各染一道色散色，替代原「纯白 → 亮面」的刺眼白板
-                    grad.addColorStop(0, mixHex(baseColor, palette.dispersion[0], 0.14));
-                    grad.addColorStop(0.5, baseColor);
-                    grad.addColorStop(1, mixHex(baseColor, palette.dispersion[2], 0.26));
+                    grad.addColorStop(0, mixHex(baseColor, violet, 0.65));
+                    grad.addColorStop(ridge - 0.18, mixHex(baseColor, rose, 0.42));
+                    grad.addColorStop(ridge - 0.012, baseColor);
+                    grad.addColorStop(ridge, '#ffffff');
+                    grad.addColorStop(ridge + 0.004, mixHex(baseColor, cyan, 0.54));
+                    grad.addColorStop(ridge + 0.22, mixHex(baseColor, cyan, 0.13));
+                    grad.addColorStop(1, mixHex(baseColor, violet, 0.54));
                 } else {
-                    // 玻璃体：迎光一侧窄带反光 → 迅速沉入与底幕同族的深色体积（旧版整块偏亮海军蓝，像塑料面板）
-                    grad.addColorStop(0, mixHex(baseColor, palette.accent, fIdx === 0 ? 0.06 : 0.20));
-                    grad.addColorStop(0.16, mixHex(baseColor, palette.accent, fIdx === 0 ? 0.02 : 0.07));
-                    grad.addColorStop(0.55, baseColor);
-                    grad.addColorStop(1, mixHex(baseColor, '#010205', 0.55));
+                    const dark = mixHex(baseColor, palette.bg, 0.36);
+                    const strength = fIdx === 0 ? 0.45 : 1;
+                    grad.addColorStop(0, mixHex(dark, cyan, 0.32 * strength));
+                    grad.addColorStop(ridge - 0.23, dark);
+                    grad.addColorStop(ridge - 0.04, mixHex(dark, violet, 0.16 * strength));
+                    grad.addColorStop(ridge, mixHex(dark, rose, 0.24 * strength));
+                    grad.addColorStop(ridge + 0.003, mixHex(dark, '#010205', 0.38));
+                    grad.addColorStop(ridge + 0.18, baseColor);
+                    grad.addColorStop(1, mixHex(dark, cyan, 0.22 * strength));
                 }
+                const rim = ctx.createLinearGradient(gx1, gy0, gx0, gy1);
+                rim.addColorStop(0, palette.darkInk);
+                rim.addColorStop(ridge - 0.2, rose);
+                rim.addColorStop(ridge, '#ffffff');
+                rim.addColorStop(ridge + 0.14, cyan);
+                rim.addColorStop(1, palette.darkInk);
+                glass = { grad, rim };
                 if (this._facetGradCache.size >= 96) this._facetGradCache.clear();
-                this._facetGradCache.set(gKey, grad);
+                this._facetGradCache.set(gKey, glass);
             }
-            ctx.fillStyle = grad;
+            ctx.fillStyle = glass.grad;
             ctx.fillRect(bx0 - 24, by0 - 24, (bx1 - bx0) + 48, (by1 - by0) + 48);
 
-            // 内缘光（rim light）：沿切面路径描一道宽描边，clip 只留内侧一半 → 玻璃厚度感。
-            // 复用 clip 时的当前路径（Canvas 路径按构建时变换存储，后续 translate 不影响），每切面仅 1 次 stroke
-            if (!lowPerf && fIdx > 0) {
+            // clip 只留下倒角的内侧，先画反射再贴字，避免扫光冲淡笔画。
+            if (fIdx > 0) {
                 ctx.save();
-                ctx.globalCompositeOperation = 'lighter';
-                ctx.globalAlpha *= facet.invert ? 0.30 : 0.16;
-                ctx.strokeStyle = facet.invert ? '#ffffff' : palette.dispersion[2];
-                ctx.lineWidth = Math.max(6, Math.min(w, h) * 0.012);
-                ctx.lineJoin = 'round';
+                ctx.strokeStyle = glass.rim;
+                const opacity = ctx.globalAlpha;
+                ctx.globalAlpha = opacity * (0.23 + 0.07 * Math.sin(amb * 0.001 + fIdx));
+                ctx.lineWidth = Math.max(6, Math.min(w, h) * 0.018);
+                ctx.lineJoin = 'bevel';
                 ctx.stroke();
+                if (!lowPerf) {
+                    ctx.globalAlpha = opacity * 0.75;
+                    ctx.lineWidth = 2.4;
+                    ctx.stroke();
+                }
                 ctx.restore();
             }
 
@@ -1672,6 +1738,21 @@ export class PrismVisualizer extends VisualizerBase {
             const x2 = (seg.x2 / geo.aspect) * w + fo.x;
             const y2 = seg.y2 * h + fo.y;
             this._strokePrismSeam(ctx, x1, y1, x2, y2, palette, 0.55 + disp * 0.45);
+            if (seg !== geo.diffractionEdge || !isPrimary || this.opts.prismDispersion <= 0 ||
+                this.opts.prismCaustics <= 0 || typeof document === 'undefined') continue;
+            const sprite = this._diffractionSprite ||= createDiffractionSprite();
+            if (sprite) {
+                const u = 0.32 + 0.035 * Math.sin(amb * 0.0008 + shot.index);
+                const size = Math.min(180, Math.min(w, h) * 0.19);
+                const strength = this.opts.prismDispersion * this.opts.prismCaustics;
+                ctx.save();
+                ctx.translate(x1 + (x2 - x1) * u, y1 + (y2 - y1) * u);
+                ctx.rotate(Math.atan2(y2 - y1, x2 - x1) + Math.PI * 0.5);
+                ctx.globalCompositeOperation = 'lighter';
+                ctx.globalAlpha *= strength * (0.82 + 0.18 * Math.cos(amb * 0.002 + shot.index));
+                ctx.drawImage(sprite, -size / 2, -size * 0.046, size, size * 0.092);
+                ctx.restore();
+            }
         }
 
         // 4. 3D 视差悬浮晶尘微粒 + 变形宽银幕衍射焦散光束（交棒期间仅主镜绘制，杜绝状态乒乓与双倍消耗）
@@ -2469,8 +2550,9 @@ export class PrismVisualizer extends VisualizerBase {
             if (this._vignetteCanvas) ctx.drawImage(this._vignetteCanvas, 0, 0, w, h);
         }
         if (!this.opts.prismHud || w < 380) return;
-        const padX = Math.max(22, w * 0.038);
-        const padY = Math.max(22, h * 0.055);
+        const isStage = !this._isPreviewStage() && w >= 720;
+        const padX = isStage ? Math.max(54, w * 0.045) : Math.max(22, w * 0.038);
+        const padY = isStage ? Math.max(46, h * 0.062) : Math.max(22, h * 0.055);
         const len = 14;
 
         ctx.save();

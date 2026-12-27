@@ -266,7 +266,7 @@ function _plan(src, clone, out, hiddenSet, rootRef, gcs) {
 		const inKeep = Boolean(out.keepSet && out.keepSet.has(src));
 		const clsId = `${src.id || ''} ${typeof src.className === 'string' ? src.className : ''}`;
 		const inVisualStage = Boolean(out.onlyRoot && out.onlyRoot !== src && out.onlyRoot.contains(src)
-			&& (src.tagName === 'CANVAS' || /stage|layer|canvas|backdrop|wireframe|visual|prism|tunnel|vitrail|tempera|sonnet|dim|jizura|astrolabe|letterpress|sumi|abyss|automaton|auto-|hakoniwa|hako-/i.test(clsId)));
+			&& (src.tagName === 'CANVAS' || /stage|layer|canvas|backdrop|wireframe|visual|prism|tunnel|vitrail|tempera|sonnet|dim|jizura|astrolabe|letterpress|sumi|abyss|automaton|auto-|hakoniwa|hako-|voxelium|vox-/i.test(clsId)));
 		if (!inKeep && !inVisualStage && String(getComputedStyle(src).getPropertyValue('position') || '').trim() === 'fixed') {
 			out.fixed.push(src);
 		}
@@ -969,10 +969,13 @@ function _describeFixedLeaks(list, limit = 12) {
  */
 /** @param {any} root @returns {void} */
 function _stripIdentifiers(root) {
+	const SVG_NS = 'http://www.w3.org/2000/svg';
 	/** @param {any} el */
 	const strip = (el) => {
 		try {
-			el.removeAttribute('id');
+			/* ★ SVG 内部 <linearGradient>/<radialGradient>/<mask>/<clipPath> 靠 id 被 url(#...) 引用，
+			   抹掉 SVG 命名空间元素的 id 会让海报里的矢量渐变与镂空遮罩全部退化成纯线框。 */
+			if (el.namespaceURI !== SVG_NS) el.removeAttribute('id');
 			el.removeAttribute('class');
 			el.removeAttribute('data-index');
 		} catch (/** @type {any} */ e) { logCatch('domSnapshot', e); }

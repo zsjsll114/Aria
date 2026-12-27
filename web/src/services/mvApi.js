@@ -107,7 +107,7 @@ export function upHttps(u) {
     if (typeof u !== 'string' || !u) return '';
     try {
         if (HTTPS_UNSUPPORTED.test(new URL(u).hostname)) return u;
-    } catch (/** @type {any} */ e) { /* 非绝对 URL（或环境无 URL）：落到下面的常规替换 */ }
+    } catch (/** @type {any} */ _e) { /* 非绝对 URL（或环境无 URL）：落到下面的常规替换 */ }
     return u.replace(/^http:\/\//, 'https://');
 }
 

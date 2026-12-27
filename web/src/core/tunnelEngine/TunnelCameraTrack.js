@@ -153,7 +153,7 @@ export class TunnelCameraController {
    * ★ 幅度按 intensity 放大 + 节拍包络叠加 → 镜头持续运动（推进/环绕/横移/俯仰）
    * ★ 防抖：旋转 ≤7°，只用慢速正弦/缓动，不产生高频振动
    */
-  _motorOffset(t, timeSec) {
+  _motorOffset(t, _timeSec) {
     const I = this.intensity;
     const beat = this.beatEnv || 0;
     switch (this.moveType) {
@@ -213,7 +213,7 @@ export class TunnelCameraController {
 
     // ★ 焦点光标（二级平滑）：镜头不直接追词块中心，而追一个缓慢漂移的光标——换词时光标平滑滑过去，
     //   消除"换词甩镜/顿挫"。距离自适应：远目标跟得快（但封顶），近目标精细慢跟。
-    let tX = 0, tY = 0;
+    let tX, tY;
     if (!this.focus) this.focus = { x: 0, y: 0 };
     if (focusTarget && focusTarget.worldX !== undefined) {
       const fdx = focusTarget.worldX - this.focus.x;

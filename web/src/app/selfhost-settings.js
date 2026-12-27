@@ -29,7 +29,7 @@ function platformIconImg(name, size = 18) {
   const src = PLATFORM_ICON_SRC[name];
   return src ? `<img src="${esc(src)}" style="width:${size}px;height:${size}px;display:inline-block;vertical-align:middle;border-radius:3px;" alt="">` : '';
 }
-const PLATFORM_ICONS = {
+const _PLATFORM_ICONS = {
   kugou: '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-1 7.5h2v5h-2v-5zm4 .5h1v4h-1zm-8 .5h1v4H7z"/></svg>',
   qq: '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-.5 6.5c1.1 0 2 1 2 2.2 0 .8-.4 1.5-1 1.9l.2 1.9h-2.4l.2-1.9c-.6-.4-1-1.1-1-1.9 0-1.2.9-2.2 2-2.2z"/></svg>',
   netease: '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-1.5 6l7.5 1.5-.5 1-6.5-1.3.3 7.8c0 .7-.6 1.3-1.3 1.3-.7 0-1.3-.6-1.3-1.3l-1-4c2-.8 3-3 2-5.5-.5-1.2-1.5-2-2.5-1.9z"/></svg>',
@@ -40,7 +40,7 @@ const QR_TYPE_ORDER = [2, 3];
 
 let qrTimer = null;
 let kgCdTimer = null;             // 酷狗「获取验证码」倒计时（切 tab / 关闭弹窗时必须清）
-let qrPolling = false;            // 防止上一轮 poll 未完成时叠加请求（微信长轮询尤其重要）
+let _qrPolling = false;            // 防止上一轮 poll 未完成时叠加请求（微信长轮询尤其重要）
 let qrState = { platform: null, qrType: 2, keyObj: null };
 
 function loadPrefs() {
@@ -93,7 +93,7 @@ export function initSelfhostSection() {
     return;
   }
   host.innerHTML = '';
-  const prefs = loadPrefs();
+  const _prefs = loadPrefs();
   const myId = ++_selfhostRenderId;
 
   // 顶部标题与快捷操作条
@@ -539,7 +539,7 @@ async function runKugouCheckin(btn, row, auto = false) {
   }
   /* 轮询进度（签到最多 8 次领取、每次间隔 30s） */
   const poll = async () => {
-    let st = null;
+    let st;
     try { st = await shFetch('/api/selfhost/kugou/checkin/status'); } catch { st = null; }
     if (!st) { kgCiTimer = setTimeout(poll, 3000); return; }
     if (st.log && st.log.length) setLog(st.log[st.log.length - 1]);
@@ -802,7 +802,7 @@ function renderKugouPanel(wrap, mode, platform) {
 /* ★ OOBE 复用口：全局暴露扫码登录弹窗（000-tooltip 首启引导直接拉起） */
 window.openSelfHostLogin = openLoginModal;
 
-function renderNeteasePanel(wrap, mode, platform, restart) {
+function renderNeteasePanel(wrap, mode, platform, _restart) {
   const old = wrap.querySelector('[data-nm-panel]');
   if (old) old.remove();
   const panel = document.createElement('div');
@@ -981,11 +981,11 @@ function renderQrBody(body, platform, qr) {
 /* 轮询：串行防叠加（微信长轮询单次可达十几秒，setInterval 会堆积请求） */
 function startPoll() {
   stopPoll();
-  const body = document.getElementById('selfhostQrBody') || document;
+  const _body = document.getElementById('selfhostQrBody') || document;
   const loop = async () => {
     if (!qrState.platform || !qrState.keyObj) return;
-    qrPolling = true;
-    let r = null;
+    _qrPolling = true;
+    let r;
     try {
       r = await shFetch(`/api/selfhost/${qrState.platform}/check`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -994,7 +994,7 @@ function startPoll() {
     } catch {
       r = null;
     }
-    qrPolling = false;
+    _qrPolling = false;
     if (!qrState.platform || !qrState.keyObj) return;  // 弹窗已关闭
     const hint = document.getElementById('selfhostQrHint');
     if (r && r.loggedIn) {
@@ -1041,7 +1041,7 @@ function startPoll() {
 
 function stopPoll() {
   if (qrTimer) { clearTimeout(qrTimer); qrTimer = null; }
-  qrPolling = false;
+  _qrPolling = false;
 }
 
 function bindModalClose(overlay) {

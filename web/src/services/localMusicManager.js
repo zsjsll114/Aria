@@ -28,6 +28,14 @@ export class LocalMusicManager {
         this.dbName = 'LyricsPlayerLocalDB';
         this.storeName = 'local_songs';
         /* ★ 列表短期缓存：打开歌单页频繁调用 getLocalSongs()，避免每次全量扫描磁盘目录 */
+        this._listBase = this.apiBase;
+        this._listGeneration = 0;
+        this._LIST_TIMEOUT = 30000;
+        /** @type {AbortController | null} */
+        this._listController = null;
+        /** @type {Promise<any[]> | null} */
+        this._listPending = null;
+        /** @type {any[] | null} */
         this._listCache = null;
         this._listAt = 0;
         this._LIST_TTL = 8000; // 8 秒（新增/删除歌曲后需 invalidate 强制刷新）
@@ -50,29 +58,70 @@ export class LocalMusicManager {
      * 失效本地音乐列表缓存（上传、保存、删除、识曲后调用）
      */
     invalidateListCache() {
+        const previous = this._listController;
+        this._listController = null;
+        this._listGeneration++;
+        this._listBase = this.apiBase;
+        this._listPending = null;
         this._listCache = null;
         this._listAt = 0;
+        previous?.abort();
     }
 
     /**
-     * 获取本地音乐列表（8 秒缓存）
+     * 同一曲库、同一代只读一次。失效前的调用也要返回新代结果，
+     * 否则歌单页仍会把迟到的旧列表写回自己的 localSongsCache。
+     * @returns {Promise<any[]>}
      */
     async getLocalSongs() {
+        if (this._listBase !== this.apiBase) this.invalidateListCache();
+        if (this._listCache && Date.now() - this._listAt < this._LIST_TTL) return this._listCache;
+
+        const generation = this._listGeneration;
+        const current = () => generation === this._listGeneration && this._listBase === this.apiBase;
+        const pending = this._listPending ??= this._readLocalSongs(current);
         try {
-            const now = Date.now();
-            if (this._listCache && now - this._listAt < this._LIST_TTL) return this._listCache;
-            const res = await fetch(`${this.apiBase}/api/local-music/list`);
-            if (res.ok) {
-                const songs = await res.json();
-                this._listCache = songs;
-                this._listAt = now;
-                return songs;
+            const songs = await pending;
+            if (current()) return songs;
+        } catch (e) {
+            if (current()) throw e;
+        } finally {
+            if (this._listPending === pending) this._listPending = null;
+        }
+        return this.getLocalSongs();
+    }
+
+    /** @param {() => boolean} current @returns {Promise<any[]>} */
+    async _readLocalSongs(current) {
+        const controller = new AbortController();
+        this._listController = controller;
+        const { signal } = controller;
+        // 即使运行环境不响应 fetch 的 abort，也不能让失效或卡死的请求困住整批读者。
+        /** @type {Promise<null>} */
+        const stopped = new Promise(resolve => {
+            signal.addEventListener('abort', () => resolve(null), { once: true });
+        });
+        const timer = setTimeout(() => controller.abort(), this._LIST_TIMEOUT);
+        try {
+            const request = fetch(`${this.apiBase}/api/local-music/list`, { signal });
+            const res = await Promise.race([request, stopped]);
+            if (res?.ok && current() && !signal.aborted) {
+                const songs = await Promise.race([res.json(), stopped]);
+                if (Array.isArray(songs) && current() && !signal.aborted) {
+                    this._listCache = songs;
+                    this._listAt = Date.now();
+                    return songs;
+                }
             }
         } catch (e) {
-            logWarn('localMusicManager', '[LocalMusicManager] API 获取失败，回退 IndexedDB:', e);
+            if (!signal.aborted) logWarn('localMusicManager', '[LocalMusicManager] API 获取失败，回退 IndexedDB:', e);
+        } finally {
+            clearTimeout(timer);
+            if (this._listController === controller) this._listController = null;
         }
-        if (this._listCache) return this._listCache; // 网络失败时回退到缓存
-        return await this._getSongsFromIndexedDB();
+        if (!current()) return []; // 外层会加入新一轮读取，不再为旧代查询兜底
+        if (this._listCache) return this._listCache; // 网络失败时回退到同代缓存，不续期
+        return this._getSongsFromIndexedDB();
     }
 
     /**
@@ -265,7 +314,10 @@ let uploadResult = null;
                     isEnhanced
                 })
             });
-            if (res.ok) return true;
+            if (res.ok) {
+                this.invalidateListCache(); // 列表包含 lrcUrl / elrcUrl
+                return true;
+            }
         } catch (e) {
             logWarn('localMusicManager', '[LocalMusicManager] 自定义歌词保存失败:', e);
         }
