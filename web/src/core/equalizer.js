@@ -882,7 +882,7 @@ export async function initEqAudioGraph() {
 
     const savedTime = _audio.currentTime;
     const wasPlaying = !_audio.paused;
-    const isBlob = currentSrc.startsWith('blob:');
+    const isBlob = currentSrc.startsWith('blob:') || currentSrc.startsWith('data:');
     const isSameOrigin = (() => {
         try {
             return typeof window !== 'undefined' && new URL(currentSrc, window.location.href).origin === window.location.origin;
@@ -892,7 +892,7 @@ export async function initEqAudioGraph() {
         }
     })();
 
-    /* 仅跨域音频才需要 crossOrigin='anonymous' + 重载测试；同源（/local-file, /api/audio/stream）与 blob 无需重载打断 */
+    /* 仅跨域音频才需要 crossOrigin='anonymous' + 重载测试；同源（/local-file, /api/audio/stream）与 blob/data 无需重载打断 */
     if (!isBlob && !isSameOrigin) {
         _audio.crossOrigin = 'anonymous';
         const reloadOk = await new Promise((resolve) => {
